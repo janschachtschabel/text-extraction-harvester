@@ -30,6 +30,7 @@ from harvester.internal import Readiness, create_internal_app
 from harvester.logging import configure_logging
 from harvester.settings import ConfigError, Settings, load_settings
 
+EXIT_DATABASE_ERROR = 1
 EXIT_CONFIG_ERROR = 2
 GRACEFUL_SHUTDOWN_SECONDS = 5
 
@@ -133,7 +134,8 @@ async def _run(settings: Settings, database: Database) -> None:
 
 def main() -> None:
     """Start the service. An invalid configuration is logged and ends the process with
-    ``EXIT_CONFIG_ERROR`` (2)."""
+    ``EXIT_CONFIG_ERROR`` (2), a database that cannot be opened or migrated with
+    ``EXIT_DATABASE_ERROR`` (1)."""
     configure_logging("INFO", "json")  # until the settings are known
     try:
         settings = load_settings()
@@ -144,7 +146,11 @@ def main() -> None:
         sys.exit(EXIT_CONFIG_ERROR)
     engine = create_db_engine(settings.database_path)
     try:
-        migrate(engine)
+        try:
+            migrate(engine)
+        except Exception:  # corrupt, locked, not writable, disk full, from a newer version
+            _log.exception("database_start_failed", path=str(settings.database_path))
+            sys.exit(EXIT_DATABASE_ERROR)
         asyncio.run(_run(settings, Database(engine)))
     finally:
         engine.dispose()

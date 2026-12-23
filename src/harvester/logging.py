@@ -34,7 +34,8 @@ def configure_logging(level: str, fmt: Literal["json", "text"]) -> None:
             structlog.processors.JSONRenderer(),
         ]
         if fmt == "json"
-        else [structlog.dev.ConsoleRenderer()]
+        # Not the default: with `rich` installed that one prints frame locals.
+        else [structlog.dev.ConsoleRenderer(exception_formatter=structlog.dev.plain_traceback)]
     )
 
     structlog.configure(

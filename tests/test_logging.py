@@ -1,5 +1,6 @@
 import json
 import logging
+from typing import Any
 
 import pytest
 import structlog
@@ -66,6 +67,23 @@ def test_a_traceback_is_one_json_line_without_locals(capsys: pytest.CaptureFixtu
     (line,) = stdout_lines(capsys)
     assert json.loads(line)["exception"][0]["exc_type"] == "RuntimeError"
     assert "hunter2" not in line
+
+
+def test_text_format_never_uses_rich(monkeypatch: pytest.MonkeyPatch) -> None:
+    """structlog takes `rich` for tracebacks when it is installed, and rich prints frame locals."""
+    renderers: list[dict[str, object]] = []
+    original = structlog.dev.ConsoleRenderer
+
+    def spy(**options: Any) -> structlog.dev.ConsoleRenderer:
+        renderers.append(options)
+        return original(**options)
+
+    monkeypatch.setattr(structlog.dev, "ConsoleRenderer", spy)
+
+    configure_logging("INFO", "text")
+
+    (options,) = renderers
+    assert options["exception_formatter"] is structlog.dev.plain_traceback
 
 
 def traced_client() -> TestClient:
