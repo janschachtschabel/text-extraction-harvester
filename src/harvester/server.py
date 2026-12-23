@@ -1,0 +1,150 @@
+"""Entry point: run the public and the internal app on two ports in one process.
+
+The start creates ``DATA_DIR`` and migrates the database before a port opens. ``/ready``
+(internal app) answers 200 only once the public server listens. On SIGTERM or SIGINT:
+
+1. ``/ready`` turns 503 at once, while both servers keep serving for ``SHUTDOWN_DRAIN_SECONDS``
+   (a second signal ends this wait early);
+2. the public server stops accepting connections and gives requests in flight
+   ``GRACEFUL_SHUTDOWN_SECONDS`` to finish;
+3. the internal server stops, so ``/health`` and ``/metrics`` answer until the end.
+
+Docker kills a container 10 s after it asked it to stop, so without a drain all of this has to
+fit into that time.
+"""
+
+import asyncio
+import contextlib
+import signal
+import socket
+import sys
+from collections.abc import Iterator
+
+import structlog
+import uvicorn
+from fastapi import FastAPI
+
+from harvester.app import create_public_app
+from harvester.db import Database, create_db_engine, migrate, prepare_data_dir
+from harvester.internal import Readiness, create_internal_app
+from harvester.logging import configure_logging
+from harvester.settings import ConfigError, Settings, load_settings
+
+EXIT_CONFIG_ERROR = 2
+GRACEFUL_SHUTDOWN_SECONDS = 5
+
+_HANDLED_SIGNALS = (signal.SIGTERM, signal.SIGINT)
+
+_log = structlog.get_logger(__name__)
+
+
+class _Server(uvicorn.Server):
+    """A uvicorn server that leaves signal handling to `_serve`.
+
+    Two servers in one loop would each replace the other's handlers; `_serve` installs one
+    handler that stops both. With ``readiness``, the server marks it listening once it has
+    started.
+    """
+
+    def __init__(self, config: uvicorn.Config, readiness: Readiness | None = None) -> None:
+        super().__init__(config)
+        self._readiness = readiness
+
+    @contextlib.contextmanager
+    def capture_signals(self) -> Iterator[None]:
+        yield
+
+    async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+        await super().startup(sockets)
+        if self.started and self._readiness is not None:
+            self._readiness.mark_listening()
+
+
+def _server(app: FastAPI, host: str, port: int, readiness: Readiness | None = None) -> _Server:
+    # `log_config=None` keeps uvicorn from installing its own plain-text handlers;
+    # `TraceMiddleware` writes the access line.
+    return _Server(
+        uvicorn.Config(
+            app,
+            host=host,
+            port=port,
+            log_config=None,
+            access_log=False,
+            server_header=False,
+            timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS,
+        ),
+        readiness,
+    )
+
+
+async def _serve(
+    public: _Server, internal: _Server, readiness: Readiness, *, drain_seconds: float
+) -> None:
+    """Run both servers until a signal, then shut down in the order the module describes."""
+    loop = asyncio.get_running_loop()
+    asked = asyncio.Event()  # first signal: begin the shutdown
+    hurry = asyncio.Event()  # second signal: end the drain early
+
+    def on_signal() -> None:
+        if asked.is_set():
+            hurry.set()
+        asked.set()
+
+    for sig in _HANDLED_SIGNALS:
+        loop.add_signal_handler(sig, on_signal)
+    public_task = asyncio.create_task(public.serve())
+    internal_task = asyncio.create_task(internal.serve())
+    waiting = asyncio.create_task(asked.wait())
+    try:
+        await asyncio.wait(
+            [public_task, internal_task, waiting], return_when=asyncio.FIRST_COMPLETED
+        )
+        readiness.mark_draining()
+        if asked.is_set():
+            _log.info("shutdown_requested", drain_seconds=drain_seconds)
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(drain_seconds):
+                    await hurry.wait()
+        public.should_exit = True
+        await public_task  # raises a failure of the server itself
+        internal.should_exit = True
+        await internal_task
+    finally:
+        waiting.cancel()
+        for sig in _HANDLED_SIGNALS:
+            loop.remove_signal_handler(sig)
+
+
+async def _run(settings: Settings, database: Database) -> None:
+    readiness = Readiness()
+    public = _server(
+        create_public_app(settings, database),
+        settings.public_host,
+        settings.public_port,
+        readiness,
+    )
+    internal = _server(
+        create_internal_app(database, readiness=readiness),
+        settings.internal_host,
+        settings.internal_port,
+    )
+    await _serve(public, internal, readiness, drain_seconds=settings.shutdown_drain_seconds)
+
+
+def main() -> None:
+    """Start the service. An invalid configuration is logged and ends the process with
+    ``EXIT_CONFIG_ERROR`` (2)."""
+    configure_logging("INFO", "json")  # until the settings are known
+    try:
+        settings = load_settings()
+        configure_logging(settings.log_level, settings.log_format)
+        prepare_data_dir(settings.data_dir)
+    except ConfigError as error:
+        _log.error("invalid_configuration", message=str(error))
+        sys.exit(EXIT_CONFIG_ERROR)
+    engine = create_db_engine(settings.database_path)
+    try:
+        migrate(engine)
+        asyncio.run(_run(settings, Database(engine)))
+    finally:
+        engine.dispose()

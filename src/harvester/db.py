@@ -1,0 +1,126 @@
+"""The database: SQLite in WAL mode behind SQLAlchemy, one writer at a time.
+
+The driver's own transaction handling is off (``isolation_level = None``); the engine's events
+send ``BEGIN`` themselves, or ``BEGIN IMMEDIATE`` for a writing transaction. A writer thus holds
+the write lock before it reads, so what it read is still true when it writes.
+"""
+
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import Connection, DateTime, Dialect, Engine, MetaData, create_engine, event
+from sqlalchemy.engine import URL
+from sqlalchemy.orm import DeclarativeBase, Session
+from sqlalchemy.types import TypeDecorator
+
+from harvester.settings import ConfigError
+
+_PRAGMAS = (
+    "PRAGMA busy_timeout=5000",  # first: the switch to WAL may have to wait for a lock
+    "PRAGMA journal_mode=WAL",
+    "PRAGMA synchronous=NORMAL",
+    "PRAGMA foreign_keys=ON",
+)
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+class Base(DeclarativeBase):
+    """The base of all models. Every constraint gets a name, so a migration can change it."""
+
+    metadata = MetaData(
+        naming_convention={
+            "ix": "ix_%(table_name)s_%(column_0_N_name)s",
+            "uq": "uq_%(table_name)s_%(column_0_N_name)s",
+            "ck": "ck_%(table_name)s_%(constraint_name)s",
+            "fk": "fk_%(table_name)s_%(column_0_N_name)s_%(referred_table_name)s",
+            "pk": "pk_%(table_name)s",
+        }
+    )
+
+
+class UtcDateTime(TypeDecorator[datetime]):
+    """A moment, stored in UTC and returned with its time zone; a naive value is refused."""
+
+    impl = DateTime
+    cache_ok = True
+
+    def process_bind_param(self, value: datetime | None, dialect: Dialect) -> datetime | None:
+        if value is None:
+            return None
+        if value.utcoffset() is None:
+            raise ValueError("a datetime without a time zone cannot be stored")
+        return value.astimezone(UTC).replace(tzinfo=None)
+
+    def process_result_value(self, value: datetime | None, dialect: Dialect) -> datetime | None:
+        return None if value is None else value.replace(tzinfo=UTC)
+
+
+def prepare_data_dir(folder: Path) -> None:
+    """Create ``DATA_DIR`` when it is missing; a ``ConfigError`` names it when it is unusable."""
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=folder):
+            pass
+    except OSError as error:
+        raise ConfigError(
+            f"DATA_DIR {folder}: the folder cannot be created or written to ({error.strerror})"
+        ) from None
+
+
+def create_db_engine(path: Path) -> Engine:
+    """An engine on the SQLite file ``path``; the file is created on the first connection."""
+    # `hide_parameters`: the text of a database error reaches the log, password hashes must not.
+    engine = create_engine(URL.create("sqlite", database=str(path)), hide_parameters=True)
+
+    @event.listens_for(engine, "connect")
+    def on_connect(connection: Any, _record: object) -> None:
+        connection.isolation_level = None
+        for pragma in _PRAGMAS:
+            connection.execute(pragma)
+
+    @event.listens_for(engine, "begin")
+    def on_begin(connection: Connection) -> None:
+        immediate = connection.get_execution_options().get("immediate", False)
+        connection.exec_driver_sql("BEGIN IMMEDIATE" if immediate else "BEGIN")
+
+    return engine
+
+
+def migrate(engine: Engine) -> None:
+    """Bring the database to the newest schema, in one transaction."""
+    config = Config()
+    config.set_main_option("script_location", "harvester:migrations")
+    with engine.execution_options(immediate=True).begin() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "head")
+
+
+class Database:
+    """Sessions on an engine. Objects stay usable after their session has ended."""
+
+    def __init__(self, engine: Engine) -> None:
+        self.engine = engine
+        self._write_engine = engine.execution_options(immediate=True)
+
+    @contextmanager
+    def read(self) -> Iterator[Session]:
+        """A session that sees one state of the database. Changes made in it are discarded."""
+        with Session(self.engine, expire_on_commit=False) as session:
+            yield session
+
+    @contextmanager
+    def write(self) -> Iterator[Session]:
+        """A session that is the only writer from its start: committed at the end, rolled back
+        on an error. Keep it short, since every other writer waits (at most 5 s)."""
+        with Session(self._write_engine, expire_on_commit=False) as session, session.begin():
+            session.connection()  # take the write lock now, not at the first statement
+            yield session

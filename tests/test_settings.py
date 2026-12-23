@@ -1,0 +1,90 @@
+from pathlib import Path
+
+import pytest
+from pydantic import ValidationError
+
+from harvester.settings import ConfigError, Settings, load_settings
+
+
+def test_defaults() -> None:
+    settings = load_settings()
+
+    assert settings.model_dump() == {
+        "data_dir": Path("data"),
+        "public_host": "0.0.0.0",  # noqa: S104 - the documented default
+        "public_port": 8080,
+        "internal_host": "0.0.0.0",  # noqa: S104 - the documented default
+        "internal_port": 9090,
+        "log_level": "INFO",
+        "log_format": "json",
+        "shutdown_drain_seconds": 0.0,
+        "setup_code": None,
+        "setup_window_minutes": 60,
+        "session_days": 14,
+        "ui_default_language": "de",
+    }
+    assert settings.database_path == Path("data/harvester.db")
+
+
+def test_values_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATA_DIR", "/data")
+    monkeypatch.setenv("LOG_LEVEL", "debug")
+    monkeypatch.setenv("SETUP_CODE", "geheim")
+
+    settings = load_settings()
+
+    assert settings.database_path == Path("/data/harvester.db")
+    assert settings.log_level == "DEBUG"
+    assert settings.setup_code is not None
+    assert settings.setup_code.get_secret_value() == "geheim"
+    assert "geheim" not in repr(settings)
+
+
+def test_an_empty_variable_counts_as_not_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Compose files pass ``${NAME:-}`` as an empty string."""
+    for name in ("SETUP_CODE", "SETUP_WINDOW_MINUTES", "DATA_DIR"):
+        monkeypatch.setenv(name, "")
+
+    assert load_settings() == Settings()
+    assert load_settings().setup_code is None
+    assert Settings.model_validate({"setup_code": ""}).setup_code is None
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("SETUP_WINDOW_MINUTES", "0"),
+        ("SETUP_WINDOW_MINUTES", "1441"),
+        ("SESSION_DAYS", "0"),
+        ("SESSION_DAYS", "91"),
+        ("PUBLIC_PORT", "70000"),
+        ("LOG_LEVEL", "LOUD"),
+        ("LOG_FORMAT", "xml"),
+        ("UI_DEFAULT_LANGUAGE", "fr"),
+        ("SHUTDOWN_DRAIN_SECONDS", "-1"),
+        ("SHUTDOWN_DRAIN_SECONDS", "inf"),
+    ],
+)
+def test_an_invalid_value_is_refused_by_name(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    monkeypatch.setenv(name, value)
+
+    with pytest.raises(ConfigError, match=name):
+        load_settings()
+
+
+def test_the_error_holds_no_secret(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SETUP_CODE", "geheim")
+    monkeypatch.setenv("SETUP_WINDOW_MINUTES", "0")
+
+    with pytest.raises(ConfigError) as caught:
+        load_settings()
+
+    assert "geheim" not in str(caught.value)
+    assert caught.value.__cause__ is None
+
+
+def test_settings_are_frozen() -> None:
+    with pytest.raises(ValidationError):
+        Settings().public_port = 1

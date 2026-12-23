@@ -1,0 +1,63 @@
+"""Environment-driven settings. Every setting is an env var with a documented default."""
+
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, SecretStr, ValidationError, field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+class ConfigError(Exception):
+    """The configuration is invalid. The message never contains the value of a setting that is
+    secret."""
+
+
+class Settings(BaseSettings):
+    """The settings of the service, each read from the env var of its name in capitals. An empty
+    variable counts as not set (compose files pass ``${NAME:-}`` that way)."""
+
+    model_config = SettingsConfigDict(
+        frozen=True, extra="forbid", env_ignore_empty=True, hide_input_in_errors=True
+    )
+
+    data_dir: Path = Path("data")  # database, previews, exports; the volume in the container
+    public_host: str = "0.0.0.0"  # noqa: S104 - bind inside the container
+    public_port: int = Field(default=8080, ge=1, le=65535)
+    internal_host: str = "0.0.0.0"  # noqa: S104 - bind inside the container
+    internal_port: int = Field(default=9090, ge=1, le=65535)
+    log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"  # any case
+    log_format: Literal["json", "text"] = "json"
+    # How long /ready says 503 while requests are still served, before the shutdown.
+    shutdown_drain_seconds: float = Field(default=0.0, ge=0, le=300)
+    setup_code: SecretStr | None = None  # secret; when set, the first setup asks for it
+    # The first setup is open this long after a start, while no account exists.
+    setup_window_minutes: int = Field(default=60, ge=1, le=1440)
+    session_days: int = Field(default=14, ge=1, le=90)  # a login lasts this long
+    ui_default_language: Literal["de", "en"] = "de"
+
+    @field_validator("log_level", mode="before")
+    @classmethod
+    def _upper(cls, value: object) -> object:
+        return value.upper() if isinstance(value, str) else value
+
+    @field_validator("setup_code")
+    @classmethod
+    def _empty_is_none(cls, value: SecretStr | None) -> SecretStr | None:
+        return value if value else None
+
+    @property
+    def database_path(self) -> Path:
+        return self.data_dir / "harvester.db"
+
+
+def load_settings() -> Settings:
+    """Build ``Settings`` from the environment; any problem becomes a ``ConfigError``."""
+    try:
+        return Settings()
+    except ValidationError as error:
+        # Input values are left out on purpose: they can be secret.
+        problems = "; ".join(
+            f"{'.'.join(str(part) for part in item['loc']).upper()}: {item['msg']}"
+            for item in error.errors(include_input=False, include_url=False, include_context=False)
+        )
+        raise ConfigError(f"Invalid configuration: {problems}") from None
