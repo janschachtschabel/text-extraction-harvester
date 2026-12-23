@@ -1,6 +1,7 @@
 # text-extraction-harvester: design
 
-Status: proposed 2026-12-24, waiting for Jan's approval.
+Status: approved by Jan 2026-12-24 00:48 (whole plan), with his additions: search orders over many
+websites, a tree for choosing pages, chat help for weeding out misfits (sections 4, 7, 10).
 Source: Jan's brief of 2026-12-24. "Jan" marks what he asked for; everything else is a proposal.
 
 ## 1. Intent
@@ -92,7 +93,8 @@ Browser ── HTTPS ──> harvester (one container)
 - **Vocabulary**: name, open or closed, entries (label de/en, value or URI, synonyms).
 - **Metadata set**: name, fields, optional extensions per content type. Every save makes a new
   version; a record remembers the version it was made with.
-- **Source**: name, start URL(s), selection rules, extraction settings, metadata set, fixed values,
+- **Source**: name, kind (`website`, `list` or `search`, section 7), start URL(s) or search terms,
+  selection rules, extraction settings, metadata set, fixed values,
   output format, rate limit, schedule. This is Jan's "Quelle mit zugeordneten Settings".
 - **Page**: a URL of a source: title, guessed type, group, state (`new`, `proposed`, `selected`,
   `rejected`, `gone`), reason, who decided (rule, LLM, user), first and last seen.
@@ -156,6 +158,23 @@ translated into a sentence and a next step.
 
 ## 7. Finding and selecting pages
 
+**Three kinds of source (Jan):**
+
+| Kind | Holds | Pages come from |
+|---|---|---|
+| `website` (default) | one start URL | the subpages of that one domain |
+| `list` | URLs by hand or from a file, any domains | the list; a new upload adds and removes |
+| `search` ("Suchauftrag") | search terms, language, period, allowed and blocked domains, most new hits per run | `POST /v1/search` of the workers, any domains, repeated on a schedule |
+
+A search order collects news or acquires material across the web. Each run merges the hits of all
+terms, drops addresses it already knows (compared without tracking parameters), judges title and
+snippet against the wish, and puts new ones into the review list; or it takes fitting ones over on
+its own when the user switches that on, up to the limit per run. A domain that keeps giving good hits is offered as a
+new `website` source. Rate limits, robots.txt and pauses always count per website, never per source,
+so mixed sources need no special case. Contract mode is not offered for search orders.
+
+For a website:
+
 1. **Input:** a start URL; a pasted list; CSV, JSON, JSONL, TXT or XLSX with a choice of the URL
    column (other columns can fill metadata fields); a sitemap URL.
 2. **Discovery** uses `POST /v1/site-structure` (`sitemap_first`, with `apis`: feeds, WordPress,
@@ -166,7 +185,11 @@ translated into a sentence and a next step.
    mode. A full unblock crawl would be a change in text-extraction, not a crawler here.
 3. **Page groups.** URLs are grouped by address pattern (`/artikel/*`), sitemap file and content
    type of the site's API. A site with 5,000 URLs becomes some 10 to 40 groups.
-4. **Selection.** Without a chat the user ticks groups and single pages. With an LLM, one call
+4. **Selection in a tree.** The groups are shown as a tree along the address path, each node with its
+   number of pages and sample titles. Ticking a node takes everything below it; a node below can be
+   taken out again (three states: all, some, none). Large nodes load their pages when opened; a
+   filter and "only unsure" narrow the view. A ticked node is saved as a rule, the most specific
+   rule wins. Without a chat the user ticks nodes and single pages. With an LLM, one call
    judges all groups from up to 8 samples each (the title, or without one the readable words of
    the address) against the user's wish ("alle Artikel") and answers take, leave or unsure with a
    reason. For unsure groups, and for groups whose addresses say nothing (`/node/1234`), three pages
@@ -266,11 +289,15 @@ the URL (`preview:url`) and its origin.
 ## 10. Chat
 
 On every source and as a start page entry. The model gets tools: look at a site, list groups, read
-sample pages, propose a selection, choose or draft a metadata set, set format and settings, show
+sample pages, propose a selection, find misfits
+in it, choose or draft a metadata set, set format and settings, show
 status and errors, search the web (when a worker offers it), prepare a run or an update.
 
 - The chat prepares, the user confirms: starting a run, saving a set and changing a selection
   appear as a card with a button and the cost estimate. Reading needs no confirmation.
+- **Weeding out:** "da sind noch Terminseiten dabei" makes the chat look through the current
+  selection, list the misfits with a reason each, and offer to take them out, singly, as a whole
+  node or as a rule for later runs. The tree beside the chat shows the change at once.
 - Sets are named in the text ("nimm WLO Basis"). "Erstelle ein Metadatenset für Rezepte" drafts one,
   opens it in the editor, and it is saved as a template from there.
 - Page content reaches the model marked as foreign data, and tools carry the user's own rights, so
@@ -371,11 +398,11 @@ One branch and one pull request each; usable versions after 3, 5, 7 and 8.
 |---|---|---|
 | 1 | Base: repository, CI, image, Hostinger compose, login, users, app frame | a fresh deploy without variables lets the first visitor create the admin and a second user |
 | 2 | Workers and queue: registry, status, distribution, rate limits, retries, queue page | 500 URLs over 3 fake workers finish although one dies; limits per IP group hold |
-| 3 | Sources and results: lists, files, discovery, groups, review, records, JSON/CSV/ZIP export | **v0.1:** a site goes from address to a downloaded file by hand |
+| 3 | Sources and results: websites, lists, files, discovery, selection tree, review, records, JSON/CSV/ZIP export | **v0.1:** a site goes from address to a downloaded file by hand |
 | 4 | Metadata sets: editor, vocabularies, WLO templates, page data, fixed values, selectors, origins | the WLO Basis set fills what a page declares, with origins, without an LLM |
 | 5 | LLM metadata: profiles, one-call extraction, evidence, cost, previews | **v0.2:** 100 real pages with all WLO Basis fields; time and cost measured |
-| 6 | Updates: incremental runs, schedule, history, statistics, stable links | a changed test site yields exactly the new, changed and gone pages |
-| 7 | Chat and LLM selection | **v0.3:** "erschließe alle Artikel" on three real sites leads to a correct proposal |
+| 6 | Updates: incremental runs, schedule, search orders, history, statistics, stable links | a changed test site yields exactly the new, changed and gone pages; a daily search order adds only new hits |
+| 7 | Chat, LLM selection (sites and search hits), weeding out | **v0.3:** "erschließe alle Artikel" on three real sites leads to a correct proposal |
 | 8 | Audit, user guide de/en, release | **v1.0** |
 | 9 | Later: topic research by web search with a report and attached pages | separate design |
 
