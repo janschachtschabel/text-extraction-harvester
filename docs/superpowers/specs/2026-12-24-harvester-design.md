@@ -136,14 +136,17 @@ password to pass on; the user sets an own one. A lost admin password is reset wi
 - Per source: most pages per minute and per IP group, and most at once. Pages of one website are
   spread over the IP groups in turn. Runs take turns, so a large run never starves a small one.
 - The workers' own per-host limits stay in force below that.
-- A website's 429 or 503 pauses that website in the whole harvester for `Retry-After`.
+- A website's 429 or 503 pauses that website in the whole harvester: for `retry_after_seconds` when
+  the worker reports it, else 60 s, doubling up to 15 minutes (the worker does not pass on a target's
+  own `Retry-After`).
 - Retry: only `error.retryable`, at most 3 attempts with growing pauses. A worker that is down
-  gives its tasks back without using up an attempt. A bot refusal (`bot_protection`) is not tried
-  from another address, except for a source in contract mode: spreading load is allowed, evading a
-  refusal is not (rule 6 of text-extraction).
+  gives its tasks back without using up an attempt. A bot refusal (`bot_protection`) is never tried
+  from another address, in contract mode neither: spreading load is allowed, evading a refusal is
+  not (rule 6 of text-extraction). The page is listed with the advice to ask the site for access.
 - `robots.txt` and TDM opt-outs are respected by default. **Contract mode** per source (admins
-  only, with a note on the agreement) sends `compliance: ignore` and `unblock: true` and uses only
-  workers with an admin key and unblock mode.
+  only, with a note on the agreement) sends `compliance: ignore`, with `unblock: true` where the route
+  has it (pages and screenshots, not the site structure), and uses only workers with an admin key and
+  unblock mode.
 
 ### Queue page
 
@@ -156,13 +159,20 @@ translated into a sentence and a next step.
 1. **Input:** a start URL; a pasted list; CSV, JSON, JSONL, TXT or XLSX with a choice of the URL
    column (other columns can fill metadata fields); a sitemap URL.
 2. **Discovery** uses `POST /v1/site-structure` (`sitemap_first`, with `apis`: feeds, WordPress,
-   Drupal), falling back to following links. It yields URLs, titles, content types and `lastmod`.
+   Drupal), falling back to following links. It yields URLs, often `lastmod`, and
+   a guessed type; real titles and content types only from feeds and the WordPress or Drupal API.
+   The site structure cannot pass a bot protection. For such a contract site the user gives a list
+   or names overview pages, whose links are read with `POST /v1/extract` (`links: true`) in unblock
+   mode. A full unblock crawl would be a change in text-extraction, not a crawler here.
 3. **Page groups.** URLs are grouped by address pattern (`/artikel/*`), sitemap file and content
    type of the site's API. A site with 5,000 URLs becomes some 10 to 40 groups.
 4. **Selection.** Without a chat the user ticks groups and single pages. With an LLM, one call
-   judges all groups from up to 8 sample titles each against the user's wish ("alle Artikel") and
-   answers take, leave or unsure with a reason. For unsure groups three sample pages are read; a
-   mixed group is judged page by page, 100 titles per call, answered by number.
+   judges all groups from up to 8 samples each (the title, or without one the readable words of
+   the address) against the user's wish ("alle Artikel") and answers take, leave or unsure with a
+   reason. For unsure groups, and for groups whose addresses say nothing (`/node/1234`), three pages
+   are read first. A mixed group is judged page by page, 100 per call, answered by number.
+   As a second check the metadata call later also answers "fits the wish?" for each page; misfits
+   go to the review list instead of the export.
    This makes the unreliable type guess of the extraction only a hint, never the decision, and
    costs a few calls instead of one per page.
 5. **Review.** The proposal is a list with reasons. The user takes it over, corrects, filters, or
@@ -185,12 +195,16 @@ required, vocabulary, instruction for the LLM, and the **order of origins** it m
 | `import` | from the user's file | none |
 | `fixed` | the same for the whole source, for example the contract licence or the publisher | none |
 | `page` | from the page's own data: schema.org, LRMI, OpenGraph, meta tags, licence link | none |
-| `selector` | a rule for this source: a CSS selector the LLM proposes once from three pages and the user confirms | once per source |
+| `selector` | a CSS selector the user writes for this source, tested on a sample page (the worker applies it) | none |
 | `llm` | read or written by the model | per page |
 | `manual` | corrected by a user; an update never overwrites it | none |
 
-Every value carries its origin, the detail (such as `json-ld: author.name`, or model and set
-version) and, where asked for, the evidence. The UI shows a badge per value; exports carry it.
+The worker's `structured` option is used with the strategies `metadata` and `selectors` only, never
+`auto`, which could call the worker's own LLM. An LLM that proposes selectors is left out: the
+worker returns no original page markup to derive them from.
+
+Every value carries its origin, the detail as far as the worker names it (the licence source, the
+page field; for the LLM the model and set version) and, where asked for, the evidence. The UI shows a badge per value; exports carry it.
 
 ### LLM calls: fast and cheap
 
@@ -203,7 +217,9 @@ version) and, where asked for, the evidence. The UI shows a badge per value; exp
   synonyms; no safe match leaves the field empty with the raw answer as a note.
 - Text is trimmed to a budget per profile (default 8,000 tokens: start, headings, end).
 - Many calls in parallel per profile, slowed down on 429. `reasoning_effort` low or none.
-- Unchanged pages (same text hash, same set version, same model) never cause a call.
+- Unchanged pages never cause a call. After a change of set or model the source shows how many
+  records still have the old version and offers "Neu berechnen" with a cost estimate; an update
+  never does that silently.
 - Two-step only where needed: if a set has extensions (event, organisation ...) and the source has
   no fixed content type, the first call also names the type and a second fills its fields. With a
   fixed type it stays one call.
@@ -216,8 +232,8 @@ version) and, where asked for, the evidence. The UI shows a badge per value; exp
   output per million tokens) a page with 3,000 tokens of text, a 4,000 token constant part and 600
   tokens of answer comes to about 0.0006 USD, so roughly 0.60 USD per 1,000 pages. This is
   arithmetic, not a measurement; package 5 measures it.
-- **Licences are never guessed.** Licence, image licence and author from the LLM need a verbatim
-  quote that occurs in the page text; without it the field stays empty.
+- **Licences are never guessed.** Licence, licence version, image licence and author from the LLM
+  need a verbatim quote that occurs in the page text; without it the field stays empty.
 
 ### Templates delivered
 
@@ -227,18 +243,23 @@ version) and, where asked for, the evidence. The UI shows a badge per value; exp
 - **WLO Basis plus extensions** from metadata-agent-10-2026, schema version 2.0.0 (Apache-2.0):
   event, organisation, learning material, education offer, person, tool, occupation, didactic
   planning, source, prompt. Keys, prompts and vocabularies are taken over by an import script, so a
-  newer version can be imported again. Its quality and legal checks come as fields, switched off.
+  newer version can be imported again. The import replaces the prompt that assumes licence version
+  4.0. Source and prompt are inactive there and missing from its list of content types, so they can
+  only be chosen by hand. The content type field is filled here although the agent marks it as not
+  for the LLM. Its quality and legal checks come as fields, switched off.
   Short title, image licence and preview origin do not exist there and are added here.
 - **Nur Seitendaten**: only what the page says itself, no LLM.
 
 Sets can be copied, edited, imported and exported as JSON. "Neu berechnen" applies a changed set
-to stored texts without fetching the pages again.
+to stored texts and stored page data without fetching the pages again. Only a new selector or a
+new page field that was not requested at the time needs a new fetch; the UI says so.
 
 ## 9. Preview images
 
 Per source: the page's own image (`og:image` or main image), else a screenshot; or always a
 screenshot; or none. Screenshots come from `POST /v1/screenshot` (first viewport, WebP, 800 px
-wide), are stored in the volume and served at a stable URL. The page's own image stays a link: the
+wide), are stored in the volume and served at a stable, unguessable URL without login (so exports
+work elsewhere, `noindex`); a source can keep them behind the login instead. The page's own image stays a link: the
 harvester never fetches foreign URLs itself, and copying it is a rights question. The export names
 the URL (`preview:url`) and its origin.
 
@@ -265,7 +286,7 @@ status and errors, search the web (when a worker offers it), prepare a run or an
 1. Discover again: new URLs, URLs gone, `lastmod`.
 2. Read new pages and those with a newer or missing `lastmod` (option: read all again).
 3. Compare the text hash. Unchanged: only "last checked" changes, no LLM call. Changed: compute
-   again, keep `manual` values, write a change per field.
+   again with the source's current set, keep `manual` values, write a change per field.
 4. A page is marked gone only when it answers 404 or 410 or is missing in two runs in a row; its
    record is kept.
 5. The run ends with a report: new, changed, unchanged, gone, failed.
@@ -351,8 +372,8 @@ One branch and one pull request each; usable versions after 3, 5, 7 and 8.
 | 1 | Base: repository, CI, image, Hostinger compose, login, users, app frame | a fresh deploy without variables lets the first visitor create the admin and a second user |
 | 2 | Workers and queue: registry, status, distribution, rate limits, retries, queue page | 500 URLs over 3 fake workers finish although one dies; limits per IP group hold |
 | 3 | Sources and results: lists, files, discovery, groups, review, records, JSON/CSV/ZIP export | **v0.1:** a site goes from address to a downloaded file by hand |
-| 4 | Metadata sets: editor, vocabularies, WLO templates, page data, fixed values, origins | the WLO Basis set fills what a page declares, with origins, without an LLM |
-| 5 | LLM metadata: profiles, one-call extraction, evidence, cost, selectors, previews | **v0.2:** 100 real pages with all WLO Basis fields; time and cost measured |
+| 4 | Metadata sets: editor, vocabularies, WLO templates, page data, fixed values, selectors, origins | the WLO Basis set fills what a page declares, with origins, without an LLM |
+| 5 | LLM metadata: profiles, one-call extraction, evidence, cost, previews | **v0.2:** 100 real pages with all WLO Basis fields; time and cost measured |
 | 6 | Updates: incremental runs, schedule, history, statistics, stable links | a changed test site yields exactly the new, changed and gone pages |
 | 7 | Chat and LLM selection | **v0.3:** "erschließe alle Artikel" on three real sites leads to a correct proposal |
 | 8 | Audit, user guide de/en, release | **v1.0** |
