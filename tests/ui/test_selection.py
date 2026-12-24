@@ -15,7 +15,7 @@ from harvester.db import Database
 from harvester.sources.models import Page
 from harvester.sources.service import FoundPage, SourceDraft
 from harvester.ui.i18n import CATALOGUES
-from ui.conftest import browse, text_of
+from ui.conftest import browse, sheet_of, text_of
 from ui.source_data import (
     HTMX,
     SITE,
@@ -63,7 +63,7 @@ def test_the_first_sight(ben: TestClient, school: int) -> None:
     assert names(page)[:2] == ["school.example", "articles"]
     states = ticks(page)
     assert states["Read school.example"] == "false"
-    assert len(titles(page)) == 50
+    assert len(titles(page)) == 25
     assert "67 pages" in text_of(page)
     assert "&lt;script&gt;alert(1)&lt;/script&gt;" in page
     assert "<script>alert" not in page
@@ -157,7 +157,7 @@ def test_without_a_script(ben: TestClient, school: int, database: Database) -> N
     assert answer.headers["location"] == f"{path}#tree"
     page = ben.get(answer.headers["location"]).text
     assert "Continue with 65 pages" in text_of(page)
-    assert "Page 2 of 2" in text_of(page)
+    assert sheet_of(page) == (2, 3)
     # A filter is a form of its own; its answer is an address that can be kept.
     answer = ben.post(f"/sources/{school}/view", data={"text": "Old", "show": "selected"})
     assert answer.headers["location"] == f"/sources/{school}?show=selected&text=Old"
@@ -190,7 +190,7 @@ def test_the_filters(ben: TestClient, school: int, database: Database, clock: Cl
     assert CATALOGUES["en"]["error.not_found.what"] in text_of(view(ben, school, "?show=failed"))
     assert "Read Article 4" not in ticks(view(ben, school, "?show=gone"))
     assert titles(view(ben, school, "?text=nothing")) == []
-    assert len(titles(view(ben, school, "?show=nonsense&page=x"))) == 50
+    assert len(titles(view(ben, school, "?show=nonsense&page=x"))) == 25
 
 
 def test_a_foreign_page_is_not_decided(
@@ -294,7 +294,11 @@ def test_a_large_source_is_fast(
         "leave": lambda: ben.post(f"{base}/decide", data=data | {"leave": node}, headers=HTMX),
         "view": lambda: ben.post(f"{base}/view", data=data, headers=HTMX),
         "text": lambda: ben.get(base, params={"text": "page-49"}),
-        "last": lambda: ben.get(base, params={"page": "1000"}),
+        "last": lambda: ben.get(base, params={"page": "2000"}),
+        "find": lambda: ben.get(base, params={"find": "c1" if shape == "deep" else "school"}),
+        "wide": lambda: ben.post(
+            f"{base}/view", data=data | {"widen": f"1000 {node}"}, headers=HTMX
+        ),
         "all": lambda: ben.post(f"{base}/decide", data=data | {"take": "school.example/"}),
         "start": lambda: ben.get(f"{base}/start"),
         "sources": lambda: ben.get("/sources"),

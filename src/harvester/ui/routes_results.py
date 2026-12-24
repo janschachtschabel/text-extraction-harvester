@@ -1,7 +1,7 @@
 """What was read of a source: the list, a page with its text, and the files to download."""
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any, Final, get_args
 from urllib.parse import quote, urlencode
 
@@ -32,9 +32,9 @@ from harvester.ui.forms import (
     SecondId,
     SentForm,
     incomplete,
-    whole_number,
 )
 from harvester.ui.i18n import translate
+from harvester.ui.lists import Place, other_rows, pager_of, place_of
 from harvester.ui.metadata_words import metadata_of
 from harvester.ui.record_metadata import shown_metadata, value_texts
 from harvester.ui.routes_previews import preview_values, previews_of
@@ -98,14 +98,20 @@ class Query:
 
     source_id: int
     filter: RecordFilter
-    page: int = 1
+    place: Place
     columns: Sequence[str] = ()  # the keys of fields
     field: str = ""  # with ``value``, as they were entered: `RecordFilter.field_value`
     value: str = ""
 
     @property
     def is_filtered(self) -> bool:
-        return self.filter != RecordFilter()
+        return self.filters_set > 0
+
+    @property
+    def filters_set(self) -> int:
+        some = self.filter
+        values = (some.text, some.status, some.state, some.missing, some.origin, some.field_value)
+        return sum(value is not None for value in values)
 
     def path(self, part: str = "", *, page: int = 1) -> str:
         values: dict[str, Any] = {
@@ -140,7 +146,7 @@ def _query(request: Request, source_id: int, fields: Mapping[str, FieldDef]) -> 
             origin=next((one for one in VALUE_ORIGINS if one == values.get("origin")), None),
             field_value=wanted,
         ),
-        max(whole_number(values.get("page", "")) or 1, 1),
+        place_of(request, values),
         [one for one in dict.fromkeys(columns) if one in fields][:_MOST_COLUMNS],
         field if field in fields and fields[field].vocabulary else "",
         value if wanted else "",
@@ -212,7 +218,8 @@ def _cells(
 def _record_values(
     request: Request, query: Query, fields: Mapping[str, FieldDef]
 ) -> dict[str, Any]:
-    records = records_of(request).records(query.source_id, query.filter, query.page)
+    rows = query.place.rows
+    records = records_of(request).records(query.source_id, query.filter, query.place.page, rows)
     card = sources_of(request).card(query.source_id)
     columns = [fields[key] for key in query.columns]
     known = records_of(request).values([one.id for one in records.items])
@@ -224,7 +231,8 @@ def _record_values(
     return {
         "records": records,
         "counts": records_of(request).counts(query.source_id),
-        "query": replace(query, page=records.page),
+        "query": query,
+        "pager": pager_of(records, rows, lambda page: query.path(page=page), card="records"),
         "reading": card.last_run is not None and card.last_run.state == "active",
         "columns": columns,
         "cells": _cells(request, records.items, columns, known),
@@ -249,6 +257,10 @@ def _results_page(request: Request, source_id: int, problem: Problem | None = No
     groups = _field_groups(request, values["source"])
     fields = {one.key: one for group in groups for one in group.fields}
     query = _query(request, source_id, fields)
+    if problem is None and (
+        elsewhere := other_rows(request, query.place, query.path(page=query.place.page))
+    ):
+        return elsewhere
     values |= _record_values(request, query, fields) | _file_values(request, source_id)
     values |= preview_values(request, values["source"])
     values |= {
@@ -296,7 +308,7 @@ def results_live(request: Request, _user: CurrentUser, source_id: RowId) -> Resp
     fields = {one.key: one for group in groups for one in group.fields}
     query = _query(request, source_id, fields)
     if not for_live_part(request):
-        return see_other(query.path(page=query.page))
+        return see_other(query.path(page=query.place.page))
     return render(request, "_records.html", **_record_values(request, query, fields))
 
 

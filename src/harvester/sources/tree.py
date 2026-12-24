@@ -21,7 +21,7 @@ from harvester.sources.urls import words_of
 type NodeState = Literal["all", "some", "none"]
 type Decision = Literal["open", "selected", "rejected"]
 
-MAX_ROWS: Final = 200  # below one node; the others are counted in one more row
+MAX_ROWS: Final = 200  # below one node, if nobody says how many; one more row counts the others
 SPLIT_FROM: Final = 20  # pages directly in a node, from which their origins get rows
 _SAMPLES: Final = 3
 
@@ -88,13 +88,19 @@ def _counts() -> list[ColumnElement[Any]]:
     ]
 
 
-def children(session: Session, source_id: int, node: str | None) -> list[TreeNode]:
-    """The rows below ``node``, the largest first; without a node the hosts."""
+def children(
+    session: Session, source_id: int, node: str | None, most: int = MAX_ROWS, keep: str = ""
+) -> list[TreeNode]:
+    """The rows below ``node``, the largest first; without a node the hosts. Of more than ``most``
+    the last row counts the others. The one that holds the node ``keep`` is never among these."""
     rows = _folders(session, source_id, node or "")
     if node:
         rows += _origins(session, source_id, node)
     rows.sort(key=lambda row: (-row.total, row.key, row.origin))
-    shown, rest = rows[:MAX_ROWS], rows[MAX_ROWS:]
+    shown, rest = rows[:most], rows[most:]
+    kept = [row for row in rest if keep and not row.origin and keep.startswith(row.key)]
+    if kept:
+        shown, rest = shown + kept, [row for row in rest if row not in kept]
     split = _split_nodes(session, source_id, [row.key for row in shown if not row.origin])
     rows = [
         replace(
@@ -107,6 +113,58 @@ def children(session: Session, source_id: int, node: str | None) -> list[TreeNod
     if rest:
         rows.append(_rest(node or "", rest))
     return rows
+
+
+def find(session: Session, source_id: int, name: str, most: int) -> list[TreeNode]:
+    """The folders and hosts with ``name`` in theirs, the largest first, each with its whole path
+    as the label."""
+    wanted = name.casefold()
+    matches: dict[str, bool] = {}
+    counts: dict[str, list[int]] = {}
+    ends: dict[str, tuple[str, str]] = {}  # the first and the last node in it
+    query = select(Page.node, *_counts()).where(Page.source_id == source_id)
+    for node, *numbers in session.execute(query.group_by(Page.node).order_by(Page.node)):
+        start = 0
+        while start < len(node):
+            end = node.index("/", start)
+            part = node[start:end]
+            if part not in matches:
+                matches[part] = wanted in _host_name(_readable(part)).casefold()
+            if matches[part]:
+                key = node[: end + 1]
+                if key in counts:
+                    counts[key] = [a + b for a, b in zip(counts[key], numbers, strict=True)]
+                    ends[key] = (ends[key][0], node)
+                else:
+                    counts[key], ends[key] = numbers, (node, node)
+            start = end + 1
+    # A folder that holds only one other is no row of the tree: see `_folders`.
+    folders: dict[str, list[int]] = {}
+    for key, numbers in counts.items():
+        is_host = key.index("/") == len(key) - 1
+        folders.setdefault(key if is_host else commonpath(ends[key]) + "/", numbers)
+    keys = sorted(folders, key=lambda one: (-folders[one][0], one))
+    rows = [_found(key, folders[key]) for key in keys]
+    shown = [replace(one, samples=_samples(session, source_id, one)) for one in rows[:most]]
+    return [*shown, _rest("", rows[most:])] if rows[most:] else shown
+
+
+def _found(key: str, numbers: list[int]) -> TreeNode:
+    host, _, path = key.partition("/")
+    total, selected, rejected, open_, gone = numbers
+    return TreeNode(
+        key=key,
+        origin="",
+        label=f"{_host_name(host)}/{_readable(path)}",
+        depth=key.count("/") - 1,
+        total=total,
+        selected=selected,
+        rejected=rejected,
+        open=open_,
+        gone=gone,
+        samples=[],
+        has_children=False,
+    )
 
 
 def _folders(session: Session, source_id: int, node: str) -> list[TreeNode]:

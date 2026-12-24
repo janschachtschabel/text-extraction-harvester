@@ -192,7 +192,7 @@ def test_columns_and_filters(ben: TestClient, school: int) -> None:
 
     query: Any = [("column", "ccm:taxonid"), ("column", ""), ("column", "cclom:general_keyword")]
     page = ben.get(path, params=query).text
-    table = page[page.index('<table class="users records"') :]
+    table = page[page.index('<table class="users records') :]
     assert "Words" not in table
     assert "Mathematics from your list" in text_of(table)
     assert "maths, school from the page" in text_of(table)

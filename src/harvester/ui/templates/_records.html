@@ -1,11 +1,15 @@
 {#- One page of what was read, a live part while more is read. -#}
+{% from "_list.html" import both_ends, rows_box %}
+{% from "_pager.html" import pager_bar %}
 {% if reading or counts.due %}
 <div hidden data-poll hx-get="{{ query.path('/live', page=records.page) }}" hx-target="#live-records" hx-trigger="every 5s, refresh"></div>
 {% endif %}
 {% if counts.due %}<p class="muted" role="status">{{ tn("records.computing", counts.due) }}</p>{% endif %}
 {% if records.items %}
-<p class="muted">{{ tn("queue.found", records.total) }}{% if counts.partial %} · {{ t("records.partial", count=num(counts.partial)) }}{% endif %}{% if counts.outdated %} · {{ t("records.outdated", count=num(counts.outdated)) }}{% endif %}</p>
-<table class="users records" role="table" aria-labelledby="records-title">
+<p class="muted found-count">{{ tn("queue.found", records.total) }}{% if counts.partial %} · {{ t("records.partial", count=num(counts.partial)) }}{% endif %}{% if counts.outdated %} · {{ t("records.outdated", count=num(counts.outdated)) }}{% endif %}</p>
+{{ pager_bar(t, num, pager, above=true) }}
+{% call rows_box(t, pager.link(records.page)) %}
+<table class="users records{{ ' with-columns' if columns }}" role="table" aria-labelledby="records-title">
   <thead role="rowgroup">
     <tr role="row">
       <th role="columnheader" scope="col">{{ t("queue.page") }}</th>
@@ -27,9 +31,9 @@
         {% elif picture %}<a class="picture" id="picture-{{ one.id }}" href="{{ picture.link }}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" title="{{ t('picture.of_page') }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9.5h.01"/></svg><span class="visually-hidden">{{ t("picture.of_page") }}</span></a>
         {% else %}<span class="picture none"></span>{% endif %}<div>{% endif %}
         <a id="record-{{ one.id }}" href="/sources/{{ one.source_id }}/results/{{ one.id }}">{{ one.title or address(one.url).text }}</a>
-        {% if one.title %}<span class="aside-line">{{ address(one.url).text }}</span>{% endif %}
+        {% if one.title %}<span class="aside-line">{{ both_ends(address(one.url).text) }}</span>{% endif %}
         {% if pictures %}</div></div>{% endif %}</th>
-      <td role="cell" data-label="{{ t('records.status') }}"><span class="row"><span class="pill {{ 'pill-good' if one.status != 'unchanged' }}">{{ t("record_status." ~ one.status) }}</span>
+      <td role="cell" class="record-state"><span class="row"><span class="pill {{ 'pill-good' if one.status != 'unchanged' }}">{{ t("record_status." ~ one.status) }}</span>
         {% if one.state == "partial" %}<span class="pill pill-warn">{{ t("record_state.partial") }}</span>{% endif %}
         {% if one.outdated %}<span class="pill pill-off">{{ t("record.old") }}</span>{% endif %}</span></td>
       {% if columns %}
@@ -37,20 +41,15 @@
       <td role="cell" class="cell" data-label="{{ columns[loop.index0].label.get(lang) }}">{% if cell.origin %}{{ cell.text or t("record_meta.stays_empty") }}<span class="aside-line">{{ t("origin_badge." ~ cell.origin) }}</span>{% else %}<span class="muted">{{ t("records.no_value") }}</span>{% endif %}</td>
       {% endfor %}
       {% else %}
-      <td role="cell" data-label="{{ t('records.words') }}">{{ num(one.word_count) }}</td>
-      <td role="cell" data-label="{{ t('records.checked') }}">{{ when(one.last_checked_at) }}</td>
+      <td role="cell">{{ num(one.word_count) }}<span class="on-phone"> {{ t("records.words") }}</span></td>
+      <td role="cell">{{ when(one.last_checked_at) }}</td>
       {% endif %}
     </tr>
     {% endfor %}
   </tbody>
 </table>
-{% if records.pages > 1 %}
-<nav class="pager row" aria-label="{{ t('queue.pager') }}">
-  {% if records.page > 1 %}<a class="button secondary" id="pager-previous" href="{{ query.path(page=records.page - 1) }}#records">{{ t("queue.previous") }}</a>{% endif %}
-  <span>{{ t("queue.page_of", page=num(records.page), pages=num(records.pages)) }}</span>
-  {% if records.page < records.pages %}<a class="button secondary" id="pager-next" href="{{ query.path(page=records.page + 1) }}#records">{{ t("queue.next") }}</a>{% endif %}
-</nav>
-{% endif %}
+{% endcall %}
+{{ pager_bar(t, num, pager) }}
 {% else %}
 <p>{% if unknown %}{{ t("records.unknown_value", value=unknown) }}{% else %}{{ t("queue.none_found") }}{% endif %}</p>
 {% endif %}

@@ -11,6 +11,13 @@ Computer. Wer nur seine Adressen in einer Liste hat, kommt genauso ans Ziel.
 - Mindestens ein Worker ist verbunden. Das ist der Dienst, der die Seiten öffnet und liest.
   Verbinden kann ihn nur ein Admin, unter „Worker“.
 
+## Eine Quelle wiederfinden
+
+Unter „Quellen“ stehen oben die, die dich brauchen, zum Beispiel weil du noch Seiten auswählen musst.
+Danach kommen die, bei denen zuletzt etwas passiert ist. Such nach dem Namen oder der Adresse, oder
+lass dir nur zeigen, was dich braucht, was läuft oder was fertig ist. Auf dem Handy findest du das
+unter „Filtern“.
+
 ## Eine Website lesen
 
 ### 1. Adresse eingeben
@@ -27,8 +34,11 @@ Links siehst du die Bereiche der Website, rechts die Seiten darin.
 
 - Setze Haken bei allem, was du lesen willst. Ein Haken gilt auch für alles darunter.
 - Öffne einen Bereich mit dem kleinen Pfeil und nimm darin wieder heraus, was nicht passt.
+- Hat die Website viele Bereiche, such einen über seinen Namen. „Weitere … anzeigen“ holt die übrigen.
 - Drücke auf die Zahl hinter einem Bereich, um seine Seiten rechts zu sehen. Dort kannst du auch
   einzelne Seiten wählen oder nach einem Wort filtern.
+- Unter jeder langen Liste blätterst du weiter. Oder du gibst die Seitenzahl ein und drückst die
+  Eingabetaste. Daneben wählst du, ob du 25, 50 oder 100 Zeilen auf einmal siehst.
 - Die Übersicht eines Bereichs, zum Beispiel `/kurse/`, ist eine Seite des Bereichs darüber. Willst du
   sie mitlesen, setze rechts den Haken bei ihr.
 

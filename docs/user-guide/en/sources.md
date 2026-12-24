@@ -11,6 +11,12 @@ have is a list of addresses, you get there just as well.
 - At least one worker is connected. That is the service that opens and reads the pages. Only an
   admin can connect it, under "Workers".
 
+## Find a source again
+
+Under "Sources", those that need you come first, for example because you still have to choose pages.
+After them come the ones where something happened last. Look for the name or the address, or have only
+those shown that need you, that are running or that are done. On a phone you find this under "Filter".
+
 ## Read a website
 
 ### 1. Enter the address
@@ -27,8 +33,11 @@ On the left you see the parts of the website, on the right the pages in them.
 
 - Tick everything that you want to read. A tick also counts for everything below it.
 - Open a part with the small arrow and take out again what does not fit.
+- If the website has many parts, look for one by its name. "Show … more" brings the others.
 - Press the number behind a part to see its pages on the right. There you can also choose single
   pages or filter by a word.
+- Below every long list you can go to the next page. Or you enter the number of a page and press the
+  Enter key. Beside that you choose whether you see 25, 50 or 100 rows at once.
 - The overview of a part, for example `/courses/`, is a page of the part above it. If you want to
   read it too, tick it on the right.
 

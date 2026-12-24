@@ -1,5 +1,6 @@
 {#- What was read: the files to download, and the list. -#}
 {% from "fields.html" import radios, checkbox %}
+{% from "_list.html" import filter_fold %}
 {% from "_metadata_news.html" import metadata_news %}
 {% macro field_options(groups, chosen) %}
 {% for group in groups %}
@@ -63,6 +64,7 @@
 </section>
 <section class="card" id="records" aria-labelledby="records-title">
   <h2 id="records-title">{{ t("records.title") }}</h2>
+  {% call filter_fold(t, tn, query.filters_set) %}
   <form class="filters" method="get" action="/sources/{{ source.id }}/results#records">
     <div class="field">
       <label for="filter-text">{{ t("pages.text") }}</label>
@@ -126,6 +128,7 @@
       {% if query.is_filtered %}<a class="button secondary" href="/sources/{{ source.id }}/results#records">{{ t("records.show_all") }}</a>{% endif %}
     </div>
   </form>
+  {% endcall %}
   <div class="live" id="live-records" tabindex="-1" data-live>
   {% include "_records.html" %}
   </div>

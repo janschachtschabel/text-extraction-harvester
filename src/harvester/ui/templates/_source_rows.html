@@ -1,0 +1,51 @@
+{#- The live part of sources.html. -#}
+{% from "_source_state.html" import state_pill %}
+{% from "_list.html" import rows_box %}
+{% from "_pager.html" import pager_bar %}
+{% if sources %}
+<p class="muted found-count">{{ tn("sources.found", found) }}</p>
+{{ pager_bar(t, num, pager, above=true) }}
+{% call rows_box(t, return_to) %}
+<table class="users sources" role="table" aria-label="{{ t('nav.sources') }}">
+  <thead role="rowgroup"><tr role="row">
+    <th role="columnheader" scope="col">{{ t("sources.source") }}</th>
+    <th role="columnheader" scope="col">{{ t("users.state") }}</th>
+    <th role="columnheader" scope="col">{{ t("source_tab.pages") }}</th>
+    <th role="columnheader" scope="col">{{ t("sources.active") }}</th>
+  </tr></thead>
+  <tbody role="rowgroup">
+    {% for one in sources %}
+    {% set source = one.card.source %}
+    {% set name = "source-" ~ source.id %}
+    <tr role="row" id="{{ name }}">
+      <th role="rowheader" scope="row"><span class="one-line">{% if source.removing_at %}{{ source.name }}{% else %}<a id="{{ name }}-link" href="/sources/{{ source.id }}">{{ source.name }}</a>{% endif %}</span>
+        <span class="aside-line one-line on-desktop">{% if source.start_url %}{{ address(source.start_url).text }}{% else %}{{ t("sources.is_list") }}{% endif %}</span></th>
+      <td role="cell">{{ state_pill(t, one.stage) }}</td>
+      <td role="cell" class="source-pages">
+        {% if one.stage == "removal_broken" %}
+        <p>{{ t("sources.removal_broken") }}{% if source.contract and user.role != "admin" %} {{ t("queue.tell_admin") }}{% endif %}</p>
+        {% if user.role == "admin" or not source.contract %}
+        <form method="post" action="/sources/{{ source.id }}/remove">
+          <input type="hidden" name="sure" value="yes">
+          <button class="secondary small" id="{{ name }}-remove">{{ t("sources.remove_again") }}<span class="visually-hidden"> {{ source.name }}</span></button>
+        </form>
+        {% endif %}
+        {% elif one.stage == "removing" %}
+        <span class="muted">{{ t("sources.removing") }}</span>
+        {% else %}
+        <span class="source-counts">{{ t("source.count.found", count=num(one.card.found)) }} · {{ t("source.count.selected", count=num(one.card.selected)) }} · {{ t("source.count.read", count=num(one.card.read)) }}{% if one.card.failed %} · <span class="count-failed">{{ t("source.count.failed", count=num(one.card.failed)) }}</span>{% endif %}</span>
+        {% endif %}
+      </td>
+      <td role="cell" class="on-desktop muted">{{ when(one.card.active_at) }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endcall %}
+{{ pager_bar(t, num, pager) }}
+{% elif any_source %}
+<p>{{ t("sources.none_found") }}</p>
+{% else %}
+<h2>{{ t("sources.none_title") }}</h2>
+<p>{{ t("sources.none_text") }}</p>
+{% endif %}

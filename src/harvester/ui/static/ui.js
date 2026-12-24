@@ -120,7 +120,7 @@ function inUse(part) {
   return (
     waiting !== null || // its form is in this part
     part.matches(":active") || // a button is being pressed
-    [...part.querySelectorAll("input[type=search]")].some(
+    [...part.querySelectorAll("input[type=search], .jump input")].some(
       (one) => one === document.activeElement || one.value !== one.defaultValue,
     ) ||
     part.contains(document.activeElement?.closest("select")) ||
@@ -159,8 +159,13 @@ document.addEventListener("htmx:beforeSwap", (event) => {
   seen.set(part, {
     open,
     reveal: asking.dataset.reveal, // what a link in it is about
-    scrolled: [...part.querySelectorAll("[data-keep-scroll]")].map((one) => [one.id, one.scrollTop]),
+    scrolled: [...part.querySelectorAll("[data-keep-scroll]")].map((one) => [
+      one.id,
+      one.scrollTop,
+      one.dataset.shows,
+    ]),
     focused: part.contains(document.activeElement) ? document.activeElement.id : null,
+    next: asking.dataset.focus, // where the focus goes when what had it is gone
     scroll: scrollY,
     above: bottom <= 0 ? height : null,
   });
@@ -174,7 +179,7 @@ document.addEventListener("htmx:afterSwap", (event) => {
   if (event.detail.xhr.status === 286) {
     part.removeAttribute("data-live"); // the first run: from now on its new content is live
   }
-  const { open, reveal, scrolled, focused, scroll, above } = seen.get(part);
+  const { open, reveal, scrolled, focused, next, scroll, above } = seen.get(part);
   for (const id of open) {
     const details = document.getElementById(id);
     if (details) {
@@ -183,16 +188,17 @@ document.addEventListener("htmx:afterSwap", (event) => {
   }
   // htmx gives the focus back by id, but not to what was folded away until now.
   if (focused !== null && !part.contains(document.activeElement)) {
-    document.getElementById(focused)?.focus({ preventScroll: true });
+    const place = document.getElementById(focused) ?? document.getElementById(next);
+    place?.focus({ preventScroll: true });
     if (!part.contains(document.activeElement)) {
       part.focus({ preventScroll: true }); // what had it is gone
     }
   }
   // The reader's place stays, also when the part is above it and has another height now.
   scrollTo(scrollX, scroll + (above === null ? 0 : part.getBoundingClientRect().height - above));
-  for (const [id, top] of scrolled) {
+  for (const [id, top, shows] of scrolled) {
     const box = document.getElementById(id);
-    if (box) {
+    if (box?.dataset.shows === shows) { // other rows begin at the top
       box.scrollTop = top;
     }
   }

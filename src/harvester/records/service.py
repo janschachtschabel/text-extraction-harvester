@@ -298,22 +298,24 @@ class RecordService:
         self._metadata = metadata
         self._now = now
 
-    def records(self, source_id: int, filter: RecordFilter, page: int = 1) -> RecordPage:
-        """50 of the records, in the order in which they were first read. A ``page`` beyond the
-        last one is the last."""
+    def records(
+        self, source_id: int, filter: RecordFilter, page: int = 1, size: int = PAGE_SIZE
+    ) -> RecordPage:
+        """``size`` of the records, in the order in which they were first read. A ``page`` beyond
+        the last one is the last."""
         wanted = _matching(source_id, filter)
         with self._database.read() as session:
             count = select(func.count()).select_from(Record).join(Page).where(*wanted)
             total = session.scalar(count) or 0
-            pages = max((total + PAGE_SIZE - 1) // PAGE_SIZE, 1)
+            pages = max((total + size - 1) // size, 1)
             page = min(max(page, 1), pages)
             query = (
                 select(*_ROW)
                 .join_from(Record, Page)
                 .where(*wanted)
                 .order_by(Record.id)
-                .limit(PAGE_SIZE)
-                .offset((page - 1) * PAGE_SIZE)
+                .limit(size)
+                .offset((page - 1) * size)
             )
             items = [RecordRow(*row) for row in session.execute(query)]
         return RecordPage(items, total, page, pages)

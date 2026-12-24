@@ -18,7 +18,7 @@ from harvester.sources.errors import SourceBusyError
 from harvester.ui.i18n import CATALOGUES
 from harvester.workers.service import CheckResult
 from queue_tools import OPTIONS, ready_worker, urls
-from ui.conftest import browse, text_of
+from ui.conftest import browse, set_cookie, sheet_of, text_of
 from ui.queue_data import LONG_URL, fill, queue_of, set_task, workers_of
 
 HTMX = {"hx-request": "true"}
@@ -219,12 +219,13 @@ def test_filters_in_the_address(full: None, anna: TestClient) -> None:
     def found(query: str) -> list[str]:
         return rows(anna.get(f"/queue?{query}").text)
 
+    set_cookie(anna, "list_rows", "100")
     assert len(found("run=3")) == 35
     assert len(found("run=3&state=failed")) == 7
     assert len(found("error=timeout")) == 4
     assert len(found("text=GESCHICHTE")) == 8
     assert 0 < len(found("worker=2")) < 40
-    assert len(found("run=x&state=nope&worker=&error=%3Cb%3E&page=-1")) == 50  # all ignored
+    assert len(found("run=x&state=nope&worker=&error=%3Cb%3E&page=-1")) == 60  # all ignored
     page = anna.get("/queue?run=3&state=failed&error=timeout&text=a%22b").text
     assert re.search(r'<option value="failed" selected', page)
     assert re.search(r'<option value="3" selected', page)
@@ -247,9 +248,9 @@ def test_the_filter_stays_in_every_link(full: None, ben: TestClient) -> None:
     assert 'name="next" value="/queue?state=failed&amp;text=a%26b%2F%2Fc"' in page
     first = ben.get("/queue?text=example").text
     assert 'href="/queue?text=example&amp;page=2#pages"' in first
-    assert "Page 1 of 2" in text_of(first)
-    assert len(rows(ben.get("/queue?text=example&page=2").text)) == 60 - 50
-    assert "Page 2 of 2" in text_of(ben.get("/queue?text=example&page=99").text)
+    assert sheet_of(first) == (1, 3)
+    assert len(rows(ben.get("/queue?text=example&page=3").text)) == 60 - 50
+    assert sheet_of(ben.get("/queue?text=example&page=99").text) == (3, 3)
 
 
 def test_users_do_not_see_the_workers(full: None, anna: TestClient, ben: TestClient) -> None:

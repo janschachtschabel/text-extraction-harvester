@@ -31,6 +31,7 @@ from harvester.ui.forms import (
     whole_number,
 )
 from harvester.ui.i18n import translate, translate_count
+from harvester.ui.lists import other_rows, pager_of, place_of, sheet_of
 from harvester.ui.metadata_words import (
     OtherwiseChangedError,
     ask,
@@ -47,7 +48,6 @@ from harvester.ui.templating import render
 
 router = APIRouter()
 
-_PER_PAGE: Final = 50
 _ATTEMPTS: Final = 5  # when others save at the same time
 _LIST_NOTES: Final = frozenset({"removed"})  # texts `lists.note.<key>`
 _NOTES: Final = frozenset({"copied", "created", "saved", "entry_removed"})
@@ -195,11 +195,13 @@ def one_list(request: Request, _user: CurrentUser, list_id: RowId) -> Response:
             wanted in fold(word) for word in (one.label.de, one.label.en, one.value, *one.synonyms)
         )
     ]
-    pages = max(1, -(-len(found) // _PER_PAGE))
-    page = min(max(1, whole_number(request.query_params.get("page", "")) or 1), pages)
+    place = place_of(request, request.query_params)
+    if elsewhere := other_rows(request, place, _address(list_id, text, place.page)):
+        return elsewhere
+    sheet = sheet_of(found, place)
 
     def entry_address(entry: Entry) -> str:
-        values = {"value": entry.value, "text": text, "page": page}
+        values = {"value": entry.value, "text": text, "page": sheet.page}
         return f"/metadata/lists/{list_id}/entry?{urlencode(values)}"
 
     news = {
@@ -210,16 +212,16 @@ def one_list(request: Request, _user: CurrentUser, list_id: RowId) -> Response:
         "list.html",
         view=view,
         row=_row(language, view),
-        entries=found[(page - 1) * _PER_PAGE : page * _PER_PAGE],
-        found=len(found),
+        entries=sheet.items,
+        found=sheet.total,
         text=text,
-        page=page,
-        pages=pages,
-        address=lambda number: _address(list_id, text, number),
+        pager=pager_of(
+            sheet, place.rows, lambda page: _address(list_id, text, page), card="entries"
+        ),
         entry_address=entry_address,
         note=_note(request, _NOTES),
         news=news if "added" in request.query_params else None,
-        return_to=_address(list_id, text, page),
+        return_to=_address(list_id, text, sheet.page),
     )
 
 

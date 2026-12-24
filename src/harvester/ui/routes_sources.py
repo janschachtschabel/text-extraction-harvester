@@ -42,6 +42,7 @@ from harvester.ui.forms import (
     whole_number,
 )
 from harvester.ui.i18n import translate
+from harvester.ui.lists import Place, other_rows, pager_of, place_of, sheet_of
 from harvester.ui.removals import begin_removal
 from harvester.ui.routes_queue import run_cards, runs_of
 from harvester.ui.routes_selection import pages_page
@@ -95,6 +96,7 @@ _CHOICES: Final[dict[str, tuple[str, ...]]] = {
     "preview": get_args(PreviewMode.__value__),
 }
 assert set(_CHOICES["mode"]) == set(get_args(Mode.__value__))  # noqa: S101 - in our order
+_MAX_TEXT: Final = 200  # of a search
 _FULL: Final = 507  # the status when the disk is
 _LIST_NOTES: Final = frozenset({"removed", "removing", "upload_gone"})  # texts `sources.note.<key>`
 
@@ -129,23 +131,79 @@ class ListedSource:
     stage: Stage
 
 
-def _listed(request: Request) -> dict[str, Any]:
+# What the list can be narrowed to; texts `sources_shown.<key>`.
+_GROUPS: Final[dict[str, frozenset[Stage]]] = {
+    "needs": frozenset({"removal_broken", "empty", "choose", "ready", "paused"}),
+    "works": frozenset({"reading", "searching", "removing"}),
+    "done": frozenset({"read"}),
+}
+
+
+@dataclass(frozen=True)
+class ListQuery:
+    """The filters and the place in the address of the list."""
+
+    text: str
+    state: str
+    place: Place
+
+    @classmethod
+    def of(cls, request: Request) -> "ListQuery":
+        values = request.query_params
+        state = values.get("state", "")
+        return cls(
+            values.get("text", "").strip()[:_MAX_TEXT],
+            state if state in _GROUPS else "",
+            place_of(request, values),
+        )
+
+    def path(self, page: int, base: str = "/sources") -> str:
+        values = {"text": self.text, "state": self.state, "page": page if page > 1 else None}
+        query = urlencode({name: value for name, value in values.items() if value})
+        return f"{base}?{query}" if query else base
+
+    def matches(self, one: ListedSource) -> bool:
+        wanted, source = self.text.casefold(), one.card.source
+        return (not self.state or one.stage in _GROUPS[self.state]) and (
+            wanted in source.name.casefold() or wanted in (source.start_url or "").casefold()
+        )
+
+
+def _listed(request: Request, query: ListQuery) -> dict[str, Any]:
+    """Those that need somebody first, then the ones where something has happened last."""
     cards = sources_of(request).list_sources()
-    return {"sources": [ListedSource(card, stage_of(request, card)) for card in cards]}
+    listed = [ListedSource(card, stage_of(request, card)) for card in cards]
+    found = [one for one in listed if query.matches(one)]
+    found.sort(key=lambda one: one.card.active_at, reverse=True)
+    found.sort(key=lambda one: one.stage not in _GROUPS["needs"])
+    sheet = sheet_of(found, query.place)
+    return {
+        "any_source": bool(cards),
+        "sources": sheet.items,
+        "found": sheet.total,
+        "pager": pager_of(sheet, query.place.rows, query.path, card="sources"),
+        "live_path": query.path(sheet.page, "/sources/live"),
+        "return_to": query.path(sheet.page),
+    }
 
 
 @router.get("/sources")
 def sources(request: Request, _user: CurrentUser) -> Response:
+    query = ListQuery.of(request)
+    if elsewhere := other_rows(request, query.place, query.path(query.place.page)):
+        return elsewhere
     note = request.query_params.get("note")
     note = note if note in _LIST_NOTES else None
-    return render(request, "sources.html", note=note, **_listed(request))
+    values = _listed(request, query)
+    return render(request, "sources.html", note=note, query=query, groups=[*_GROUPS], **values)
 
 
 @router.get("/sources/live")
 def sources_live(request: Request, _user: CurrentUser) -> Response:
+    query = ListQuery.of(request)
     if not for_live_part(request):
-        return see_other("/sources")
-    return render(request, "_source_cards.html", **_listed(request))
+        return see_other(query.path(query.place.page))
+    return render(request, "_source_rows.html", **_listed(request, query))
 
 
 # A new one

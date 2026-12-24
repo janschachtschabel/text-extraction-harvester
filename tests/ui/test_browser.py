@@ -41,7 +41,7 @@ from harvester.secrets import SecretBox
 from harvester.settings import Settings
 from harvester.sources.models import Page as PageRow
 from harvester.sources.models import Source
-from harvester.sources.service import SourceMetadata
+from harvester.sources.service import FoundPage, SourceMetadata
 from harvester.ui.i18n import LANGUAGES, translate
 from processes import environment, running, wait_for
 from queue_tools import OPTIONS, Harness, tasks_of, urls
@@ -609,7 +609,7 @@ def test_the_queue_without_a_script(chromium: Browser, still: tuple[FastAPI, str
         enter(page, app, origin)
         page.goto(f"{origin}/queue")
         page.select_option("#filter-state", "failed")
-        page.click("text=Filtern")
+        page.locator(".filter-actions button").click()
         expect(page.locator("tbody tr")).to_have_count(9)
         page.locator("#run-3-cancel").click()
         expect(page.locator("h1")).to_have_text("Lernportal Mathematik abbrechen?")
@@ -967,6 +967,8 @@ def test_the_metadata_of_a_source(
         page.click("#recompute")
         compute(app)
         page.reload()
+        if width < 720:
+            page.locator("#filter-fold-summary").click()
         page.locator("#more-columns summary").click()
         for number, key in enumerate(("cclom:general_keyword", "ccm:educationalcontext"), 1):
             page.select_option(f"#column-{number}", key)
@@ -975,7 +977,7 @@ def test_the_metadata_of_a_source(
         expect(page.locator("#words option")).not_to_have_count(0)
         page.select_option("#filter-field", "")
         page.locator(".filter-actions button").click()
-        expect(page.locator("#records table td.cell")).to_have_count(100)
+        expect(page.locator("#records table td.cell")).to_have_count(50)
         look(page, "results-columns")
 
         page.locator("#records table a").first.click()
@@ -1028,6 +1030,213 @@ def test_the_tree_without_a_script(chromium: Browser, school: tuple[FastAPI, str
         page.goto(f"{origin}/sources/{source_id}/results")
         page.locator(".order button").click()
         expect(page.locator(".files li")).to_have_count(1)
+
+
+# Long lists
+
+
+@pytest.fixture
+def large(app: FastAPI, database: Database, clock: Clock) -> Iterator[tuple[FastAPI, str, int]]:
+    """1,000 pages, their results, a run with all of them, and 40 more sources."""
+    clock.time = utcnow()
+    app.state.accounts.complete_setup("jan", PASSWORD, None)
+    kinds = ("artikel", "aufgaben", "themen", "termine", "personen", "videos")
+    pages = [
+        FoundPage(
+            f"{SITE}{kinds[n % 6]}/klasse-{n % 13}/thema-{n % 25}/seite-{n}.html",
+            "link",
+            f"Eine Seite mit einem etwas längeren Titel, wie es ihn oft gibt: {n}",
+        )
+        for n in range(1000)
+    ]
+    source_id = add_website(app, database, pages, name="Lernportal")
+    sources_of(app).decide_node(source_id, "school.example/", "", True)
+    add_records(database, clock, source_id, [page.url for page in pages])
+    compute(app)
+    for n in range(40):
+        add_website(app, database, [article(n)], name=f"Quelle {n}: Material für die Schule")
+    run_id = app.state.queue.create_run("Lernportal", [page.url for page in pages], OPTIONS)
+    tasks = tasks_of(database, run_id)
+    for task, code in zip(tasks[-9:], ["timeout", "bot_protection", "not_found"] * 3, strict=True):
+        ended: dict[str, Any] = {"state": "failed", "finished_at": utcnow(), "attempts": 3}
+        set_task(database, task.id, error_code=code, **ended)
+    with served(app) as origin:
+        yield app, origin, source_id
+
+
+@pytest.mark.parametrize("size", [(1440, 900), (1280, 720), (390, 844), (320, 844)])
+def test_long_lists_stay_short(
+    chromium: Browser, large: tuple[FastAPI, str, int], size: tuple[int, int]
+) -> None:
+    app, origin, source_id = large
+    base = f"{origin}/sources/{source_id}"
+    width, height = size
+    most = {  # in screens
+        "sources": (f"{origin}/sources", 1.5, 3),
+        "pages": (base, 1.5, 4),
+        "results": (f"{base}/results", 2, 4.5),
+        "queue": (f"{origin}/queue", 1.5, 4),
+    }
+    with browsing(chromium, "de", width) as page:
+        page.set_viewport_size({"width": width, "height": height})
+        enter(page, app, origin)
+        for name, (path, desktop, phone) in most.items():
+            page.goto(path)
+            look(page, f"long-{name}")
+            screens = page.evaluate("document.documentElement.scrollHeight / innerHeight")
+            rows = page.locator(".list-rows tbody tr")
+            expect(rows).to_have_count(25)
+            box = page.locator("#list-rows")
+            scrolls = box.evaluate("one => one.scrollHeight > one.clientHeight + 1")
+            if width >= 720:
+                assert scrolls, name
+                # On a low screen the head of the page takes more of it.
+                assert screens <= (desktop if height >= 900 else desktop + 0.25), (name, screens)
+                # All of the card fits on the screen, and the keyboard moves the rows in it.
+                card = page.locator(".card", has=box).last.bounding_box()
+                assert card
+                assert card["height"] <= height, name
+                page.locator(".card", has=box).last.evaluate("one => one.scrollIntoView()")
+                box.focus()
+                page.keyboard.press("End")
+                expect(rows.last).to_be_in_viewport()
+                expect(page.locator("#pager-next")).to_be_in_viewport()
+            else:
+                assert not scrolls, name
+                if width == 390:
+                    assert screens <= phone, (name, screens)
+                lines = rows.evaluate_all("all => Math.max(...all.map(one => one.clientHeight))")
+                assert lines <= 100, (name, lines)
+                expect(page.locator("#pager-above-next")).to_be_visible()
+                expect(page.locator("#filter-text")).to_be_hidden()
+                page.locator("#filter-fold-summary").click()
+                expect(page.locator("#filter-text")).to_be_visible()
+                look(page, f"long-{name}-filters")
+        page.goto(f"{origin}/queue?state=failed")
+        expect(page.locator(".list-rows tbody tr")).to_have_count(9)
+        if width < 720:
+            expect(page.locator("#filter-fold-summary")).to_have_text("Filtern (1 gesetzt)")
+        look(page, "long-queue-failed")
+        columns = "column=ccm:taxonid&column=cclom:general_keyword&column=cclom:title"
+        page.goto(f"{base}/results?{columns}")
+        look(page, "long-results-columns")
+        lists = app.state.metadata.list_vocabularies()
+        subjects = next(one.id for one in lists if one.vocabulary.key == "wlo:taxonid")
+        page.goto(f"{origin}/metadata/lists/{subjects}")
+        look(page, "long-words")
+        page.locator("#copy").click()
+        look(page, "long-own-words")
+
+
+def test_a_low_window_scrolls_as_a_whole(
+    chromium: Browser, large: tuple[FastAPI, str, int]
+) -> None:
+    app, origin, source_id = large
+    with browsing(chromium, "de") as page:
+        page.set_viewport_size({"width": 1000, "height": 560})
+        enter(page, app, origin)
+        page.goto(f"{origin}/sources/{source_id}")
+        for box in ("#list-rows", "#tree-rows"):
+            assert page.locator(box).evaluate("one => one.scrollHeight <= one.clientHeight + 1")
+
+
+def test_through_a_long_list(
+    chromium: Browser, large: tuple[FastAPI, str, int], database: Database, clock: Clock
+) -> None:
+    """The pager, the rows per page, and that a live list keeps its place."""
+    app, origin, source_id = large
+    add_discovery(database, clock, source_id, state="running", finished_at=None, found=1000)
+    with browsing(chromium, "de") as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/sources/{source_id}")
+        page.evaluate("window.sameVisit = true")
+        box = page.locator("#list-rows")
+        titles = page.locator(".page-title")
+        box.evaluate("one => one.scrollTop = 300")
+        page.fill("#pager-page", "7")
+        page.keyboard.press("Enter")
+        expect(page).to_have_url(re.compile(r"\?page=7$"))
+        assert box.evaluate("one => one.scrollTop") == 0  # other rows begin at the top
+        page.locator("#rows-50").click()
+        expect(titles).to_have_count(50)
+        expect(page.locator("#pager-page")).to_have_value("4")
+        assert page.url.endswith("?page=4")
+
+        # A branch inside of one that came later shows its pages like any other.
+        page.locator("summary", has_text="artikel").click()
+        page.get_by_role("link", name=re.compile(r"Seiten.*klasse-10$")).click()
+        expect(page.locator("#pages-title")).to_contain_text("artikel/klasse-10")
+        page.locator("#pages-all").click()
+        expect(page.locator("#pages-title")).to_have_text("Alle Seiten")
+
+        box.evaluate("one => one.scrollTop = 400")
+        before = titles.first.inner_text()
+        news = [FoundPage(f"{SITE}zuletzt/{n}", "link") for n in range(3)]
+        with database.write() as session:
+            sources_of(app).add_found(session, source_id, news)
+        expect(page.locator("#tree-rows")).to_contain_text("zuletzt", timeout=8_000)
+        assert box.evaluate("one => one.scrollTop") == 400
+        assert titles.first.inner_text() == before
+        assert page.evaluate("window.sameVisit")
+
+        page.goto(f"{origin}/queue?state=queued&page=2")
+        box.evaluate("one => one.scrollTop = 250")
+        task = tasks_of(database, 1)[0]
+        set_task(database, task.id, state="done")
+        refresh(page)
+        expect(page.locator(".found-count")).to_have_text("990 Seiten")
+        assert box.evaluate("one => one.scrollTop") == 250
+        expect(page.locator("#pager-page")).to_have_value("2")
+
+
+def test_a_wide_tree(chromium: Browser, sets: tuple[FastAPI, str], database: Database) -> None:
+    app, origin = sets
+    pages = [FoundPage(f"{SITE}teil-{n:03}/x", "link") for n in range(170)]
+    source_id = add_website(app, database, pages)
+    for script in (True, False):
+        with browsing(chromium, "de", java_script_enabled=script) as page:
+            enter(page, app, origin)
+            page.goto(f"{origin}/sources/{source_id}")
+            nodes = page.locator(".node-name")
+            expect(nodes).to_have_count(51)
+            if script:
+                look(page, "tree-wide")
+            page.click("text=Weitere 120 anzeigen")
+            expect(nodes).to_have_count(171)
+            last = page.get_by_role("checkbox", name="teil-169 lesen")
+            state = last.get_attribute("aria-checked")
+            last.click()
+            expect(last).to_have_attribute("aria-checked", "false" if state == "true" else "true")
+            expect(nodes).to_have_count(171)
+            page.fill("#tree-find", "TEIL-16")
+            page.keyboard.press("Enter")
+            expect(nodes).to_have_count(10)
+            assert page.locator("#tree-rows").evaluate("one => one.scrollTop") == 0
+            if script:
+                look(page, "tree-found")
+            page.locator(".node-count").nth(3).click()
+            expect(page.locator("#pages-title")).to_contain_text("teil-163")
+            page.locator("#tree-all").click()
+            expect(nodes.filter(has_text="teil-163")).to_have_count(1)
+
+
+def test_long_lists_without_a_script(chromium: Browser, large: tuple[FastAPI, str, int]) -> None:
+    app, origin, source_id = large
+    with browsing(chromium, "de", java_script_enabled=False) as page:
+        enter(page, app, origin)
+        for path in ("/queue?state=queued", "/sources", f"/sources/{source_id}?show=read"):
+            page.goto(origin + path)
+            rows = page.locator(".list-rows tbody tr")
+            page.locator("#rows-50").click()
+            expect(page.locator("#rows-50")).to_have_attribute("aria-current", "true")
+            page.locator("#rows-25").click()
+            expect(rows).to_have_count(25)
+            page.fill("#pager-page", "2")
+            page.keyboard.press("Enter")
+            expect(page).to_have_url(re.compile("page=2"))
+            assert page.url.startswith(origin + path)
+            page.locator("#pager-previous").click()
+            expect(page.locator("#pager-previous")).to_have_count(0)
 
 
 # Metadata

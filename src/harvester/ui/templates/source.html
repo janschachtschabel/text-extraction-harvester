@@ -18,7 +18,7 @@
 <p class="visually-hidden" role="status" id="live-status"></p>
 {% if part == "_source_pages.html" %}
 {# One live part for the head, the tree and the list, since a tick changes all of them. #}
-<div class="live" id="live-source" tabindex="-1" data-live hx-target="#live-source" hx-swap="innerHTML" hx-sync="#live-source:replace" hx-include="#view-path, #live-source [name=loaded]">
+<div class="live" id="live-source" tabindex="-1" data-live hx-target="#live-source" hx-swap="innerHTML" hx-sync="#live-source:replace" hx-include="#view-path, #live-source [name=loaded], #live-source [name=wide]">
 {% include part %}
 </div>
 {% else %}

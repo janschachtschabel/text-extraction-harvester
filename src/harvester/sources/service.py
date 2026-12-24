@@ -59,12 +59,14 @@ from harvester.sources.errors import (
 )
 from harvester.sources.models import Discovery, Page, SelectionRule, Source
 from harvester.sources.tree import (
+    MAX_ROWS,
     Decision,
     TreeNode,
     below,
     children,
     covered,
     decide,
+    find,
     shown_title,
 )
 from harvester.sources.urls import clean_url, name_of, node_of, url_key
@@ -190,6 +192,7 @@ class SourceCard:
     failed: int
     last_run: LastRun | None
     running: bool  # a run or a discovery is not over
+    active_at: datetime  # when something last happened: a run, a discovery or a change
 
 
 @dataclass(frozen=True)
@@ -811,31 +814,42 @@ class SourceService:
             mark_due(session, select(Record.id).where(_is_one_of(Record.page_id, refilled)))
         return Added(added=len(new), known=len(seen), over_limit=len(unknown) - len(new))
 
-    def tree(self, source_id: int, node: str | None = None) -> list[TreeNode]:
-        """The rows below ``node``, the largest first; without a node the hosts."""
+    def tree(
+        self, source_id: int, node: str | None = None, most: int = MAX_ROWS, keep: str = ""
+    ) -> list[TreeNode]:
+        """The rows below ``node``, the largest first; without a node the hosts. Beyond ``most``
+        there is one more for the others, but for the one with the node ``keep``."""
         with self._database.read() as session:
-            return children(session, source_id, node)
+            return children(session, source_id, node, most, keep)
+
+    def find_folders(self, source_id: int, name: str, most: int) -> list[TreeNode]:
+        """The folders with ``name`` in theirs, the largest first, as rows with their whole
+        path."""
+        with self._database.read() as session:
+            return find(session, source_id, name, most)
 
     def has_page(self, source_id: int, url: str) -> bool:
         with self._database.read() as session:
             query = select(Page.id).where(Page.source_id == source_id, Page.url == url)
             return session.scalar(query) is not None
 
-    def pages(self, source_id: int, filter: PageFilter, page: int = 1) -> PagePage:
-        """50 of the pages, in the order of the tree. A ``page`` beyond the last one is the
+    def pages(
+        self, source_id: int, filter: PageFilter, page: int = 1, size: int = PAGE_SIZE
+    ) -> PagePage:
+        """``size`` of the pages, in the order of the tree. A ``page`` beyond the last one is the
         last."""
         wanted = _matching(source_id, filter)
         with self._database.read() as session:
             total = session.scalar(select(func.count()).select_from(Page).where(*wanted)) or 0
-            pages = max((total + PAGE_SIZE - 1) // PAGE_SIZE, 1)
+            pages = max((total + size - 1) // size, 1)
             page = min(max(page, 1), pages)
             columns = {name: getattr(Page, name) for name in PageView.__dataclass_fields__}
             query = (
                 select(*(columns | {"title": shown_title()}).values())
                 .where(*wanted)
                 .order_by(Page.node, Page.id)
-                .limit(PAGE_SIZE)
-                .offset((page - 1) * PAGE_SIZE)
+                .limit(size)
+                .offset((page - 1) * size)
             )
             items = [PageView(*row) for row in session.execute(query)]
         return PagePage(items, total, page, pages)
@@ -920,6 +934,24 @@ def _cards(session: Session, sources: Sequence[Source]) -> list[SourceCard]:
     newest = select(func.max(Run.id)).where(Run.source_id.in_(ids)).group_by(Run.source_id)
     runs = {run.source_id: run for run in session.scalars(select(Run).where(Run.id.in_(newest)))}
     running = set(session.scalars(select(Source.id).where(_is_running(Source.id))))
+    searched = {
+        source_id: moment
+        for source_id, moment in session.execute(
+            select(
+                Discovery.source_id,
+                func.max(func.coalesce(Discovery.finished_at, Discovery.created_at)),
+            )
+            .where(Discovery.source_id.in_(ids))
+            .group_by(Discovery.source_id)
+        )
+    }
+
+    def active_at(source: Source) -> datetime:
+        run = runs.get(source.id)
+        ran = None if run is None else run.finished_at or run.created_at
+        moments = (source.updated_at, searched.get(source.id), ran)
+        return max(moment for moment in moments if moment is not None)
+
     return [
         SourceCard(
             source=_view(source),
@@ -933,6 +965,7 @@ def _cards(session: Session, sources: Sequence[Source]) -> list[SourceCard]:
             if (run := runs.get(source.id)) is None
             else LastRun(run.id, cast(RunState, run.state), run.created_at, run.finished_at),
             running=source.id in running,
+            active_at=active_at(source),
         )
         for source in sources
     ]

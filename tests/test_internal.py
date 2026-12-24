@@ -128,7 +128,7 @@ def test_the_metrics_of_the_queue(database: Database, secrets: SecretBox, clock:
     workers.set_enabled(worker.id, False)
     text = client.get("/metrics").text
     assert f'harvester_worker_state{{state="off",worker_id="{worker.id}"}} 1.0' in text
-    assert "harvester_worker_state{state=\"unreachable\"" not in text
+    assert 'harvester_worker_state{state="unreachable"' not in text
 
 
 def test_the_metrics_without_the_database(secrets: SecretBox, clock: Clock, tmp_path: Path) -> None:

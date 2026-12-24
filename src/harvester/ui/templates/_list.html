@@ -1,0 +1,16 @@
+{#- The parts of a long list. On a desktop its rows scroll in a box of their own; on a phone the
+    page scrolls, and the filters are folded away. -#}
+{#- ``shows`` says which rows these are: with the same ones a live part keeps its place. -#}
+{% macro rows_box(t, shows) %}
+<div class="list-rows" id="list-rows" role="group" aria-label="{{ t('pager.list') }}" tabindex="0" data-keep-scroll data-shows="{{ shows }}">
+{{ caller() }}
+</div>
+{% endmacro %}
+{#- An address that is cut in the middle where there is no room: its end says the most. -#}
+{% macro both_ends(text) %}{% set cut = [0, text | length - 24, text.rfind("/", 0, -1)] | max %}<span class="address"><span>{{ text[:cut] }}</span><span>{{ text[cut:] }}</span></span>{% endmacro %}
+{% macro filter_fold(t, tn, count) %}
+<details class="filter-fold" id="filter-fold">
+  <summary id="filter-fold-summary">{{ tn("pager.filters", count) if count else t("queue.show") }}</summary>
+{{ caller() }}
+</details>
+{% endmacro %}

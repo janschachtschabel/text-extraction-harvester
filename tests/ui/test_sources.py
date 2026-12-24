@@ -62,8 +62,8 @@ def test_the_list(app: FastAPI, ben: TestClient, database: Database) -> None:
 
     assert "&lt;b&gt;School&lt;/b&gt;" in page
     words = text_of(page)
-    assert "My list Ready to read List of addresses 2 found 2 chosen 0 read" in words
-    assert "Choose pages https://school.example/ 67 found 0 chosen" in words
+    assert "My list List of addresses Ready to read 2 found · 2 chosen · 0 read" in words
+    assert "https://school.example/ Choose pages 67 found · 0 chosen" in words
     assert "2 found" in text_of(ben.get("/sources/live", headers=HTMX).text)
     assert ben.get("/sources/live").headers["location"] == "/sources"
     assert "Show 2 sources" in text_of(ben.get("/").text)
