@@ -5,6 +5,7 @@
 {% set named %}<span class="visually-hidden"> {{ run.title }}</span>{% endset %}
 {% set retryable = run.counts["failed"] - run.errors.get(final_error, 0) %}
 {% set waits = run.state == "active" and run.counts["queued"] and not run.counts["sent"] %}
+{% set goes_on = {"sites_paused": run.paused_until, "retry_wait": run.next_retry_at}.get(run.waits) %}
 <article class="card run" id="{{ name }}" aria-labelledby="{{ name }}-title"{% if run.state == "finished" %} data-finished="{{ t('queue.finished_news', title=run.title) }}"{% endif %}>
   <div class="card-head">
     <h3 id="{{ name }}-title">{{ run.title }}</h3>
@@ -25,7 +26,8 @@
   {% if run.state == "paused" %}
   <p class="notice notice-warn">{{ t("queue.paused") }}{% if run.counts["sent"] %} {{ t("queue.paused_rest") }}{% endif %}</p>
   {% elif waits %}
-  <p class="notice notice-warn">{{ t("wait." ~ (run.waits or "soon")) }}
+  <p class="notice notice-warn">{{ t("wait." ~ (run.waits or "soon"), host=run.paused_host) }}
+    {% if goes_on %}{{ t("queue.goes_on") }} {{ when(goes_on) }}.{% endif %}
     {% if run.waits in ("no_worker", "no_contract_worker", "no_browser_worker", "no_ready_worker") %}
     {% if user.role == "admin" %}<a id="{{ name }}-workers" href="/workers">{{ t("queue.to_workers") }}</a>{% else %}{{ t("queue.tell_admin") }}{% endif %}
     {% endif %}

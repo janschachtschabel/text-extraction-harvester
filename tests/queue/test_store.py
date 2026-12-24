@@ -3,7 +3,7 @@
 import json
 import statistics
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
@@ -187,8 +187,26 @@ def test_retry(store: QueueStore, database: Database, clock: Clock) -> None:
     assert view(store, run_id).counts["queued"] == 4
 
     change(database, ids[0], state="failed")
+    assert store.failed_pages() == 1
+    assert store.tasks(TaskFilter()).items[0].run_state == "active"
     store.cancel(run_id)
     assert store.retry_failed(run_id) == 0
+    assert store.failed_pages() == 0  # nobody can do anything about it
+    assert store.tasks(TaskFilter()).items[0].run_state == "cancelled"
+
+
+def test_a_page_whose_answer_was_unreadable_is_retried_alone(
+    store: QueueStore, workers: WorkerService, database: Database, clock: Clock
+) -> None:
+    worker = ready_worker(workers)
+    run_id = store.create_run("Run", urls(4), OPTIONS)
+    for task, code in zip(tasks_of(database), ("unreadable_answer", "timeout"), strict=False):
+        change(database, task.id, state="failed", attempts=3, error_code=code)
+    assert store.retry_failed(run_id) == 2
+
+    batches = Scheduler(database, clock).round([worker], [worker.id]).batches
+    assert sorted(len(batch.urls) for batch in batches) == [1, 3]
+    assert (urls(1)[0],) in [batch.urls for batch in batches]
 
 
 def test_a_removed_user_leaves_the_run(
@@ -246,6 +264,50 @@ def test_why_nothing_moves(
     assert view(store, run_id).waits == "no_ready_worker"
     store.pause(run_id)
     assert view(store, run_id).waits is None
+
+
+def test_the_earliest_of_several_reasons_to_wait(
+    store: QueueStore, workers: WorkerService, database: Database, clock: Clock
+) -> None:
+    ready_worker(workers)
+    pages = [f"https://{host}.example/" for host in ("a", "b", "c", "d")]
+    run_id = store.create_run("Run", pages, OPTIONS)
+    _, _, c, d = tasks_of(database)
+    now = clock()
+
+    def soon(minutes: int) -> datetime:
+        return now + timedelta(minutes=minutes)
+
+    with database.write() as session:
+        session.add(SitePause(host="a.example", until=soon(5), step=1))
+        session.add(SitePause(host="b.example", until=soon(4), step=1))
+        session.add(SitePause(host="foreign.example", until=soon(1), step=1))
+    change(database, c.id, not_before=soon(3))
+    assert view(store, run_id).waits is None  # d can go
+    change(database, d.id, not_before=soon(2))
+
+    one = view(store, run_id)
+    assert (one.waits, one.next_retry_at) == ("retry_wait", soon(2))
+    assert (one.paused_until, one.paused_host) == (soon(4), "b.example")
+    for task in (c, d):
+        change(database, task.id, not_before=soon(9))
+    one = view(store, run_id)
+    assert (one.waits, one.next_retry_at) == ("sites_paused", soon(9))
+    assert (one.paused_until, one.paused_host) == (soon(4), "b.example")
+
+
+def test_a_worker_that_was_not_checked_yet_may_be_able(
+    store: QueueStore, workers: WorkerService
+) -> None:
+    browser = OPTIONS.model_copy(update={"mode": "browser"})
+    runs = [
+        store.create_run("Contract", urls(1), OPTIONS, contract=True),
+        store.create_run("Browser", urls(1), browser),
+    ]
+    ready_worker(workers, role="user", browser=False)
+    assert [view(store, one).waits for one in runs] == ["no_contract_worker", "no_browser_worker"]
+    workers.add("New", "https://new.example", "key")
+    assert [view(store, one).waits for one in runs] == ["no_ready_worker"] * 2
 
 
 def test_why_a_run_for_a_browser_does_not_move(store: QueueStore, workers: WorkerService) -> None:

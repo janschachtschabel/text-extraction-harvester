@@ -233,6 +233,54 @@ def test_edit(
     assert len(wakes) == 2
 
 
+@pytest.mark.parametrize("action", ["check", "save"])
+def test_the_stored_key_goes_to_no_other_address(
+    anna: TestClient, fake: FakeWorker, workers: WorkerService, action: str
+) -> None:
+    anna.post("/workers", data=entry(fake, "save"))
+    assert "address stays the same" in text_of(anna.get("/workers/1/edit").text)
+    # Also not after a check with the stored key, which leaves a token without a key.
+    token = kept(anna.post("/workers/1", data=entry(fake, "check", key="")).text)
+
+    with FakeWorker(key=KEY) as other:
+        for given in ("", token):
+            data = entry(other, action, key="", kept=given)
+            answer = anna.post("/workers/1", data=data)
+            assert answer.status_code == 422
+            assert "Enter the key" in error_at(answer.text, "key")
+            assert f'value="{other.url}"' in answer.text
+        anna.post("/workers/1/check")
+        assert other.calls == []
+        assert workers.list_workers()[0].base_url == fake.url
+
+        # A key that was typed for it may go there.
+        assert anna.post("/workers/1", data=entry(other, action)).status_code != 422
+
+
+def test_a_kept_key_is_dropped_when_it_is_no_longer_needed(
+    app: FastAPI, anna: TestClient, fake: FakeWorker, clock: Clock
+) -> None:
+    memory = app.state.kept_keys
+
+    def check() -> str:
+        return kept(anna.post("/workers", data=entry(fake, "check")).text)
+
+    token = check()
+    anna.post("/workers", data=entry(fake, "save", key="", kept=token))
+    assert memory.find(1, token) is None
+
+    token = check()
+    clock.advance(minutes=16)
+    assert memory.find(1, "another") is None
+    assert memory._kept == {}
+
+    other = memory.keep(2, "https://a.example", "k", None)
+    token = check()
+    anna.post("/logout")
+    assert memory.find(1, token) is None
+    assert memory.find(2, other) is not None
+
+
 def test_a_check_of_another_address_is_not_recorded(
     anna: TestClient, fake: FakeWorker, workers: WorkerService
 ) -> None:
@@ -249,15 +297,35 @@ def test_check_now(
 ) -> None:
     anna.post("/workers", data=entry(fake, "save"))
     answer = anna.post("/workers/1/check")
-    assert (answer.status_code, answer.headers["location"]) == (303, "/workers#worker-1")
+    assert answer.status_code == 303
+    page = text_of(anna.get(answer.headers["location"]).text)
+    assert "One: The connection works." in page
     assert workers.list_workers()[0].state == "ready"
 
     fake.key = "another"
-    anna.post("/workers/1/check")
-    shown = card(anna.get("/workers").text)
+    answer = anna.post("/workers/1/check")
+    page = anna.get(answer.headers["location"]).text
+    assert "One: The worker does not accept this key." in text_of(page)
+    shown = card(page)
     assert "Does not work" in shown
     assert "does not accept this key" in shown
     assert len(wakes) == 3
+
+
+def test_check_now_of_a_worker_that_is_off(
+    anna: TestClient, fake: FakeWorker, workers: WorkerService
+) -> None:
+    anna.post("/workers", data=entry(fake, "save"))
+    anna.post("/workers/1/enabled", data={"enabled": "false"})
+    page = anna.get(anna.post("/workers/1/check").headers["location"]).text
+    assert "One: The connection works." in text_of(page)
+    assert "Switched off" in card(page)
+    fake.features["jobs"] = False
+    page = anna.get(anna.post("/workers/1/check").headers["location"]).text
+    assert "JOBS_ENABLED" in text_of(page)
+
+    for query in ("checked=9&result=good", "checked=1&result=nonsense", "checked=x", "result=good"):
+        assert "One:" not in text_of(anna.get(f"/workers?{query}").text)
 
 
 def test_switch_off_and_on(anna: TestClient, workers: WorkerService, wakes: list[bool]) -> None:

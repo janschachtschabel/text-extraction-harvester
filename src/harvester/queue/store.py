@@ -12,7 +12,7 @@ from typing import Any, Final, Literal, Protocol, cast
 from urllib.parse import urlsplit
 
 import structlog
-from sqlalchemy import Select, exists, func, insert, select, update
+from sqlalchemy import Select, case, exists, func, insert, select, update
 from sqlalchemy.orm import Session
 
 from harvester.db import Database
@@ -28,8 +28,9 @@ type WaitReason = Literal[
     "no_contract_worker",  # none that is on has an admin key and unblock mode
     "no_browser_worker",  # the pages need a browser, and none that could do the rest has one
     "no_ready_worker",  # all that could do it are limited, faulty or unreachable
-    "sites_paused",  # every website that has waiting pages asked for a pause
-    "retry_wait",  # every waiting page has its next attempt later
+    # No page may go out yet, and the first one that may
+    "sites_paused",  # waits because its website asked for a pause
+    "retry_wait",  # waits for its next attempt
 ]
 
 TASK_STATES: Final[tuple[TaskState, ...]] = (
@@ -41,7 +42,8 @@ TASK_STATES: Final[tuple[TaskState, ...]] = (
     "cancelled",
 )
 PAGE_SIZE: Final = 50
-_INVALID_URL: Final = "invalid_url"
+INVALID_URL: Final = "invalid_url"  # such a page fails at once and cannot be tried again
+UNREADABLE_ANSWER: Final = "unreadable_answer"  # a page that waits with it is sent alone
 _CHUNK: Final = 5000
 _RATE_MINUTES: Final = 10
 _LAST_TASKS: Final = 200
@@ -84,6 +86,10 @@ class RunView:
     counts: dict[TaskState, int]  # every state is there
     errors: dict[str, int]  # the failed pages by error code, most frequent first
     waits: WaitReason | None
+    # With the last two reasons: the first pause that ends, its website, and the first attempt.
+    paused_until: datetime | None = None
+    paused_host: str | None = None
+    next_retry_at: datetime | None = None
 
     @property
     def total(self) -> int:
@@ -92,6 +98,16 @@ class RunView:
     @property
     def open(self) -> int:
         return self.counts["queued"] + self.counts["sent"]
+
+
+@dataclass(frozen=True)
+class _Wait:
+    """As in `RunView`."""
+
+    reason: WaitReason | None = None
+    paused_until: datetime | None = None
+    paused_host: str | None = None
+    next_retry_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -110,6 +126,7 @@ class TaskView:
     id: int
     run_id: int
     run_title: str
+    run_state: RunState
     position: int
     url: str
     host: str
@@ -211,7 +228,7 @@ class QueueStore:
                     "host": host or "",
                     "state": "queued" if host else "failed",
                     "attempts": 0,
-                    "error_code": None if host else _INVALID_URL,
+                    "error_code": None if host else INVALID_URL,
                     "finished_at": None if host else now,
                 }
             )
@@ -275,7 +292,8 @@ class QueueStore:
     ) -> int:
         """Queue failed pages again, with all attempts: all of the run, those with one error, or
         a single one. A finished run goes on with them. Returns their number, which is 0 for a
-        cancelled run. An address that no worker can read stays failed."""
+        cancelled run. An address that no worker can read stays failed, and a page whose answer
+        was unreadable keeps this error, so that it is sent alone."""
         with self._database.write() as session:
             run = _run(session, run_id)
             if run.state == "cancelled":
@@ -300,7 +318,7 @@ class QueueStore:
                         worker_id=None,
                         job_row_id=None,
                         item_index=None,
-                        error_code=None,
+                        error_code=case((Task.error_code == UNREADABLE_ANSWER, UNREADABLE_ANSWER)),
                         error_message=None,
                         upstream_status=None,
                         finished_at=None,
@@ -349,6 +367,11 @@ class QueueStore:
                 .order_by(func.count().desc(), Task.error_code)
             ):
                 errors[one][code or "internal_error"] = count
+            waits = {
+                run.id: self._why_it_waits(session, run)
+                for run in runs
+                if run.state == "active" and counts[run.id]["queued"] and not counts[run.id]["sent"]
+            }
             return [
                 RunView(
                     id=run.id,
@@ -363,41 +386,55 @@ class QueueStore:
                     finished_at=run.finished_at,
                     counts=counts[run.id],
                     errors=errors[run.id],
-                    waits=self._why_it_waits(session, run)
-                    if run.state == "active"
-                    and counts[run.id]["queued"]
-                    and not counts[run.id]["sent"]
-                    else None,
+                    waits=wait.reason,
+                    paused_until=wait.paused_until,
+                    paused_host=wait.paused_host,
+                    next_retry_at=wait.next_retry_at,
                 )
                 for run in runs
+                for wait in [waits.get(run.id, _Wait())]
             ]
 
-    def _why_it_waits(self, session: Session, run: Run) -> WaitReason | None:
+    def _why_it_waits(self, session: Session, run: Run) -> _Wait:
         now = self._now()
         enabled = session.scalars(select(Worker).where(Worker.enabled)).all()
         if not enabled:
-            return "no_worker"
+            return _Wait("no_worker")
+        # What a worker can do is not known before its first good check.
         able = [
             one
             for one in enabled
-            if not run.contract or (one.role == "admin" and one.features.get("unblock"))
+            if one.version is None
+            or not run.contract
+            or (one.role == "admin" and one.features.get("unblock"))
         ]
         if not able:
-            return "no_contract_worker"
+            return _Wait("no_contract_worker")
         if run.options.get("mode") == "browser":
-            able = [one for one in able if one.features.get("browser")]
+            able = [one for one in able if one.version is None or one.features.get("browser")]
             if not able:
-                return "no_browser_worker"
+                return _Wait("no_browser_worker")
         if all(one.state != "ready" for one in able):
-            return "no_ready_worker"
-        queued = select(Task.id).where(Task.run_id == run.id, Task.state == "queued").limit(1)
-        paused = select(SitePause.host).where(SitePause.until > now)
-        if session.scalar(queued.where(Task.host.not_in(paused))) is None:
-            return "sites_paused"
+            return _Wait("no_ready_worker")
+
+        queued = (Task.run_id == run.id, Task.state == "queued")
+        in_pause = Task.host.in_(select(SitePause.host).where(SitePause.until > now))
         due = (Task.not_before.is_(None)) | (Task.not_before <= now)
-        if session.scalar(queued.where(due)) is None:
-            return "retry_wait"
-        return None
+        if session.scalar(select(Task.id).where(*queued, ~in_pause, due).limit(1)) is not None:
+            return _Wait()
+        pause = session.scalar(
+            select(SitePause)
+            .where(SitePause.until > now, exists().where(*queued, Task.host == SitePause.host))
+            .order_by(SitePause.until, SitePause.host)
+            .limit(1)
+        )
+        retry_at = session.scalar(select(func.min(Task.not_before)).where(*queued, ~in_pause))
+        if pause is None:
+            return _Wait("retry_wait", next_retry_at=retry_at)
+        pause_first = retry_at is None or pause.until <= retry_at
+        return _Wait(
+            "sites_paused" if pause_first else "retry_wait", pause.until, pause.host, retry_at
+        )
 
     def tasks(self, filter: TaskFilter, page: int = 1) -> TaskPage:
         """One page of 50 tasks: those of one run in their order, else the newest first. A
@@ -407,13 +444,13 @@ class QueueStore:
             pages = max((total + PAGE_SIZE - 1) // PAGE_SIZE, 1)
             page = min(max(page, 1), pages)
             query = (
-                _filtered(select(Task, Run.title), filter)
+                _filtered(select(Task, Run.title, Run.state), filter)
                 .join(Run, Run.id == Task.run_id)
                 .order_by(Task.id if filter.run_id is not None else Task.id.desc())
                 .limit(PAGE_SIZE)
                 .offset((page - 1) * PAGE_SIZE)
             )
-            items = [_task_view(task, title) for task, title in session.execute(query)]
+            items = [_task_view(*row) for row in session.execute(query)]
         return TaskPage(items, total, page, pages)
 
     def counts(self) -> dict[TaskState, int]:
@@ -424,6 +461,18 @@ class QueueStore:
             for state, count in session.execute(query):
                 counts[cast(TaskState, state)] = count
         return counts
+
+    def failed_pages(self) -> int:
+        """The failed pages that somebody can still do something about: those of a cancelled run
+        stay as they are."""
+        query = (
+            select(func.count())
+            .select_from(Task)
+            .join(Run, Run.id == Task.run_id)
+            .where(Task.state == "failed", Run.state != "cancelled")
+        )
+        with self._database.read() as session:
+            return session.scalar(query) or 0
 
     def worker_stats(self) -> dict[int, WorkerStats]:
         """The figures of every worker, by its id."""
@@ -464,11 +513,12 @@ def _filtered[*T](query: Select[*T], filter: TaskFilter) -> Select[*T]:
     return query
 
 
-def _task_view(task: Task, run_title: str) -> TaskView:
+def _task_view(task: Task, run_title: str, run_state: str) -> TaskView:
     return TaskView(
         id=task.id,
         run_id=task.run_id,
         run_title=run_title,
+        run_state=cast(RunState, run_state),
         position=task.position,
         url=task.url,
         host=task.host,

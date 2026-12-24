@@ -1,8 +1,9 @@
 """Keys of workers between two views of the form.
 
 A page never shows a key again, also not the one that was just typed. So that nobody has to type
-it twice, the server remembers it for a while, and the form carries only a random token. Nothing
-of this is written to the disk.
+it twice, the server remembers it for a while, and the form carries only a random token. It
+forgets the key once the worker is saved or the admin logs out. Nothing of this is written to the
+disk.
 """
 
 import secrets
@@ -39,14 +40,26 @@ class KeptKeys:
         """Remember a key and what the check of it showed; returns the token."""
         now, token = self._now(), secrets.token_urlsafe(24)
         with self._lock:
-            valid = [(one, kept) for one, kept in self._kept.items() if kept.until > now]
-            self._kept = dict(valid[-(_MOST - 1) :])  # the oldest come first
+            self._forget_old(now)
+            self._kept = dict(list(self._kept.items())[-(_MOST - 1) :])  # the oldest come first
             self._kept[token] = KeptKey(user_id, base_url, key, result, now + _LIFETIME)
         return token
 
     def find(self, user_id: int, token: str) -> KeptKey | None:
         with self._lock:
+            self._forget_old(self._now())
             kept = self._kept.get(token)
-        if kept is None or kept.user_id != user_id or kept.until <= self._now():
-            return None
-        return kept
+        return kept if kept is not None and kept.user_id == user_id else None
+
+    def drop(self, token: str) -> None:
+        with self._lock:
+            self._kept.pop(token, None)
+
+    def drop_all_of(self, user_id: int) -> None:
+        with self._lock:
+            self._kept = {
+                token: kept for token, kept in self._kept.items() if kept.user_id != user_id
+            }
+
+    def _forget_old(self, now: datetime) -> None:
+        self._kept = {token: kept for token, kept in self._kept.items() if kept.until > now}

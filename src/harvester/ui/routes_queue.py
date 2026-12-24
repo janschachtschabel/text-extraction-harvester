@@ -11,6 +11,7 @@ from starlette.responses import Response
 
 from harvester.accounts.service import UserView
 from harvester.queue.store import (
+    INVALID_URL,
     TASK_STATES,
     RunNotFoundError,
     RunView,
@@ -31,8 +32,8 @@ _ENDED_SHOWN: Final = 3  # the others are folded away
 _MAX_TEXT: Final = 200
 _CODE: Final = re.compile(r"[a-z0-9_]{1,64}")
 _LONGEST_SHOWN: Final = 90
-# A page with this error has no address that could be tried again.
-_FINAL_ERROR: Final = "invalid_url"
+_NO_RETRY: Final = "no_retry"  # `?note=`: a retry has found no page
+_STOP_POLLING: Final = 286  # for htmx a good answer, after which it does not ask again
 
 
 @dataclass(frozen=True)
@@ -111,7 +112,7 @@ def _run_values(query: Query, open_runs: list[RunView], ended: list[RunView]) ->
         "ended_runs": ended[:_ENDED_SHOWN],
         "older_runs": ended[_ENDED_SHOWN:],
         "states": TASK_STATES,
-        "final_error": _FINAL_ERROR,
+        "final_error": INVALID_URL,
         "return_to": query.path(),
         "runs_part": query.path("/queue/runs"),
     }
@@ -133,26 +134,51 @@ def _task_values(request: Request, user: UserView, query: Query) -> dict[str, An
     }
 
 
-def _queue_page(request: Request, user: UserView, problem: Problem | None = None) -> Response:
-    query = _query(request, user)
+def _page_values(request: Request, user: UserView, query: Query) -> dict[str, Any]:
     language = language_of(request)
     open_runs, ended = _runs(request)
-    codes = {code for run in (*open_runs, *ended) for code in run.errors}
+    all_runs = [*open_runs, *ended]
+    chosen = query.filter.run_id
+    if chosen is not None and all(run.id != chosen for run in all_runs):
+        all_runs += queue_of(request).runs(run_id=chosen)  # an older one
+    codes = {code for run in all_runs for code in run.errors}
     if query.filter.error_code is not None:
         codes.add(query.filter.error_code)
+    return {
+        "all_runs": all_runs,
+        "codes": sorted((error_text(language, code, "what"), code) for code in codes),
+        **_run_values(query, open_runs, ended),
+        **_task_values(request, user, query),
+    }
+
+
+def _queue_page(request: Request, user: UserView, problem: Problem | None = None) -> Response:
+    query = _query(request, user)
     return render(
         request,
         "queue.html",
         problem=problem,
-        all_runs=[*open_runs, *ended],
-        codes=sorted((error_text(language, code, "what"), code) for code in codes),
-        **(_run_values(query, open_runs, ended) | _task_values(request, user, query)),
+        nothing_retried=request.query_params.get("note") == _NO_RETRY,
+        first_part=query.path("/queue/first"),
+        **_page_values(request, user, query),
     )
 
 
 @router.get("/queue")
 def queue(request: Request, user: CurrentUser) -> Response:
     return _queue_page(request, user)
+
+
+@router.get("/queue/first")
+def queue_first(request: Request, user: CurrentUser) -> Response:
+    """The live part of an empty queue: with the first run it becomes the whole content."""
+    query = _query(request, user)
+    if not for_live_part(request):
+        return see_other(query.path())
+    values = _page_values(request, user, query)
+    if not values["all_runs"]:
+        return render(request, "_queue_runs.html", **values)
+    return render(request, "_queue_content.html", status_code=_STOP_POLLING, **values)
 
 
 @router.get("/queue/runs")
@@ -222,6 +248,9 @@ def retry_run(request: Request, user: CurrentUser, run_id: RowId, form: SentForm
     task_id = whole_number(form["task"])
     if form["task"] and task_id is None:
         return _queue_page(request, user, incomplete(request))
-    queue_of(request).retry_failed(run_id, form["error"] or None, task_id)
+    count = queue_of(request).retry_failed(run_id, form["error"] or None, task_id)
     wake_dispatcher(request)
-    return see_other(_back(form))
+    path = _back(form)
+    if not count:
+        path += f"{'&' if '?' in path else '?'}note={_NO_RETRY}"
+    return see_other(path)

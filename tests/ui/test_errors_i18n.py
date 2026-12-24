@@ -6,18 +6,24 @@ import pytest
 
 from fakes import contract
 from harvester.accounts.service import Language
+from harvester.queue import ledger, store
 from harvester.queue.store import TASK_STATES, RunState, WaitReason
 from harvester.ui.i18n import CATALOGUES, LANGUAGES
 from harvester.ui.templating import error_text
-from harvester.workers.errors import InputProblem, WorkerErrorKind
+from harvester.workers.client import PageError
+from harvester.workers.errors import InputProblem, WorkerErrorKind, WorkerProblem
 
 CODES = contract.SPEC["components"]["schemas"]["ErrorCode"]["enum"]
+OWN_CODES = {one.code for one in vars(ledger).values() if isinstance(one, PageError)} | {
+    store.INVALID_URL
+}
 
 
 @pytest.mark.parametrize("language", LANGUAGES)
-def test_every_error_code_of_the_worker_has_both_texts(language: Language) -> None:
+def test_every_error_code_has_both_texts(language: Language) -> None:
     assert len(CODES) > 25
-    for code in [*CODES, "unknown"]:
+    assert {"internal_error", "unreadable_answer", "invalid_url"} <= OWN_CODES
+    for code in [*CODES, *OWN_CODES, "unknown"]:
         for part in ("what", "do"):
             text = CATALOGUES[language][f"error.{code}.{part}"]
             assert text.endswith("."), code
@@ -27,7 +33,8 @@ def test_every_error_code_of_the_worker_has_both_texts(language: Language) -> No
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_every_word_of_the_application_has_a_text(language: Language) -> None:
     texts = CATALOGUES[language]
-    for kind in [*get_args(WorkerErrorKind.__value__), "jobs_off", "key_unreadable"]:
+    # The first argument of `WorkerProblem` is `WorkerErrorKind`.
+    for kind in (*get_args(WorkerErrorKind.__value__), *get_args(WorkerProblem.__value__)[1:]):
         assert {f"worker_problem.{kind}.what", f"worker_problem.{kind}.do"} <= texts.keys()
     for problem in get_args(InputProblem.__value__):
         assert f"worker_input.{problem}" in texts

@@ -4,6 +4,9 @@
 {% block heading %}{{ t("nav.workers") }}{% endblock %}
 {% block content %}
 {% if done %}<p class="notice notice-good" role="status">{{ t("workers.done." ~ done) }}</p>{% endif %}
+{% if news %}
+<p class="notice {{ 'notice-error' if news.problem else 'notice-good' }}" role="status"><strong>{{ news.name }}:</strong> {% if news.problem %}{{ t("worker_problem." ~ news.problem ~ ".what") }} {{ t("worker_problem." ~ news.problem ~ ".do") }}{% else %}{{ t("workers.check_good") }}{% endif %}</p>
+{% endif %}
 {{ form_problem(problem) }}
 <p class="lead">{{ t("workers.intro") }}</p>
 <p><a class="button" href="/workers/new">{{ t("workers.add") }}</a></p>

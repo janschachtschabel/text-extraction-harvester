@@ -12,11 +12,12 @@ type WorkerErrorKind = Literal[
     "gone",  # the worker does not know the job
     "invalid_answer",  # a redirect, or something that is no answer of a text-extraction service
 ]
-# What is wrong with a worker: a failed call, or one of the last two.
+# What is wrong with a worker: a failed call, or one of the last three.
 type WorkerProblem = Literal[
     WorkerErrorKind,
     "jobs_off",  # it answers, but its jobs are switched off, and pages are sent as jobs
     "key_unreadable",  # its stored key cannot be decrypted
+    "unreadable_jobs",  # it answers, but its answers with pages cannot be read, one after another
 ]
 type InputProblem = Literal[
     "name_invalid",

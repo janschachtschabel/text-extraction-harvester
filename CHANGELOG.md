@@ -29,4 +29,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   how each worker does.
 - The queue page shows all runs and pages, says in plain words what went wrong and what to do, and
   lets everybody pause, resume, cancel and retry. Both pages keep themselves up to date.
+- A run that waits says which website asked for a break and when it goes on.
+- A worker that answers but returns only unreadable results is marked as not working and tried
+  again with a single page every 5 minutes.
+- "Check now" shows its result, also for a worker that is switched off.
 - A second harvester on the same data does not start.
+
+### Security
+
+- The stored key of a worker goes only to its stored address: to check or save another address, an
+  admin enters the key again.
+- A worker key that was typed into the form is forgotten once the worker is saved or the admin logs
+  out.

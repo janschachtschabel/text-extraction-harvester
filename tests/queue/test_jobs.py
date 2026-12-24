@@ -124,3 +124,25 @@ def test_holds_do_not_add_up() -> None:
     assert health.hold(at(2), 10) == timedelta(0)
     assert health.held(at(60))
     assert not health.held(at(61))
+
+
+def test_five_unreadable_jobs_in_a_row() -> None:
+    health = Health(START)
+    for _ in range(4):
+        assert not health.job_unreadable(START)
+    assert not health.job_read()  # a good one between
+    for _ in range(4):
+        assert not health.job_unreadable(START)
+    assert health.batch_at(START) == START
+    assert health.job_unreadable(START)
+    assert health.distrusted
+    assert health.batch_at(START) == START + timedelta(minutes=5)
+    health.try_now(START)
+    assert health.distrusted
+    assert health.batch_at(START) == START
+    assert health.job_read()
+    assert not health.distrusted
+    for _ in range(5):
+        health.job_unreadable(START)
+    health.is_another()
+    assert not health.distrusted

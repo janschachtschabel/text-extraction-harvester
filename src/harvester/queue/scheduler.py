@@ -110,6 +110,7 @@ class Offer:
 
     requests: int | None = None  # free ones, each for one batch; None: any number
     closing: int = 0  # closed jobs that still take up a slot, since it has not deleted them yet
+    pages: int | None = None  # at most so many; None: as many as it has room for
 
 
 @dataclass(frozen=True)
@@ -404,6 +405,10 @@ def _slots(
         session.scalars(select(WorkerJob.worker_id).where(WorkerJob.closed_at.is_(None)))
     )
 
+    def free_pages(worker: WorkerView) -> int:
+        free, most = worker.max_pages - pages[worker.id], offers.get(worker.id, Offer()).pages
+        return free if most is None else min(free, most)
+
     def free_jobs(worker_id: int) -> int:
         offer = offers.get(worker_id, Offer())
         free = MAX_OPEN_JOBS - jobs[worker_id] - offer.closing
@@ -413,7 +418,7 @@ def _slots(
         PlanWorker(
             id=one.id,
             group=one.group,
-            free_pages=one.max_pages - pages[one.id],
+            free_pages=free_pages(one),
             free_jobs=free_jobs(one.id),
             can_unblock=one.can_unblock,
             has_browser=one.features.browser,

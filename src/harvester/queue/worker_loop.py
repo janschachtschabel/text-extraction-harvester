@@ -6,11 +6,13 @@ requests that the worker allows.
 
 **Trouble.** When a worker has been down for a minute (`Health`), the pages of its jobs go back to
 the queue without an attempt, because the worker is to blame. A job that cannot be read while the
-worker is fine is given up alone (`JobBook`).
+worker is fine is given up alone (`JobBook`). When that happens to one job after the other, the
+worker counts as faulty and is tried with single pages (`Health.distrusted`).
 """
 
 import asyncio
 from collections.abc import Callable
+from dataclasses import replace
 from datetime import datetime, timedelta
 from typing import Final
 
@@ -18,7 +20,7 @@ import structlog
 
 from harvester.queue.health import Health
 from harvester.queue.jobs import Deletion, Job, JobBook, new_results
-from harvester.queue.ledger import LOST, Ledger, OpenJob
+from harvester.queue.ledger import LOST, UNREADABLE, Ledger, OpenJob
 from harvester.queue.limits import RequestBudget
 from harvester.queue.scheduler import Batch, Offer
 from harvester.queue.timing import Alarm, Clock, InThread, Sleep
@@ -71,6 +73,8 @@ class WorkerLoop:
         self._state: WorkerState = view.state  # as this loop knows it
         self._checked = False  # since the start
         self._health = Health(now())
+        if view.state == "faulty" and view.last_error == "unreadable_jobs":
+            self._health.try_now(now())
         self._book = JobBook()
         self._put_off = False  # the planner waits until more urgent requests are through
         self._batches: set[asyncio.Task[None]] = set()
@@ -84,7 +88,13 @@ class WorkerLoop:
 
     def ready_at(self, now: datetime) -> datetime | None:
         """When the worker can take a batch: ``now``, later, or None if only an event changes it."""
-        if self._state != "ready" or not self._checked or not self._view.enabled:
+        if not self._checked or not self._view.enabled:
+            return None
+        if self._health.distrusted:  # one page, and only when nothing else is in work there
+            idle = not self._book.jobs and not self._batches
+            if not (idle and self._health.fine and self._state in ("ready", "faulty")):
+                return None
+        elif self._state != "ready":
             return None
         at = max(self._budget.free_at(now), self._health.batch_at(now))
         if at <= now and self._spare(now) == 0:
@@ -102,7 +112,7 @@ class WorkerLoop:
         """What the planner may use. The requests are kept for it until ``settle``."""
         spare = self._spare(now)
         self._budget.kept = spare or 0
-        return Offer(spare, self._book.closing)
+        return Offer(spare, self._book.closing, pages=1 if self._health.distrusted else None)
 
     def settle(self) -> None:
         """The round is over; what it has not used is free again."""
@@ -115,6 +125,8 @@ class WorkerLoop:
         once; with ``check`` also when it is in trouble."""
         before, self._view = self._view, view
         changed = (view.state, view.base_url) != (self._state, before.base_url)
+        if self._health.distrusted and view.state == "ready" and self._state != "ready":
+            self._health.try_now(self._now())  # an admin has checked it, perhaps after a repair
         self._state = view.state
         if view.enabled and (changed or (check and view.state != "ready")):
             self._health.check_at = self._now()
@@ -187,6 +199,8 @@ class WorkerLoop:
         overdue = book.overdue(now, health.good_at)
         if overdue is not None:
             await self._give_up([overdue[0]], overdue[1])
+            if overdue[1] is UNREADABLE and health.job_unreadable(now):
+                await self._record(CheckResult(error="unreadable_jobs"))
             return now
 
         if health.held_until and health.held(now):
@@ -253,9 +267,10 @@ class WorkerLoop:
             await self._check_failed(CheckResult(error="key_unreadable"))
             return None
         if data != self._used or self._client is None:
+            if self._used is not None:
+                self._health.is_another()
             old, self._client = self._client, WorkerClient(data.base_url, data.key)
             self._used = data
-            self._health.is_another()
             if old is not None:
                 await old.aclose()
         return data
@@ -318,6 +333,8 @@ class WorkerLoop:
             self._ledger.take_over, job.row_id, results, complete=complete
         )
         job.pages = taken.pages
+        if results and self._health.job_read():
+            await self._succeeded()  # which makes the worker ready again
         if not taken.pages:
             # After a cancel pages may still be in work there.
             self._book.close(job.row_id, open=page.state != "completed")
@@ -445,9 +462,10 @@ class WorkerLoop:
     async def _succeeded(self) -> None:
         """A call other than a check went well."""
         self._answered()
-        held = self._health.held(self._now())
-        # A batch may be accepted while the worker already asks for a pause.
-        if self._view.enabled and self._checked and self._state != "ready" and not held:
+        # A batch may be accepted while the worker already asks for a pause, and a distrusted one
+        # has to bring a result first.
+        waits = self._health.held(self._now()) or self._health.distrusted
+        if self._view.enabled and self._checked and self._state != "ready" and not waits:
             await self._record(CheckResult())
 
     async def _hold(self, error: WorkerError | CheckResult) -> None:
@@ -464,6 +482,8 @@ class WorkerLoop:
     async def _record(self, result: CheckResult) -> None:
         """Store the state, and tell the planner when it is another one."""
         before = self._state
+        if self._health.distrusted and result.error is None:
+            result = replace(result, error="unreadable_jobs")
         try:
             state = await self._in_thread(
                 self._workers.record_check, self._view.id, result, self._used

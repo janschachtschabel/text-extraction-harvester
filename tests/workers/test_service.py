@@ -184,14 +184,14 @@ def test_an_empty_key_keeps_the_old_one(workers: WorkerService) -> None:
     assert (changed.state, changed.version) == ("ready", "0.1.17")  # still the same worker
 
 
-@pytest.mark.parametrize("change", [{"key": "a-new-key"}, {"base_url": "https://new.example"}])
+@pytest.mark.parametrize("change", [{}, {"base_url": "https://new.example"}])
 def test_a_new_key_or_address_has_to_be_checked_again(
     workers: WorkerService, change: dict[str, str]
 ) -> None:
     view = add(workers)
     workers.record_check(view.id, CheckResult(info=info(), address="192.0.2.1"))
 
-    given = {"base_url": view.base_url, "key": ""} | change
+    given = {"base_url": view.base_url, "key": "a-new-key"} | change
     workers.update(view.id, "One", given["base_url"], given["key"], 20, None)
 
     changed = only(workers)
@@ -199,7 +199,33 @@ def test_a_new_key_or_address_has_to_be_checked_again(
     assert (changed.version, changed.role, changed.address) == (None, None, None)
     assert not changed.can_unblock
     data = workers.client_data(view.id)
-    assert {"key": data.key, "base_url": data.base_url}.items() >= change.items()
+    assert (data.key, data.base_url) == (given["key"], given["base_url"])
+
+
+def test_the_stored_key_is_only_for_the_stored_address(workers: WorkerService) -> None:
+    view = add(workers)
+    for other in ("https://new.example", view.base_url + ":8443", view.base_url + "/sub"):
+        with pytest.raises(WorkerInputError) as update:
+            workers.update(view.id, "One", other, " ", 20, None)
+        with pytest.raises(WorkerInputError) as check:
+            workers.stored_key(view.id, other)
+        assert update.value.problem == check.value.problem == "key_missing"
+    assert only(workers).base_url == view.base_url
+
+    same = f" {view.base_url.upper().replace('HTTPS', 'https')}/v1/ "
+    assert workers.stored_key(view.id, same) == KEY
+    workers.update(view.id, "Uno", same, "", 20, None)
+    assert only(workers).name == "Uno"
+
+
+def test_unreadable_jobs_make_a_worker_faulty_that_answers(
+    workers: WorkerService, clock: Clock
+) -> None:
+    view = add(workers)
+    workers.record_check(view.id, CheckResult(info=info(), error="unreadable_jobs"))
+    one = only(workers)
+    assert (one.state, one.last_error, one.version) == ("faulty", "unreadable_jobs", "0.1.17")
+    assert one.last_seen_at == clock()
 
 
 def test_remove(workers: WorkerService) -> None:
@@ -345,7 +371,7 @@ def test_a_check_of_the_old_key_or_address_does_not_count(
 ) -> None:
     view = add(workers)
     used = workers.client_data(view.id)
-    given = {"base_url": view.base_url, "key": ""} | change
+    given = {"base_url": view.base_url, "key": KEY} | change
     workers.update(view.id, "Uno", given["base_url"], given["key"], 20, None)
 
     assert workers.record_check(view.id, CheckResult(error="unauthorized"), used) is None

@@ -12,6 +12,7 @@ from fakes.worker import Answer, FakeWorker, _RefusedError
 from harvester.db import Database
 from harvester.queue.scheduler import Scheduler
 from harvester.secrets import SecretBox
+from harvester.workers.service import CheckResult
 from queue_tools import OPTIONS, Harness, tasks_of, urls
 
 
@@ -115,6 +116,60 @@ def test_batches_that_are_taken_do_not_hide_a_job_that_cannot_be_read(
             first, second = fake.page_times("bad.example")
             assert 90 <= second - first < 130  # a minute, and the wait before the next attempt
             assert harness.counts(run_id) == {"sent": 1}
+
+    run(test)
+
+
+def test_a_worker_whose_jobs_are_all_unreadable(database: Database, secrets: SecretBox) -> None:
+    harness = Harness(database, secrets, scale=240)
+    pages = [url for n in range(6) for url in urls(2, f"h{n}.example")]
+
+    async def test() -> None:
+        with harness.fake() as fake:
+            harness.register(fake)
+            view = fake._view
+            poison(fake, pages, 500)
+            runs = [harness.store.create_run("Run", pages[n : n + 2], OPTIONS) for n in range(12)]
+
+            def problem() -> tuple[str, str | None]:
+                (one,) = harness.workers.list_workers()
+                return one.state, one.last_error
+
+            async with harness.running():
+                await harness.until(lambda: harness.state() == "ready")
+                await harness.until(lambda: problem() == ("faulty", "unreadable_jobs"))
+                await harness.until(lambda: not fake.job_ids)
+                before, ended = len(fake.batches), harness.time.timestamp()
+                assert before >= 5
+                times = []
+                for trial in (1, 2):
+                    await harness.until(lambda n=before + trial: len(fake.batches) == n)  # type: ignore[misc]
+                    times.append(harness.time.timestamp())
+                    assert len(fake.batches[-1]["urls"]) == 1
+                    assert problem() == ("faulty", "unreadable_jobs")  # though /v1/info is good
+                assert 240 < times[0] - ended < 330
+                assert 350 < times[1] - times[0] < 420  # a minute until it is given up
+                fake._view = view  # type: ignore[method-assign]
+                await harness.until(lambda: harness.state() == "ready")
+                await harness.until(lambda: harness.finished(*runs))
+
+    run(test)
+
+
+def test_a_worker_with_unreadable_jobs_is_tried_with_one_page_after_a_start(
+    database: Database, secrets: SecretBox
+) -> None:
+    harness = Harness(database, secrets)
+
+    async def test() -> None:
+        with harness.fake() as fake:
+            worker_id = harness.register(fake)
+            harness.workers.record_check(worker_id, CheckResult(error="unreadable_jobs"))
+            run_id = harness.store.create_run("Run", urls(5), OPTIONS)
+            async with harness.running():
+                await harness.until(lambda: harness.finished(run_id))
+                assert harness.state() == "ready"
+            assert len(fake.batches[0]["urls"]) == 1
 
     run(test)
 

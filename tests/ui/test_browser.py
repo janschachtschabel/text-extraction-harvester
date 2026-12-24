@@ -5,6 +5,7 @@ second user, the layout, accessibility, and what depends on the browser.
 ``HARVESTER_SCREENSHOTS`` names a folder for a picture of every page.
 """
 
+import asyncio
 import contextlib
 import hashlib
 import os
@@ -24,11 +25,15 @@ from playwright.sync_api import Browser, Page, expect, sync_playwright
 from conftest import Clock
 from fakes.worker import FakeWorker, failed
 from harvester.accounts.service import Language
+from harvester.app import create_public_app
 from harvester.db import Database, create_db_engine, utcnow
+from harvester.queue.dispatcher import Dispatcher
 from harvester.queue.store import QueueStore
+from harvester.secrets import SecretBox
+from harvester.settings import Settings
 from harvester.ui.i18n import LANGUAGES, translate
 from processes import environment, running, wait_for
-from queue_tools import OPTIONS, tasks_of, urls
+from queue_tools import OPTIONS, Harness, tasks_of, urls
 from ui.queue_data import fill, set_task
 
 pytestmark = pytest.mark.browser
@@ -336,19 +341,36 @@ def test_from_the_first_worker_to_a_finished_run(
         look(page, "queue-finished")
 
 
+@contextlib.contextmanager
+def served(app: FastAPI, dispatcher: Dispatcher | None = None) -> Iterator[str]:
+    """The app in a thread, with or without the dispatcher; yields its origin."""
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    server = uvicorn.Server(uvicorn.Config(app, log_config=None, lifespan="off"))
+
+    async def serve() -> None:
+        if dispatcher is not None:
+            dispatcher.start()
+        await server.serve(sockets=[listener])
+        if dispatcher is not None:
+            await dispatcher.stop()
+
+    thread = threading.Thread(target=lambda: asyncio.run(serve()), daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{listener.getsockname()[1]}"
+    finally:
+        server.should_exit = True
+        thread.join(10)
+
+
 @pytest.fixture
 def still(app: FastAPI, database: Database, clock: Clock) -> Iterator[tuple[FastAPI, str]]:
     """A filled harvester without its dispatcher, so nothing changes by itself; and its origin."""
     clock.time = utcnow()  # the browser has no other clock
-    listener = socket.socket()
-    listener.bind(("127.0.0.1", 0))
-    server = uvicorn.Server(uvicorn.Config(app, log_config=None, lifespan="off"))
-    thread = threading.Thread(target=server.run, args=([listener],), daemon=True)
-    thread.start()
     fill(app, database, clock)
-    yield app, f"http://127.0.0.1:{listener.getsockname()[1]}"
-    server.should_exit = True
-    thread.join(10)
+    with served(app) as origin:
+        yield app, origin
 
 
 def enter(page: Page, app: FastAPI, origin: str, role: str = "admin") -> None:
@@ -359,6 +381,74 @@ def enter(page: Page, app: FastAPI, origin: str, role: str = "admin") -> None:
         user, start = accounts.create_user("anna", "user")
         token = accounts.change_password(user.id, start, NEW)
     page.context.add_cookies([{"name": "harvester_session", "value": token, "url": origin}])
+
+
+def test_a_worker_dies_while_a_run_is_under_way(
+    chromium: Browser, database: Database, secrets: SecretBox, fast_hashing: None
+) -> None:
+    """On a clock that runs faster, since its pages go back only after a minute."""
+    harness = Harness(database, secrets, scale=30)
+    app = create_public_app(Settings(), database, secrets, now=harness.time)
+    app.state.dispatcher = harness.dispatcher
+    with (
+        harness.fake() as north,
+        harness.fake() as south,
+        served(app, harness.dispatcher) as origin,
+        browsing(chromium, "de") as page,
+    ):
+        enter(page, app, origin)
+        harness.register(north, "Nord", ip_group="north")
+        harness.register(south, "Süd", ip_group="south")
+        north.hold()
+        south.hold()
+        pages = [url for n in range(4) for url in urls(10, f"h{n}.example")]
+        run_id = harness.store.create_run("Mein Vorgang", pages, OPTIONS)
+        harness.dispatcher.wake()
+        north.wait_for(lambda: bool(north.visits))
+        south.wait_for(lambda: bool(south.visits))
+        page.goto(f"{origin}/queue")
+        expect(page.locator("#run-1 .pill")).to_have_text("Läuft")
+        expect(page.locator("#run-1 .counts")).to_contain_text("in Arbeit")
+
+        south.die()
+        north.release()
+        expect(page.locator("#run-1 .pill")).to_have_text("Fertig", timeout=40_000)
+        expect(page.locator("#run-1 .progress-text")).to_have_text("40 von 40 Seiten fertig")
+        expect(page.locator("#run-1 .counts")).to_have_text("40 gelesen")
+        assert harness.counts(run_id) == {"done": 40}
+        page.goto(f"{origin}/workers")
+        cards = page.locator("article.card")
+        expect(cards.filter(has_text="Nord").locator(".pill")).to_have_text("Bereit")
+        dead = cards.filter(has_text="Süd")
+        expect(dead.locator(".pill")).to_have_text("Nicht erreichbar")
+        expect(dead).to_contain_text("Der Worker antwortet nicht.")
+
+
+def test_the_first_run_fills_an_empty_queue(chromium: Browser, app: FastAPI, clock: Clock) -> None:
+    clock.time = utcnow()
+    with served(app) as origin, browsing(chromium, "de") as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/queue")
+        look(page, "queue-empty")
+        page.evaluate("window.sameVisit = true")
+        store = app.state.queue
+        store.create_run("Der erste", urls(3), OPTIONS)
+        expect(page.locator("#live-tasks tbody tr")).to_have_count(3, timeout=8_000)
+        expect(page.locator("#filter-run")).to_contain_text("Der erste")
+        look(page, "queue-first-run")
+
+        # From now on only the parts are live, and what somebody types stays.
+        page.fill("#filter-text", "halb getippt")
+        asked: list[str] = []
+        page.on("request", lambda one: asked.append(one.url.removeprefix(origin)))
+        store.create_run("Der zweite", urls(2), OPTIONS)
+        refresh(page)
+        expect(page.locator("#live-tasks tbody tr")).to_have_count(5)
+        expect(page.locator("#run-2")).to_be_visible()
+        page.wait_for_timeout(5_500)
+        assert set(asked) == {"/queue/runs", "/queue/tasks"}
+        expect(page.locator("#filter-text")).to_have_value("halb getippt")
+        assert page.evaluate("window.sameVisit")
 
 
 def refresh(page: Page) -> None:
@@ -459,7 +549,7 @@ def test_live_parts_by_themselves(
 
 def test_a_harvester_that_does_not_answer(chromium: Browser, still: tuple[FastAPI, str]) -> None:
     app, origin = still
-    with browsing(chromium, "de", expected="503") as page:
+    with browsing(chromium, "de", expected="503|htmx:(timeout|afterRequest)") as page:
         enter(page, app, origin)
         page.goto(f"{origin}/workers")
         page.route("**/workers/live", lambda route: route.fulfill(status=503, body="x"))
@@ -469,6 +559,13 @@ def test_a_harvester_that_does_not_answer(chromium: Browser, still: tuple[FastAP
         page.unroute("**/workers/live")
         refresh(page)
         expect(page.locator("[data-stale]")).to_be_hidden()
+
+        # It takes the request, but never answers.
+        assert page.evaluate("htmx.config.timeout") == 10_000
+        page.evaluate("htmx.config.timeout = 300")
+        page.route("**/workers/live", lambda _: None)
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        expect(page.locator("[data-stale]")).to_be_visible()
 
 
 def test_the_queue_without_a_script(chromium: Browser, still: tuple[FastAPI, str]) -> None:

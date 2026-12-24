@@ -1,6 +1,7 @@
 """The queue as all users see and steer it."""
 
 import re
+from datetime import timedelta
 from urllib.parse import quote
 
 import pytest
@@ -11,6 +12,7 @@ from conftest import Clock
 from harvester.accounts.service import AccountService
 from harvester.db import Database
 from harvester.queue.dispatcher import Dispatcher
+from harvester.queue.models import SitePause
 from harvester.queue.store import QueueStore, TaskFilter
 from harvester.workers.service import CheckResult
 from queue_tools import OPTIONS, ready_worker, urls
@@ -93,6 +95,19 @@ def test_why_nothing_moves(
     assert "No worker is ready" in why()
 
 
+def test_a_break_of_a_website(
+    app: FastAPI, ben: TestClient, queue: QueueStore, database: Database, clock: Clock
+) -> None:
+    ready_worker(workers_of(app))
+    queue.create_run("R", urls(1), OPTIONS)
+    until = clock() + timedelta(minutes=5, seconds=10)
+    with database.write() as session:
+        session.add(SitePause(host="example.org", until=until, step=1))
+    page = ben.get("/queue").text
+    assert "example.org has asked for a break. It goes on in 5 minutes ." in run_card(page, 1)
+    assert 'title="2026-12-24, 10:35 UTC">in 5 minutes</time>' in page
+
+
 def test_a_wait_for_the_next_attempt(
     app: FastAPI, ben: TestClient, queue: QueueStore, database: Database, clock: Clock
 ) -> None:
@@ -103,7 +118,7 @@ def test_a_wait_for_the_next_attempt(
     set_task(database, 1, not_before=start, error_code="timeout", attempts=1)
 
     page = ben.get("/queue").text
-    assert "tried again" in run_card(page, 1)
+    assert "tried again. It goes on in 2 minutes ." in run_card(page, 1)
     assert "Next attempt in 2 minutes" in rows(page)[0]
     assert "took too long" in rows(page)[0]
 
@@ -148,6 +163,27 @@ def test_retry(full: None, ben: TestClient, queue: QueueStore, wakes: list[bool]
     assert ben.post("/queue/runs/3/retry", data={"task": "x"}).status_code == 422
 
 
+def test_a_cancelled_run_offers_no_retry(
+    full: None, anna: TestClient, ben: TestClient, queue: QueueStore
+) -> None:
+    queue.cancel(3)
+    page = ben.get("/queue?run=3&state=failed").text
+    assert len(rows(page)) == 7
+    assert not re.search(r'id="task-\d+-retry"', page)
+    assert re.search(r'id="task-\d+-retry"', ben.get("/queue?run=2&state=failed").text)
+    assert "2 pages could not be read" in text_of(anna.get("/").text)
+
+    # An open page may still have the button.
+    data = {"task": "19", "next": "/queue?run=3&state=failed"}
+    answer = ben.post("/queue/runs/3/retry", data=data)
+    assert answer.headers["location"] == "/queue?run=3&state=failed&note=no_retry"
+    page = ben.get(answer.headers["location"]).text
+    assert "No page is tried again" in text_of(page)
+    assert "note=" not in page
+    assert ben.post("/queue/runs/3/retry", data={}).headers["location"] == "/queue?note=no_retry"
+    assert "No page is tried again" not in text_of(ben.get("/queue?note=x").text)
+
+
 def test_a_run_that_does_not_exist(ben: TestClient) -> None:
     for run_id in ("9", "x", "9" * 40):
         for action in ("pause", "resume", "cancel", "retry"):
@@ -180,6 +216,15 @@ def test_filters_in_the_address(full: None, anna: TestClient) -> None:
     assert re.search(r'<option value="3" selected', page)
     assert 'value="a&#34;b"' in page
     assert "No page fits" in text_of(page)
+
+
+def test_an_old_run_can_be_chosen(ben: TestClient, queue: QueueStore) -> None:
+    for number in range(1, 24):
+        queue.cancel(queue.create_run(f"Number {number}", urls(1), OPTIONS))
+    page = ben.get("/queue?run=2").text
+    assert '<option value="2" selected>Number 2</option>' in page
+    assert "Number 1<" not in page
+    assert "selected" not in ben.get("/queue?run=99").text
 
 
 def test_the_filter_stays_in_every_link(full: None, ben: TestClient) -> None:
@@ -248,6 +293,23 @@ def test_the_live_parts(full: None, ben: TestClient) -> None:
     assert "data-finished" in runs
     answer = ben.get("/queue/tasks?run=3")
     assert answer.headers["location"] == "/queue?run=3"
+
+
+def test_an_empty_queue_fills_itself(ben: TestClient, queue: QueueStore) -> None:
+    page = ben.get("/queue?state=failed").text
+    assert 'hx-get="/queue/first?state=failed"' in page
+    part = ben.get("/queue/first", headers=HTMX)
+    assert (part.status_code, 'id="filter-run"' in part.text) == (200, False)
+    assert "nothing to do" in text_of(part.text)
+
+    queue.create_run("R", urls(2), OPTIONS)
+    part = ben.get("/queue/first", headers=HTMX)
+    assert part.status_code == 286  # htmx: take it and stop asking
+    assert "<html" not in part.text
+    assert 'id="filter-run"' in part.text
+    assert len(rows(part.text)) == 2
+    assert 'hx-get="/queue/first' not in part.text
+    assert ben.get("/queue/first?run=1").headers["location"] == "/queue?run=1"
 
 
 def test_every_control_in_a_live_part_has_an_id(full: None, anna: TestClient) -> None:

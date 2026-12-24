@@ -100,6 +100,7 @@ class ClientData:
 @dataclass(frozen=True)
 class CheckResult:
     """What a call to a worker showed: ``error`` after a failed one; ``info`` when it was a check.
+    Both: the worker answers the check, but its jobs cannot be used.
     The wait of a limited worker (``retry_after``) is not stored; the dispatcher keeps it."""
 
     info: WorkerInfo | None = None
@@ -215,6 +216,12 @@ def _require_free(session: Session, name_key: str, base_url: str, own_id: int | 
         raise WorkerInputError("url_taken")
 
 
+def _require_same_address(worker: Worker, base_url: str) -> None:
+    """The stored key may only go to the stored address."""
+    if base_url != worker.base_url:
+        raise WorkerInputError("key_missing")
+
+
 def stores_keys(database: Database) -> bool:
     """Whether the database holds keys that only the present secret key can read."""
     with database.read() as session:
@@ -292,8 +299,9 @@ class WorkerService:
         max_pages: int,
         ip_group: str | None,
     ) -> None:
-        """Change a worker; an empty ``key`` keeps the old one. With a new address or key
-        nothing is known of it any more, and it waits for a check like a new one."""
+        """Change a worker; an empty ``key`` keeps the old one, but only with the old address:
+        nobody may send a stored key to another server. With a new address or key nothing is
+        known of the worker any more, and it waits for a check like a new one."""
         name = _clean_name(name)
         base_url = normalize_base_url(base_url)
         sealed = self._secrets.seal(_clean_key(key)) if key.strip() else None
@@ -301,6 +309,8 @@ class WorkerService:
         group = _clean_label(ip_group or "", "group_invalid") or None
         with self._database.write() as session:
             worker = _worker(session, worker_id)
+            if sealed is None:
+                _require_same_address(worker, base_url)
             _require_free(session, name.casefold(), base_url, worker_id)
             if sealed is not None or base_url != worker.base_url:
                 worker.version = worker.role = worker.address = None
@@ -336,6 +346,15 @@ class WorkerService:
             worker = _worker(session, worker_id)
         sealed = worker.key_sealed
         return ClientData(worker.base_url, self._secrets.reveal(sealed), sealed)
+
+    def stored_key(self, worker_id: int, base_url: str) -> str:
+        """The key of a worker to check it at ``base_url``, as an admin has typed it. For any
+        other address than the stored one that key is missing (``WorkerInputError``)."""
+        base_url = normalize_base_url(base_url)
+        with self._database.read() as session:
+            worker = _worker(session, worker_id)
+        _require_same_address(worker, base_url)
+        return self._secrets.reveal(worker.key_sealed)
 
     async def check(self, base_url: str, key: str) -> CheckResult:
         """Ask a worker who it is and resolve its address; uses no database. An address or a key
@@ -375,7 +394,7 @@ class WorkerService:
                 worker.limits = info.limits.model_dump()
                 if not info.features.jobs:
                     problem = "jobs_off"
-            if result.error is None:
+            if result.error is None or result.info is not None:
                 worker.last_seen_at = self._now()
             if problem is not None:
                 worker.last_error, worker.last_error_at = problem, self._now()

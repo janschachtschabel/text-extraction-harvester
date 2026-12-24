@@ -3,6 +3,10 @@
 Only the check, which asks ``/v1/info``, judges the worker: after three failed calls in a row it is
 unreachable, any other failure counts at once. Another call that fails may have its own reason, so
 it only brings the next check forward.
+
+One thing a check cannot see: a worker that answers it, but whose jobs all come back unreadable.
+After five of them in a row the worker is distrusted. Every five minutes it gets a single page,
+until one of its jobs brings a result again.
 """
 
 from datetime import datetime, timedelta
@@ -15,6 +19,8 @@ FAILURES: Final = 3  # calls in a row until a worker is unreachable
 GIVE_UP: Final = timedelta(seconds=60)  # that a worker is down, until the pages go back
 INFO_KEEPS: Final = timedelta(minutes=10)  # what the worker said of itself, while polls go well
 LIMITED: Final = 60.0  # seconds, when a 429 names no time
+UNREADABLE_JOBS: Final = 5  # in a row until a worker is distrusted
+TRY_AGAIN: Final = timedelta(minutes=5)  # with one page, while it is distrusted
 _FIRST_BACKOFF: Final = 15.0  # seconds without a new batch after one was not taken; doubled
 _LONGEST_BACKOFF: Final = 900.0
 
@@ -28,6 +34,8 @@ class Health:
         self.good_at: datetime | None = None  # the last good answer
         self._refusals = 0  # batches in a row that were not taken
         self._batch_after: datetime | None = None
+        self._unreadable = 0  # jobs in a row
+        self._trial_at: datetime | None = None  # when a distrusted worker gets its next page
         self._read_at: datetime | None = None  # the last good poll
         self._info_at: datetime | None = None  # the last good check
 
@@ -58,6 +66,33 @@ class Health:
         """The address or the key has changed."""
         self.failures = self._refusals = 0
         self.held_until = self._info_at = self._batch_after = None
+        self.job_read()
+
+    # Its jobs
+
+    @property
+    def distrusted(self) -> bool:
+        return self._trial_at is not None
+
+    def job_unreadable(self, now: datetime) -> bool:
+        """A job was given up because it could not be read; returns whether the worker is
+        distrusted now."""
+        self._unreadable += 1
+        if self.distrusted or self._unreadable >= UNREADABLE_JOBS:
+            self._trial_at = now + TRY_AGAIN
+        return self.distrusted
+
+    def job_read(self) -> bool:
+        """A job brought a result; returns whether the worker was distrusted before."""
+        was_distrusted = self.distrusted
+        self._unreadable, self._trial_at = 0, None
+        return was_distrusted
+
+    def try_now(self, now: datetime) -> None:
+        """Distrust the worker, but let it show at once what it can do."""
+        self._trial_at = now
+
+    # Its answers
 
     def answered(self, now: datetime) -> bool:
         """A good answer; returns whether the worker was down before."""
@@ -96,7 +131,7 @@ class Health:
 
     def batch_at(self, now: datetime) -> datetime:
         """When a batch may go out."""
-        return max(now, self.held_until or now, self._batch_after or now)
+        return max(now, self.held_until or now, self._batch_after or now, self._trial_at or now)
 
     def batch_taken(self) -> None:
         self._refusals, self._batch_after = 0, None

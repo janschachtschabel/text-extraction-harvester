@@ -130,6 +130,9 @@ document.addEventListener("htmx:afterSwap", (event) => {
   if (!part.matches("[data-live]")) {
     return;
   }
+  if (event.detail.xhr.status === 286) {
+    part.removeAttribute("data-live"); // the first run: from now on its new content is live
+  }
   const { open, focused, scroll, above } = seen.get(part);
   for (const id of open) {
     const details = document.getElementById(id);
@@ -151,7 +154,12 @@ document.addEventListener("htmx:afterSwap", (event) => {
 });
 
 // Say so when the figures are old because the harvester does not answer.
-for (const kind of ["htmx:sendError", "htmx:responseError", "htmx:afterOnLoad"]) {
+for (const kind of [
+  "htmx:sendError",
+  "htmx:timeout",
+  "htmx:responseError",
+  "htmx:afterOnLoad",
+]) {
   document.addEventListener(kind, (event) => {
     const old = kind !== "htmx:afterOnLoad" || event.detail.xhr.status >= 400;
     for (const notice of document.querySelectorAll("[data-stale]")) {

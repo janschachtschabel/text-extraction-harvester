@@ -18,7 +18,7 @@ from harvester.queue.dispatcher import Dispatcher
 from harvester.queue.store import QueueStore, WorkerStats
 from harvester.secrets import SecretUnreadableError
 from harvester.ui.forms import Form, Problem, RowId, SentForm, incomplete, missing, whole_number
-from harvester.ui.i18n import translate
+from harvester.ui.i18n import CATALOGUES, translate
 from harvester.ui.kept_keys import KeptKey, KeptKeys
 from harvester.ui.session import AdminUser, for_live_part, language_of, see_other
 from harvester.ui.templating import render
@@ -49,6 +49,7 @@ STATE_ORDER: Final[tuple[ShownState, ...]] = (
 _CHECK_SECONDS: Final = 15  # somebody waits in front of the form
 _ENABLED: Final = {"true": True, "false": False}
 _DONE: Final = frozenset({"added", "changed", "removed"})  # texts `workers.done.<key>`
+_GOOD: Final = "good"  # the result of a check without a problem
 # In the order in which they are shown; `jobs` is no choice but a condition.
 _FEATURES: Final = ("browser", "ocr", "transcribe", "search", "unblock")
 _FIELDS: Final[dict[InputProblem, str]] = {
@@ -75,6 +76,11 @@ def workers_of(request: Request) -> WorkerService:
 def queue_of(request: Request) -> QueueStore:
     store: QueueStore = request.app.state.queue
     return store
+
+
+def kept_keys_of(request: Request) -> KeptKeys:
+    memory: KeptKeys = request.app.state.kept_keys
+    return memory
 
 
 def wake_dispatcher(request: Request) -> None:
@@ -152,14 +158,44 @@ def worker_summary(request: Request) -> list[tuple[ShownState, int]]:
     return [(state, counts[state]) for state in STATE_ORDER if counts[state]]
 
 
+def _failure(result: CheckResult) -> WorkerProblem | None:
+    """What stands in the way of using the worker."""
+    if result.info is not None and not result.info.features.jobs:
+        return "jobs_off"
+    return result.error
+
+
+@dataclass(frozen=True)
+class CheckNews:
+    """What "Check now" has just shown."""
+
+    name: str
+    problem: str | None  # texts `worker_problem.<key>`
+
+
+def _check_news(request: Request, cards: Sequence[WorkerCard]) -> CheckNews | None:
+    """From the address, so whatever makes no sense there is ignored."""
+    checked = whole_number(request.query_params.get("checked", ""))
+    result = request.query_params.get("result")
+    for card in cards:
+        if card.worker.id == checked:
+            if result == _GOOD:
+                return CheckNews(card.worker.name, None)
+            if f"worker_problem.{result}.what" in CATALOGUES[language_of(request)]:
+                return CheckNews(card.worker.name, result)
+    return None
+
+
 @router.get("/workers")
 def workers(request: Request, _admin: AdminUser) -> Response:
     done = request.query_params.get("done")
+    cards = worker_cards(request)
     return render(
         request,
         "workers.html",
-        cards=worker_cards(request),
+        cards=cards,
         done=done if done in _DONE else None,
+        news=_check_news(request, cards),
     )
 
 
@@ -200,9 +236,7 @@ def _form_page(
     result: CheckResult | None = None,
 ) -> Response:
     info = None if result is None else result.info
-    failure = None if result is None else result.error
-    if info is not None and not info.features.jobs:
-        failure = "jobs_off"
+    failure = None if result is None else _failure(result)
     return render(
         request,
         "worker_form.html",
@@ -237,12 +271,12 @@ async def _check(service: WorkerService, base_url: str, key: str) -> CheckResult
 
 
 async def _check_stored(service: WorkerService, worker_id: int, base_url: str) -> CheckResult:
-    """A check with the key that the worker has already."""
+    """A check with the key that the worker has already, which goes to no other address."""
     try:
-        data = await run_in_threadpool(service.client_data, worker_id)
+        key = await run_in_threadpool(service.stored_key, worker_id, base_url)
     except SecretUnreadableError:
         return CheckResult(error="key_unreadable")
-    return await _check(service, base_url, data.key)
+    return await _check(service, base_url, key)
 
 
 def _save(service: WorkerService, form: Form, key: str, worker: WorkerView | None) -> int:
@@ -262,7 +296,7 @@ async def _submit(
     if form["action"] not in ("check", "save"):
         return _form_page(request, form, worker, problem=incomplete(request))
     service = workers_of(request)
-    memory: KeptKeys = request.app.state.kept_keys
+    memory = kept_keys_of(request)
     kept: KeptKey | None = memory.find(admin.id, form["kept"])
     typed = form["key"].strip()
     key = typed or (kept.key if kept is not None else "")
@@ -289,8 +323,10 @@ async def _submit(
             kept=memory.keep(admin.id, "", key, None) if key else "",
             key_kept=bool(key),
         )
-    if kept is not None and kept.result is not None and not typed and kept.base_url == base_url:
-        await run_in_threadpool(service.record_check, worker_id, kept.result)
+    if kept is not None:
+        memory.drop(form["kept"])
+        if kept.result is not None and not typed and kept.base_url == base_url:
+            await run_in_threadpool(service.record_check, worker_id, kept.result)
     wake_dispatcher(request)  # which checks a worker that nothing is known of
     return see_other(f"/workers?done={'added' if worker is None else 'changed'}#worker-{worker_id}")
 
@@ -340,7 +376,8 @@ async def check_worker(request: Request, _admin: AdminUser, worker_id: RowId) ->
         result = await _check(service, used.base_url, used.key)
         await run_in_threadpool(service.record_check, worker_id, result, used)
     wake_dispatcher(request)
-    return see_other(f"/workers#worker-{worker_id}")
+    # Not to the card: the result stands above all of them.
+    return see_other(f"/workers?checked={worker_id}&result={_failure(result) or _GOOD}")
 
 
 @router.post("/workers/{worker_id}/enabled")
@@ -350,9 +387,8 @@ def enable_worker(
     enabled = _ENABLED.get(form["enabled"])
     if enabled is None:
         problem = incomplete(request)
-        return render(
-            request, "workers.html", problem=problem, cards=worker_cards(request), done=None
-        )
+        cards = worker_cards(request)
+        return render(request, "workers.html", problem=problem, cards=cards, done=None, news=None)
     workers_of(request).set_enabled(worker_id, enabled)
     wake_dispatcher(request)
     return see_other(f"/workers#worker-{worker_id}")

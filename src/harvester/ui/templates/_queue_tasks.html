@@ -40,7 +40,7 @@
           {% endif %}
           {% if task.error_code or shown.shortened %}
           <div class="row task-extras">
-            {% if task.state == "failed" and task.host %}
+            {% if task.state == "failed" and task.host and task.run_state != "cancelled" %}
             <form method="post" action="/queue/runs/{{ task.run_id }}/retry">
               <input type="hidden" name="next" value="{{ return_to }}">
               <input type="hidden" name="task" value="{{ task.id }}">

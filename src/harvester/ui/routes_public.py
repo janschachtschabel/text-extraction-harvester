@@ -13,7 +13,7 @@ from harvester.accounts.errors import AccountError, SetupClosedError
 from harvester.queue.store import RunState
 from harvester.ui.forms import Form, Problem, SentForm, explain, missing, not_repeated
 from harvester.ui.i18n import known_language, translate
-from harvester.ui.routes_workers import queue_of, worker_summary
+from harvester.ui.routes_workers import kept_keys_of, queue_of, worker_summary
 from harvester.ui.security import local_or_start
 from harvester.ui.session import (
     SESSION_COOKIE,
@@ -47,7 +47,7 @@ def start(request: Request, user: CurrentUser) -> Response:
         has_worker=bool(summary),
         workers=summary if is_admin else [],
         running=len(running),
-        failed=queue_of(request).counts()["failed"],
+        failed=queue_of(request).failed_pages(),
     )
 
 
@@ -134,6 +134,8 @@ def login(request: Request, form: SentForm) -> Response:
 
 @router.post("/logout")
 def logout(request: Request) -> Response:
+    if (user := visitor(request)) is not None:
+        kept_keys_of(request).drop_all_of(user.id)
     if token := request.cookies.get(SESSION_COOKIE):
         accounts_of(request).log_out(token)
     response = see_other("/login")

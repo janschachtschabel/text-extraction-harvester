@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from harvester.db import Database
 from harvester.queue.metrics import PAGES
 from harvester.queue.models import SitePause, Task, WorkerJob
-from harvester.queue.store import ResultHandler, finish_idle_runs
+from harvester.queue.store import UNREADABLE_ANSWER, ResultHandler, finish_idle_runs
 from harvester.workers.client import PageError, PageResult
 
 MAX_ATTEMPTS: Final = 3
@@ -33,7 +33,7 @@ LOST: Final = PageError(code="internal_error", message="The worker lost the page
 # Of a job whose answer broke while the worker was fine. The code of the last attempt is also what
 # tells the scheduler to send the page alone the next time.
 UNREADABLE: Final = PageError(
-    code="unreadable_answer",
+    code=UNREADABLE_ANSWER,
     message="The worker's answer with the page could not be read.",
     retryable=True,
 )
