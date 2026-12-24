@@ -117,6 +117,8 @@ def test_the_time_of_more_than_one_request() -> None:
     ]
 
 
+# Under load the fake sees calls late and close together: its clock runs many times too fast.
+@pytest.mark.xdist_group("measured")
 def test_calls_keep_to_the_budget(harness: Harness) -> None:
     async def test() -> None:
         with harness.fake(rate_limit_per_minute=20) as fake:
