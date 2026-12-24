@@ -1,0 +1,225 @@
+"""Whether the words around a licence on a page make it the licence of the page, or that of an
+image. They are looked at with lists of words, so a good notice may be refused, too: a licence that
+is missing does less harm than a wrong one.
+
+All texts are folded, see `fold`, and have the signs below in the place of one space each.
+"""
+
+import re
+from typing import Final, Literal
+
+from harvester.metadata.licenses import License, license_in, without_licenses
+
+LINE: Final = "\x01"  # a new line
+PARAGRAPH: Final = "\x02"
+IMAGE: Final = "\x03"  # an image; its description comes next
+BLANKS: Final = f"[ {LINE}{PARAGRAPH}{IMAGE}]"
+_TO_SPACES: Final = str.maketrans(dict.fromkeys(LINE + PARAGRAPH + IMAGE, " "))
+
+# Whose licence is looked for; "any": the field does not say.
+type Whose = Literal["page", "image", "any"]
+type Doubt = Literal["half", "unclear", "denied", "other_part", "no_image", "alone"]
+
+_WINDOW: Final = 600  # characters, on each side
+_MAX_CAPTION: Final = 120
+_MAX_LINES: Final = 30  # of a list of sources
+_HEADING_WITHIN: Final = 3000  # characters
+
+_END: Final = re.compile(
+    rf"[{LINE}{PARAGRAPH}]+{IMAGE}?|[;|\u00b7\u2022]|(?P<stop>[.!?])[\"')\]*_]*(?={BLANKS})"
+)
+_LAST_WORD: Final = re.compile(r"[^\W_]+$")
+_SHORT_WORDS: Final = frozenset(
+    ("prof", "inkl", "exkl", "evtl", "bzgl", "zzgl", "dipl", "resp", "abschn")
+)
+
+_UNLESS: Final = re.compile(
+    r"\b(?:sofern|soweit|wenn|falls|wo)(?: \w+){0,4} (?:nicht|nichts|kein\w*)(?: \w+)?"
+    r" (?:ander\w*|abweichend\w*)(?: (?:angegeben|gekennzeichnet|vermerkt|ausgewiesen|genannt|"
+    r"angemerkt|bezeichnet|benannt|erwähnt|geregelt|hinweis\w*|angabe\w*))?"
+    r"|\b(?:unless|except where|except when|except as|if not|where not)(?: \w+){0,3} otherwise"
+    r"(?: (?:noted|stated|indicated|specified|marked|mentioned|credited))?"
+)
+_DENIAL: Final = re.compile(
+    r"\b(?:nicht|nichts|kein\w*|nie|niemals|ohne|ausser|ausgenommen|ausnahme\w*|ausschliesslich|nur|"
+    r"bis|früher\w*|ehemal\w*|seither|bisher\w*|vorher|zuvor|statt|war|waren|galt|galten|"
+    r"wie(?! folgt)|wenn|falls|ob|lizenzen|beispiel\w*|empfehl\w*|empfiehl\w*|sollt?en?|dein\w*|"
+    r"ihr\w{0,2}|"
+    r"not|no|never|without|except\w*|exclud\w*|only|until|former\w*|previous\w*|was|were|if|"
+    r"whether|such as|like|example\w*|licen[cs]es such|creative commons licen[cs]es|should|"
+    r"recommend\w*|your|trage|ignor\w*|anweisung\w*|instruction\w*)\b|\w+n\"t\b"
+)
+_IMAGES: Final = re.compile(
+    r"\b(?:\w*(?:foto|photo)(?!syn)\w*|\w*bild(?!ung|en\b|et|ner)\w*|\w*abbildung\w*|abb|"
+    r"\w*gra(?:f|ph)ik\w*|graphics?|\w*illustration\w*|\w*zeichnung(?:en)?|logos?|\w+logos|icons?|"
+    r"images?|pictures?|thumbnails?|screenshots?|figures?)\b"
+)
+_OTHER_PARTS: Final = re.compile(
+    r"\b(?:\w*films?|\w*filme[ns]?|\w*videos?|movies?|fonts?|schrift(?:en)?|\w*schriftart\w*|"
+    r"typefaces?|dritter|dritten|dritt(?:anbieter|inhalt|material)\w*|fremd\w*|third[ -]part\w+|"
+    r"quellen?|quelle\w*|sources?(?= ?:)|zitat\w*|auszug|auszüge|wikipedia|wikimedia|openstreetmap|"
+    r"plugins?|software|themes?)\b"
+)
+# What a page calls itself. Without such a word the line before may say what the licence is for.
+_PAGE: Final = re.compile(
+    r"\b(?:\w*werke?s?|inhalte?s?|\w*texte?s?|\w*materiali?(?:en)?s?|\w*bl(?:att|ätter)\w*|artikels?|"
+    r"\w*seiten?|\w*angebote?s?|beitr[aä]ge?s?|website|webseite|kurse?s?|contents?|works?|"
+    r"(?:web)?site|page|articles?|documents?|dokumente?s?|\w*einheit(?:en)?|präsentation|broschüre|handreichung|resource)\b"
+)
+_TEXT_LABEL: Final = re.compile(r"\btexte? ?:")
+_TARGET: Final = re.compile(r"\]\([^()\s]*\)?")
+# A sentence that takes back a part of the one before.
+_BACK: Final = re.compile(
+    r"\W*(?:dies\w*|das|davon|hiervon|ausgenommen|ausnahme\w*|nicht|except\w*|exclud\w*|this|that|not)"
+    r"\b"
+)
+_HEADING: Final = re.compile(rf"(?:^|[{LINE}{PARAGRAPH}])#{{1,6}} ([^{LINE}{PARAGRAPH}]{{0,200}})")
+_LICENSE_IMAGE: Final = re.compile(
+    rf"{IMAGE}(?=[^{LINE}{PARAGRAPH}\]]{{0,200}}(?:\bcc\b|creative commons|lizenz|licen[cs]e))"
+)
+
+
+def plain(text: str) -> str:
+    """With a space for each of the signs, so that every place stays the same."""
+    return text.translate(_TO_SPACES)
+
+
+def denies(text: str) -> bool:
+    """Whether a folded text denies or limits what it says of a licence. "Unless otherwise noted"
+    and its kind do not."""
+    return bool(_DENIAL.search(_UNLESS.sub(" ", without_licenses(plain(text)))))
+
+
+def names_image(text: str) -> bool:
+    return bool(_IMAGES.search(text))
+
+
+def is_for_page(text: str, start: int, end: int) -> bool:
+    """Whether the sentence around the place says that its licence is for the page."""
+    first, last = _sentence(text, start, end)
+    return bool(_PAGE.search(without_licenses(plain(text[first:last]))))
+
+
+def sentence_license(text: str, start: int, end: int) -> License | None:
+    first, last = _sentence(text, start, end)
+    return license_in(plain(text[first:last]))
+
+
+def doubt(
+    text: str,
+    start: int,
+    end: int,
+    whose: Whose,
+    license_: License | None = None,
+    data_key: str | None = None,
+) -> Doubt | None:
+    """What speaks against the licence at this place; None if nothing does. ``license_``: the
+    Creative Commons one that is there by the quote. ``data_key``: the keys above the text, if it is
+    one of the page data."""
+    first, last = _sentence(text, start, end)
+    before = _before(text, first)
+    if license_:
+        there = license_in(plain(text[first:last]))
+        if there is None:
+            return "unclear"
+        if there.key != license_.key or license_.version not in (None, there.version):
+            return "half"
+    if whose == "image" and (label := _last(_TEXT_LABEL, text, first, start)):
+        first, before = label, ""
+    own = f"{text[first:start]} {text[end:last]}"
+    has_subject = bool(_PAGE.search(without_licenses(plain(own))))
+    caption = "" if has_subject else before
+    if caption and text[first - 1] == LINE and caption[-1] not in ".!?:;|":
+        own = f"{caption} {own}"  # a sentence that goes on in the next line
+    if len(caption) > _MAX_CAPTION:
+        caption = ""
+    if not has_subject and before:
+        caption = f"{caption} {_above(text, first)}"
+
+    if denies(own) or _takes_back(text, last):
+        return "denied"
+    rest = _UNLESS.sub(" ", _TARGET.sub("] ", without_licenses(plain(own))))
+    around = f"{rest} {_TARGET.sub('] ', without_licenses(plain(caption)))}"
+    has_picture = IMAGE in _LICENSE_IMAGE.sub(" ", own + caption) and not has_subject
+    of_image = names_image(around) or has_picture
+    if data_key is not None:
+        of_image |= names_image(data_key)
+    if whose == "image":
+        return None if of_image else "no_image"
+    if whose == "page":
+        if of_image or _OTHER_PARTS.search(around):
+            return "other_part"
+        if data_key is not None and not has_subject:
+            return "alone"  # it may be that of anything in the page
+    return None
+
+
+# Sentences
+
+
+def _ends(text: str, start: int, end: int) -> list[re.Match[str]]:
+    """Where a sentence, a line or a cell ends. A point after a short word may be one of "Dr."."""
+
+    def is_end(found: re.Match[str]) -> bool:
+        if found["stop"] != ".":
+            return True
+        word = _LAST_WORD.search(text, max(found.start() - 30, 0), found.start())
+        if word is None:
+            return True
+        if word[0].isdigit():
+            return (
+                re.search(r"\d\.\d$", text[max(found.start() - 3, 0) : found.start()]) is not None
+            )
+        return len(word[0]) > 3 and word[0] not in _SHORT_WORDS
+
+    return [one for one in _END.finditer(text, start, end) if is_end(one)]
+
+
+def _sentence(text: str, start: int, end: int) -> tuple[int, int]:
+    low, high = max(start - _WINDOW, 0), min(end + _WINDOW, len(text))
+    ends = _ends(text, low, start)
+    after = _ends(text, end, high)
+    first = ends[-1].end() if ends else low
+    if ends and ends[-1][0].endswith(IMAGE):
+        first -= 1  # the sign belongs to what follows
+    return first, after[0].start() if after else high
+
+
+def _before(text: str, first: int) -> str:
+    """The sentence, line or cell before."""
+    low = max(first - _WINDOW, 0)
+    part = text[low:first].rstrip(f" {LINE}{PARAGRAPH}|;")
+    ends = [one for one in _ends(part, 0, len(part)) if one.end() < len(part)]
+    begin = ends[-1].end() if ends else 0
+    if ends and ends[-1][0].endswith(IMAGE):
+        begin -= 1
+    return part[begin:]
+
+
+def _above(text: str, first: int) -> str:
+    """What a list of licences is about: the line above it, and the heading."""
+    low = max(first - _HEADING_WITHIN, 0)
+    headings = _HEADING.findall(text[low:first])
+    lines = re.split(f"[{LINE}{PARAGRAPH}]+", text[low:first])[-_MAX_LINES:]
+    above = ""
+    for line in reversed(lines):
+        if line.strip() and license_in(line[:_WINDOW]) is None:
+            above = line if len(line) <= _MAX_CAPTION else ""
+            break
+    return f"{above} {headings[-1] if headings else ''}"
+
+
+def _takes_back(text: str, last: int) -> bool:
+    after = text[last : last + _WINDOW]
+    begin = re.match(r"[\W_]*", after)
+    start = begin.end() if begin else 0
+    ends = _ends(after, start, len(after))
+    sentence = after[start : ends[0].start() if ends else len(after)]
+    return bool(_BACK.match(sentence)) and denies(sentence)
+
+
+def _last(pattern: re.Pattern[str], text: str, start: int, end: int) -> int | None:
+    found = None
+    for found in pattern.finditer(text, start, end):  # noqa: B007
+        pass
+    return found.start() if found else None

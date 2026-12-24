@@ -425,7 +425,7 @@ def _fits(text: str) -> bool:
     text = text.rpartition("</think>")[2]
     try:
         found = json.loads(text[text.find("{") : text.rfind("}") + 1])
-    except ValueError:
+    except (ValueError, RecursionError):
         return False
     return found.keys() == _FORM["properties"].keys() and all(  # type: ignore[attr-defined]
         isinstance(value, str) for value in found.values()
@@ -456,6 +456,8 @@ async def check(profile: Profile) -> CheckResult:
                 seconds = time.monotonic() - begin
         except LlmError as error:
             problem = error.kind
+            if error.too_large:
+                break
             if error.kind == "bad_request":
                 useless = error.about
             elif error.kind in ("server", "refused", "cut_off"):  # maybe only at this form

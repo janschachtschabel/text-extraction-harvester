@@ -445,6 +445,11 @@ def test_a_check_that_fails(
     assert len(llm.bodies) == calls
 
 
+def test_a_check_with_a_nested_answer(profiles: ProfileService, llm: FakeLlm) -> None:
+    llm.reply = lambda _: Reply('{"capital": ' + "[" * 50_000 + "}")
+    assert run_check(profiles, llm).problem == "no_json"
+
+
 def test_a_check_needs_a_key(profiles: ProfileService) -> None:
     with pytest.raises(LlmInputError, match="key_missing"):
         profiles.draft(data(), "")

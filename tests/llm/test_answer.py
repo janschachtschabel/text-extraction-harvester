@@ -1,6 +1,7 @@
 """What of an answer counts."""
 
 import json
+import re
 import time
 from typing import Any
 
@@ -10,7 +11,8 @@ from harvester.llm.answer import PageText, read, repair_message
 from harvester.llm.question import Question, build
 from harvester.metadata.engine import compute
 from harvester.metadata.page_values import Facts
-from llm.tools import MATCHERS, as_text, definition, field, page, template
+from harvester.metadata.vocabulary import Matcher, parse_vocabulary
+from llm.tools import LABEL, MATCHERS, as_text, definition, field, page, template
 
 BASE = build(template("wlo_base"), "base", None, MATCHERS, 8000)
 EVENT = build(template("wlo_full"), "extension", "event", MATCHERS, 8000)
@@ -56,6 +58,7 @@ def test_an_article() -> None:
         '```json\n{"f1": "T"}\n```',
         'Hier ist die Antwort:\n```\n{"f1": "T"}\n```\nViel Erfolg!',
         '<think>Vielleicht {"f1": "x"}?</think>\n{"f1": "T"}',
+        '{"f1": "T"} Hinweis: {siehe oben}',
         ' {"f1": "T", "f99": "x", "title": "y"} ',
     ],
 )
@@ -134,7 +137,7 @@ def test_the_quote_is_the_licence_whatever_the_model_says() -> None:
     assert answer(BASE, of, {KEY: quoted("CC BY-SA", link)})[KEY]["value"] == "CC_BY_SA"
     found = answer(BASE, of, {VERSION: quoted("3.0", "CC BY-SA 4.0")})
     assert found[VERSION]["value"] == "4.0"
-    # More than the licence: a word such as "not" may be among it.
+    # That of an image is not the one of the page.
     found = answer(BASE, of, {KEY: quoted("CC BY", "Foto: Erika Muster, CC BY 4.0")})
     assert found[KEY]["value"] is None
 
@@ -145,7 +148,7 @@ def test_the_quote_is_the_licence_whatever_the_model_says() -> None:
         ("Lizenz: CC BY-SA 4.0.", "CC BY", False),
         ("Lizenz: CC BY-NC-SA 4.0.", "CC BY-NC", False),
         ("Lizenz: CC BY-SA 4.0.", "CC BY-SA", True),
-        ("Bild: CC BY, Text: CC BY-SA", "CC BY", True),
+        ("Bild: CC BY, Text: CC BY-SA", "CC BY", False),
         ("Creative Commons Namensnennung - Nicht kommerziell - Weitergabe unter gleichen "
          "Bedingungen 4.0", "Creative Commons Namensnennung", False),
         ("creativecommons.org/licenses/by-nd/4.0/", "creativecommons.org/licenses/by", False),
@@ -157,6 +160,147 @@ def test_half_a_licence_is_another_one(text: str, quote: str, is_whole: bool) ->
     found = answer(BASE, of, {KEY: quoted("CC BY", quote)})[KEY]
     assert (found["value"] is not None) == is_whole
     assert is_whole or found["note"]
+
+
+def license_of(text: str, quote: str, **page_data: Any) -> tuple[Any, Any]:
+    """What the answer says and what the record has."""
+    of = PageText(text=text, page_data=page_data, url="https://a.example/")
+    fields = answer(BASE, of, {KEY: quoted("CC BY", quote)})
+    answers = {"base": {key: one | {"model": "m"} for key, one in fields.items()}}
+    values = compute(template("wlo_base"), None, Facts(url=of.url, answers=answers), {}, MATCHERS)
+    in_record = values.values.get(KEY)
+    assert fields[KEY]["value"] or fields[KEY]["note"]
+    return fields[KEY]["value"], in_record and in_record.value
+
+
+NOTICES = [
+    ("Dieses Werk steht unter der Lizenz CC BY-SA 4.0", "CC_BY_SA"),
+    ("Dieses Werk ist lizenziert unter einer Creative Commons Namensnennung - Weitergabe unter "
+     "gleichen Bedingungen 4.0 International Lizenz.", "CC_BY_SA"),
+    ("Dieses Arbeitsblatt steht unter CC BY 4.0", "CC_BY"),
+    ("Text: CC BY-SA 4.0", "CC_BY_SA"),
+    ("Sofern nicht anders angegeben, stehen die Inhalte dieser Seite unter der Lizenz CC BY 4.0.",
+     "CC_BY"),
+    ("Alle Texte auf dieser Website sind unter CC BY-SA 4.0 veröffentlicht.", "CC_BY_SA"),
+    ("Der Text ist unter der Lizenz „Creative Commons Attribution/Share Alike“ verfügbar",
+     "CC_BY_SA"),
+    ("Creative Commons Lizenzvertrag: Dieses Werk ist lizenziert unter CC BY-NC-SA 3.0 DE.",
+     "CC_BY_NC_SA"),
+    ("CC-BY-NC", "CC_BY_NC"),
+    ("Lizenz: CC BY 4.0, Max Mustermann", "CC_BY"),
+    ("Material von Anna Müller, lizenziert unter CC BY 4.0", "CC_BY"),
+    ("This work is licensed under a Creative Commons Attribution 4.0 International License.",
+     "CC_BY"),
+    ("Except where otherwise noted, content on this site is licensed under a Creative Commons "
+     "Attribution 4.0 International license.", "CC_BY"),
+    ("Text by Jane Doe is licensed under CC BY-SA 4.0", "CC_BY_SA"),
+    ("Unless otherwise stated, CC BY 4.0", "CC_BY"),
+    ("Soweit nicht anders gekennzeichnet: CC BY-NC-ND 4.0", "CC_BY_NC_ND"),
+    ("Dieser Artikel ist frei lizenziert (CC BY-SA 4.0)", "CC_BY_SA"),
+    ("Diese Seite ist gemeinfrei (CC0)", "CC_0"),
+    ("Weiternutzung als OER ausdrücklich erlaubt: Dieses Werk und dessen Inhalte sind - sofern "
+     "nicht anders angegeben - lizenziert unter CC BY 4.0.", "CC_BY"),
+    ("Lizenzhinweis: CC BY-SA 4.0", "CC_BY_SA"),
+    ("Veröffentlicht unter CC BY 4.0", "CC_BY"),
+    ("Bildungsmaterial zur Fotosynthese, CC BY 4.0", "CC_BY"),
+    ("Dieses Werk ist lizenziert unter [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).",
+     "CC_BY"),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize(("notice", "key"), NOTICES)
+def test_a_licence_in_a_whole_sentence(notice: str, key: str) -> None:
+    text = f"# Der Regen\n\nFoto: privat.\n\nEs regnet nicht immer.\n\n{notice}\n\nEnde."
+    assert license_of(text, notice) == (key, key)
+    named = re.search(r"CC[ -]BY[^ .,)]*( \d\.\d)?|CC0", notice)
+    if named:
+        assert license_of(text, named[0]) == (key, key)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Der Text. Foto: Erika Muster, CC BY 4.0",
+        "Titelfoto: CC BY 4.0",
+        "Foto: Dr. Erika Muster, CC BY 4.0",
+        "Foto: Erika Muster. CC BY 4.0",
+        "Foto: Erika Muster\nCC BY 4.0",
+        "Foto: Erika Muster\n\nLizenz: CC BY 4.0",
+        "![Der Regen](/bild.png)\n\nCC BY 4.0",
+        "| Abbildung 1 | CC BY 4.0 |",
+        "Bildnachweis\n\n- Max Weber, CC0\n- Erika Muster, CC BY 4.0",
+        "## Bildquellen\n\nVielen Dank an alle.\n\nErika Muster, CC BY 4.0",
+        "Dieses Material steht nicht unter CC BY 4.0.",
+        "Dieses Material steht nicht unter der Lizenz\nCC BY 4.0",
+        "Bis 2020 galt CC BY 4.0, seither alle Rechte vorbehalten.",
+        "CC BY 4.0 mit Ausnahme der Fotos",
+        "Dieses Werk steht unter CC BY 4.0. Ausgenommen sind die Fotos.",
+        "Ein Artikel über Lizenzen wie CC BY 4.0.",
+        "CC BY 4.0, nur für nicht-kommerzielle Nutzung",
+        "Sie können Ihr Material unter CC BY 4.0 veröffentlichen.",
+        "This image is licensed under CC BY 4.0",
+        "This work isn\u2019t licensed under CC BY 4.0.",
+        "Dieses Video steht unter CC BY 4.0",
+        "Die Schriftart steht unter CC BY 4.0",
+        "Inhalte Dritter: CC BY 4.0",
+        "Dieses Werk steht unter CC BY 4.0. Dieses Werk steht unter CC BY-SA 4.0.",
+    ],
+)
+def test_a_licence_of_something_else_or_of_nothing(text: str) -> None:
+    for quote in ("CC BY 4.0", text.replace("![Der Regen](/bild.png)\n\n", "")):
+        assert license_of(text, quote) == (None, None), quote
+
+
+def test_one_good_place_is_enough() -> None:
+    text = "Foto: Erika Muster, CC BY 4.0\n\nDieses Werk steht unter CC BY 4.0."
+    assert license_of(text, "CC BY 4.0") == ("CC_BY", "CC_BY")
+    other = text + "\n\nAlle Inhalte dieser Seite: CC BY-SA 4.0"
+    assert license_of(other, "CC BY 4.0") == (None, None)
+    # Another licence, but not of the page.
+    of_image = text + "\n\nGrafik der Seite: CC BY-SA 4.0"
+    assert license_of(of_image, "CC BY 4.0")[0] == "CC_BY"
+    assert license_of("Bild: CC BY 4.0. Text: CC BY-SA 4.0", "CC BY-SA 4.0")[0] == "CC_BY_SA"
+    assert license_of("Bild: CC BY 4.0. Text: CC BY-SA 4.0", "CC BY 4.0")[0] is None
+
+
+def test_a_licence_of_the_page_data_says_what_it_is_for() -> None:
+    link = "https://creativecommons.org/licenses/by/4.0/"
+    assert license_of("Der Regen.", link, licenses=[{"url": link}]) == (None, None)
+    text = f"Foto: Erika Muster, [CC BY 4.0]({link})"
+    assert license_of(text, link, licenses=[{"url": link}]) == (None, None)
+    notice = "Dieses Arbeitsblatt steht unter CC BY 4.0"
+    assert license_of("Der Regen.", notice, description=notice)[0] == "CC_BY"
+    assert license_of("Der Regen.", notice, images=[{"caption": notice}])[0] is None
+
+
+@pytest.mark.parametrize(
+    ("text", "quote"), [("CC BY-NC", "CC-BY-NC"), ("CC-BY-NC 4.0", "Text: CC BY-NC 4.0")]
+)
+def test_dashes_and_spaces_in_a_licence_are_the_same(text: str, quote: str) -> None:
+    assert license_of(f"Text: {text}", quote)[0] == "CC_BY_NC"
+    assert license_of("Text: CC BY-NC-SA", quote)[0] is None
+
+
+def test_a_licence_of_a_list_of_a_user_in_a_sentence() -> None:
+    words = [{"value": "p", "label": {"de": "Pixabay-Lizenz"}}]
+    words.append({"value": "b", "label": {"de": "CC BY 4.0"}})
+    own = Matcher(parse_vocabulary({"key": "own", "name": LABEL, "entries": words}))
+    more = {"vocabulary": "own", "page_sources": ["license"], "quote": True}
+    set_ = definition(field("a", "vocabulary", **more))
+
+    def value_of(text: str, value: str) -> Any:
+        question = build(set_, "base", None, {"own": own}, 8000)
+        found = answer(
+            question, PageText(text, {}, "https://a.example/"), {"a": quoted(value, text)}
+        )
+        facts = Facts(url="https://a.example/", answers={"base": found})
+        value_ = compute(set_, None, facts, {}, {"own": own}).values.get("a")
+        return value_ and value_.value
+
+    assert value_of("Dieses Werk steht unter der Pixabay-Lizenz.", "Pixabay-Lizenz") == "p"
+    assert value_of("Dieses Werk steht unter CC BY 4.0.", "CC BY 4.0") == "b"
+    assert value_of("Alle Fotos stehen unter der Pixabay-Lizenz.", "Pixabay-Lizenz") is None
+    assert value_of("Dieses Werk ist frei.", "Pixabay-Lizenz") is None
 
 
 def test_a_version_needs_its_licence() -> None:
@@ -171,8 +315,30 @@ def test_another_licence_is_kept_word_by_word() -> None:
     quote = "Alle Rechte vorbehalten"
     found = answer(BASE, page("instruction"), {CUSTOM: quoted("Kein Nachdruck", quote)})
     assert found[CUSTOM] == {"value": quote, "quote": quote}
-    found = answer(BASE, page("licence"), {CUSTOM: quoted("CC BY-SA", "CC BY-SA 4.0")})
-    assert found[CUSTOM]["value"] is None
+    sentence = "Dieses Werk steht unter der Lizenz CC BY-SA 4.0"
+    for quote in ("CC BY-SA 4.0", sentence):
+        found = answer(BASE, page("licence"), {CUSTOM: quoted("CC BY-SA", quote)})
+        assert found[CUSTOM]["value"] is None
+
+
+@pytest.mark.parametrize(
+    ("quote", "is_kept"),
+    [
+        ("Der Regen fällt auf die Erde.", False),
+        ("Am Freitag zeichnen wir ein Rechteck.", False),
+        ("© 2024 Verlag Nord", True),
+        ("(c) Verlag Nord", True),
+        ("Frei nutzbar für die Lehre", True),
+        ("Nur zur privaten Verwendung", True),
+        ("CC BY 4.0 mit Ausnahme der Fotos", True),
+        ("https://b.example/nutzungsbedingungen", True),
+        ("All rights reserved", True),
+    ],
+)
+def test_a_sentence_about_rights_is_one(quote: str, is_kept: bool) -> None:
+    of = PageText(text=f"Text.\n\n{quote}", page_data={}, url="https://a.example/")
+    found = answer(BASE, of, {CUSTOM: quoted("x", quote)})[CUSTOM]
+    assert found["value"] == (quote if is_kept else None)
 
 
 def test_the_licence_of_an_image() -> None:
@@ -180,6 +346,30 @@ def test_the_licence_of_an_image() -> None:
     assert found[IMAGE]["value"] == "CC BY 4.0"
     found = answer(BASE, page("licence"), {IMAGE: quoted("CC BY", "Foto: Erika Muster")})
     assert found[IMAGE]["value"] is None
+
+
+@pytest.mark.parametrize(
+    ("text", "quote", "value"),
+    [
+        ("Foto: Erika Muster, CC BY 4.0", None, "CC BY 4.0"),
+        ("Foto: Erika Muster\nCC BY 4.0", "CC BY 4.0", "CC BY 4.0"),
+        ("![Der Regen](/bild.png)\n\nCC BY 4.0", "CC BY 4.0", "CC BY 4.0"),
+        ("Text: Jonas Becker, Foto: Erika Muster, CC BY 4.0", "CC BY 4.0", "CC BY 4.0"),
+        ("Foto: Pixabay-Lizenz", None, "Pixabay-Lizenz"),
+        ("Dieses Werk steht unter CC BY 4.0", None, None),
+        ("Das Foto zeigt Regen. Dieser Text: CC BY 4.0", "CC BY 4.0", None),
+        ("Foto: Tom. Text: CC BY 4.0", "CC BY 4.0", None),
+        ("Lizenz: CC BY 4.0", None, None),
+        ("Das Foto steht nicht unter CC BY 4.0", None, None),
+        ("Text: Pixabay-Lizenz", None, None),
+    ],
+)
+def test_the_line_speaks_of_an_image(text: str, quote: str | None, value: str | None) -> None:
+    of = PageText(text=text, page_data={}, url="https://a.example/")
+    said = "Pixabay-Lizenz" if "Pixabay" in text else "CC BY 4.0"
+    found = answer(BASE, of, {IMAGE: quoted(said, quote or text)})[IMAGE]
+    assert found["value"] == value
+    assert value or found["note"]
 
 
 def test_every_word_of_an_author_is_in_the_quote() -> None:
@@ -193,6 +383,52 @@ def test_every_word_of_an_author_is_in_the_quote() -> None:
     assert answer(BASE, of, {AUTHOR: quoted("Müller, Anna", quote)})[AUTHOR]["value"]
     # A part of a word is not that word.
     assert not answer(BASE, of, {AUTHOR: quoted("Web", "Max Web")})[AUTHOR]["value"]
+
+
+@pytest.mark.parametrize(
+    ("quote", "name", "is_there"),
+    [
+        ("Text: Jonas Becker und Eva Sommer", "Jonas Sommer", False),
+        ("Text: Jonas Becker und Eva Sommer", "Eva Sommer", True),
+        ("Text: Jonas Becker, Eva Sommer", "Becker Eva", False),
+        ("Text: Anna", "Text", False),
+        ("Text: Anna", "Anna", True),
+        ("Müller, Anna", "Anna Müller", True),
+        ("Von Anna Müller", "Müller, Anna", True),
+        ("Von Prof. Dr. Anna Müller", "Prof. Anna Müller", True),
+        ("Von Anna Müller", "Dr. Anna Müller", False),
+        ("Autorin: Dr. A. Müller-Lüdenscheidt", "Dr. A. Müller-Lüdenscheidt", True),
+    ],
+)
+def test_the_words_of_a_name_stand_side_by_side(quote: str, name: str, is_there: bool) -> None:
+    of = PageText(text=quote, page_data={}, url="https://a.example/")
+    assert bool(answer(BASE, of, {AUTHOR: quoted([name], quote)})[AUTHOR]["value"]) == is_there
+
+
+def test_people_at_several_places() -> None:
+    text = "Von Anna Müller.\n\nDer Regen.\n\nMit Max Weber."
+    of = PageText(text=text, page_data={}, url="https://a.example/")
+    names = ["Anna Müller", "Max Weber"]
+    quote = "Von Anna Müller ... Mit Max Weber"
+    assert answer(BASE, of, {AUTHOR: quoted(names, quote)})[AUTHOR]["value"] == names
+    assert not answer(BASE, of, {AUTHOR: quoted(["Müller Mit"], quote)})[AUTHOR]["value"]
+    invented = quoted(names, "Von Anna Müller ... Mit Eva Sommer")
+    assert not answer(BASE, of, {AUTHOR: invented})[AUTHOR]["value"]
+    # What is left out of a licence may deny it.
+    of = PageText("Text: nie CC BY 4.0", {}, "https://a.example/")
+    assert not answer(BASE, of, {KEY: quoted("CC BY", "Text: ... CC BY 4.0")})[KEY]["value"]
+
+
+def test_an_object_has_the_words_of_its_quote() -> None:
+    of = PageText("Der Regen. Verlag Nord, Ulm", {}, "https://a.example/")
+    inner = [field("name"), field("place"), field("about", "long_text")]
+    one = field("a", "object", quote=True, fields=inner)
+    raw = {"name": "Erfunden Person", "place": None, "about": None}
+    assert simple(one, quoted(raw, "Der Regen"), of)["value"] is None
+    raw = {"name": "Verlag Nord", "place": "Bonn", "about": "Ein Verlag"}
+    found = simple(one, quoted(raw, "Verlag Nord, Ulm"), of)
+    assert found["value"] == {"name": "Verlag Nord", "about": "Ein Verlag"}
+    assert found["note"] == "Steht nicht im Zitat: Bonn"
 
 
 @pytest.mark.parametrize(

@@ -86,7 +86,9 @@ def test_the_other_modes_put_the_schema_behind_the_constant_part(llm: FakeLlm) -
     for body in (first, second):
         system, user = body["messages"]
         assert system["content"].startswith("Read the page.\n\n")
-        assert system["content"].endswith(json.dumps(SCHEMA, ensure_ascii=False))
+        assert system["content"].endswith(
+            json.dumps(SCHEMA, ensure_ascii=False, separators=(",", ":"))
+        )
         assert user == MESSAGES[1]
     assert MESSAGES[0]["content"] == "Read the page."
 
@@ -131,7 +133,16 @@ def test_openai_is_asked_not_to_keep_the_calls() -> None:
         (failure(403), "auth"),
         (failure(402), "quota"),
         (failure(429, "insufficient_quota"), "quota"),
+        (failure(429, "billing_not_active"), "quota"),
+        (failure(429, None, type_="insufficient_quota"), "quota"),
         (failure(429, "rate_limit_exceeded"), "rate_limit"),
+        (
+            JSONResponse(
+                [{"error": {"code": 400, "message": "API key not valid. Pass one."}}], 400
+            ),
+            "auth",
+        ),
+        (Response(b"[" * 100_000, media_type="application/json"), "server"),
         (failure(404, "model_not_found"), "not_found"),
         (failure(400, "model_not_found"), "not_found"),
         (failure(400), "bad_request"),
@@ -164,6 +175,35 @@ def test_each_error_has_a_kind(llm: FakeLlm, answer: Response, kind: LlmErrorKin
 def test_the_wait_of_a_429(llm: FakeLlm, header: str | None, seconds: float | None) -> None:
     llm.failures = [failure(429, retry_after=header)]
     assert error_of(profile(llm)).retry_after == seconds
+
+
+def test_a_wait_in_milliseconds(llm: FakeLlm) -> None:
+    answer = failure(429)
+    answer.headers["retry-after-ms"] = "1500"
+    llm.failures = [answer]
+    assert error_of(profile(llm)).retry_after == 1.5
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        failure(
+            429,
+            "rate_limit_exceeded",
+            "Request too large for m on tokens per min (TPM): Limit 30000, Requested 40000.",
+            retry_after="3",
+        ),
+        failure(400, "context_length_exceeded", "Reduce the length, or max_tokens."),
+        failure(400, None, "This model's maximum context length is 4096 tokens."),
+        failure(413),
+    ],
+)
+def test_a_request_that_is_too_large_does_not_wait(llm: FakeLlm, answer: Response) -> None:
+    llm.failures = [answer, failure(400)]
+    error = error_of(profile(llm))
+    assert (error.kind, error.too_large) == ("bad_request", True)
+    assert (error.retry_after, error.about) == (None, None)
+    assert not error_of(profile(llm)).too_large
 
 
 def test_answers_that_are_none_are_paid_all_the_same(llm: FakeLlm) -> None:

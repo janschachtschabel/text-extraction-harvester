@@ -60,9 +60,17 @@ _KINDS: Final[dict[int, LlmErrorKind]] = {
 _CODES: Final[dict[str, LlmErrorKind]] = {
     "insufficient_quota": "quota",
     "billing_hard_limit_reached": "quota",
+    "billing_not_active": "quota",
     "model_not_found": "not_found",
     "content_filter": "refused",
 }
+# What endpoints say of a request that is too long, some with a 429, and Google of a wrong key with
+# a 400.
+_TOO_LARGE: Final = re.compile(
+    r"context_length_exceeded|request too large|request_too_large|prompt is too long|"
+    r"maximum context length|exceeds? the (?:available )?context"
+)
+_WRONG_KEY: Final = re.compile(r"api key not valid|api_key_invalid|invalid api key")
 
 
 @dataclass(frozen=True)
@@ -128,7 +136,7 @@ def cost(usage: Usage, profile: Profile) -> Decimal | None:
 def _with_schema(messages: Sequence[ChatMessage], schema: Mapping[str, Any]) -> list[ChatMessage]:
     """The schema at the end of the first system message: it is the same for every page, too, so
     the cache of the endpoint serves it."""
-    text = f"{_SCHEMA_IN_PROMPT}\n{json.dumps(schema, ensure_ascii=False)}"
+    text = f"{_SCHEMA_IN_PROMPT}\n{json.dumps(schema, ensure_ascii=False, separators=(',', ':'))}"
     if not messages or messages[0]["role"] != "system":
         return [{"role": "system", "content": text}, *messages]
     first, *others = messages
@@ -253,9 +261,17 @@ def _retry_after(header: str | None) -> float | None:
     return min(seconds, _MAX_RETRY_AFTER) if math.isfinite(seconds) else None
 
 
-def _setting_in(error: openai.APIStatusError) -> Setting | None:
-    """The setting that a refusal is about. Its text is only searched here and never kept."""
-    text = f"{error.param} {str(error.body)[:5000]}".lower()
+def _wait(headers: Mapping[str, str]) -> float | None:
+    """What the endpoint asks for, also in the milliseconds that some servers send alone."""
+    wait = _retry_after(headers.get("retry-after"))
+    exact = headers.get("retry-after-ms")
+    if wait is None and exact and re.fullmatch(r"[0-9]{1,12}(\.[0-9]{1,6})?", exact):
+        return min(float(exact) / 1000, _MAX_RETRY_AFTER)
+    return wait
+
+
+def _setting_in(text: str) -> Setting | None:
+    """The setting that a refusal is about."""
     if "reasoning_effort" in text or "reasoning effort" in text:
         return "effort"
     if "max_completion_tokens" in text or "max_tokens" in text:
@@ -267,17 +283,24 @@ def _setting_in(error: openai.APIStatusError) -> Setting | None:
 
 def _refusal(error: openai.APIStatusError) -> LlmError:
     status = error.status_code
-    kind = _CODES.get(error.code or "")
+    # Only searched here and never kept.
+    text = f"{error.param} {str(error.body)[:5000]}".lower()
+    codes = [one for one in (error.code, error.type) if isinstance(one, str)]
+    kind = next((_CODES[one] for one in codes if one in _CODES), None)
     if kind is None:
         if status < 400:
             kind = "not_found"  # a redirect: the key goes to no other address
         else:
             kind = _KINDS.get(status, "server" if status >= 500 else "bad_request")
+    if status == 413 or (kind in ("bad_request", "rate_limit") and _TOO_LARGE.search(text)):
+        return LlmError("bad_request", status=status, too_large=True)
+    if kind == "bad_request" and _WRONG_KEY.search(text):
+        kind = "auth"
     return LlmError(
         kind,
-        _retry_after(error.response.headers.get("retry-after")),
+        _wait(error.response.headers),
         status=status,
-        about=_setting_in(error) if kind == "bad_request" else None,
+        about=_setting_in(text) if kind == "bad_request" else None,
     )
 
 
@@ -333,6 +356,6 @@ class LlmClient:
             raise _refusal(error) from None
         except openai.APIConnectionError:
             raise LlmError("unreachable") from None
-        except (openai.OpenAIError, ValueError):  # JSON that is none
+        except (openai.OpenAIError, ValueError, RecursionError):  # JSON that is none
             raise LlmError("server") from None
         return _read(answer, self._profile)

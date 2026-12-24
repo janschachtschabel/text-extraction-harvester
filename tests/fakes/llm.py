@@ -54,10 +54,15 @@ class Reply:
 
 
 def failure(
-    status: int, code: str | None = None, message: str = "No.", *, retry_after: str | None = None
+    status: int,
+    code: str | None = None,
+    message: str = "No.",
+    *,
+    retry_after: str | None = None,
+    type_: str = "error",
 ) -> Response:
     """An error as OpenAI writes it."""
-    error = {"message": message, "type": "error", "param": None, "code": code}
+    error = {"message": message, "type": type_, "param": None, "code": code}
     headers = {} if retry_after is None else {"retry-after": retry_after}
     return JSONResponse({"error": error}, status, headers)
 

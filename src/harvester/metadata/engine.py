@@ -6,10 +6,17 @@ from dataclasses import dataclass, replace
 from typing import Any, Final, Literal, Self
 
 from harvester.metadata.definition import FieldDef, Origin, PageSource, SetDefinition
-from harvester.metadata.licenses import License, is_statement, read_license, read_version
+from harvester.metadata.licenses import (
+    License,
+    is_statement,
+    license_in,
+    place_of,
+    read_license,
+    read_version,
+)
 from harvester.metadata.page_values import Facts, doubt, port, read
 from harvester.metadata.values import as_note, normalize
-from harvester.metadata.vocabulary import Matcher
+from harvester.metadata.vocabulary import Matcher, fold
 
 type ValueOrigin = Origin | Literal["manual"]
 # The first question to the LLM, and with a type of content that only its answer has named, the
@@ -427,18 +434,18 @@ def _said_by_model(
     license_ = None
     if "license" in quotes:
         field, (text, model) = fields["license"], quotes["license"]
-        license_ = read_license(text)
+        license_ = license_in(text)
         if license_:
             said["license"] = _key_for(field, text, license_, matchers), model
             if license_.version:
                 said["license_version"] = license_.version, model
             if license_.is_port:
                 said["port"] = text, None
-        elif field.vocabulary and matchers[field.vocabulary].match(text):
-            said["license"] = text, model
+        elif field.vocabulary and (own := _own_license(field, text, facts, matchers)):
+            said["license"] = own, model
     if "license_version" in quotes and "license_version" not in said:
         text, model = quotes["license_version"]
-        other = read_license(text)
+        other = license_in(text)
         is_same = other and license_ and other.key == license_.key
         if other and other.version and (is_same or "license" not in fields):
             said["license_version"] = other.version, model
@@ -447,6 +454,19 @@ def _said_by_model(
         if is_statement(text):
             said["custom_license"] = text, model
     return said
+
+
+def _own_license(
+    field: FieldDef, quote: str, facts: Facts, matchers: Mapping[str, Matcher]
+) -> str | None:
+    """A licence of a list that a user has made: the quote, or what of the answer is in it."""
+    matcher = matchers[field.vocabulary or ""]
+    if matcher.match(quote):
+        return quote
+    answer = _answer(field, facts)
+    text = _text_of(answer[0]) if answer else None
+    is_there = text and matcher.match(text) and place_of(fold(text), fold(quote))
+    return text if is_there else None
 
 
 def _in_group(
@@ -507,9 +527,11 @@ def version_in(field: FieldDef, raw: object) -> str | None:
 
 
 def _key_for(field: FieldDef, text: str, license_: License, matchers: Mapping[str, Matcher]) -> str:
-    """The licence as the field has it: a list of a user may have the whole text."""
+    """The licence as the field has it: a list of a user may have the whole text, or the name with
+    the version."""
     matcher = matchers[field.vocabulary] if field.vocabulary else None
-    return text if matcher and matcher.match(text) else license_.key
+    names = (text, license_.name) if matcher else ()
+    return next((one for one in names if matcher and matcher.match(one)), license_.key)
 
 
 def _text_of(raw: object) -> str | None:

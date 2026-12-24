@@ -248,13 +248,6 @@ def test_long_labels_go_into_the_prompt_too() -> None:
     assert len(enums(made.schema)) < 3
 
 
-def test_the_schema_in_words_for_other_servers() -> None:
-    made = build(BASE, "base", None, MATCHERS, 8000)
-    assert json.dumps(made.schema, ensure_ascii=False, separators=(",", ":")) in made.prompt_schema
-    system = made.messages({}, None, "https://a.example/", "x", with_schema=True)[0]["content"]
-    assert system == f"{made.system}\n\n{made.prompt_schema}"
-
-
 # What differs from page to page
 
 

@@ -12,7 +12,7 @@ type LlmErrorKind = Literal[
     "quota",  # the account has no money left, or its limit for the month is reached
     "rate_limit",  # 429: too many calls or tokens for now
     "not_found",  # no such model, or no such interface at the address
-    "bad_request",  # the endpoint does not take this request
+    "bad_request",  # the endpoint does not take this request; see ``too_large``
     "server",  # an error of the endpoint, or an answer that cannot be read
     "timeout",
     "unreachable",
@@ -51,7 +51,8 @@ class LlmError(Exception):
     """A call failed. ``retry_after``: the wait in seconds that the endpoint asks for;
     ``status``: its HTTP status; ``usage``: what an answer has used that is no use (``refused``,
     ``cut_off``), since it is paid all the same; ``about``: the setting that it does not take, if
-    it says so."""
+    it says so; ``too_large``: with ``bad_request``, the messages are too long for the model or for
+    the tokens per minute of the account. Waiting does not help, and shorter ones may pass."""
 
     def __init__(
         self,
@@ -61,6 +62,7 @@ class LlmError(Exception):
         status: int | None = None,
         usage: Usage | None = None,
         about: Setting | None = None,
+        too_large: bool = False,
     ) -> None:
         super().__init__(kind if status is None else f"{kind} (HTTP {status})")
         self.kind: LlmErrorKind = kind
@@ -68,6 +70,7 @@ class LlmError(Exception):
         self.status = status
         self.usage = usage
         self.about: Setting | None = about
+        self.too_large = too_large
 
 
 class LlmInputError(Exception):
