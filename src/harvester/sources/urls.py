@@ -100,9 +100,19 @@ def url_key(url: str) -> str:
 
 def node_of(url: str) -> str:
     """The place of a page in the tree: its host and the directory of its path, for example
-    ``example.org/artikel/``. ``url`` has been cleaned."""
-    folders = [one for one in urlsplit(url).path.split("/")[:-1] if one][:MAX_LEVELS]
+    ``example.org/artikel/``. A slash at the end makes no directory: many websites write one after
+    every page, and each page would be a directory of its own. ``url`` has been cleaned."""
+    path = urlsplit(url).path.rstrip("/")
+    folders = [one for one in path.split("/")[:-1] if one][:MAX_LEVELS]
     return _same_escapes("/".join([_site(url), *folders, ""]))
+
+
+def name_of(url: str) -> str:
+    """How a source with this start address is called, unless its user says something else."""
+    parts = urlsplit(url)
+    path = unquote(parts.path).rstrip("/")
+    host = parts.hostname or ""
+    return f"{host}{path}" if path.isprintable() else host
 
 
 def words_of(url: str) -> str:

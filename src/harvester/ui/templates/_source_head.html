@@ -24,7 +24,7 @@
       {% endif %}
       {% if source.kind == "website" and not searching %}
       <form method="post" action="{{ base }}/discover"><button id="source-search"{% if card.found %} class="secondary"{% endif %}>{{ t("source.search_again") if search else t("source.search") }}</button></form>
-      {% elif source.kind == "list" and not run %}
+      {% elif source.kind == "list" and not run and (user.role == "admin" or not source.contract) %}
       <a class="button{{ ' secondary' if card.found }}" id="source-list" href="{{ base }}/list">{{ t("source.new_list") }}</a>
       {% endif %}
     </div>

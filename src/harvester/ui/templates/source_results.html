@@ -10,10 +10,10 @@
         {% for one in formats %}<option value="{{ one }}">{{ t("file_format." ~ one) }}</option>{% endfor %}
       </select>
     </div>
+    {{ checkbox("content", t("files.content"), true, t("files.content_hint")) }}
     <button>{{ t("files.order") }}</button>
     <details class="more" id="file-options">
       <summary>{{ t("worker_form.more") }}</summary>
-      {{ checkbox("content", t("files.content"), true, t("files.content_hint")) }}
       <div class="field">
         <label for="only">{{ t("files.only") }}</label>
         <select id="only" name="only">

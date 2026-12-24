@@ -146,6 +146,12 @@ def warning_text(language: Language, code: str) -> str:
     return translate(language, "record.other_warning", code=code)
 
 
+def license_place(language: Language, code: str) -> str:
+    """Where the worker has found the licence of a page."""
+    key = f"license_place.{code.replace('-', '_')}"
+    return translate(language, key) if key in CATALOGUES[language] else code
+
+
 def render(
     request: Request,
     template: str,
@@ -172,6 +178,7 @@ def render(
         "address": address_of,
         "size": partial(size_text, language),
         "warning": partial(warning_text, language),
+        "license_place": partial(license_place, language),
         "lang": language,
         "languages": LANGUAGES,
         "user": user,

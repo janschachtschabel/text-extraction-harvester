@@ -127,7 +127,7 @@ def test_the_columns_of_the_own_list(
     source_id = add_list(app, [])
     table = read_table("a.csv", b"url;<b>Fach\na.example/1;=1+1\n")
     pages, _ = found_pages(table, 0, None, [1])
-    sources_of(app).replace_list(source_id, pages)
+    sources_of(app).replace_list(source_id, pages, 1)
     add_records(database, clock, source_id, ["https://a.example/1"])
     page = ben.get(f"/sources/{source_id}/results/1").text
     assert "&lt;b&gt;Fach" in page

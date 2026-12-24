@@ -14,6 +14,7 @@ import httpx
 from sqlalchemy import ColumnElement, Row, and_, func, select
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
+from harvester.records.models import Record
 from harvester.sources.models import Page
 from harvester.sources.urls import words_of
 
@@ -47,6 +48,13 @@ class TreeNode:
         if not self.selected:
             return "none"
         return "all" if self.selected == self.total else "some"
+
+
+def shown_title() -> ColumnElement[str | None]:
+    """The title of a page: the one that was read, else the one it was found with, which may be
+    no more than the text of a link."""
+    read = select(Record.title).where(Record.page_id == Page.id).correlate(Page).scalar_subquery()
+    return func.coalesce(read, Page.title)
 
 
 def below(node: str, column: InstrumentedAttribute[str] = Page.node) -> ColumnElement[bool]:
@@ -147,7 +155,7 @@ def _split_nodes(session: Session, source_id: int, nodes: list[str]) -> set[str]
 
 def _samples(session: Session, source_id: int, row: TreeNode) -> list[str]:
     query = (
-        select(Page.title, Page.url)
+        select(shown_title(), Page.url)
         .where(Page.source_id == source_id, covered(row.key, row.origin), Page.gone_at.is_(None))
         .order_by(Page.title.is_(None), Page.id)
         .limit(_SAMPLES)

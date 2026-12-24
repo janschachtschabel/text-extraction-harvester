@@ -194,6 +194,9 @@ class WorkerLoop:
                 if not begun:
                     for job in await self._in_thread(self._ledger.open_jobs, self._view.id):
                         self._track(job)
+                    closed = await self._in_thread(self._ledger.closed_jobs, self._view.id)
+                    for row_id, job_id in closed.items():
+                        self._book.delete(row_id, job_id, open=True)
                     begun = True
                 again_at = await self._step()
                 if self._put_off:
@@ -505,6 +508,7 @@ class WorkerLoop:
         else:
             self._book.deleted(deletion)
             await self._succeeded()
+            await self._in_thread(self._ledger.forget_job, deletion.row_id)
         if deletion.open:
             self._changed()  # a slot is free
 
@@ -541,7 +545,7 @@ class WorkerLoop:
         if await self._in_thread(self._ledger.accepted, batch.row_id, job_id):
             self._track(OpenJob(batch.row_id, job_id, dict(enumerate(batch.urls))))
         else:
-            self._book.delete(job_id, open=True)
+            self._book.delete(batch.row_id, job_id, open=True)
             self._changed()
         self._alarm.ring()
         await self._succeeded()

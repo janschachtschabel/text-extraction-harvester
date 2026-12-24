@@ -8,6 +8,7 @@ from typing import Any, Final, Literal
 from starlette.requests import Request
 from starlette.responses import Response
 
+from harvester.accounts.service import UserView
 from harvester.queue.limits import RequestBudget
 from harvester.queue.store import RunView, WaitReason
 from harvester.sources.discovery import DiscoveryService, DiscoveryView
@@ -47,6 +48,12 @@ def discoveries_of(request: Request) -> DiscoveryService:
     return service
 
 
+def may_change(source: SourceView, user: UserView) -> bool:
+    """Whether the user may change or remove the source, or give it another list. Everybody may
+    search, choose and read."""
+    return user.role == "admin" or not source.contract
+
+
 def is_being_removed(request: Request, source: SourceView) -> bool:
     """Whether a removal is at work, and not one that was broken off."""
     return source.removing_at is not None and source.id in queue_of(request).changing_sources
@@ -75,14 +82,17 @@ class SearchNews:
     notes: Sequence[str]  # its other warnings; texts `search_note.<code>`
     page_errors: Sequence[str]  # of the start page: `error.<code>.what`
     advice: str | None  # a better text than `error.<code>.do`
+    try_http: bool = False  # the website may have nothing at https://
 
 
+_UNREACHED: Final = frozenset({"connection_error", "timeout"})
 _LIMITS: Final = frozenset({"max_pages_reached", "page_limit_reached"})
 
 
-def _search_news(view: DiscoveryView | None) -> SearchNews | None:
+def _search_news(view: DiscoveryView | None, source: SourceView) -> SearchNews | None:
     if view is None:
         return None
+    is_https = (source.start_url or "").startswith("https://")
     known = CATALOGUES["en"]
     # That a worker allows less than was asked for matters only when it was not enough.
     warnings = [one for one in view.warnings if one != "limits_lowered" and one not in _LIMITS]
@@ -94,13 +104,14 @@ def _search_news(view: DiscoveryView | None) -> SearchNews | None:
         + [one for one in warnings if f"search_note.{one}" in known],
         [one for one in warnings if f"search_note.{one}" not in known],
         advice if advice in known else None,
+        is_https and view.error_code in _UNREACHED,
     )
 
 
 def head_values(request: Request, source_id: int, tab: Tab) -> dict[str, Any]:
     card = sources_of(request).card(source_id)
     stage = stage_of(request, card)
-    search = _search_news(discoveries_of(request).latest(source_id))
+    search = _search_news(discoveries_of(request).latest(source_id), card.source)
     runs: list[RunView] = []
     if stage in ("reading", "paused"):
         runs = queue_of(request).runs(source_id=source_id, limit=1)

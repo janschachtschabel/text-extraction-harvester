@@ -12,13 +12,14 @@ from starlette.responses import Response
 
 from harvester.accounts.service import UserView
 from harvester.sources.errors import (
+    AdminNeededError,
     FileError,
     InputProblem,
     NothingToReadError,
     SourceBusyError,
     SourceInputError,
 )
-from harvester.sources.files import found_pages, read_table
+from harvester.sources.files import found_pages, read_pasted, read_table
 from harvester.sources.service import (
     MAX_AT_ONCE,
     MAX_DEPTH,
@@ -53,6 +54,7 @@ from harvester.ui.source_page import (
     discoveries_of,
     estimate,
     head_values,
+    may_change,
     source_page,
     sources_of,
     stage_of,
@@ -91,6 +93,7 @@ _CHOICES: Final[dict[str, tuple[str, ...]]] = {
     "scope": get_args(Scope.__value__),
 }
 assert set(_CHOICES["mode"]) == set(get_args(Mode.__value__))  # noqa: S101 - in our order
+_FULL: Final = 507  # the status when the disk is
 _LIST_NOTES: Final = frozenset({"removed", "removing", "upload_gone"})  # texts `sources.note.<key>`
 
 
@@ -106,6 +109,13 @@ def _input_problem(request: Request, error: SourceInputError) -> Problem:
 
 def _busy(request: Request) -> Problem:
     return Problem(409, translate(language_of(request), "problem.source_in_use"))
+
+
+def _refuse_change(source: SourceView, user: UserView) -> None:
+    """Early, before somebody fills in a form or sends a file. What counts is that the service
+    refuses the change itself."""
+    if not may_change(source, user):
+        raise AdminNeededError
 
 
 # The list
@@ -167,16 +177,17 @@ def _take_upload(
     language = language_of(request)
     text = upload.form["text"].strip()
     problem = None
-    if text and upload.content:
+    if text and upload.name:
         problem = Problem(422, translate(language, "source_input.text_and_file"), "text")
     elif not text and not upload.name:
         problem = Problem(422, translate(language, "source_input.list_missing"), "text")
     else:
         field = "file" if upload.name else "text"
         try:
-            table = read_table(upload.name or "pasted.txt", upload.content or text.encode())
+            table = read_table(upload.name, upload.content) if upload.name else read_pasted(text)
         except FileError as error:
-            problem = Problem(422, translate(language, f"file_error.{error.code}"), field)
+            status = _FULL if error.code == "disk_full" else 422
+            problem = Problem(status, translate(language, f"file_error.{error.code}"), field)
     if problem is not None:
         if source is None:
             return _new_page(request, upload.form, problem)
@@ -201,9 +212,10 @@ def _replace_page(
 
 
 @router.get("/sources/{source_id}/list")
-def new_list(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
+def new_list(request: Request, user: CurrentUser, source_id: RowId) -> Response:
     """Another list for a source that is one."""
     source = sources_of(request).get(source_id)
+    _refuse_change(source, user)
     if source.kind != "list":
         return see_other(f"/sources/{source_id}")
     return _replace_page(request, source, Form())
@@ -214,9 +226,17 @@ def upload_new_list(
     request: Request, user: CurrentUser, source_id: RowId, upload: SentUpload
 ) -> Response:
     source = sources_of(request).get(source_id)
+    _refuse_change(source, user)
     if source.kind != "list":
         return see_other(f"/sources/{source_id}")
     return _take_upload(request, user, upload, source)
+
+
+def _upload_gone(request: Request, user: UserView, token: str) -> Response:
+    """The list does not wait any more. The second one of two clicks goes where the first one
+    goes."""
+    source_id = uploads_of(request).source_of(user.id, token)
+    return see_other("/sources?note=upload_gone" if source_id is None else f"/sources/{source_id}")
 
 
 def _columns_page(
@@ -229,7 +249,7 @@ def _columns_page(
 def choose_columns(request: Request, user: CurrentUser, token: str) -> Response:
     waiting = uploads_of(request).find(user.id, token)
     if waiting is None:
-        return see_other("/sources?note=upload_gone")
+        return _upload_gone(request, user, token)
     title = "" if waiting.title_column is None else str(waiting.title_column)
     url = "" if waiting.url_column is None else str(waiting.url_column)
     form = Form(name=waiting.name, url_column=url, title_column=title, others="on")
@@ -243,7 +263,8 @@ def take_list(request: Request, user: CurrentUser, token: str, form: SentForm) -
     waiting = uploads.find(user.id, token)
     table = None if waiting is None else uploads.table(waiting)
     if waiting is None or table is None:
-        return see_other("/sources?note=upload_gone")
+        with uploads.creating:  # the first one of two clicks may be about to store its source
+            return _upload_gone(request, user, token)
     url_column, title_column = whole_number(form["url_column"]), whole_number(form["title_column"])
     if url_column is None or max(url_column, title_column or 0) >= len(table.columns):
         text = translate(language_of(request), "source_input.column_missing")
@@ -252,22 +273,27 @@ def take_list(request: Request, user: CurrentUser, token: str, form: SentForm) -
     keep = [one for one in others if one not in (url_column, title_column)]
     pages, without = found_pages(table, url_column, title_column, keep)
     if not pages:
-        text = translate(language_of(request), "source_input.no_addresses")
-        return _columns_page(request, waiting, form, Problem(422, text, "url_column"))
+        # With a single column there is nothing to choose.
+        key, field = ("no_addresses", "url_column") if len(table.columns) > 1 else ("no_list", None)
+        text = translate(language_of(request), f"source_input.{key}")
+        return _columns_page(request, waiting, form, Problem(422, text, field))
     source_id = waiting.source_id
     if source_id is None:
-        if not uploads.drop(token):  # the second one of two clicks
-            return see_other("/sources?note=upload_gone")
-        try:
-            source_id = service.create(SourceDraft("list", name=form["name"]), user.id)
-        except SourceInputError as error:
-            again = replace(waiting, token=uploads.keep(user.id, waiting.name, None, table))
-            return _columns_page(request, again, form, _input_problem(request, error))
+        with uploads.creating:
+            if uploads.find(user.id, token) is None:  # the second one of two clicks
+                return _upload_gone(request, user, token)
+            try:
+                source_id = service.create(SourceDraft("list", name=form["name"]), user.id)
+            except SourceInputError as error:
+                return _columns_page(request, waiting, form, _input_problem(request, error))
+            uploads.took(waiting, source_id)
     try:
-        added = service.replace_list(source_id, pages)
+        added = service.replace_list(source_id, pages, user.id)
     except SourceBusyError:
+        if uploads.find(user.id, token) is None:
+            return _upload_gone(request, user, token)
         return _columns_page(request, waiting, form, _busy(request))
-    uploads.drop(token)
+    uploads.took(waiting, source_id)
     counts = urlencode(
         {
             "list": "new" if waiting.source_id is None else "again",
@@ -294,6 +320,18 @@ def discover(request: Request, user: CurrentUser, source_id: RowId) -> Response:
             if latest is None or latest.state not in OPEN_DISCOVERY:  # else two clicks
                 return pages_page(request, source_id, _busy(request))
     return see_other(f"/sources/{source_id}")
+
+
+@router.post("/sources/{source_id}/discover/http")
+def discover_with_http(request: Request, user: CurrentUser, source_id: RowId) -> Response:
+    """Look for the pages at http://, for a website that has nothing at https://."""
+    service = sources_of(request)
+    source = service.get(source_id)
+    address = source.start_url or ""
+    if address.startswith("https://"):
+        draft = replace(_draft_of(source), start_url=f"http://{address.removeprefix('https://')}")
+        service.update(source_id, draft, user.id)
+    return discover(request, user, source_id)
 
 
 @router.post("/sources/{source_id}/discover/cancel")
@@ -498,10 +536,11 @@ def change_source(
 
 @router.post("/sources/{source_id}/remove")
 def remove_source(
-    request: Request, _user: CurrentUser, source_id: RowId, form: SentForm
+    request: Request, user: CurrentUser, source_id: RowId, form: SentForm
 ) -> Response:
     service = sources_of(request)
     source = service.get(source_id)
+    _refuse_change(source, user)
     if form["sure"] != "yes":
         language = language_of(request)
         return render(
@@ -514,7 +553,7 @@ def remove_source(
             return_to=f"/sources/{source_id}/settings",
         )
     try:
-        begin_removal(service, source_id)
+        begin_removal(service, source_id, user.id)
     except SourceBusyError:
         if service.get(source_id).removing_at is None:  # else it is at work already
             text = translate(language_of(request), "problem.source_busy_remove")

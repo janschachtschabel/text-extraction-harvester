@@ -44,6 +44,7 @@ class Job:
 class Deletion:
     """A job that the worker still has to delete. ``open``: it may still take up a slot there."""
 
+    row_id: int
     job_id: str
     open: bool
     tries: int = 0
@@ -61,7 +62,7 @@ class JobBook:
         """The job is over for the queue; ``delete`` it at the worker when there is time."""
         job = self.jobs.pop(row_id, None)
         if job is not None and delete:
-            self.delete(job.job_id, open=open)
+            self.delete(row_id, job.job_id, open=open)
 
     # Polls
 
@@ -139,8 +140,8 @@ class JobBook:
 
     # Deletions
 
-    def delete(self, job_id: str, *, open: bool) -> None:
-        self._deletions.append(Deletion(job_id, open))
+    def delete(self, row_id: int, job_id: str, *, open: bool) -> None:
+        self._deletions.append(Deletion(row_id, job_id, open))
 
     @property
     def closing(self) -> int:

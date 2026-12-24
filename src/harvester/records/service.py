@@ -53,7 +53,7 @@ def store_result(session: Session, task: Task, result: PageResult) -> None:
         return
     now = task.finished_at
     assert now is not None  # noqa: S101 - the queue has just finished it
-    code = None if result.error is None else result.error.code
+    code = result.error_code
     state: str = result.status
     if state == "partial" and _has_lost_most(session, page, result):
         state, code = "failed", code or "content_too_short"

@@ -15,7 +15,7 @@ _WAIT: Final = 1.0  # seconds; a small source is gone by then
 _log = structlog.get_logger(__name__)
 
 
-def begin_removal(sources: SourceService, source_id: int) -> None:
+def begin_removal(sources: SourceService, source_id: int, by: int) -> None:
     """Remove the source, or go on with a removal that was broken off. Returns when that is done or
     after a second; what the service refuses it refuses at once, and that is raised here. The end of
     the process breaks the removal off, and `SourceView.removing_at` stays."""
@@ -23,7 +23,7 @@ def begin_removal(sources: SourceService, source_id: int) -> None:
 
     def remove() -> None:
         try:
-            sources.remove(source_id)
+            sources.remove(source_id, by)
         except SourceError as error:
             result.set_exception(error)
         except Exception as error:

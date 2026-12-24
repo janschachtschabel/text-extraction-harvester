@@ -18,7 +18,7 @@ from starlette.responses import Response
 
 from harvester.accounts.service import Language
 from harvester.sources.errors import NodeNotFoundError
-from harvester.sources.service import PageFilter, PageView, SourceService
+from harvester.sources.service import PageFilter, PageView, SourceCard, SourceService
 from harvester.sources.tree import TreeNode
 from harvester.sources.urls import words_of
 from harvester.ui.forms import Form, Problem, RowId, SentForm, whole_number
@@ -156,8 +156,13 @@ def _values(request: Request, view: View, loaded: Collection[str] = ()) -> dict[
         "place": place,
         "shown": tuple(_SHOWN),
         "title_of": _title_of,
-        "first_time": not values["card"].selected and values["card"].open == values["card"].found,
+        "first_time": _is_first_time(values["card"]),
     }
+
+
+def _is_first_time(card: SourceCard) -> bool:
+    """Whether nobody has decided anything yet, so that no page counts as new."""
+    return not card.selected and card.open == card.found
 
 
 def _title_of(page: PageView) -> str:
@@ -222,7 +227,14 @@ def source_branch(request: Request, _user: CurrentUser, source_id: RowId) -> Res
         return see_other(view.path())
     service = sources_of(request)
     tree = _branches(service, View(source_id), language_of(request), view.node, ())
-    return render(request, "_tree.html", tree=tree, view=View(source_id), key=view.node)
+    return render(
+        request,
+        "_tree.html",
+        tree=tree,
+        view=View(source_id),
+        key=view.node,
+        first_time=_is_first_time(service.card(source_id)),
+    )
 
 
 @router.post("/sources/{source_id}/decide")

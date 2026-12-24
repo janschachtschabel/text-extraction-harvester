@@ -377,7 +377,7 @@ class DiscoveryService:
             await self._read_overview(order, collector, index, url)
         if collector.problem is not None:
             raise _FailedError(collector.problem)
-        await self._in_thread(self._end, order, "finished", None)
+        await self._in_thread(self._end, order, "finished", None, collector)
 
     async def _worker(
         self, order: _Order, needs: Needs, *, alone: bool = False, avoid: int | None = None
@@ -658,7 +658,13 @@ class DiscoveryService:
                 row.outside = max(row.outside, collector.outside)
                 row.blocked = max(row.blocked, collector.blocked)
 
-    def _end(self, order: _Order, state: DiscoveryState, code: str | None) -> None:
+    def _end(
+        self,
+        order: _Order,
+        state: DiscoveryState,
+        code: str | None,
+        collector: Collector | None = None,
+    ) -> None:
         with self._database.write() as session:
             try:
                 row = self._row(session, order)
@@ -676,6 +682,10 @@ class DiscoveryService:
                     )
                 )
                 row.stage = row.stage | {"missing": session.scalar(unseen)}
+            if collector is not None:
+                # Meanwhile these were the largest ones so far, but a sitemap can name an address
+                # that a link was not allowed to lead to.
+                row.outside, row.blocked = collector.outside, collector.blocked
             row.state, row.error_code, row.finished_at = state, code, self._now()
             row.warnings = [one for one in row.warnings if one != code]
             found = row.found

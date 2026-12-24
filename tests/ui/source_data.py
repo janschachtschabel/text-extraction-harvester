@@ -53,7 +53,7 @@ def add_website(
 
 def add_list(app: FastAPI, urls: Iterable[str], name: str = "My list") -> int:
     source_id = sources_of(app).create(SourceDraft("list", name=name), 1)
-    sources_of(app).replace_list(source_id, [FoundPage(url, "file") for url in urls])
+    sources_of(app).replace_list(source_id, [FoundPage(url, "file") for url in urls], 1)
     return source_id
 
 

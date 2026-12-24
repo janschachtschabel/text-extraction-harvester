@@ -25,6 +25,7 @@ FIRST_PAUSE: Final = 60  # seconds for a website that names no time; doubled eac
 LONGEST_PAUSE: Final = 900
 _NEVER_AGAIN: Final = "bot_protection"  # a refusal is respected, whatever the worker says
 _MAX_MESSAGE: Final = 500
+_JOBS_LAST: Final = timedelta(days=1)  # at a worker, which then drops them by itself
 _KEEP_PAUSES: Final = timedelta(days=1)  # after their end; then a website begins anew
 
 type PageOutcome = Literal["done", "partial", "failed", "retried"]
@@ -113,6 +114,23 @@ class Ledger:
                 for row in rows
                 if row.job_id is not None
             ]
+
+    def closed_jobs(self, worker_id: int) -> dict[int, str]:
+        """The jobs, by their rows, that were closed lately and that the worker may still have,
+        since the process ended before it could delete them."""
+        with self._database.read() as session:
+            rows = session.execute(
+                select(WorkerJob.id, WorkerJob.job_id).where(
+                    WorkerJob.closed_at > self._now() - _JOBS_LAST,
+                    WorkerJob.worker_id == worker_id,
+                )
+            )
+            return {row_id: job_id for row_id, job_id in rows if job_id is not None}
+
+    def forget_job(self, row_id: int) -> None:
+        """The worker does not have this closed job any more."""
+        with self._database.write() as session:
+            session.execute(update(WorkerJob).where(WorkerJob.id == row_id).values(job_id=None))
 
     def accepted(self, row_id: int, job_id: str) -> bool:
         """The worker has the batch. False: it is not wanted any more, since the run has been
@@ -275,7 +293,7 @@ def _queue_again(task: Task, not_before: datetime | None) -> None:
 
 def _note_result(task: Task, result: PageResult) -> None:
     error, data = result.error, result.data
-    task.error_code = None if error is None else error.code
+    task.error_code = result.error_code
     task.error_message = None if error is None else error.message[:_MAX_MESSAGE]
     task.upstream_status = None if data is None else data.upstream_status
     task.mode_used = None if data is None else data.mode_used

@@ -48,7 +48,7 @@ def source_id(database: Database, clock: Clock, sources: SourceService) -> int:
     """The list "Schöne Liste" with the pages 1 to 4, which have records."""
     source_id = sources.create(SourceDraft("list", name="Schöne Liste"), 1)
     pages = [FoundPage(f"{SITE}{n}", "file", extra={"Fach": f"F{n}"}) for n in range(1, 5)]
-    sources.replace_list(source_id, pages)
+    sources.replace_list(source_id, pages, 1)
     add_records(database, clock, source_id, range(1, 5))
     return source_id
 
@@ -194,7 +194,7 @@ def test_a_name_without_letters(
 def test_which_records(sources: SourceService, source_id: int, exports: ExportService) -> None:
     """Selected is what "read" would read: neither unticked pages nor those that are gone."""
     sources.decide_pages(source_id, [2], take=False)
-    sources.replace_list(source_id, [FoundPage(f"{SITE}{n}", "file") for n in (1, 2, 4)])
+    sources.replace_list(source_id, [FoundPage(f"{SITE}{n}", "file") for n in (1, 2, 4)], 1)
 
     assert urls(built(exports, source_id)) == ["1", "4"]
     assert urls(built(exports, source_id, only="all")) == ["1", "2", "3", "4"]
@@ -233,7 +233,7 @@ def test_an_export_while_a_run_writes(
 ) -> None:
     """It has the state of its beginning, and the writer does not wait."""
     pages = [FoundPage(f"{SITE}{n}", "file") for n in range(1, 9)]
-    sources.replace_list(source_id, pages)
+    sources.replace_list(source_id, pages, 1)
     left = iter(range(5, 9))
 
     def write() -> None:
@@ -419,7 +419,7 @@ def test_the_files_go_with_the_source(
     try:
         path = built(exports, source_id)
         assert exports.list_exports()[0].expires_at == clock() + timedelta(days=2)
-        state.sources.remove(source_id)
+        state.sources.remove(source_id, 1)
         until(lambda: not path.exists())
     finally:
         exports.stop()
@@ -471,7 +471,7 @@ def test_the_memory_for_20_000_records(
     database: Database, clock: Clock, source_id: int, sources: SourceService, tmp_path: Path
 ) -> None:
     pages = [FoundPage(f"{SITE}{n}", "file") for n in range(1, 20_001)]
-    sources.replace_list(source_id, pages)
+    sources.replace_list(source_id, pages, 1)
     add_records(database, clock, source_id, range(5, 20_001))
     with database.write() as session:
         text = "".join(f"word{n} " for n in range(600))[:5000]

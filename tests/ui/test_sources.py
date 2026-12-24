@@ -132,9 +132,12 @@ def test_a_file(app: FastAPI, ben: TestClient, tmp_path: Path) -> None:
         ("https://www.a.example/1", "Brüche"),
         ("https://a.example/2", "Zellen"),
     ]
-    # The second one of two clicks finds the list of sources.
-    again = ben.post(answer.headers["location"], data=form)
-    assert again.headers["location"] == "/sources?note=upload_gone"
+    # The second one of two clicks goes where the first one went, and so does the way back.
+    for again in (
+        ben.post(answer.headers["location"], data=form),
+        ben.get(answer.headers["location"]),
+    ):
+        assert again.headers["location"] == "/sources/1"
     assert "It may have been created already" in text_of(ben.get("/sources?note=upload_gone").text)
     assert len(sources_of(app).list_sources()) == 1
 

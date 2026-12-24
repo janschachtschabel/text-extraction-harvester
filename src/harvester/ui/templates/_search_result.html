@@ -5,10 +5,14 @@
 <div class="notice notice-error" id="search-failed">
   <p><strong>{{ t("search.failed") }} {{ error(view.error_code or "internal_error", "what") }}</strong>
     {{ t(search.advice) if search.advice else error(view.error_code or "internal_error", "do") }}</p>
+  {% if search.try_http and (user.role == "admin" or not source.contract) %}
+  <p>{{ t("search.try_http") }}</p>
+  <form method="post" action="/sources/{{ source.id }}/discover/http"><button class="secondary small" id="search-http">{{ t("search.use_http") }}</button></form>
+  {% endif %}
   <p><a id="search-with-list" href="/sources/new">{{ t("search.use_list") }}</a> · <a id="search-settings" href="/sources/{{ source.id }}/settings">{{ t("search.use_overview") }}</a></p>
 </div>
 {% elif search.more_pages %}
-<div class="notice notice-warn" id="search-limit"><p>{{ t("search.more_pages") }}</p></div>
+<div class="notice notice-warn" id="search-limit"><p>{{ t("search.more_pages") }} {{ t("search.more_pages_admin") if user.role == "admin" else t("search.more_pages_user") }}</p></div>
 {% endif %}
 {% if view.state != "failed" or view.found %}
 <details class="search-result" id="search-result">

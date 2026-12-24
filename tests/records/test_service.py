@@ -37,7 +37,7 @@ def source_id(database: Database, clock: Clock) -> int:
     sources = SourceService(database, clock)
     source_id = sources.create(SourceDraft("list", name="List"), 1)
     pages = [FoundPage(f"{SITE}{name}", "file", title=f"Listed {name}") for name in "abc"]
-    sources.replace_list(source_id, pages)
+    sources.replace_list(source_id, pages, 1)
     return source_id
 
 
@@ -338,7 +338,7 @@ def test_the_list_has_pages_of_50(
     database: Database, clock: Clock, source_id: int, records: RecordService
 ) -> None:
     pages = [FoundPage(f"{SITE}{n}", "file") for n in range(51)]
-    SourceService(database, clock).replace_list(source_id, pages)
+    SourceService(database, clock).replace_list(source_id, pages, 1)
     for page_id in range(4, 55):
         store(database, clock, read(), page_id)
 

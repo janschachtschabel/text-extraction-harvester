@@ -17,7 +17,7 @@ from harvester.records.service import RecordNotFoundError
 from harvester.sources.errors import AdminNeededError, SourceNotFoundError
 from harvester.ui.forms import BUSY_RETRY_SECONDS
 from harvester.ui.i18n import CATALOGUES
-from harvester.ui.session import visitor
+from harvester.ui.session import for_live_part, visitor
 from harvester.ui.templating import render
 from harvester.workers.errors import WorkerNotFoundError
 
@@ -75,13 +75,21 @@ def _not_found(request: Request, _error: Exception) -> Response:
     return error_page(request, 404)
 
 
+def _no_source(request: Request, error: Exception) -> Response:
+    """Of a page that is still open somewhere: it goes to the list, where the source is missing."""
+    if for_live_part(request):
+        return Response(status_code=204, headers={"hx-redirect": "/sources"})
+    return _not_found(request, error)
+
+
 def add_error_pages(app: FastAPI) -> None:
     app.add_exception_handler(HTTPException, _http_error)
     app.add_exception_handler(OperationalError, _database_error)
     app.add_exception_handler(BusyError, _busy)
     app.add_exception_handler(AdminNeededError, _admin_needed)
+    app.add_exception_handler(SourceNotFoundError, _no_source)
     for error in (
         *(UserNotFoundError, WorkerNotFoundError, RunNotFoundError),
-        *(SourceNotFoundError, RecordNotFoundError, ExportNotFoundError),
+        *(RecordNotFoundError, ExportNotFoundError),
     ):
         app.add_exception_handler(error, _not_found)

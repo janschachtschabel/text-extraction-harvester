@@ -168,8 +168,8 @@ def test_samples_are_titles_or_words(
 def test_the_numbers_of_a_row(sources: SourceService, database: Database, clock: Clock) -> None:
     add_users(database)
     source_id = sources.create(SourceDraft("list", "Liste"), 1)
-    sources.replace_list(source_id, [FoundPage(f"{SITE}/{n}", "file") for n in range(5)])
-    sources.replace_list(source_id, [FoundPage(f"{SITE}/{n}", "file") for n in range(1, 5)])
+    sources.replace_list(source_id, [FoundPage(f"{SITE}/{n}", "file") for n in range(5)], 1)
+    sources.replace_list(source_id, [FoundPage(f"{SITE}/{n}", "file") for n in range(1, 5)], 1)
     ids = [page.id for page in sources.pages(source_id, PageFilter()).items]
     sources.decide_pages(source_id, ids[:1], False)
 

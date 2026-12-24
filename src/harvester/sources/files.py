@@ -57,6 +57,18 @@ def read_table(name: str, content: bytes) -> Table:
         raise FileError("unreadable") from None
 
 
+def read_pasted(text: str) -> Table:
+    """Read what somebody has put into a text field: an address in every line, or cells that were
+    copied from a spreadsheet."""
+    # A tab is in no address. A semicolon may be in some, but hardly in all of them.
+    cut = [line for line in text.splitlines() if ";" in line]
+    widths = {line.count(";") for line in text.splitlines() if line.strip()}
+    is_table = "\t" in text or (
+        bool(cut) and (len(widths) == 1 or any(clean_url(line) is None for line in cut))
+    )
+    return read_table("pasted.csv" if is_table else "pasted.txt", text.encode("utf-8", "replace"))
+
+
 def found_pages(
     table: Table, url_column: int, title_column: int | None, keep: Sequence[int]
 ) -> tuple[list[FoundPage], list[int]]:

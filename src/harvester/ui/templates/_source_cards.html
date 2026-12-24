@@ -9,11 +9,13 @@
     <p class="state">{{ state_pill(t, one.stage) }}</p>
   </div>
   {% if one.stage == "removal_broken" %}
-  <p>{{ t("sources.removal_broken") }}</p>
+  <p>{{ t("sources.removal_broken") }}{% if source.contract and user.role != "admin" %} {{ t("queue.tell_admin") }}{% endif %}</p>
+  {% if user.role == "admin" or not source.contract %}
   <form method="post" action="/sources/{{ source.id }}/remove">
     <input type="hidden" name="sure" value="yes">
     <button class="secondary" id="{{ name }}-remove">{{ t("sources.remove_again") }}<span class="visually-hidden"> {{ source.name }}</span></button>
   </form>
+  {% endif %}
   {% elif one.stage == "removing" %}
   <p class="muted">{{ t("sources.removing") }}</p>
   {% else %}

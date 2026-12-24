@@ -275,6 +275,19 @@ class PageResult(_Answer):
     data: PageData | None = None
     error: PageError | None = None
 
+    @property
+    def error_code(self) -> str | None:
+        """The code of the error, with two more than the worker has: it says ``target_http_error``
+        for a page that is not there as well as for a website in trouble."""
+        if self.error is None:
+            return None
+        status = None if self.data is None else self.data.upstream_status
+        if self.error.code != "target_http_error" or status is None or status < 429:
+            return self.error.code
+        if status in (429, 503):
+            return "target_busy"
+        return "target_failed" if status >= 500 else self.error.code
+
 
 class JobItem(_Answer):
     """One page of a job; ``result`` is there once ``state`` is ``done``."""

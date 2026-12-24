@@ -13,7 +13,6 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final, Literal, cast
-from urllib.parse import urlsplit
 
 import structlog
 from pydantic import ValidationError
@@ -48,8 +47,16 @@ from harvester.sources.errors import (
     SourceNotFoundError,
 )
 from harvester.sources.models import Discovery, Page, SelectionRule, Source
-from harvester.sources.tree import Decision, TreeNode, below, children, covered, decide
-from harvester.sources.urls import clean_url, node_of, url_key
+from harvester.sources.tree import (
+    Decision,
+    TreeNode,
+    below,
+    children,
+    covered,
+    decide,
+    shown_title,
+)
+from harvester.sources.urls import clean_url, name_of, node_of, url_key
 from harvester.workers.client import ExtractOptions, Format, Mode, Scope
 
 type SourceKind = Literal["website", "list", "search"]
@@ -62,6 +69,7 @@ MAX_PER_MINUTE: Final = 6000
 MAX_AT_ONCE: Final = 200
 PAGE_SIZE: Final = 50
 LINK: Final = "link"  # the origin that says the least
+_WEAK_ORIGINS: Final = {LINK: 0, "feed": 1, "overview": 1}  # any other one says more
 _MAX_NAME: Final = 200
 _MAX_NOTE: Final = 2000
 _CHUNK: Final = 5000  # pages in one transaction
@@ -75,7 +83,7 @@ class SourceDraft:
     """What a user enters. Only a website has the first three fields after ``name``."""
 
     kind: SourceKind
-    name: str = ""  # of a website, empty: its host
+    name: str = ""  # of a website, empty: its address
     start_url: str | None = None
     overview_urls: Sequence[str] = ()
     scope: Scope = "host"
@@ -221,7 +229,7 @@ def _checked(draft: SourceDraft) -> dict[str, Any]:
         overview = list(dict.fromkeys(url for url in cleaned if url is not None))
         if None in cleaned or len(overview) > MAX_OVERVIEW_URLS:
             raise SourceInputError("overview_urls_invalid")
-    name = draft.name.strip() or (urlsplit(start_url).hostname if start_url else None)
+    name = draft.name.strip() or (name_of(start_url)[:_MAX_NAME] if start_url else None)
     if not name:
         raise SourceInputError("name_missing")
     if len(name) > _MAX_NAME or not name.isprintable():
@@ -335,11 +343,18 @@ def prepare(pages: Iterable[FoundPage]) -> PreparedPages:
             known += 1
             if _is_better_title(row, before["origin"], before["title"]):
                 before["title"] = row["title"]
-            if before["origin"] == LINK:
-                before["origin"] = row["origin"]
+            before["origin"] = better_origin(str(before["origin"]), str(row["origin"]))
             for name in ("type_guess", "lastmod", "extra"):
                 before[name] = row[name] or before[name]
     return PreparedPages(list(rows.values()), Added(known=known, invalid=invalid))
+
+
+def better_origin(known: str, other: str) -> str:
+    """Which of two places where a page was found says more about it: a list of the website, such
+    as a sitemap or the posts of WordPress, then its feed, then a link. Else the first one."""
+    strongest = max(_WEAK_ORIGINS.values()) + 1
+    is_better = _WEAK_ORIGINS.get(other, strongest) > _WEAK_ORIGINS.get(known, strongest)
+    return other if is_better else known
 
 
 def _is_better_title(row: Mapping[str, Any], origin: str, title: str | None) -> bool:
@@ -435,13 +450,14 @@ class SourceService:
             (card,) = _cards(session, [_source(session, source_id)])
         return card
 
-    def remove(self, source_id: int) -> None:
-        """Delete a source with its pages and records. It goes in portions, so that others can
+    def remove(self, source_id: int, by: int) -> None:
+        """Delete a source with its pages and records; one with contract mode only for an admin,
+        since the note on the agreement goes with it. It goes in portions, so that others can
         write in between. The first one marks the source with ``removing_at``: from then on
         nothing else can begin with it, and when the removal is broken off, also by the end of
         the process, the next call of this goes on with it."""
         some = select(Page.id).where(Page.source_id == source_id).limit(_REMOVE_CHUNK)
-        with self._changing(source_id, removing=True):
+        with self._changing(source_id, by, removing=True):
             while self._delete_pages(some):
                 pass
             with self._database.write() as session:
@@ -460,9 +476,10 @@ class SourceService:
             )
 
     @contextmanager
-    def _changing(self, source_id: int, *, removing: bool = False) -> Iterator[None]:
-        """Have the source for a change in several transactions. `SourceBusyError` before
-        anything is written, if a run, a discovery or another such change is not over."""
+    def _changing(self, source_id: int, by: int, *, removing: bool = False) -> Iterator[None]:
+        """Have the source for a change in several transactions. Before anything is written:
+        `AdminNeededError` if it has contract mode on and the user ``by`` is no admin, and
+        `SourceBusyError` if a run, a discovery or another such change is not over."""
         changing = self._queue.changing_sources
         mine = False
         try:
@@ -472,6 +489,8 @@ class SourceService:
                 source = _source(session, source_id)
                 if source.kind != "list" and not removing:
                     raise ValueError("only a list can be replaced")
+                if source.contract:
+                    _require_admin(session, by)
                 if source_id in changing or session.scalar(select(_is_running(source_id))):
                     raise SourceBusyError
                 if removing:
@@ -509,8 +528,9 @@ class SourceService:
         ready = pages if isinstance(pages, PreparedPages) else prepare(pages)
         return ready.left_out + self._store(session, source_id, ready.rows, decision=decision)
 
-    def replace_list(self, source_id: int, pages: Iterable[FoundPage]) -> Added:
-        """Make ``pages`` the pages of a list. Those that are missing now are marked as gone and
+    def replace_list(self, source_id: int, pages: Iterable[FoundPage], by: int) -> Added:
+        """Make ``pages`` the pages of a list; with contract mode only an admin may, or anybody
+        could have any website read in it. Those that are missing now are marked as gone and
         keep their decision and their record. Without a usable address nothing changes.
 
         A source has room for `MAX_PAGES` pages that are not gone. Those that are gone and have
@@ -525,7 +545,7 @@ class SourceService:
         kept, left = values[:MAX_PAGES], len(values[MAX_PAGES:])
         result += Added(over_limit=left)
         keys = [row["url_key"] for row in kept]
-        with self._changing(source_id):
+        with self._changing(source_id, by):
             for start in range(0, len(kept), _CHUNK):
                 with self._database.write() as session:
                     chunk = kept[start : start + _CHUNK]
@@ -615,7 +635,7 @@ class SourceService:
             if page is None:
                 continue
             url, node = (row["url"], row["node"]) if whole_list else (page.url, page.node)
-            origin = row["origin"] if page.origin == LINK else page.origin
+            origin = better_origin(page.origin, row["origin"])
             choice, by = page.decision, page.decided_by
             if decision is not None or by != "user":
                 choice, by = decided(node, origin)
@@ -646,8 +666,9 @@ class SourceService:
             total = session.scalar(select(func.count()).select_from(Page).where(*wanted)) or 0
             pages = max((total + PAGE_SIZE - 1) // PAGE_SIZE, 1)
             page = min(max(page, 1), pages)
+            columns = {name: getattr(Page, name) for name in PageView.__dataclass_fields__}
             query = (
-                select(*(getattr(Page, name) for name in PageView.__dataclass_fields__))
+                select(*(columns | {"title": shown_title()}).values())
                 .where(*wanted)
                 .order_by(Page.node, Page.id)
                 .limit(PAGE_SIZE)
@@ -783,7 +804,7 @@ def _matching(source_id: int, filter: PageFilter) -> list[ColumnElement[bool]]:
     elif filter.read_state is not None:
         wanted.append(Page.read_state == filter.read_state)
     if filter.text:
-        wanted.append(or_(contains(Page.url, filter.text), contains(Page.title, filter.text)))
+        wanted.append(or_(contains(Page.url, filter.text), contains(shown_title(), filter.text)))
     if filter.gone is not None:
         wanted.append(Page.gone_at.is_not(None) if filter.gone else Page.gone_at.is_(None))
     return wanted

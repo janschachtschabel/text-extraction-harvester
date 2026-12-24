@@ -26,6 +26,7 @@
   </form>
 </section>
 {% endif %}
+{% if user.role == "admin" or not source.contract %}
 <section class="card settings-card" aria-labelledby="remove-title">
   <h2 id="remove-title">{{ t("source.remove") }}</h2>
   <p>{{ t("source.remove_text") }}</p>
@@ -34,3 +35,4 @@
     <button class="secondary" id="remove">{{ t("source.remove") }}</button>
   </form>
 </section>
+{% endif %}

@@ -12,7 +12,7 @@ from functools import lru_cache
 from typing import Any, Final
 from urllib.parse import parse_qsl, unquote, urlsplit
 
-from harvester.sources.service import LINK, FoundPage
+from harvester.sources.service import LINK, FoundPage, better_origin
 from harvester.sources.urls import clean_url, url_key
 from harvester.workers.client import JobItem, PageData, Scope, SitemapPart
 
@@ -102,6 +102,7 @@ class Collector:
         self._sitemap_items: set[int] = set()
         self._waiting: dict[int, _Sitemap] = {}
         self._waiting_below: defaultdict[int | None, list[int]] = defaultdict(list)
+        self._redirected: dict[str, _Address] = {}  # the start page, by the key of its address
         self._start_error: str | None = None
         self._sitemap_error: str | None = None  # of the start sitemap
         self._warnings: dict[str, None] = {}
@@ -154,14 +155,14 @@ class Collector:
             result = item.result
             if result is None or result.data is None or result.data.site is None:
                 if item.index == 0 and result is not None and result.error is not None:
-                    self._start_failed(result.error.code)
+                    self._start_failed(result.error_code or "internal_error")
                 continue
             data, site = result.data, result.data.site
             for warning in _WARNINGS.intersection(data.warnings):
                 self.warn(warning)
             error = None
             if result.status == "failed":
-                error = "internal_error" if result.error is None else result.error.code
+                error = result.error_code or "internal_error"
             if site.role == "page":
                 self._take_page(item, data, error)
             elif site.role in ("sitemap", "sitemap_part"):
@@ -192,8 +193,11 @@ class Collector:
             final_url = clean_url(data.final_url or "")
             if final_url is not None and self._sitemap_key is None:
                 self._start_at(final_url)  # as the worker does it, also after an error
-                if not self._is_inside(url):
-                    url = final_url
+                start, target = _address(url), _address(final_url)
+                if error is None and start and target and start.key != target.key:
+                    # A sitemap names the target, and links name both: it is one page.
+                    self._redirected[start.key] = target
+                url = final_url
         if self._sitemap_key is not None:
             return
         if error is None:
@@ -252,10 +256,6 @@ class Collector:
 
     # One address
 
-    def _is_inside(self, raw: str) -> bool:
-        address = _address(raw)
-        return address is not None and self._has(address)
-
     def _has(self, address: _Address) -> bool:
         if self._folder:
             return address.host == self._host and address.path.startswith(self._folder)
@@ -271,6 +271,7 @@ class Collector:
         address = _address(page.url)
         if address is None:
             return
+        address = self._redirected.get(address.key, address)
         if not self._has(address):
             self._outside.add(hash(address.key))
             return
@@ -286,7 +287,7 @@ class Collector:
         before = known.page
         after = replace(
             before,
-            origin=page.origin if before.origin == LINK else before.origin,
+            origin=better_origin(before.origin, page.origin),
             title=title if worth > known.worth else before.title,
             type_guess=before.type_guess or page.type_guess,
             lastmod=before.lastmod or page.lastmod,

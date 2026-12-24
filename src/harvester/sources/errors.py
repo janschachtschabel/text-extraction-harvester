@@ -28,6 +28,7 @@ type FileProblem = Literal[
     "unknown_format",
     "unreadable",
     "no_rows",
+    "disk_full",
 ]
 
 

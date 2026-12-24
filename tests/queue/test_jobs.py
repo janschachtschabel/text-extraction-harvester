@@ -73,7 +73,7 @@ def test_two_failed_calls_are_too_few(book: JobBook, job: Job) -> None:
 
 
 def test_what_holds_a_slot_is_deleted_first(book: JobBook) -> None:
-    book.delete("done", open=False)
+    book.delete(9, "done", open=False)
     book.close(1)
 
     assert book.closing == 1

@@ -165,11 +165,11 @@ def test_a_source_that_is_not_there(sources: SourceService, database: Database) 
         lambda: sources.get(9),
         lambda: sources.card(9),
         lambda: sources.update(9, WEBSITE, ANNA),
-        lambda: sources.remove(9),
+        lambda: sources.remove(9, BEN),
         lambda: sources.start_run(9, ANNA, only_unread=False),
         lambda: sources.decide_node(9, "example.org/", "", True),
         lambda: sources.decide_pages(9, [1], True),
-        lambda: sources.replace_list(9, found("/a")),
+        lambda: sources.replace_list(9, found("/a"), BEN),
         lambda: add(sources, database, 9, found("/a")),
     ):
         with pytest.raises(SourceNotFoundError):
@@ -178,8 +178,8 @@ def test_a_source_that_is_not_there(sources: SourceService, database: Database) 
 
 def test_the_cards(sources: SourceService, database: Database, site: int, clock: Clock) -> None:
     paper = sources.create(SourceDraft("list", "a list"), BEN)
-    sources.replace_list(paper, found(*(f"/{n}" for n in range(6))))
-    sources.replace_list(paper, found(*(f"/{n}" for n in range(1, 6))))
+    sources.replace_list(paper, found(*(f"/{n}" for n in range(6))), BEN)
+    sources.replace_list(paper, found(*(f"/{n}" for n in range(1, 6))), BEN)
     pages = stored(database, paper)
     for path, state in (("/1", "success"), ("/2", "partial"), ("/3", "failed")):
         change_page(database, pages[path].id, read_state=state)
@@ -227,7 +227,7 @@ def test_a_removal_that_breaks_off_goes_on(
 ) -> None:
     monkeypatch.setattr(module, "_REMOVE_CHUNK", 2)
     paper = sources.create(SourceDraft("list", "Liste"), BEN)
-    sources.replace_list(paper, found(*(f"/{n}" for n in range(9))))
+    sources.replace_list(paper, found(*(f"/{n}" for n in range(9))), BEN)
     run_id = sources.start_run(paper, BEN, only_unread=False)
     with database.write() as session:
         session.execute(update(Run).values(state="finished"))
@@ -242,7 +242,7 @@ def test_a_removal_that_breaks_off_goes_on(
 
     monkeypatch.setattr(sources, "_delete_pages", fail_later)
     with pytest.raises(OSError, match="disk full"):
-        sources.remove(paper)
+        sources.remove(paper, BEN)
 
     # As after a restart: another service, which has nothing in memory.
     again = SourceService(database, clock)
@@ -250,19 +250,19 @@ def test_a_removal_that_breaks_off_goes_on(
     assert len(stored(database, paper)) == 5
     for call in (
         lambda: again.start_run(paper, BEN, only_unread=False),
-        lambda: again.replace_list(paper, found("/x")),
+        lambda: again.replace_list(paper, found("/x"), BEN),
         lambda: add(again, database, paper, found("/x")),
         lambda: QueueStore(database, clock).retry_failed(run_id),
     ):
         with pytest.raises(SourceBusyError):
             call()
     assert len(stored(database, paper)) == 5
-    again.remove(paper)
+    again.remove(paper, BEN)
     with pytest.raises(SourceNotFoundError):
         again.get(paper)
     # Its id is not used again, nor are those of its pages.
     new = again.create(SourceDraft("list", "Liste"), BEN)
-    again.replace_list(new, found("/a"))
+    again.replace_list(new, found("/a"), BEN)
     assert new > paper
     assert stored(database, new)["/a"].id > 9
 
@@ -277,7 +277,7 @@ def test_nothing_begins_while_a_source_changes(
 ) -> None:
     """All that others may try between two transactions of a change is refused, without a trace."""
     paper = sources.create(SourceDraft("list", "Liste"), BEN)
-    sources.replace_list(paper, found("/a", "/b", "/c"))
+    sources.replace_list(paper, found("/a", "/b", "/c"), BEN)
     run_id = sources.start_run(paper, BEN, only_unread=False)
     with database.write() as session:
         session.execute(update(Run).values(state="finished"))
@@ -287,8 +287,8 @@ def test_nothing_begins_while_a_source_changes(
 
     def meddle(some: Any) -> int:
         for call in (
-            lambda: sources.remove(paper),
-            lambda: sources.replace_list(paper, found("/x")),
+            lambda: sources.remove(paper, BEN),
+            lambda: sources.replace_list(paper, found("/x"), BEN),
             lambda: sources.start_run(paper, BEN, only_unread=False),
             lambda: sources._queue.retry_failed(run_id),
             lambda: add(sources, database, paper, found("/x")),
@@ -300,15 +300,15 @@ def test_nothing_begins_while_a_source_changes(
 
     monkeypatch.setattr(sources, "_delete_pages", meddle)
     if first == "remove":
-        sources.remove(paper)
+        sources.remove(paper, BEN)
         with pytest.raises(SourceNotFoundError):
             sources.get(paper)
     else:
         monkeypatch.setattr(module, "MAX_PAGES", 2)  # so that old pages have to go
-        assert sources.replace_list(paper, found("/d")) == Added(added=1)
+        assert sources.replace_list(paper, found("/d"), BEN) == Added(added=1)
         live = [one for one, page in stored(database, paper).items() if page.gone_at is None]
         assert live == ["/d"]
-        assert sources.replace_list(paper, found("/e")) == Added(added=1)  # it is free again
+        assert sources.replace_list(paper, found("/e"), BEN) == Added(added=1)  # it is free again
     assert len(refused) >= 5
 
 
@@ -320,7 +320,7 @@ def test_two_at_the_same_moment(
     paper = sources.create(SourceDraft("list", "Liste"), BEN)
     lists = {name: found(*(f"/{name}{n}" for n in range(60))) for name in "ab"}
     results = in_parallel(
-        [lambda name=name: sources.replace_list(paper, lists[name]) for name in lists]  # type: ignore[misc]
+        [lambda name=name: sources.replace_list(paper, lists[name], BEN) for name in lists]  # type: ignore[misc]
     )
     done = [one for one in results if isinstance(one, Added)]
     assert done
@@ -336,13 +336,13 @@ def test_two_at_the_same_moment(
 
 def test_a_paused_run_keeps_the_source(sources: SourceService, database: Database) -> None:
     paper = sources.create(SourceDraft("list", "Liste"), BEN)
-    sources.replace_list(paper, found("/a"))
+    sources.replace_list(paper, found("/a"), BEN)
     run_id = sources.start_run(paper, BEN, only_unread=False)
     sources._queue.pause(run_id)
     with pytest.raises(SourceBusyError):
-        sources.replace_list(paper, found("/b"))
+        sources.replace_list(paper, found("/b"), BEN)
     with pytest.raises(SourceBusyError):
-        sources.remove(paper)
+        sources.remove(paper, BEN)
     assert list(stored(database, paper)) == ["/a"]
     assert sources.get(paper).removing_at is None
 
@@ -366,13 +366,13 @@ def test_remove(
     add_record(database, clock, site, 1)
 
     with pytest.raises(SourceBusyError):
-        sources.remove(site)
+        sources.remove(site, BEN)
     QueueStore(database, clock).cancel(run_id)
     with pytest.raises(SourceBusyError):
-        sources.remove(site)
+        sources.remove(site, BEN)
     with database.write() as session:
         session.execute(update(Discovery).values(state="finished"))
-    sources.remove(site)
+    sources.remove(site, BEN)
 
     with database.read() as session:
         assert session.scalars(select(Source.id)).all() == [other]
@@ -408,7 +408,7 @@ def test_found_pages(sources: SourceService, database: Database, site: int, cloc
     assert (a.url, a.origin, a.title) == (f"{SITE}/a", "sitemap:a.xml", "? Neu")
     assert (a.type_guess, a.first_seen_at, a.last_seen_at) == ("content", first, clock())
     assert (b.origin, b.title, b.lastmod, b.extra) == (
-        "feed",
+        "wordpress:post",  # a list of the website says more than its feed
         None,
         "2026-12-01",
         {"Fach": "Mathe"},
@@ -463,7 +463,7 @@ def test_a_list_that_is_replaced_often(
 
     def upload(name: str, count: int) -> Added:
         clock.advance(minutes=1)
-        return sources.replace_list(paper, found(*(f"/{name}{n}" for n in range(count))))
+        return sources.replace_list(paper, found(*(f"/{name}{n}" for n in range(count))), BEN)
 
     def live() -> set[str]:
         return {path for path, page in stored(database, paper).items() if page.gone_at is None}
@@ -480,7 +480,7 @@ def test_a_list_that_is_replaced_often(
     assert upload("f", 25) == Added(added=20, over_limit=5)
     assert live() == {f"/f{n}" for n in range(20)}
     # Pages that are gone take no room from others, but those that come back do.
-    sources.replace_list(paper, found(*(f"/f{n}" for n in range(19))))
+    sources.replace_list(paper, found(*(f"/f{n}" for n in range(19))), BEN)
     again = add(sources, database, paper, found("/a9", "/x"), decision="selected")
     assert again == Added(known=1, over_limit=1)
 
@@ -490,7 +490,7 @@ def test_an_upload_that_breaks_off(
 ) -> None:
     monkeypatch.setattr(module, "_CHUNK", 2)
     paper = sources.create(SourceDraft("list", "Liste"), BEN)
-    sources.replace_list(paper, found("/a", "/b"))
+    sources.replace_list(paper, found("/a", "/b"), BEN)
     store, calls = sources._store, []
 
     def fail_later(*args: Any, **values: Any) -> Added:
@@ -502,12 +502,12 @@ def test_an_upload_that_breaks_off(
     new = found("/b", "/c", "/d", "/e")
     monkeypatch.setattr(sources, "_store", fail_later)
     with pytest.raises(OSError, match="disk full"):
-        sources.replace_list(paper, new)
+        sources.replace_list(paper, new, BEN)
     # Old and new ones together: nothing is lost.
     assert [path for path, page in stored(database, paper).items() if page.gone_at is None] == [
         *("/a", "/b", "/c")
     ]
-    assert sources.replace_list(paper, new) == Added(added=2, known=2)
+    assert sources.replace_list(paper, new, BEN) == Added(added=2, known=2)
     gone = [path for path, page in stored(database, paper).items() if page.gone_at is not None]
     assert gone == ["/a"]
 
@@ -541,7 +541,7 @@ def test_a_list(
     monkeypatch.setattr(module, "_CHUNK", 2)
     paper = sources.create(SourceDraft("list", "Liste"), BEN)
     first = [*found("/a", "/b/", "/b/c", origin="file"), FoundPage("b.example", "file")]
-    assert sources.replace_list(paper, [*first, *first[:1]]) == Added(added=4, known=1)
+    assert sources.replace_list(paper, [*first, *first[:1]], BEN) == Added(added=4, known=1)
     assert set(decisions(database, paper).values()) == {("selected", "rule")}
     with database.read() as session:
         rules = session.scalars(select(SelectionRule).order_by(SelectionRule.node)).all()
@@ -559,32 +559,32 @@ def test_a_list(
         *(FoundPage(f"{host}.example/x", "file") for host in ("b", "c")),
         *found("/b/d", origin="file"),
     ]
-    assert sources.replace_list(paper, second) == Added(added=3, known=1)
+    assert sources.replace_list(paper, second, BEN) == Added(added=3, known=1)
     pages = stored(database, paper)
     gone = {path for path, page in pages.items() if page.gone_at is not None}
     assert gone == {"/a", "/b/c", "https://b.example/"}
     assert decisions(database, paper) == {
         "/a": ("rejected", "user"),
-        "http://example.org/b/": ("rejected", "rule"),  # as the list has it now
+        "http://example.org/b/": ("selected", "rule"),  # as the list has it now, and beside /b/c
         "/b/c": ("rejected", "rule"),
         "https://b.example/": ("rejected", "rule"),
         "https://b.example/x": ("rejected", "rule"),
         "https://c.example/x": ("selected", "rule"),  # a host that is new
         "/b/d": ("rejected", "rule"),
     }
-    sources.replace_list(paper, first)
+    sources.replace_list(paper, first, BEN)
     pages = stored(database, paper)
     assert pages["/a"].gone_at is None
     assert (pages["/a"].decision, pages["/a"].decided_by) == ("rejected", "user")
     assert pages["https://c.example/x"].gone_at == clock()
 
-    assert sources.replace_list(paper, [FoundPage("?", "file")]) == Added(invalid=1)
+    assert sources.replace_list(paper, [FoundPage("?", "file")], BEN) == Added(invalid=1)
     assert stored(database, paper)["/a"].gone_at is None
 
 
 def test_a_website_is_not_replaced(sources: SourceService, site: int) -> None:
     with pytest.raises(ValueError, match="list"):
-        sources.replace_list(site, found("/a"))
+        sources.replace_list(site, found("/a"), BEN)
 
 
 # The selection
@@ -687,7 +687,8 @@ def test_decisions_agree_with_a_slow_reference(
             paths = {f"/{folders}{dice.randrange(6)}" for _ in range(3)}
             for path in paths:
                 before = pages.get(path, ("", "link"))[1]
-                kept = origin if before == "link" else before
+                worth = {"link": 0, "feed": 1, "sitemap:a.xml": 2}
+                kept = origin if worth[origin] > worth[before] else before
                 pages[path] = (f"example.org/{folders}", kept)
             add(sources, database, site, found(*paths, origin=origin))
         elif action == "tick":
@@ -789,8 +790,8 @@ def test_start_run(sources: SourceService, database: Database, clock: Clock) -> 
     paper = sources.create(draft, ANNA)
     with pytest.raises(NothingToReadError):
         sources.start_run(paper, BEN, only_unread=False)
-    sources.replace_list(paper, found("/gone", "/a", "/b", "/c", "/d"))
-    sources.replace_list(paper, found("/a", "/b", "/c", "/d"))
+    sources.replace_list(paper, found("/gone", "/a", "/b", "/c", "/d"), ANNA)
+    sources.replace_list(paper, found("/a", "/b", "/c", "/d"), ANNA)
     ids = {path: page.id for path, page in stored(database, paper).items()}
     sources.decide_pages(paper, [ids["/d"]], False)
     change_page(database, ids["/a"], read_state="success")
@@ -846,8 +847,8 @@ def test_a_large_source(sources: SourceService, shape: str) -> None:
         return result
 
     paper = sources.create(SourceDraft("list", "Groß"), BEN)
-    timed("add", lambda: sources.replace_list(paper, pages))
-    timed("again", lambda: sources.replace_list(paper, pages))
+    timed("add", lambda: sources.replace_list(paper, pages, BEN))
+    timed("again", lambda: sources.replace_list(paper, pages, BEN))
     (root,) = timed("roots", lambda: sources.tree(paper))
     assert root.total == 50_000
     rows = timed("tree", lambda: sources.tree(paper, root.key))
