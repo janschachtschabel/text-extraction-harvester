@@ -353,10 +353,11 @@ class WorkerService:
 
     def record_check(
         self, worker_id: int, result: CheckResult, used: ClientData | None = None
-    ) -> None:
-        """Store what a check or another call showed, and the state that follows from it. A
-        worker that is off stays off. ``used``: what the call was made with; when the address or
-        the key has been changed since, the result says nothing about the worker and is dropped.
+    ) -> WorkerState | None:
+        """Store what a check or another call showed, and return the state that follows from it.
+        A worker that is off stays off. ``used``: what the call was made with; when the address or
+        the key has been changed since, the result says nothing about the worker: it is dropped,
+        and the answer is None.
         """
         with self._database.write() as session:
             worker = _worker(session, worker_id)
@@ -364,7 +365,7 @@ class WorkerService:
                 worker.base_url,
                 worker.key_sealed,
             ):
-                return
+                return None
             worker.address = result.address or worker.address
             problem = result.error
             if result.info is not None:
@@ -380,6 +381,7 @@ class WorkerService:
                 worker.last_error, worker.last_error_at = problem, self._now()
             if worker.enabled:
                 self._set_state(worker, _state_after(problem))
+            return cast(WorkerState, worker.state)
 
     def _set_state(self, worker: Worker, state: WorkerState) -> None:
         if worker.state == state:

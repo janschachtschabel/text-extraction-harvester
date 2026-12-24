@@ -7,6 +7,8 @@ from fastapi import FastAPI
 
 from harvester.accounts.service import AccountService
 from harvester.db import Database, utcnow
+from harvester.queue.dispatcher import Dispatcher
+from harvester.queue.store import QueueStore
 from harvester.secrets import SecretBox
 from harvester.settings import Settings
 from harvester.tracing import TraceMiddleware
@@ -37,7 +39,10 @@ def create_public_app(
         started_at=app.state.started_at,
         now=now,
     )
-    app.state.workers = WorkerService(database, secrets, now)
+    workers = app.state.workers = WorkerService(database, secrets, now)
+    queue = app.state.queue = QueueStore(database, now)
+    # The server starts and stops it. Where it does not run, runs only wait.
+    app.state.dispatcher = Dispatcher(database, workers, queue, now=now)
 
     add_ui(app)
     # Added last, so it is the outermost middleware and sees every request.

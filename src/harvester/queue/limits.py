@@ -1,0 +1,107 @@
+"""Rates in memory: pages per website and IP group, and requests per worker. No clock of its own."""
+
+import math
+from collections import deque
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Final
+
+BURST_SECONDS: Final = 10  # a bucket holds so many seconds' worth of pages
+KEEP: Final = timedelta(hours=1)  # so long the book knows when a group sent a site its last page
+_ALMOST_ONE: Final = 1 - 1e-6  # against rounding: a token that is due counts
+_MINUTE: Final = timedelta(minutes=1)
+_SHARE: Final = 0.7  # of the requests that a worker allows
+_POLL_SHARE: Final = 0.5  # of these; the rest is for batches, deletions and checks
+_POLL_SECONDS: Final = 2.0
+
+type SiteGroup = tuple[str, str]  # a website and the IP group that visits it
+
+
+@dataclass(frozen=True)
+class SiteLimit:
+    """What one website gets from one IP group."""
+
+    pages_per_minute: int
+    pages_at_once: int
+
+    @property
+    def burst(self) -> float:
+        return max(1.0, self.pages_per_minute * BURST_SECONDS / 60)
+
+
+@dataclass
+class _Bucket:
+    tokens: float
+    at: datetime
+
+
+class RateBook:
+    """A token bucket per website and IP group. One that is not in the book is full."""
+
+    def __init__(self) -> None:
+        self._buckets: dict[SiteGroup, _Bucket] = {}
+
+    def __len__(self) -> int:
+        return len(self._buckets)
+
+    def tokens(self, key: SiteGroup, limit: SiteLimit, now: datetime) -> float:
+        bucket = self._buckets.get(key)
+        if bucket is None:
+            return limit.burst
+        seconds = max((now - bucket.at).total_seconds(), 0.0)
+        tokens = min(limit.burst, bucket.tokens + seconds * limit.pages_per_minute / 60)
+        return math.ceil(tokens) if math.ceil(tokens) - tokens < 1 - _ALMOST_ONE else tokens
+
+    def take(self, key: SiteGroup, limit: SiteLimit, now: datetime) -> None:
+        """One page is sent."""
+        self._buckets[key] = _Bucket(max(self.tokens(key, limit, now) - 1, 0.0), now)
+
+    def next_token(self, key: SiteGroup, limit: SiteLimit, now: datetime) -> datetime:
+        missing = 1 - self.tokens(key, limit, now)
+        return now + timedelta(seconds=max(missing, 0.0) * 60 / limit.pages_per_minute)
+
+    def last_sent(self, key: SiteGroup) -> datetime | None:
+        bucket = self._buckets.get(key)
+        return None if bucket is None else bucket.at
+
+    def replay(self, sent: Iterable[tuple[SiteGroup, SiteLimit, datetime]]) -> None:
+        """Enter what was sent before a restart, in any order."""
+        for key, limit, moment in sorted(sent, key=lambda one: one[2]):
+            self.take(key, limit, moment)
+
+    def prune(self, now: datetime) -> None:
+        """Forget the buckets that have long been full."""
+        self._buckets = {key: one for key, one in self._buckets.items() if now - one.at < KEEP}
+
+
+class RequestBudget:
+    """At most 70 % of the requests that a worker allows, in any 60 seconds."""
+
+    def __init__(self) -> None:
+        self.per_minute: int | None = None  # of the worker; None: no limit
+        self._taken: deque[datetime] = deque()
+
+    @property
+    def _allowed(self) -> int | None:
+        return None if self.per_minute is None else max(1, int(self.per_minute * _SHARE))
+
+    def free_at(self, now: datetime) -> datetime:
+        """When the next request may go out: ``now``, or later."""
+        while self._taken and self._taken[0] + _MINUTE <= now:
+            self._taken.popleft()
+        allowed = self._allowed
+        if allowed is None or len(self._taken) < allowed:
+            return now
+        return self._taken[-allowed] + _MINUTE
+
+    def take(self, now: datetime) -> None:
+        self.free_at(now)  # drops what is over
+        self._taken.append(now)
+
+    def poll_seconds(self, jobs: int) -> float:
+        """How often one of ``jobs`` jobs is asked for."""
+        allowed = self._allowed
+        if allowed is None:
+            return _POLL_SECONDS
+        return max(_POLL_SECONDS, 60 * jobs / (allowed * _POLL_SHARE))

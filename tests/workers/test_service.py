@@ -348,10 +348,11 @@ def test_a_check_of_the_old_key_or_address_does_not_count(
     given = {"base_url": view.base_url, "key": ""} | change
     workers.update(view.id, "Uno", given["base_url"], given["key"], 20, None)
 
-    workers.record_check(view.id, CheckResult(error="unauthorized"), used)
+    assert workers.record_check(view.id, CheckResult(error="unauthorized"), used) is None
     assert (only(workers).state, only(workers).last_error) == ("unreachable", None)
 
-    workers.record_check(view.id, CheckResult(info=info()), workers.client_data(view.id))
+    present = workers.client_data(view.id)
+    assert workers.record_check(view.id, CheckResult(info=info()), present) == "ready"
     assert only(workers).state == "ready"
 
 

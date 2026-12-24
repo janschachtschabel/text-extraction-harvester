@@ -29,7 +29,9 @@ One container, SQLite in one volume, a user interface in German and English.
    log line.
 6. **Database:** exactly one process. All access goes through `Database.read()` and
    `Database.write()`; routes that use it are plain `def`. A schema change is a new migration in
-   `src/harvester/migrations/versions/`, equal to the models (tested).
+   `src/harvester/migrations/versions/`, equal to the models (tested). The dispatcher of the
+   queue (`src/harvester/queue/`) runs in the same process and calls the database in one thread of
+   its own; keep write transactions short, and parse and compute outside them.
 7. **CSP:** `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:;
    connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`. No inline
    script or style. Every main action works without JavaScript.

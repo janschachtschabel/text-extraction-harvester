@@ -8,13 +8,17 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy.orm import Session
 
+from conftest import Clock
 from harvester import internal
 from harvester.app import create_public_app
 from harvester.db import Database, create_db_engine
 from harvester.internal import Readiness, create_internal_app
+from harvester.queue.dispatcher import Dispatcher
+from harvester.queue.store import QueueStore
 from harvester.secrets import SecretBox
 from harvester.settings import Settings
 from harvester.workers.service import WorkerService
+from queue_tools import OPTIONS
 
 
 def client_for(database: Database, readiness: Readiness | None = None) -> TestClient:
@@ -73,6 +77,47 @@ def test_ready_does_not_wait_long_for_the_database(
     assert client.get("/ready").status_code == 200
 
 
+def test_ready_needs_the_dispatcher(database: Database) -> None:
+    running = [True]
+    readiness = Readiness(lambda: running[0])
+    readiness.mark_listening()
+    client = client_for(database, readiness)
+
+    assert client.get("/ready").status_code == 200
+    running[0] = False
+    assert client.get("/ready").status_code == 503
+
+
+def test_the_metrics_of_the_queue(database: Database, secrets: SecretBox, clock: Clock) -> None:
+    store, workers = QueueStore(database, clock), WorkerService(database, secrets, clock)
+    store.create_run("Run", ["https://example.org/1", "https://example.org/2", "x"], OPTIONS)
+    worker = workers.add("One", "https://one.example", "key")
+    app = create_internal_app(database, readiness=Readiness(), queue=store, workers=workers)
+    client = TestClient(app)
+
+    text = client.get("/metrics").text
+    assert 'harvester_tasks{state="queued"} 2.0' in text
+    assert 'harvester_tasks{state="failed"} 1.0' in text
+    assert f'harvester_worker_state{{state="unreachable",worker_id="{worker.id}"}} 1.0' in text
+    assert 'harvester_pages_total{outcome="retried"}' in text
+
+    workers.set_enabled(worker.id, False)
+    text = client.get("/metrics").text
+    assert f'harvester_worker_state{{state="off",worker_id="{worker.id}"}} 1.0' in text
+    assert "unreachable" not in text
+
+
+def test_the_metrics_without_the_database(secrets: SecretBox, clock: Clock, tmp_path: Path) -> None:
+    broken = Database(create_db_engine(tmp_path / "missing" / "harvester.db"))
+    store, workers = QueueStore(broken, clock), WorkerService(broken, secrets, clock)
+    app = create_internal_app(broken, readiness=Readiness(), queue=store, workers=workers)
+
+    response = TestClient(app).get("/metrics")
+
+    assert response.status_code == 200
+    assert "python_info" in response.text
+
+
 def test_metrics(database: Database) -> None:
     response = client_for(database).get("/metrics")
 
@@ -104,3 +149,5 @@ def test_the_public_app_carries_its_state(database: Database, secrets: SecretBox
     assert state.now() == moment
     assert state.started_at == moment
     assert isinstance(state.workers, WorkerService)
+    assert isinstance(state.queue, QueueStore)
+    assert isinstance(state.dispatcher, Dispatcher)

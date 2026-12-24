@@ -7,7 +7,8 @@ the secret key before a port opens. ``/ready``
 1. ``/ready`` turns 503 at once, while both servers keep serving for ``SHUTDOWN_DRAIN_SECONDS``
    (a second signal ends this wait early);
 2. the public server stops accepting connections and gives requests in flight
-   ``GRACEFUL_SHUTDOWN_SECONDS`` to finish;
+   ``GRACEFUL_SHUTDOWN_SECONDS`` to finish; at the same time the dispatcher of the queue stops
+   (at most 8 s), and the batches at the workers are taken up again at the next start;
 3. the internal server stops, so ``/health`` and ``/metrics`` answer until the end.
 
 The compose files give this 30 s (``stop_grace_period``) before Docker kills the container; a
@@ -37,6 +38,7 @@ from harvester.db import (
 )
 from harvester.internal import Readiness, create_internal_app
 from harvester.logging import configure_logging
+from harvester.queue.dispatcher import Dispatcher
 from harvester.secrets import SecretBox, SecretKeyError
 from harvester.settings import ConfigError, Settings, load_settings
 from harvester.workers.service import stores_keys
@@ -90,9 +92,15 @@ def _server(app: FastAPI, host: str, port: int, readiness: Readiness | None = No
 
 
 async def _serve(
-    public: _Server, internal: _Server, readiness: Readiness, *, drain_seconds: float
+    public: _Server,
+    internal: _Server,
+    readiness: Readiness,
+    dispatcher: Dispatcher,
+    *,
+    drain_seconds: float,
 ) -> None:
-    """Run both servers until a signal, then shut down in the order the module describes."""
+    """Run both servers and the dispatcher until a signal, then shut down in the order the module
+    describes."""
     loop = asyncio.get_running_loop()
     asked = asyncio.Event()  # first signal: begin the shutdown
     hurry = asyncio.Event()  # second signal: end the drain early
@@ -104,6 +112,7 @@ async def _serve(
 
     for sig in _HANDLED_SIGNALS:
         loop.add_signal_handler(sig, on_signal)
+    dispatcher.start()
     public_task = asyncio.create_task(public.serve())
     internal_task = asyncio.create_task(internal.serve())
     waiting = asyncio.create_task(asked.wait())
@@ -118,29 +127,36 @@ async def _serve(
                 async with asyncio.timeout(drain_seconds):
                     await hurry.wait()
         public.should_exit = True
-        await public_task  # raises a failure of the server itself
+        # Side by side: a plain `docker stop` has 10 s for everything.
+        stopping = asyncio.create_task(dispatcher.stop())
+        try:
+            await public_task  # raises a failure of the server itself
+        finally:
+            await stopping
         internal.should_exit = True
         await internal_task
     finally:
+        await dispatcher.stop()  # does nothing the second time
         waiting.cancel()
         for sig in _HANDLED_SIGNALS:
             loop.remove_signal_handler(sig)
 
 
 async def _run(settings: Settings, database: Database, secrets: SecretBox) -> None:
-    readiness = Readiness()
-    public = _server(
-        create_public_app(settings, database, secrets),
-        settings.public_host,
-        settings.public_port,
-        readiness,
-    )
+    app = create_public_app(settings, database, secrets)
+    dispatcher: Dispatcher = app.state.dispatcher
+    readiness = Readiness(lambda: dispatcher.healthy)
+    public = _server(app, settings.public_host, settings.public_port, readiness)
     internal = _server(
-        create_internal_app(database, readiness=readiness),
+        create_internal_app(
+            database, readiness=readiness, queue=app.state.queue, workers=app.state.workers
+        ),
         settings.internal_host,
         settings.internal_port,
     )
-    await _serve(public, internal, readiness, drain_seconds=settings.shutdown_drain_seconds)
+    await _serve(
+        public, internal, readiness, dispatcher, drain_seconds=settings.shutdown_drain_seconds
+    )
 
 
 def main() -> None:

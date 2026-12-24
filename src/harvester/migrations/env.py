@@ -5,6 +5,7 @@ from alembic import context
 # The models put their tables into the metadata.
 from harvester.accounts import models as _accounts  # noqa: F401
 from harvester.db import Base
+from harvester.queue import models as _queue  # noqa: F401
 from harvester.workers import models as _workers  # noqa: F401
 
 context.configure(

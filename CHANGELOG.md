@@ -22,4 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   `harvester-admin restore` puts it back; `harvester-admin reset-password` helps a locked-out admin.
 - Keys for other services are stored encrypted, with a secret key that the first start creates.
 - `harvester-admin forget-worker-keys` lets the harvester start again after the secret key is lost.
+- A queue spreads the pages of all runs over the workers: fairly between runs and websites, within
+  a limit per website and server address, with retries, pauses for websites that ask for one, and
+  without losing a page when a worker or the harvester stops.
 - A second harvester on the same data does not start.

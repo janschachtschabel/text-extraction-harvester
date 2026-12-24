@@ -1,0 +1,506 @@
+"""What users see and steer: runs with their counters, tasks, figures per worker.
+
+All methods use the database and block, so async code calls them in a thread. After a change that
+sends or stops pages, call ``Dispatcher.wake()``; without it the change counts a little later.
+"""
+
+from collections import Counter, defaultdict
+from collections.abc import Callable, Collection, Sequence
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from typing import Any, Final, Literal, Protocol, cast
+from urllib.parse import urlsplit
+
+import structlog
+from sqlalchemy import Select, exists, func, insert, select, update
+from sqlalchemy.orm import Session
+
+from harvester.db import Database
+from harvester.queue.models import Run, SitePause, Task
+from harvester.workers.client import MAX_URL_LENGTH, ExtractOptions, PageResult
+from harvester.workers.models import Worker
+
+type RunState = Literal["active", "paused", "finished", "cancelled"]
+type TaskState = Literal["queued", "sent", "done", "partial", "failed", "cancelled"]
+# Why an active run with waiting pages has none in work.
+type WaitReason = Literal[
+    "no_worker",  # none is registered or switched on
+    "no_contract_worker",  # none that is on has an admin key and unblock mode
+    "no_ready_worker",  # all that could do it are limited, faulty or unreachable
+    "sites_paused",  # every website that has waiting pages asked for a pause
+    "retry_wait",  # every waiting page has its next attempt later
+]
+
+TASK_STATES: Final[tuple[TaskState, ...]] = (
+    "queued",
+    "sent",
+    "done",
+    "partial",
+    "failed",
+    "cancelled",
+)
+PAGE_SIZE: Final = 50
+_INVALID_URL: Final = "invalid_url"
+_CHUNK: Final = 5000
+_RATE_MINUTES: Final = 10
+_LAST_TASKS: Final = 200
+
+_log = structlog.get_logger(__name__)
+
+
+class ResultHandler(Protocol):
+    """Stores what was read. It is called in the transaction that finishes a task (state
+    ``done``, ``partial`` or ``failed``), at most once for each finish, and its changes are
+    committed with it. When a page was lost for good without an answer, ``result`` is a failure
+    without data. If it raises, its changes are undone and the page counts as failed."""
+
+    def __call__(self, session: Session, task: Task, result: PageResult) -> None: ...
+
+
+def ignore_result(session: Session, task: Task, result: PageResult) -> None:
+    """The handler that does nothing."""
+
+
+class RunNotFoundError(Exception):
+    """There is no such run."""
+
+    def __init__(self) -> None:
+        super().__init__("no such run")
+
+
+@dataclass(frozen=True)
+class RunView:
+    id: int
+    title: str
+    kind: str
+    state: RunState
+    contract: bool
+    pages_per_minute: int
+    pages_at_once: int
+    created_by: int | None
+    created_at: datetime
+    finished_at: datetime | None
+    counts: dict[TaskState, int]  # every state is there
+    errors: dict[str, int]  # the failed pages by error code, most frequent first
+    waits: WaitReason | None
+
+    @property
+    def total(self) -> int:
+        return sum(self.counts.values())
+
+    @property
+    def open(self) -> int:
+        return self.counts["queued"] + self.counts["sent"]
+
+
+@dataclass(frozen=True)
+class TaskFilter:
+    """Which tasks to list; None: any."""
+
+    run_id: int | None = None
+    worker_id: int | None = None
+    state: TaskState | None = None
+    error_code: str | None = None
+    text: str | None = None  # somewhere in the address
+
+
+@dataclass(frozen=True)
+class TaskView:
+    id: int
+    run_id: int
+    run_title: str
+    position: int
+    url: str
+    host: str
+    state: TaskState
+    attempts: int
+    not_before: datetime | None
+    worker_id: int | None
+    error_code: str | None  # of the last attempt, also while the page waits for the next one
+    error_message: str | None
+    upstream_status: int | None
+    mode_used: str | None
+    sent_at: datetime | None
+    finished_at: datetime | None
+
+
+@dataclass(frozen=True)
+class TaskPage:
+    items: Sequence[TaskView]
+    total: int
+    page: int  # from 1
+    pages: int  # at least 1
+
+
+@dataclass(frozen=True)
+class WorkerStats:
+    in_work: int = 0
+    finished_today: int = 0  # since midnight, UTC
+    pages_per_minute: float = 0.0  # over the last 10 minutes
+    average_seconds: float | None = None  # from sending to the result, of the last 200 pages
+    error_share: float | None = None  # failed ones among the last 200 pages, 0 to 1
+    last_error: str | None = None  # the code of the last failure among them
+    last_error_at: datetime | None = field(default=None)
+
+
+def _site_of(url: str) -> str | None:
+    """The host of an address that a worker can read, else None."""
+    if len(url) > MAX_URL_LENGTH or not url.isprintable():
+        return None
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+    except ValueError:
+        return None
+    return host if parts.scheme in ("http", "https") and host else None
+
+
+def finish_idle_runs(session: Session, run_ids: Collection[int], now: datetime) -> None:
+    """End those of the runs that have no page left to read."""
+    session.flush()
+    rest = exists().where(Task.run_id == Run.id, Task.state.in_(("queued", "sent")))
+    ended = session.scalars(
+        update(Run)
+        .where(Run.id.in_(run_ids), Run.state.in_(("active", "paused")), ~rest)
+        .values(state="finished", finished_at=now)
+        .returning(Run.id),
+        execution_options={"synchronize_session": False},
+    ).all()
+    for run_id in ended:
+        _log.info("run_finished", run_id=run_id)
+
+
+class QueueStore:
+    """Safe to use from several threads."""
+
+    def __init__(self, database: Database, now: Callable[[], datetime]) -> None:
+        self._database = database
+        self._now = now
+
+    # Steering
+
+    def create_run(
+        self,
+        title: str,
+        urls: Sequence[str],
+        options: ExtractOptions,
+        *,
+        kind: str = "harvest",
+        contract: bool = False,
+        pages_per_minute: int = 60,
+        pages_at_once: int = 8,
+        created_by: int | None = None,
+    ) -> int:
+        """Queue ``urls`` in their order, the same one only once. An address that no worker can
+        read fails at once with ``invalid_url``. ``contract`` and not the options decides about
+        contract mode, so that the caller has to ask for it."""
+        if options.contract and not contract:
+            raise ValueError("contract mode has to be asked for with contract=True")
+        if pages_per_minute < 1 or pages_at_once < 1:
+            raise ValueError("a run needs at least 1 page per minute and 1 at once")
+        now = self._now()
+        rows: list[dict[str, Any]] = []
+        for position, url in enumerate(dict.fromkeys(url.strip() for url in urls)):
+            host = _site_of(url)
+            rows.append(
+                {
+                    "position": position,
+                    # Half a character, which JSON can carry, does not go into the database.
+                    "url": url.encode("utf-8", "backslashreplace").decode(),
+                    "host": host or "",
+                    "state": "queued" if host else "failed",
+                    "attempts": 0,
+                    "error_code": None if host else _INVALID_URL,
+                    "finished_at": None if host else now,
+                }
+            )
+        if not rows:
+            raise ValueError("a run needs at least one page")
+        with self._database.write() as session:
+            run = Run(
+                title=title,
+                kind=kind,
+                state="active",
+                options=options.model_copy(update={"contract": contract}).model_dump(mode="json"),
+                contract=contract,
+                pages_per_minute=pages_per_minute,
+                pages_at_once=pages_at_once,
+                created_by=created_by,
+                created_at=now,
+            )
+            session.add(run)
+            session.flush()
+            for start in range(0, len(rows), _CHUNK):
+                chunk = [{"run_id": run.id} | row for row in rows[start : start + _CHUNK]]
+                session.connection().execute(insert(Task), chunk)
+            finish_idle_runs(session, [run.id], now)
+        _log.info("run_created", run_id=run.id, kind=kind, pages=len(rows), contract=contract)
+        return run.id
+
+    def pause(self, run_id: int) -> None:
+        """Send nothing more for now; pages in work are finished."""
+        self._change_state(run_id, "active", "paused")
+
+    def resume(self, run_id: int) -> None:
+        self._change_state(run_id, "paused", "active")
+
+    def _change_state(self, run_id: int, before: RunState, after: RunState) -> None:
+        with self._database.write() as session:
+            run = _run(session, run_id)
+            if run.state != before:
+                return
+            run.state = after
+        _log.info("run_state", run_id=run_id, state=after)
+
+    def cancel(self, run_id: int) -> None:
+        """End the run. What is read already stays; results that come later are ignored, and the
+        dispatcher deletes the jobs at the workers."""
+        now = self._now()
+        with self._database.write() as session:
+            run = _run(session, run_id)
+            if run.state not in ("active", "paused"):
+                return
+            run.state, run.finished_at = "cancelled", now
+            session.execute(
+                update(Task)
+                .where(Task.run_id == run_id, Task.state.in_(("queued", "sent")))
+                # Without the worker: its figures only count what it finished.
+                .values(state="cancelled", finished_at=now, worker_id=None)
+            )
+        _log.info("run_state", run_id=run_id, state="cancelled")
+
+    def retry_failed(
+        self, run_id: int, error_code: str | None = None, task_id: int | None = None
+    ) -> int:
+        """Queue failed pages again, with all attempts: all of the run, those with one error, or
+        a single one. A finished run goes on with them. Returns their number, which is 0 for a
+        cancelled run. An address that no worker can read stays failed."""
+        with self._database.write() as session:
+            run = _run(session, run_id)
+            if run.state == "cancelled":
+                return 0
+            wanted = [
+                Task.run_id == run_id,
+                Task.state == "failed",
+                Task.host != "",
+            ]
+            if error_code is not None:
+                wanted.append(Task.error_code == error_code)
+            if task_id is not None:
+                wanted.append(Task.id == task_id)
+            count = len(
+                session.scalars(
+                    update(Task)
+                    .where(*wanted)
+                    .values(
+                        state="queued",
+                        attempts=0,
+                        not_before=None,
+                        worker_id=None,
+                        job_row_id=None,
+                        item_index=None,
+                        error_code=None,
+                        error_message=None,
+                        upstream_status=None,
+                        finished_at=None,
+                    )
+                    .returning(Task.id),
+                    execution_options={"synchronize_session": False},
+                ).all()
+            )
+            if count and run.state == "finished":
+                run.state, run.finished_at = "active", None
+        _log.info("run_retried", run_id=run_id, pages=count)
+        return count
+
+    # Views
+
+    def runs(
+        self,
+        *,
+        run_id: int | None = None,
+        states: Collection[RunState] | None = None,
+        limit: int = PAGE_SIZE,
+    ) -> list[RunView]:
+        """The newest runs, or one."""
+        query = select(Run).order_by(Run.id.desc()).limit(limit)
+        if run_id is not None:
+            query = query.where(Run.id == run_id)
+        if states is not None:
+            query = query.where(Run.state.in_(states))
+        with self._database.read() as session:
+            runs = session.scalars(query).all()
+            ids = [run.id for run in runs]
+            counts: dict[int, dict[TaskState, int]] = {
+                one: dict.fromkeys(TASK_STATES, 0) for one in ids
+            }
+            for one, state, count in session.execute(
+                select(Task.run_id, Task.state, func.count())
+                .where(Task.run_id.in_(ids))
+                .group_by(Task.run_id, Task.state)
+            ):
+                counts[one][cast(TaskState, state)] = count
+            errors: defaultdict[int, dict[str, int]] = defaultdict(dict)
+            for one, code, count in session.execute(
+                select(Task.run_id, Task.error_code, func.count())
+                .where(Task.run_id.in_(ids), Task.state == "failed")
+                .group_by(Task.run_id, Task.error_code)
+                .order_by(func.count().desc(), Task.error_code)
+            ):
+                errors[one][code or "internal_error"] = count
+            return [
+                RunView(
+                    id=run.id,
+                    title=run.title,
+                    kind=run.kind,
+                    state=cast(RunState, run.state),
+                    contract=run.contract,
+                    pages_per_minute=run.pages_per_minute,
+                    pages_at_once=run.pages_at_once,
+                    created_by=run.created_by,
+                    created_at=run.created_at,
+                    finished_at=run.finished_at,
+                    counts=counts[run.id],
+                    errors=errors[run.id],
+                    waits=self._why_it_waits(session, run)
+                    if run.state == "active"
+                    and counts[run.id]["queued"]
+                    and not counts[run.id]["sent"]
+                    else None,
+                )
+                for run in runs
+            ]
+
+    def _why_it_waits(self, session: Session, run: Run) -> WaitReason | None:
+        now = self._now()
+        enabled = session.scalars(select(Worker).where(Worker.enabled)).all()
+        if not enabled:
+            return "no_worker"
+        able = [
+            one
+            for one in enabled
+            if not run.contract or (one.role == "admin" and one.features.get("unblock"))
+        ]
+        if not able:
+            return "no_contract_worker"
+        if all(one.state != "ready" for one in able):
+            return "no_ready_worker"
+        queued = select(Task.id).where(Task.run_id == run.id, Task.state == "queued").limit(1)
+        paused = select(SitePause.host).where(SitePause.until > now)
+        if session.scalar(queued.where(Task.host.not_in(paused))) is None:
+            return "sites_paused"
+        due = (Task.not_before.is_(None)) | (Task.not_before <= now)
+        if session.scalar(queued.where(due)) is None:
+            return "retry_wait"
+        return None
+
+    def tasks(self, filter: TaskFilter, page: int = 1) -> TaskPage:
+        """One page of 50 tasks: those of one run in their order, else the newest first. A
+        ``page`` beyond the last one is the last."""
+        with self._database.read() as session:
+            total = session.scalar(_filtered(select(func.count(Task.id)), filter)) or 0
+            pages = max((total + PAGE_SIZE - 1) // PAGE_SIZE, 1)
+            page = min(max(page, 1), pages)
+            query = (
+                _filtered(select(Task, Run.title), filter)
+                .join(Run, Run.id == Task.run_id)
+                .order_by(Task.id if filter.run_id is not None else Task.id.desc())
+                .limit(PAGE_SIZE)
+                .offset((page - 1) * PAGE_SIZE)
+            )
+            items = [_task_view(task, title) for task, title in session.execute(query)]
+        return TaskPage(items, total, page, pages)
+
+    def counts(self) -> dict[TaskState, int]:
+        """All tasks by state."""
+        counts: dict[TaskState, int] = dict.fromkeys(TASK_STATES, 0)
+        with self._database.read() as session:
+            query = select(Task.state, func.count()).group_by(Task.state)
+            for state, count in session.execute(query):
+                counts[cast(TaskState, state)] = count
+        return counts
+
+    def worker_stats(self) -> dict[int, WorkerStats]:
+        """The figures of every worker, by its id."""
+        now = self._now()
+        midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+        with self._database.read() as session:
+            in_work: Counter[int | None] = Counter()
+            for worker_id, count in session.execute(
+                select(Task.worker_id, func.count())
+                .where(Task.state == "sent")
+                .group_by(Task.worker_id)
+            ):
+                in_work[worker_id] = count
+            return {
+                worker_id: _stats(session, worker_id, in_work[worker_id], midnight, now)
+                for worker_id in session.scalars(select(Worker.id))
+            }
+
+
+def _run(session: Session, run_id: int) -> Run:
+    run = session.get(Run, run_id)
+    if run is None:
+        raise RunNotFoundError
+    return run
+
+
+def _filtered[*T](query: Select[*T], filter: TaskFilter) -> Select[*T]:
+    if filter.run_id is not None:
+        query = query.where(Task.run_id == filter.run_id)
+    if filter.worker_id is not None:
+        query = query.where(Task.worker_id == filter.worker_id)
+    if filter.state is not None:
+        query = query.where(Task.state == filter.state)
+    if filter.error_code is not None:
+        query = query.where(Task.error_code == filter.error_code)
+    if filter.text:
+        query = query.where(Task.url.icontains(filter.text, autoescape=True))
+    return query
+
+
+def _task_view(task: Task, run_title: str) -> TaskView:
+    return TaskView(
+        id=task.id,
+        run_id=task.run_id,
+        run_title=run_title,
+        position=task.position,
+        url=task.url,
+        host=task.host,
+        state=cast(TaskState, task.state),
+        attempts=task.attempts,
+        not_before=task.not_before,
+        worker_id=task.worker_id,
+        error_code=task.error_code,
+        error_message=task.error_message,
+        upstream_status=task.upstream_status,
+        mode_used=task.mode_used,
+        sent_at=task.sent_at,
+        finished_at=task.finished_at,
+    )
+
+
+def _stats(
+    session: Session, worker_id: int, in_work: int, midnight: datetime, now: datetime
+) -> WorkerStats:
+    def finished_since(moment: datetime) -> int:
+        query = select(func.count()).where(Task.worker_id == worker_id, Task.finished_at >= moment)
+        return session.scalar(query) or 0
+
+    last = session.execute(
+        select(Task.state, Task.sent_at, Task.finished_at, Task.error_code)
+        .where(Task.worker_id == worker_id, Task.finished_at.is_not(None))
+        .order_by(Task.finished_at.desc())
+        .limit(_LAST_TASKS)
+    ).all()
+    seconds = [(end - start).total_seconds() for _, start, end, _ in last if start and end]
+    failed = [(code, end) for state, _, end, code in last if state == "failed"]
+    return WorkerStats(
+        in_work=in_work,
+        finished_today=finished_since(midnight),
+        pages_per_minute=finished_since(now - timedelta(minutes=_RATE_MINUTES)) / _RATE_MINUTES,
+        average_seconds=sum(seconds) / len(seconds) if seconds else None,
+        error_share=len(failed) / len(last) if last else None,
+        last_error=failed[0][0] if failed else None,
+        last_error_at=failed[0][1] if failed else None,
+    )
