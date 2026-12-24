@@ -169,6 +169,38 @@ def test_one_name_over_all_clients(service: AccountService, clock: Clock) -> Non
     service.log_in("Anna", PASSWORD, "right")
 
 
+def fail_with_invented_names(service: AccountService, times: int, client: str = "a") -> None:
+    for number in range(times):
+        fail(service, 1, name=f"nobody-{number}", client=client)
+
+
+def test_one_client_over_all_names(service: AccountService, clock: Clock) -> None:
+    service.complete_setup("Anna", PASSWORD, None)
+    fail_with_invented_names(service, 49)
+    service.log_in("Anna", PASSWORD, "a")  # a success is no failure and resets no other
+    fail(service, 1, name="last")
+
+    with pytest.raises(TooManyAttemptsError) as caught:
+        service.log_in("Anna", PASSWORD, "a")
+    assert caught.value.retry_after == 900
+    service.log_in("Anna", PASSWORD, "b")
+
+    clock.advance(minutes=15)
+    service.log_in("Anna", PASSWORD, "a")
+
+
+def test_tries_refused_by_the_client_limit_do_not_count_for_the_name(
+    service: AccountService,
+) -> None:
+    service.complete_setup("Anna", PASSWORD, None)
+    fail_with_invented_names(service, 50)
+    for _ in range(100):
+        with pytest.raises(TooManyAttemptsError):
+            service.log_in("Anna", WRONG, "a")
+
+    service.log_in("Anna", PASSWORD, "b")
+
+
 def test_tries_refused_by_the_name_limit_do_not_count_for_the_client(
     service: AccountService, clock: Clock
 ) -> None:

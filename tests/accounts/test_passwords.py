@@ -120,3 +120,38 @@ def test_the_wait_for_a_slot_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None
 
     assert not passwords.verify_password(None, "x")
     assert slots.acquire(blocking=False)  # each slot was given back, none twice
+
+
+def test_only_eight_wait_for_a_slot(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each waiting request holds a thread of the server, so a flood must not queue up."""
+    finish = threading.Event()
+
+    class Slow:
+        def verify(self, _hash: str, _password: bytes) -> bool:
+            assert finish.wait(10)
+            return True
+
+    monkeypatch.setattr(passwords, "_HASHER", Slow())
+    refused = threading.Semaphore(0)
+
+    def call() -> bool:
+        try:
+            return passwords.verify_password("hash", "x")
+        except BusyError:
+            refused.release()
+            raise
+
+    def finish_after_the_refusals() -> None:
+        for _ in range(5):
+            assert refused.acquire(timeout=5), "a call waits that should be refused at once"
+        finish.set()
+
+    try:
+        results = in_parallel([call] * 15 + [finish_after_the_refusals])
+    finally:
+        finish.set()
+
+    assert results[-1] is None
+    assert sum(isinstance(one, BusyError) for one in results) == 5
+    assert results.count(True) == 10
+    assert passwords.verify_password("hash", "x")  # every place was given back

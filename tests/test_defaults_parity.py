@@ -13,7 +13,6 @@ COMPOSE: Final = (ROOT / "docker-compose.yml").read_text("utf-8")
 ENV_EXAMPLE: Final = (ROOT / ".env.example").read_text("utf-8")
 # Variables that only compose reads, with their defaults there.
 COMPOSE_ONLY: Final = {
-    "DOMAIN": "",
     "HARVESTER_PORT": "8090",
     "HARVESTER_VERSION": "latest",
     "TRAEFIK_NETWORK": "text-extraction-harvester-web",
@@ -52,7 +51,7 @@ def test_compose_passes_settings_on_and_names_no_default_of_its_own() -> None:
         "PUBLIC_PORT",
         "INTERNAL_HOST",
         "INTERNAL_PORT",
-        "SHUTDOWN_DRAIN_SECONDS",  # Docker waits only 10 s
+        "SHUTDOWN_DRAIN_SECONDS",  # Docker waits only 30 s
     }
     assert passed == set(_settings()) - fixed_by_the_image
     assert _in_compose() == {

@@ -9,7 +9,7 @@ import hashlib
 import hmac
 import re
 import secrets
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Hashable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -149,7 +149,9 @@ class AccountService:
         self._session_lifetime = session_lifetime
         self._now = now
         self._setup_attempts = AttemptLimiter(now, limit=10, window=timedelta(minutes=15))
-        self._client_attempts = AttemptLimiter(now, limit=10, window=timedelta(minutes=15))
+        # Failed logins, by name and client, by client over all names, by name over all clients.
+        self._pair_attempts = AttemptLimiter(now, limit=10, window=timedelta(minutes=15))
+        self._client_attempts = AttemptLimiter(now, limit=50, window=timedelta(minutes=15))
         self._name_attempts = AttemptLimiter(now, limit=100, window=timedelta(minutes=60))
         # Wrong current passwords at a change of the own one, by user id.
         self._change_attempts = AttemptLimiter(now, limit=10, window=timedelta(minutes=15))
@@ -247,14 +249,21 @@ class AccountService:
     def _counted_attempt(self, key: str, client: str) -> Iterator[None]:
         """Count a login attempt before it runs. Only ``LoginFailedError`` stays counted."""
         pair = (key, client)
+        counted: list[tuple[AttemptLimiter, Hashable, datetime]] = []
+
+        def take_back() -> None:
+            for limiter, limited, moment in counted:
+                limiter.release(limited, moment)
+
         try:
-            by_client = self._client_attempts.check(pair)
-            try:
-                by_name = self._name_attempts.check(key)
-            except TooManyAttemptsError:
-                self._client_attempts.release(pair, by_client)
-                raise
+            for limiter, limited in (
+                (self._pair_attempts, pair),
+                (self._client_attempts, client),
+                (self._name_attempts, key),
+            ):
+                counted.append((limiter, limited, limiter.check(limited)))
         except TooManyAttemptsError:
+            take_back()
             _log.warning("login_attempts_limited")
             raise
         try:
@@ -262,11 +271,11 @@ class AccountService:
         except LoginFailedError:
             raise
         except BaseException:  # our own fault, not a wrong password
-            self._client_attempts.release(pair, by_client)
-            self._name_attempts.release(key, by_name)
+            take_back()
             raise
-        self._client_attempts.reset(pair)
-        self._name_attempts.release(key, by_name)
+        take_back()
+        # Only here: the other two also count failures with other names or from other clients.
+        self._pair_attempts.reset(pair)
 
     def _start_session(self, session: Session, user: User) -> str:
         """Add a session of ``user`` and return its token; expired sessions of all go."""
@@ -385,14 +394,15 @@ class AccountService:
 
     def reset_password(self, user_id: int) -> str:
         """Set and return a new start password; all sessions of the user end, and the limits on
-        failed attempts of this user are lifted, so the new password works at once."""
+        failed attempts of this user are lifted, so the new password works at once (except from a
+        client that is limited over all names)."""
         start = passwords.new_start_password()
         password_hash = passwords.hash_password(start)
         with self._database.write() as session:
             user = _user(session, user_id)
             _set_start_password(session, user, password_hash)
         name_key = user.name_key
-        self._client_attempts.reset_where(lambda key: isinstance(key, tuple) and key[0] == name_key)
+        self._pair_attempts.reset_where(lambda key: isinstance(key, tuple) and key[0] == name_key)
         self._name_attempts.reset(name_key)
         self._change_attempts.reset(user_id)
         _log.info("password_reset", user_id=user_id)

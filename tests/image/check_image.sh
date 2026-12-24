@@ -65,7 +65,8 @@ sys.exit(0 if users == 2 else f"the backup holds {users} users, not 2")
 
 docker logs "$name" > "$state/log" 2>&1
 grep -q '"request"' "$state/log" || fail "no request in the log"
-if grep -qF -e "correct horse" -e "$(cat "$state/start-password")" "$state/log"; then
+# Also as a form sends it, with + or %20 for the blank.
+if grep -qF -e "correct horse" -e "correct+horse" -e "correct%20horse" -e "$(cat "$state/start-password")" "$state/log"; then
   fail "a password is in the log"
 fi
 

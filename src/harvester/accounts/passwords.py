@@ -23,7 +23,9 @@ _DUMMY_HASH = (
 )
 # One run takes 64 MiB. Without a bound, many logins at once would exhaust a small server.
 _SLOTS = threading.BoundedSemaphore(2)
-# Each waiting request holds a thread of the server; none waits longer than this.
+# Each waiting request holds a thread of the server. So only 8 wait beside the 2 that run, and
+# none longer than this; most threads stay free for the pages, also in a flood of logins.
+_PLACES = threading.BoundedSemaphore(2 + 8)
 SLOT_WAIT_SECONDS = 15.0
 
 _START_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"  # without i, l, o, 0 and 1
@@ -31,13 +33,19 @@ _START_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"  # without i, l, o, 0 and 1
 
 @contextmanager
 def _slot() -> Iterator[None]:
-    """One of the hash operations allowed at the same time; ``BusyError`` when none gets free."""
-    if not _SLOTS.acquire(timeout=SLOT_WAIT_SECONDS):
+    """One of the hash operations allowed at the same time; ``BusyError`` when none gets free, at
+    once when too many wait already."""
+    if not _PLACES.acquire(blocking=False):
         raise BusyError
     try:
-        yield
+        if not _SLOTS.acquire(timeout=SLOT_WAIT_SECONDS):
+            raise BusyError
+        try:
+            yield
+        finally:
+            _SLOTS.release()
     finally:
-        _SLOTS.release()
+        _PLACES.release()
 
 
 def _encode(raw: str) -> bytes:
@@ -47,7 +55,8 @@ def _encode(raw: str) -> bytes:
 
 def hash_password(raw: str) -> str:
     """The Argon2id hash of ``raw`` with a new salt. At most two hash operations run at once,
-    ``BusyError`` after a long wait; never call this inside a write transaction."""
+    ``BusyError`` after a long wait or when too many wait. Never call this inside a write
+    transaction."""
     with _slot():
         return _HASHER.hash(_encode(raw))
 

@@ -94,7 +94,7 @@ deploy again (on a command line: `docker compose up -d`).
 
 | Name | Default | What it does |
 |---|---|---|
-| `DOMAIN` | empty | Your domain for HTTPS, only the name, without `https://` |
+| `DOMAIN` | empty | Your domain for HTTPS, only the name, without `https://`, slash and port. The harvester does not start with anything else |
 | `HARVESTER_PORT` | `8090` | The port on the server; `127.0.0.1:8090` closes it to the outside |
 | `HARVESTER_VERSION` | `latest` | `latest` for the newest version, or a certain release |
 | `SETUP_CODE` | empty | Secret. The code that the first page asks for |
@@ -149,26 +149,57 @@ cd /docker/text-extraction-harvester
 
 ### Write a backup
 
-This also works while the harvester is in use. The second command copies all backups from the
-volume into the folder of the project:
+This also works while the harvester is in use. The first command shows the name of the new file. The
+second one copies all backups from the volume into the folder `backups` in the folder of the project:
 
 ```bash
 docker compose exec harvester harvester-admin backup
 docker compose cp harvester:/data/backups .
 ```
 
-Then download the file from the server and keep it in a safe place. It holds the names of all users
-and their password hashes.
+### Download a backup
+
+Download the file to your own computer, since losing the server would also lose the backup. Open a
+command line there (on Windows "PowerShell"). Put the IP address of your server in place of `SERVER`
+and the name of the file in place of `harvester-DATE.db`:
+
+```bash
+scp root@SERVER:/docker/text-extraction-harvester/backups/harvester-DATE.db .
+```
+
+Keep the file in a safe place. It holds the names of all users and their password hashes.
 
 ### Restore a backup
 
-This replaces the current data. Put the name of your backup in place of `harvester-DATE.db`:
+This replaces the current data with a backup that is still in the volume. Put the name of your backup in place of `harvester-DATE.db`:
 
 ```bash
 docker compose stop
 docker compose run --rm harvester sh -c 'rm -f /data/harvester.db-wal /data/harvester.db-shm && cp /data/backups/harvester-DATE.db /data/harvester.db'
 docker compose up -d --wait
 ```
+
+### Move to a new server
+
+First install the harvester there as above; you need not create an account. Then copy the backup
+from your computer to the new server:
+
+```bash
+scp harvester-DATE.db root@SERVER:/docker/text-extraction-harvester/
+```
+
+The next commands run on the new server, in the folder of the project. They stop the harvester,
+remove what is left of the old database and store the backup so that it belongs to the user of the
+container (uid 10001). Do not copy it into the volume by hand: the harvester could not read it then.
+
+```bash
+docker compose stop
+docker compose run --rm -T harvester sh -c 'cat > /data/restore.db && rm -f /data/harvester.db-wal /data/harvester.db-shm && mv /data/restore.db /data/harvester.db' < harvester-DATE.db
+docker compose up -d --wait
+```
+
+Log in with the name and password you had before. Then delete the copy of the backup in the folder of
+the project.
 
 ## Lost password
 
@@ -183,7 +214,7 @@ docker compose exec harvester harvester-admin reset-password NAME
 ```
 
 The command shows the start password. Log in with it and choose your own. After many failed
-attempts you may have to wait 15 minutes first, or restart the project.
+attempts you may have to wait up to an hour first, or restart the project.
 
 ## When something does not work
 
@@ -191,8 +222,10 @@ attempts you may have to wait 15 minutes first, or restart the project.
 |---|---|
 | Hostinger only says that the deployment failed | The real reason is in the web console: `cat /docker/text-extraction-harvester/.build.log` |
 | That file says `denied` or `unauthorized` | The image is not public, see [below](#the-image-must-be-public) |
-| `404 page not found` at your domain | `DOMAIN` must be the bare name, without `https://`. Deploy again after a change |
+| `404 page not found` at your domain | Does `DOMAIN` hold exactly this name? Deploy again after a change |
+| The harvester restarts again and again, and the log names `DOMAIN` | `DOMAIN` must be the bare name, for example `srv123456.hstgr.cloud`, without `https://`, slash, port or blanks |
 | A warning about the certificate | Wait a minute. Does the A record of your domain point to the VPS? |
+| At `http://<your domain>:8090` the login page comes back after the login | You have logged in there over HTTPS before, and the browser keeps the secure cookie. Use `https://<your domain>` |
 | "The time for the setup is over" | Restart the project, then create the account within 60 minutes |
 | The page does not open at all | The web console shows the messages: `cd /docker/text-extraction-harvester && docker compose logs --tail 50` |
 

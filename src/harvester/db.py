@@ -96,12 +96,30 @@ def create_db_engine(path: Path) -> Engine:
 
 
 def migrate(engine: Engine) -> None:
-    """Bring the database to the newest schema, in one transaction."""
+    """Bring the database to the newest schema, in one transaction.
+
+    SQLite changes a table by copying and dropping it. With enforced foreign keys the drop would
+    delete the rows that refer to the table, so they are off here and checked before the commit.
+    """
     config = Config()
     config.set_main_option("script_location", "harvester:migrations")
-    with engine.execution_options(immediate=True).begin() as connection:
-        config.attributes["connection"] = connection
-        command.upgrade(config, "head")
+    with engine.execution_options(immediate=True).connect() as connection:
+        # On the driver's connection, since the pragma does nothing inside a transaction.
+        driver: Any = connection.connection.driver_connection
+        driver.execute("PRAGMA foreign_keys=OFF")
+        try:
+            with connection.begin():
+                config.attributes["connection"] = connection
+                command.upgrade(config, "head")
+                broken = connection.exec_driver_sql("PRAGMA foreign_key_check").all()
+                if broken:
+                    tables = ", ".join(sorted({row[0] for row in broken}))
+                    raise RuntimeError(
+                        f"the migration leaves {len(broken)} rows that refer to a missing one, "
+                        f"in: {tables}"
+                    )
+        finally:
+            driver.execute("PRAGMA foreign_keys=ON")
 
 
 class Database:

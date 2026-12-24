@@ -73,7 +73,7 @@ def test_the_help_says_that_login_limits_stay(capsys: pytest.CaptureFixture[str]
         main(["reset-password", "--help"])
 
     text = " ".join(capsys.readouterr().out.split())
-    assert "wait 15 minutes" in text
+    assert "wait up to an hour" in text
     assert "restart the service" in text
 
 

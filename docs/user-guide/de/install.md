@@ -97,7 +97,7 @@ Du kannst alles lassen, wie es ist. Um eine Einstellung zu ändern, trage sie al
 
 | Name | Standard | Was sie bewirkt |
 |---|---|---|
-| `DOMAIN` | leer | Deine Domain für HTTPS, nur der Name, ohne `https://` |
+| `DOMAIN` | leer | Deine Domain für HTTPS, nur der Name, ohne `https://`, Schrägstrich und Port. Mit etwas anderem startet der Harvester nicht |
 | `HARVESTER_PORT` | `8090` | Der Port auf dem Server; `127.0.0.1:8090` schließt ihn nach außen |
 | `HARVESTER_VERSION` | `latest` | `latest` für die neueste Version oder ein bestimmtes Release |
 | `SETUP_CODE` | leer | Geheim. Der Code, nach dem die erste Seite fragt |
@@ -152,26 +152,59 @@ cd /docker/text-extraction-harvester
 
 ### Eine Sicherung schreiben
 
-Das geht auch, während der Harvester benutzt wird. Der zweite Befehl kopiert alle Sicherungen aus
-dem Volume in den Ordner des Projekts:
+Das geht auch, während der Harvester benutzt wird. Der erste Befehl zeigt den Namen der neuen Datei.
+Der zweite kopiert alle Sicherungen aus dem Volume in den Ordner `backups` im Ordner des Projekts:
 
 ```bash
 docker compose exec harvester harvester-admin backup
 docker compose cp harvester:/data/backups .
 ```
 
-Lade die Datei danach vom Server herunter und bewahre sie sicher auf. Sie enthält die Namen aller
-Nutzer und die Prüfwerte (Hashes) ihrer Passwörter.
+### Eine Sicherung herunterladen
+
+Lade die Datei auf deinen eigenen Computer, denn mit dem Server wäre auch die Sicherung weg. Öffne
+dort eine Befehlszeile (bei Windows „PowerShell“). Setze für `SERVER` die IP-Adresse deines Servers
+ein und für `harvester-DATE.db` den Namen der Datei:
+
+```bash
+scp root@SERVER:/docker/text-extraction-harvester/backups/harvester-DATE.db .
+```
+
+Bewahre die Datei sicher auf. Sie enthält die Namen aller Nutzer und die Prüfwerte (Hashes) ihrer
+Passwörter.
 
 ### Eine Sicherung zurückspielen
 
-Das ersetzt die jetzigen Daten. Setze den Namen deiner Sicherung für `harvester-DATE.db` ein:
+Das ersetzt die jetzigen Daten durch eine Sicherung, die noch im Volume liegt. Setze den Namen deiner Sicherung für `harvester-DATE.db` ein:
 
 ```bash
 docker compose stop
 docker compose run --rm harvester sh -c 'rm -f /data/harvester.db-wal /data/harvester.db-shm && cp /data/backups/harvester-DATE.db /data/harvester.db'
 docker compose up -d --wait
 ```
+
+### Auf einem neuen Server weitermachen
+
+Installiere den Harvester dort zuerst wie oben; ein Konto brauchst du nicht anzulegen. Kopiere dann
+die Sicherung von deinem Computer auf den neuen Server:
+
+```bash
+scp harvester-DATE.db root@SERVER:/docker/text-extraction-harvester/
+```
+
+Die nächsten Befehle laufen auf dem neuen Server, im Ordner des Projekts. Sie halten den Harvester
+an, entfernen die Reste der alten Datenbank und legen die Sicherung so ab, dass sie dem Nutzer des
+Containers (uid 10001) gehört. Kopiere sie nicht von Hand ins Volume: Der Harvester könnte sie dann
+nicht lesen.
+
+```bash
+docker compose stop
+docker compose run --rm -T harvester sh -c 'cat > /data/restore.db && rm -f /data/harvester.db-wal /data/harvester.db-shm && mv /data/restore.db /data/harvester.db' < harvester-DATE.db
+docker compose up -d --wait
+```
+
+Melde dich mit deinem bisherigen Namen und Passwort an. Lösche danach die Kopie der Sicherung im
+Ordner des Projekts.
 
 ## Passwort vergessen
 
@@ -186,7 +219,7 @@ docker compose exec harvester harvester-admin reset-password NAME
 ```
 
 Der Befehl zeigt das Startpasswort. Melde dich damit an und wähle ein eigenes. Nach vielen
-Fehlversuchen musst du vorher vielleicht 15 Minuten warten oder das Projekt neu starten.
+Fehlversuchen musst du vorher vielleicht bis zu einer Stunde warten oder das Projekt neu starten.
 
 ## Wenn etwas nicht klappt
 
@@ -194,8 +227,10 @@ Fehlversuchen musst du vorher vielleicht 15 Minuten warten oder das Projekt neu 
 |---|---|
 | Hostinger meldet nur „Bereitstellung fehlgeschlagen“ | Der wahre Grund steht in der Webkonsole: `cat /docker/text-extraction-harvester/.build.log` |
 | In dieser Datei steht `denied` oder `unauthorized` | Das Image ist nicht öffentlich, siehe [unten](#das-image-muss-öffentlich-sein) |
-| `404 page not found` unter deiner Domain | `DOMAIN` muss der reine Name sein, ohne `https://`. Stelle nach einer Änderung noch einmal bereit |
+| `404 page not found` unter deiner Domain | Steht bei `DOMAIN` genau dieser Name? Stelle nach einer Änderung noch einmal bereit |
+| Der Harvester startet immer wieder neu, und im Log steht `DOMAIN` | `DOMAIN` muss der reine Name sein, zum Beispiel `srv123456.hstgr.cloud`, ohne `https://`, Schrägstrich, Port und Leerzeichen |
 | Eine Warnung zum Zertifikat | Warte eine Minute. Zeigt der A-Eintrag deiner Domain auf den VPS? |
+| Unter `http://<deine Domain>:8090` kommt nach dem Anmelden wieder die Anmeldeseite | Du warst dort schon einmal über HTTPS angemeldet, und der Browser behält das sichere Cookie. Nimm `https://<deine Domain>` |
 | „Die Zeit zum Einrichten ist abgelaufen“ | Starte das Projekt neu und lege das Konto innerhalb von 60 Minuten an |
 | Die Seite öffnet sich gar nicht | Die Webkonsole zeigt die Meldungen: `cd /docker/text-extraction-harvester && docker compose logs --tail 50` |
 

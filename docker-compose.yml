@@ -13,9 +13,9 @@
 # `docker compose up`, a redeploy in a panel included. HARVESTER_VERSION pins a release instead.
 #
 # HTTPS: the labels are for a Traefik on the same server (Docker provider, exposedbydefault=false,
-# as on a Hostinger VPS). Set DOMAIN to the bare host name, without https://. Until then Traefik
-# logs a harmless error about the empty Host(), and the port is the way in. Without Traefik the
-# labels do nothing.
+# as on a Hostinger VPS). Set DOMAIN to the bare host name, without https://; the harvester
+# refuses to start with anything else. While it is empty, Traefik logs a harmless error about the
+# empty Host(), and the port is the way in. Without Traefik the labels do nothing.
 #
 # Written for web editors on purpose: no YAML anchors, no required or nested variables, no build,
 # no bind mounts, no external network (tests/test_compose_files.py).
@@ -29,6 +29,7 @@ services:
       - "${HARVESTER_PORT:-8090}:8080"
     # Empty means "not set": the service then uses its own default.
     environment:
+      DOMAIN: ${DOMAIN:-}
       SETUP_CODE: ${SETUP_CODE:-}
       SETUP_WINDOW_MINUTES: ${SETUP_WINDOW_MINUTES:-}
       SESSION_DAYS: ${SESSION_DAYS:-}
@@ -51,6 +52,8 @@ services:
       - "traefik.http.routers.${TRAEFIK_ROUTER:-text-extraction-harvester}.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}"
       - "traefik.http.routers.${TRAEFIK_ROUTER:-text-extraction-harvester}.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}"
       - "traefik.http.services.${TRAEFIK_ROUTER:-text-extraction-harvester}.loadbalancer.server.port=8080"
+    # Time to finish what runs before Docker kills the container.
+    stop_grace_period: 30s
     # The internal port 9090 is not published.
     healthcheck:
       test:

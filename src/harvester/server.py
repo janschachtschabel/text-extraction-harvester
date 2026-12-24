@@ -9,8 +9,8 @@ The start creates ``DATA_DIR`` and migrates the database before a port opens. ``
    ``GRACEFUL_SHUTDOWN_SECONDS`` to finish;
 3. the internal server stops, so ``/health`` and ``/metrics`` answer until the end.
 
-Docker kills a container 10 s after it asked it to stop, so without a drain all of this has to
-fit into that time.
+The compose files give this 30 s (``stop_grace_period``) before Docker kills the container; a
+plain ``docker stop`` gives 10 s, enough without a drain.
 """
 
 import asyncio

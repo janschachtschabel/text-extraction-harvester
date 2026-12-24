@@ -16,5 +16,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Admins add users, change their role, deactivate them and give out new start passwords.
 - One container for Docker Compose and Hostinger's Docker Manager that starts without any setting,
   and an [installation guide](docs/user-guide/en/install.md) in English and German.
+- Limits on failed logins; a flood of logins does not keep others from using the harvester.
+- `DOMAIN` is checked at the start: anything but a bare host name is refused with an explanation.
 - `harvester-admin backup` writes a backup; `harvester-admin reset-password` helps a locked-out
   admin.

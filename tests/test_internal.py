@@ -1,9 +1,14 @@
+import threading
+import time
+from contextlib import AbstractContextManager
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy.orm import Session
 
+from harvester import internal
 from harvester.app import create_public_app
 from harvester.db import Database, create_db_engine
 from harvester.internal import Readiness, create_internal_app
@@ -37,6 +42,33 @@ def test_ready_is_503_without_the_database(tmp_path: Path) -> None:
     broken = Database(create_db_engine(tmp_path / "missing" / "harvester.db"))
 
     assert client_for(broken, readiness).get("/ready").status_code == 503
+
+
+def test_ready_does_not_wait_long_for_the_database(
+    database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    readiness = Readiness()
+    readiness.mark_listening()
+    client = client_for(database, readiness)
+    go_on = threading.Event()
+    read = database.read
+
+    def stuck_read() -> AbstractContextManager[Session]:
+        go_on.wait(10)
+        return read()
+
+    monkeypatch.setattr(database, "read", stuck_read)
+    monkeypatch.setattr(internal, "DATABASE_WAIT_SECONDS", 0.1)
+    try:
+        started = time.monotonic()
+        # The second one finds the only thread for these checks still in use.
+        assert [client.get("/ready").status_code for _ in range(2)] == [503, 503]
+        assert time.monotonic() - started < 5
+    finally:
+        go_on.set()
+
+    monkeypatch.setattr(internal, "DATABASE_WAIT_SECONDS", 5)
+    assert client.get("/ready").status_code == 200
 
 
 def test_metrics(database: Database) -> None:

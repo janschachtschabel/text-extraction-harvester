@@ -1,10 +1,15 @@
 """Environment-driven settings. Every setting is an env var with a documented default."""
 
+import re
 from pathlib import Path
 from typing import Literal
 
 from pydantic import Field, SecretStr, ValidationError, field_validator
+from pydantic_core import PydanticCustomError
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_LABEL = r"[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+_HOST_NAME = re.compile(rf"(?=.{{1,253}}\Z){_LABEL}(\.{_LABEL})*")
 
 
 class ConfigError(Exception):
@@ -21,6 +26,9 @@ class Settings(BaseSettings):
     )
 
     data_dir: Path = Path("data")  # database, previews, exports; the volume in the container
+    # The host name for HTTPS. The proxy routes by it (compose file); here it is only checked, since
+    # with a wrong one the proxy answers 404 without a reason.
+    domain: str = ""
     public_host: str = "0.0.0.0"  # noqa: S104 - bind inside the container
     public_port: int = Field(default=8080, ge=1, le=65535)
     internal_host: str = "0.0.0.0"  # noqa: S104 - bind inside the container
@@ -39,6 +47,17 @@ class Settings(BaseSettings):
     @classmethod
     def _upper(cls, value: object) -> object:
         return value.upper() if isinstance(value, str) else value
+
+    @field_validator("domain")
+    @classmethod
+    def _bare_host_name(cls, value: str) -> str:
+        if value and not _HOST_NAME.fullmatch(value):
+            raise PydanticCustomError(
+                "domain",
+                "write only the bare host name, for example srv123456.hstgr.cloud, without "
+                "https://, slash, port or blanks (a name with umlauts in its xn-- form)",
+            )
+        return value
 
     @field_validator("setup_code")
     @classmethod

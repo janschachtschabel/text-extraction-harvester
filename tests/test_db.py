@@ -1,11 +1,15 @@
 import threading
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+from alembic import command
 from alembic.autogenerate import compare_metadata
+from alembic.config import Config
 from alembic.migration import MigrationContext
-from sqlalchemy import Engine, inspect, select, text
+from alembic.operations import Operations
+from sqlalchemy import Column, Engine, String, inspect, select, text
 from sqlalchemy.exc import IntegrityError, StatementError
 
 from harvester.accounts.models import LoginSession, User
@@ -189,3 +193,60 @@ def test_an_unusable_data_folder_is_named(tmp_path: Path) -> None:
 
     with pytest.raises(ConfigError, match=str(folder)):
         prepare_data_dir(folder)
+
+
+def user_with_a_session(database: Database) -> None:
+    with database.write() as session:
+        user = make_user()
+        session.add(user)
+        session.flush()
+        session.add(
+            LoginSession(token_hash="t", user_id=user.id, created_at=NOW, expires_at=NOW)  # noqa: S106
+        )
+
+
+def next_migration(monkeypatch: pytest.MonkeyPatch, change: Callable[[Operations], None]) -> None:
+    """Let `migrate` run ``change`` as if it were the migration after the newest one."""
+    upgrade = command.upgrade
+
+    def with_change(config: Config, revision: str) -> None:
+        upgrade(config, revision)
+        connection = config.attributes["connection"]
+        change(Operations(MigrationContext.configure(connection)))
+
+    monkeypatch.setattr(command, "upgrade", with_change)
+
+
+def test_a_rebuild_of_a_table_keeps_the_rows_that_refer_to_it(
+    database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """SQLite changes a table by copying and dropping it, and a drop would cascade."""
+    user_with_a_session(database)
+
+    def rebuild(op: Operations) -> None:
+        with op.batch_alter_table("users", recreate="always") as batch:
+            batch.add_column(Column("email", String(), nullable=True))
+
+    next_migration(monkeypatch, rebuild)
+    migrate(database.engine)
+
+    with database.read() as session:
+        assert session.scalar(text("SELECT count(*) FROM users WHERE email IS NULL")) == 1
+        assert session.scalar(text("SELECT count(*) FROM sessions")) == 1
+        assert session.scalar(text("PRAGMA foreign_keys")) == 1
+    with pytest.raises(IntegrityError), database.write() as session:
+        session.execute(text("UPDATE sessions SET user_id = 99"))  # refers to the new table
+
+
+def test_a_migration_that_breaks_a_reference_is_undone(
+    database: Database, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    user_with_a_session(database)
+    next_migration(monkeypatch, lambda op: op.execute("DELETE FROM users"))
+
+    with pytest.raises(RuntimeError, match="sessions"):
+        migrate(database.engine)
+
+    with database.read() as session:
+        assert session.scalar(text("SELECT count(*) FROM users")) == 1
+        assert session.scalar(text("PRAGMA foreign_keys")) == 1

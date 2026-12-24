@@ -82,6 +82,7 @@ def test_the_container_is_hardened(path: Path) -> None:
     assert service["tmpfs"] == ["/tmp"]  # noqa: S108
     assert service["cap_drop"] == ["ALL"]
     assert service["security_opt"] == ["no-new-privileges:true"]
+    assert service["stop_grace_period"] == "30s"
     assert "9090/ready" in " ".join(service["healthcheck"]["test"])
 
 

@@ -12,6 +12,7 @@ services:
       - "${HARVESTER_PORT:-8090}:8080"
     # Empty means "not set": the service then uses its own default.
     environment:
+      DOMAIN: ${DOMAIN:-}
       SETUP_CODE: ${SETUP_CODE:-}
       SETUP_WINDOW_MINUTES: ${SETUP_WINDOW_MINUTES:-}
       SESSION_DAYS: ${SESSION_DAYS:-}
@@ -27,6 +28,8 @@ services:
       - ALL
     security_opt:
       - no-new-privileges:true
+    # Time to finish what runs before Docker kills the container.
+    stop_grace_period: 30s
     # The internal port 9090 is not published.
     healthcheck:
       test:

@@ -67,6 +67,14 @@ def test_an_invalid_setting_ends_the_start(tmp_path: Path) -> None:
     assert "geheim" not in json.dumps(line)
 
 
+def test_a_domain_with_a_scheme_ends_the_start(tmp_path: Path) -> None:
+    code, line = failed_start(environment(DATA_DIR=str(tmp_path), DOMAIN="https://example.org"))
+
+    assert code == 2
+    assert line["event"] == "invalid_configuration"
+    assert "DOMAIN: write only the bare host name, for example srv123456" in line["message"]
+
+
 @pytest.mark.parametrize("name", ["file", "file/data"])
 def test_an_unusable_data_folder_ends_the_start(tmp_path: Path, name: str) -> None:
     (tmp_path / "file").touch()

@@ -11,6 +11,7 @@ def test_defaults() -> None:
 
     assert settings.model_dump() == {
         "data_dir": Path("data"),
+        "domain": "",
         "public_host": "0.0.0.0",  # noqa: S104 - the documented default
         "public_port": 8080,
         "internal_host": "0.0.0.0",  # noqa: S104 - the documented default
@@ -83,6 +84,44 @@ def test_an_invalid_value_is_refused_by_name(
     monkeypatch.setenv(name, value)
 
     with pytest.raises(ConfigError, match=name):
+        load_settings()
+
+
+@pytest.mark.parametrize(
+    "value", ["", "srv123456.hstgr.cloud", "Harvester.example.org", "xn--mller-kva.de"]
+)
+def test_a_bare_host_name_is_a_domain(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv("DOMAIN", value)
+
+    assert load_settings().domain == value
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "https://example.org",
+        "example.org/",
+        "example.org/harvester",
+        "example.org:8090",
+        " example.org",
+        "example.org ",
+        "example.org\n",
+        "exam ple.org",
+        " ",
+        "a.example.org,b.example.org",
+        "example..org",
+        "-example.org",
+        "example.org.",
+        "müller.de",
+        "`example.org`",
+        "a" * 64 + ".org",
+        ".".join(["a" * 60] * 5),
+    ],
+)
+def test_anything_else_is_no_domain(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
+    monkeypatch.setenv("DOMAIN", value)
+
+    with pytest.raises(ConfigError, match="DOMAIN: write only the bare host name"):
         load_settings()
 
 
