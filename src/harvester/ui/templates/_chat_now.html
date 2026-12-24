@@ -1,0 +1,39 @@
+{#- What a chat does now, and what a user can do about it. Asked by htmx (not ``is_page``) it
+    brings along what is new elsewhere on the page: messages, cards that are over, the cost. -#}
+{% from "_chat_parts.html" import about, cost %}
+{% set base = "/chats/" ~ talk.chat.id %}
+{% set now = talk.now %}
+{% macro press(action, text, id, secondary=true) %}
+<form method="post" action="{{ base }}/{{ action }}" hx-post="{{ base }}/{{ action }}">
+  {% if talk.beside %}<input type="hidden" name="beside" value="{{ talk.beside }}">{% endif %}
+
+  {% if action == "cap" %}<input type="hidden" name="seen" value="{{ talk.chat.cap }}">{% endif %}
+
+  <button class="{{ 'secondary ' if secondary }}small" id="{{ id }}">{{ text }}</button>
+</form>
+{% endmacro %}
+<input type="hidden" id="chat-after" name="after" value="{{ talk.last }}">
+{% if now.is_at_work %}
+<div hidden data-poll hx-get="{{ base }}/new{{ '?beside=' ~ talk.beside if talk.beside }}" hx-trigger="every 1s"></div>
+<div class="chat-work">
+  <progress aria-label="{{ t('chat.works') }}"{% if now.total %} max="{{ now.total }}" value="{{ now.done }}"{% endif %}></progress>
+  <p>{{ now.text }}</p>
+  {{ press("stop", t("chat.stop"), "chat-stop") }}
+</div>
+{% if is_page %}
+<p data-without-script><a id="chat-look" href="{{ base }}/new{{ '?beside=' ~ talk.beside if talk.beside }}">{{ t("chat.look") }}</a></p>
+{% endif %}
+{% elif not talk.refusal %}
+{% if now.problem %}<p class="notice notice-warn">{{ now.problem }}</p>{% endif %}
+{% if now.asks_cap %}{{ press("cap", talk.raise_text, "chat-cap", false) }}{% endif %}
+{% if now.is_over %}{{ press("again", t("chat.again"), "chat-again") }}{% endif %}
+{% endif %}
+{% if talk.said %}<span hidden id="said-{{ talk.last }}" data-finished="{{ talk.said }}"></span>{% endif %}
+{% if not is_page %}
+{% if talk.items %}<div hx-swap-oob="beforeend:#chat-messages">{% include "_chat_messages.html" %}</div>{% endif %}
+{% for card in talk.changed %}<div id="proposal-{{ card.view.id }}" hx-swap-oob="innerHTML">{% include "_proposal.html" %}</div>{% endfor %}
+{{ about(t, talk, true) }}
+{{ cost(t, talk, true) }}
+<p class="field-problem" id="chat-problem" role="alert" hx-swap-oob="true">{{ chat_problem }}</p>
+{% if sent %}<input type="hidden" id="chat-once" name="once" value="{{ talk.once }}" hx-swap-oob="true">{% endif %}
+{% endif %}

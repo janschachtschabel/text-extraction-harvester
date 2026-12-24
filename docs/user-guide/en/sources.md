@@ -3,7 +3,8 @@
 Deutsch: [Websites erschließen](../de/sources.md)
 
 This guide takes you from the address of a website to the finished file on your computer. If all you
-have is a list of addresses, you get there just as well.
+have is a list of addresses, you get there just as well. If an AI is connected, you can also
+[say in the chat](chat.md) what you want.
 
 ## Before you begin
 
@@ -44,6 +45,19 @@ On the left you see the parts of the website, on the right the pages in them.
 A dash instead of a tick means: only some of this part is chosen. The Harvester remembers your
 ticks. When it later finds new pages in a part with a tick, they are included. About pages in
 entirely new parts it asks you: "New, please decide".
+
+#### Have the AI suggest pages
+
+If an AI is connected, it can choose for you. It judges by the titles and the addresses, and opens a few
+pages if these are not enough.
+
+1. Under "Suggestion by the AI" write what you want, for example "All articles", and press "Suggest pages".
+2. The card shows what is taken, what is not, and where you have to decide. Press the number behind a part
+   to see its pages.
+3. Press "Take over". Before that nothing changes, and what you have ticked by hand stays.
+
+If you have chosen pages already, "Find misfits" looks for those among them that do not belong there. The page
+says what this costs at most and to which address the titles go.
 
 ### 3. Choose the metadata
 
@@ -201,7 +215,8 @@ not have yet are added. What you have left out does not come back. One search br
 - If it keeps bringing good hits, press its name and then "Make it a source of its own". That way you
   get all of its pages.
 - Under "More settings" you say how new the hits should be, in which language, and how many there are
-  at most. There you can also have all new hits chosen at once.
+  at most. There you can also have all new hits chosen at once, or only those that fit in the opinion of
+  the AI. The others stay open, and you decide.
 
 Many hits have no date. So when you choose a period, older pages may be among them, too.
 

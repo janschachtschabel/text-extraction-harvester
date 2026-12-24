@@ -180,6 +180,10 @@ class Numbers:
             )
         return ref
 
+    def pages(self) -> dict[int, tuple[int, int]]:
+        """All of the pages: the ids of the source and of the page."""
+        return {number: (ref[0], ref[1]) for number, ref in self._refs.get("page", {}).items()}
+
     def give(self, kind: NumberKind, *ref: Any) -> int:
         number = self._known.get((kind, ref))
         if number is None:

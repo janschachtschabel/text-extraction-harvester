@@ -310,6 +310,13 @@ class ChatService:
             rows = session.scalars(query.order_by(ChatMessage.id.desc()).limit(most)).all()
         return [_view(message_of(row)) for row in reversed(rows)]
 
+    def pages(self, chat_id: int, user_id: int) -> Mapping[int, tuple[int, int]]:
+        """What the numbers of pages stand for that the steps of this chat name: the ids of the
+        source and of the page."""
+        with self._database.read() as session:
+            _own(session, chat_id, user_id)
+            return Numbers(_messages(session, chat_id)).pages()
+
     def send(self, chat_id: int, user_id: int, text: str, once: str) -> None:
         """Say something. ``once`` names the form: sent a second time, it does nothing.
         `ChatInputError`; `ChatBusyError` while the chat answers."""

@@ -1,6 +1,5 @@
 """What all pages of a source have in common: the head with its state, numbers and buttons."""
 
-import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Final, Literal
@@ -9,19 +8,18 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from harvester.accounts.service import UserView
-from harvester.queue.limits import RequestBudget
 from harvester.queue.store import RunView, WaitReason
 from harvester.records.service import RecordService
 from harvester.sources.discovery import DiscoveryService, DiscoveryView
+from harvester.sources.reading import least_minutes
 from harvester.sources.service import SourceCard, SourceService, SourceView
 from harvester.ui.forms import Problem
 from harvester.ui.i18n import CATALOGUES
 from harvester.ui.routes_workers import queue_of, workers_of
-from harvester.ui.session import language_of, see_other
-from harvester.ui.templating import render
+from harvester.ui.session import language_of, see_other, visitor
+from harvester.ui.templating import has_chat, render
 from harvester.ui.update_report import report_of
 from harvester.updates.service import OPEN, UpdateService
-from harvester.workers.client import MAX_BATCH_URLS
 from harvester.workers.service import WorkerView
 
 # What a reader sees first of a source; texts `source_state.<key>`.
@@ -36,9 +34,9 @@ type Stage = Literal[
     "ready",  # ticked pages wait to be read for the first time
     "read",
 ]
-type Tab = Literal["pages", "metadata", "results", "runs", "statistics", "settings"]
+type Tab = Literal["pages", "chat", "metadata", "results", "runs", "statistics", "settings"]
 TABS: Final[tuple[Tab, ...]] = (
-    *("pages", "metadata", "results", "runs", "statistics", "settings"),
+    *("pages", "chat", "metadata", "results", "runs", "statistics", "settings"),
 )
 OPEN_DISCOVERY: Final = ("waiting", "running")
 
@@ -150,6 +148,11 @@ def _search_news(view: DiscoveryView | None, source: SourceView) -> SearchNews |
     )
 
 
+def _has_chat(request: Request) -> bool:
+    user = visitor(request)
+    return user is not None and has_chat(request, user)
+
+
 def head_values(request: Request, source_id: int, tab: Tab) -> dict[str, Any]:
     card = sources_of(request).card(source_id)
     stage = stage_of(request, card)
@@ -172,7 +175,7 @@ def head_values(request: Request, source_id: int, tab: Tab) -> dict[str, Any]:
         "update": updates[0] if updates and updates[0].state in OPEN else None,
         "last_update": report_of(language_of(request), over) if over else None,
         "tab": tab,
-        "tabs": TABS,
+        "tabs": [one for one in TABS if one != "chat" or _has_chat(request)],
     }
 
 
@@ -223,24 +226,11 @@ def estimate(
     browser: bool,
     contract: bool,
 ) -> Estimate:
-    """The least time for ``pages`` of the selected ones. A website gets so many pages per
-    minute from every address in the internet, so the website with the most pages decides, unless
-    the workers allow too few requests for all of them."""
+    """The least time for ``pages`` of the selected ones, see `least_minutes`."""
     able, missing = able_workers(request, browser=browser, contract=contract)
-    groups = len({one.group for one in able}) or 1
-    rows = sources_of(request).tree(card.source.id)
-    websites = sum(row.more or 1 for row in rows) or 1
-    # Of the largest one some may have been read already, but no more than of all together.
-    largest = max((row.selected for row in rows if not row.more), default=0)
-    largest = max(largest - (card.selected - pages), math.ceil(pages / websites))
-    minutes = largest / (per_minute * groups)
-    if able:
-        batch = min(at_once * websites, MAX_BATCH_URLS)
-        minutes = max(minutes, pages / sum(_most_pages(one, batch) for one in able))
-    return Estimate(pages, max(math.ceil(minutes), 1), missing)
-
-
-def _most_pages(worker: WorkerView, batch: int) -> float:
-    budget = RequestBudget()
-    budget.per_minute = worker.limits.rate_limit_per_minute
-    return budget.most_pages(batch)
+    minutes = least_minutes(
+        *(pages, card.selected, sources_of(request).tree(card.source.id), able),
+        per_minute=per_minute,
+        at_once=at_once,
+    )
+    return Estimate(pages, minutes, missing)

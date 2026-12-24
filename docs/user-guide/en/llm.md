@@ -18,6 +18,9 @@ same interface. A server of your own works, too.
 The prices of the model are under "Prices". Check them at the provider: only with the right prices are
 the estimate and the limit right.
 
+The same AI also answers in the [chat](chat.md) and suggests pages. If you have connected several, you choose
+which one does what.
+
 ## Switch it on
 
 1. At the source, under "Metadata", choose the set "WLO Basic" or one of your own.
@@ -35,6 +38,10 @@ Before the start you see the cost and the limit once more. If the pages have bee
 - For fields with a list it only chooses from that.
 - The harvester takes a licence or an author only with evidence: the sentence of the page that says
   so. Press "Show in the text" at the page to read it.
+
+While it reads for the fields, it can also check whether a page fits what you want. For that, tick
+"Check while reading whether each page fits" on the card with the suggested pages before you press "Take over".
+What may not fit is shown to you and stays out of the results until you decide.
 
 AI can be wrong. All its values have the origin "AI", and you find them under "Results" with "More
 filters". Look at some of them and correct what is not right.
@@ -85,4 +92,5 @@ You first see how many requests there are and what they cost, more or less. For 
 
 The text and the details of each page are sent to the address beside the tick, and nowhere else. Do not
 switch AI on if the pages must not go there, for example since they have personal data. The key is
-stored encrypted and is on no page and in no file.
+stored encrypted and is on no page and in no file. What the chat sends is in
+[its guide](chat.md#what-is-sent-to-the-ai).

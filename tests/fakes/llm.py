@@ -58,7 +58,7 @@ class Reply:
     tool_calls: tuple[dict[str, Any], ...] = ()
 
 
-def called(name: str, call_id: str = "call_1", **arguments: Any) -> Reply:
+def called(name: str, call_id: str = "call_1", /, **arguments: Any) -> Reply:
     """An answer that only calls a tool."""
     function = {"name": name, "arguments": json.dumps(arguments, ensure_ascii=False)}
     call = {"id": call_id, "type": "function", "function": function}

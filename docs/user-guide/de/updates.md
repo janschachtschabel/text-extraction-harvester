@@ -63,13 +63,17 @@ Startseite.
 2. Setze Haken bei dem, was du willst. „Alle auswählen“ und „Keine auswählen“ gelten für die ganze Liste.
 3. Drücke „Lesen starten“, oder warte auf die nächste Aktualisierung.
 
+Ist eine KI verbunden, geht „Seiten vorschlagen lassen“ auch bei diesen Seiten. Bei einer Suche im Netz kann die KI
+die passenden neuen Treffer von selbst auswählen, siehe [Im ganzen Netz suchen](sources.md#im-ganzen-netz-suchen).
+
 Was du abwählst, fragt der Harvester nicht noch einmal. Seiten, die schon bei der ersten Suche da waren und
 keinen Haken bekommen haben, gelten nicht als neu.
 
 ## Die Startseite
 
 Die Startseite antwortet auf vier Fragen: Was braucht dich? Was läuft gerade? Was hat sich geändert? Was
-kommt als Nächstes? Jeder Teil zeigt höchstens fünf Zeilen, auch bei sehr vielen Quellen.
+kommt als Nächstes? Jeder Teil zeigt höchstens fünf Zeilen, auch bei sehr vielen Quellen. Ist eine KI verbunden,
+steht darüber noch ein Feld: Schreib hinein, was du willst, und im [Chat](chat.md) geht es weiter.
 
 ## Seltener gebraucht
 

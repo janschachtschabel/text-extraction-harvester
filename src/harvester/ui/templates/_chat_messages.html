@@ -1,0 +1,29 @@
+{#- Messages of a chat, oldest first, below the way to earlier ones. Whatever the user or the model
+    has written is shown as it is: no address in it becomes a link. Needs ``talk``. -#}
+{% macro folded(item) %}
+{% if item.steps %}
+<details class="chat-steps" id="steps-{{ item.id }}">
+  <summary id="steps-{{ item.id }}-summary">{{ tn("chat.steps", item.steps | length) }}</summary>
+  <ul class="plain-list">{% for one in item.steps %}<li>{{ one }}</li>{% endfor %}</ul>
+</details>
+{% endif %}
+{% endmacro %}
+{% if talk.older %}
+{% set query = "?before=" ~ talk.older ~ ("&beside=" ~ talk.beside if talk.beside else "") %}
+<p class="chat-older" id="chat-older"><a class="button secondary small" id="chat-older-link" href="{{ talk.path }}{{ '&' if '?' in talk.path else '?' }}before={{ talk.older }}" hx-get="/chats/{{ talk.chat.id }}/older{{ query }}" hx-target="#chat-older" hx-swap="outerHTML">{{ t("chat.older") }}</a></p>
+{% endif %}
+{% for item in talk.items %}
+{% if item.kind == "user" %}
+<div class="message message-user" id="message-{{ item.id }}"><span class="visually-hidden">{{ t("chat.you") }}</span><p>{{ item.text }}</p></div>
+{% elif item.kind == "answer" %}
+<div class="message" id="message-{{ item.id }}">{{ folded(item) }}<p>{{ item.text }}</p></div>
+{% elif item.kind == "event" %}
+<div class="message message-event" id="message-{{ item.id }}">{{ folded(item) }}<p>{{ item.text }}</p></div>
+{% else %}
+<div class="message message-card" id="message-{{ item.id }}">
+  <div class="live" id="proposal-{{ item.card.view.id }}" tabindex="-1" data-live hx-target="this" hx-swap="innerHTML">
+  {% with card = item.card %}{% include "_proposal.html" %}{% endwith %}
+  </div>
+</div>
+{% endif %}
+{% endfor %}

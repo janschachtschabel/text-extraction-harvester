@@ -91,7 +91,7 @@ def suggestion_of(request: Request, values: Mapping[str, Any]) -> Suggestion | N
     decided = _decided(request, language, source.id, user.id)
     progress = None
     if judgement is not None and is_open:
-        progress = _progress(language, judgement, is_searching=values["searching"])
+        progress = progress_of(language, judgement, is_searching=values["searching"])
     if not (state.ready or card or progress or decided or user.role == "admin"):
         return None
     ending = None
@@ -114,7 +114,8 @@ def suggestion_of(request: Request, values: Mapping[str, Any]) -> Suggestion | N
     )
 
 
-def _progress(language: Language, one: JudgementView, *, is_searching: bool) -> Progress:
+def progress_of(language: Language, one: JudgementView, *, is_searching: bool) -> Progress:
+    """``is_searching``: the source is still being searched for its pages."""
     done, total = format_number(language, one.step_done), format_number(language, one.step_total)
     if one.step == "waiting":
         key = "suggest_step.waiting" if is_searching else "suggest_step.begins"

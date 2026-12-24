@@ -18,6 +18,9 @@ Anbieter mit der gleichen Schnittstelle. Auch ein eigener Server geht.
 Die Preise des Modells stehen unter „Preise“. Prüfe sie beim Anbieter: Nur mit richtigen Preisen
 stimmen die Schätzung und die Grenze.
 
+Dieselbe KI antwortet auch im [Chat](chat.md) und schlägt Seiten vor. Hast du mehrere verbunden, wählst du,
+welche was macht.
+
 ## Einschalten
 
 1. Wähle bei der Quelle unter „Metadaten“ das Set „WLO Basis“ oder ein eigenes.
@@ -35,6 +38,11 @@ den schon gelesenen“ oder später „Neu berechnen“.
 - Bei Feldern mit einer Liste wählt sie nur daraus.
 - Lizenz und Autor übernimmt der Harvester nur mit einem Beleg: dem Satz der Seite, in dem es steht.
   Drücke bei der Seite „Im Text zeigen“, um ihn zu lesen.
+
+Wenn sie für die Felder liest, kann sie auch prüfen, ob eine Seite zu dem passt, was du willst. Setze dafür auf
+der Karte mit den vorgeschlagenen Seiten den Haken bei „Beim Lesen prüfen, ob jede Seite passt“, bevor du
+„Übernehmen“ drückst. Was vielleicht nicht passt, zeigt sie dir, und es fehlt in den Ergebnissen, bis du
+entscheidest.
 
 KI kann sich irren. Alle ihre Werte haben die Herkunft „KI“, und du findest sie unter „Ergebnisse“ mit
 „Weitere Filter“. Sieh dir einige an und korrigiere, was nicht stimmt.
@@ -87,4 +95,4 @@ beim Ergebnis „Mit KI neu lesen“.
 Der Text und die Angaben jeder Seite gehen an die Adresse, die beim Haken steht, und nirgends sonst
 hin. Schalte KI nicht ein, wenn die Seiten nicht dorthin dürfen, etwa weil sie persönliche Daten
 enthalten. Der Schlüssel ist verschlüsselt gespeichert und erscheint auf keiner Seite und in keiner
-Datei.
+Datei. Was der Chat verschickt, steht in [seiner Anleitung](chat.md#was-an-die-ki-geht).

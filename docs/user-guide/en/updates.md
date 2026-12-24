@@ -61,13 +61,17 @@ your ticks, it asks you: "New, please decide". You see this at the source and on
 2. Tick what you want. "Choose all" and "Choose none" count for the whole list.
 3. Press "Start reading", or wait for the next update.
 
+If an AI is connected, "Suggest pages" also works for these pages. For a search of the web you can have the AI
+choose the new hits that fit by itself, see [Search the whole web](sources.md#search-the-whole-web).
+
 The Harvester does not ask again about what you leave out. Pages that were there at the first search and
 got no tick do not count as new.
 
 ## The start page
 
 The start page answers four questions: What needs you? What is running? What has changed? What comes next?
-Each part shows five lines at most, even with very many sources.
+Each part shows five lines at most, even with very many sources. If an AI is connected, there is also a field
+above them: write what you want, and the [chat](chat.md) goes on from there.
 
 ## Less often needed
 

@@ -130,7 +130,15 @@ def event_text(more: Mapping[str, Any]) -> str | None:
                 if more.get("searches"):
                     text += " The harvester is looking for its pages."
             if numbers := more.get("numbers", {}).get("set"):
-                text += f" The set has the number {next(iter(numbers))}."
+                text += (
+                    f" The set has the number {next(iter(numbers))}. If this chat is about a "
+                    "source, offer to use the set for it (suggest_metadata)."
+                )
+            if more.get("kind") == "metadata":
+                text += (
+                    " A card about reading from before this cannot be used any more; call "
+                    "suggest_reading again if the user wanted to begin."
+                )
             return text
         case "proposal_declined":
             return f"The user has declined {card}. Nothing was changed."

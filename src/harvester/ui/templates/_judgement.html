@@ -13,6 +13,7 @@
   <button id="suggest-submit"{% if card.selected or suggestion.card %} class="secondary"{% endif %}>{{ t("suggest.submit") }}</button>
 </form>
 {% endmacro %}
+{% macro to_chat() %}<p class="to-chat"><a href="{{ base }}/chat">{{ t("suggest.with_chat") }}</a></p>{% endmacro %}
 {% macro ask_misfits() %}
 <form class="suggest-form" method="post" action="{{ base }}/suggest">
   <input type="hidden" name="among" value="selected">
@@ -58,6 +59,7 @@
   <h2 id="suggestion-title">{{ t("suggest.title") }}</h2>
   {{ ask() }}
   {{ cost() }}
+  {{ to_chat() }}
 </section>
 {% elif suggestion.can_ask %}
 <details class="card suggestion" id="suggestion">
@@ -65,6 +67,7 @@
   {{ ask() }}
   {{ ask_misfits() }}
   {{ cost() }}
+  {{ to_chat() }}
   {% if source.check_fit and source.wish %}
   <form class="suggest-fit" method="post" action="{{ base }}/check-fit">
     <span>{{ t("fit.is_on", wish=source.wish) }}</span>

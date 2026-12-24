@@ -16,6 +16,7 @@ from harvester.selection.service import SelectionService
 from harvester.sources.errors import SourceNotFoundError
 from harvester.sources.service import SourceView
 from harvester.sources.tree import host_name
+from harvester.ui.change_cards import ChangeCard, by_hand, change_card
 from harvester.ui.i18n import format_number, translate, translate_count
 from harvester.ui.proposal_words import (
     done_text,
@@ -82,7 +83,9 @@ class ProposalCard:
     next: str  # the page to come back to; empty: that of the source
     title: str
     text: str  # what became of it, or why it cannot be confirmed
-    selection: SelectionCard | None  # only while it is open
+    selection: SelectionCard | None  # only while it is open, as is the next one
+    change: ChangeCard | None  # of all other kinds
+    by_hand: str  # the page where a user can do the same
     can_refresh: bool
     has_llm: bool  # the source has its language model switched on
     in_chat: bool  # its buttons replace only the card
@@ -117,10 +120,12 @@ def card_of(
             source = sources_of(request).get(view.source_id)
         except SourceNotFoundError:
             source = None
-    payload, selection = view.payload, None
+    payload, selection, change = view.payload, None, None
     is_open = view.state == "open"
     if isinstance(payload, Selection) and is_open and source is not None:
-        selection = _selection_card(request, language, view, payload, source)
+        selection = _selection_card(request, language, view, payload, source, next)
+    elif is_open:
+        change = change_card(request, view, source)
     if view.state == "accepted":
         text = done_text(language, view.kind, view.figures)
     elif view.problem is not None:
@@ -131,13 +136,22 @@ def card_of(
         view=view,
         source=source,
         next=next,
-        title=translate(language, "proposal_card.title"),
+        title=translate(language, f"proposal_title.{view.kind}"),
         text=text,
         selection=selection,
+        change=change,
+        by_hand=by_hand(view),
         can_refresh=view.state == "expired" and view.kind == "selection" and source is not None,
         has_llm=source is not None and source.llm_enabled,
         in_chat=in_chat,
     )
+
+
+def lines_path(proposal_id: int, line: int, page: int = 1, next: str = "") -> str:
+    """The single pages of a line. ``next``: the page with the card."""
+    query = ({"page": page} if page > 1 else {}) | ({"next": next} if next else {})
+    base = f"/proposals/{proposal_id}/lines/{line}"
+    return f"{base}?{urlencode(query, safe='/')}" if query else base
 
 
 def taken_of(line: Line) -> int:
@@ -156,7 +170,12 @@ def _left_of(line: Line) -> int:
 
 
 def _selection_card(
-    request: Request, language: Language, view: ProposalView, payload: Selection, source: SourceView
+    request: Request,
+    language: Language,
+    view: ProposalView,
+    payload: Selection,
+    source: SourceView,
+    next: str,
 ) -> SelectionCard:
     is_misfits = payload.among == "selected"
     lines = payload.lines
@@ -182,7 +201,7 @@ def _selection_card(
     if is_misfits:
         keys = ("misfits", "misfits_unsure", "yours")
     for line in lines:
-        by_part.setdefault(_part_of(line, is_misfits), []).append(_row(language, view, line))
+        by_part.setdefault(_part_of(line, is_misfits), []).append(_row(language, view, line, next))
     return SelectionCard(
         heading=heading,
         wish="" if is_misfits else payload.wish,
@@ -218,8 +237,7 @@ def _card_part(key: Part, rows: Sequence[Row]) -> CardPart:
 
 
 def _goes_on(request: Request, view: ProposalView) -> int | None:
-    # A chat goes on with its own judgements itself.
-    if view.judgement_id is None or view.chat_id is not None:
+    if view.judgement_id is None:
         return None
     try:
         judgement = judgements_of(request).get(view.judgement_id)
@@ -228,7 +246,7 @@ def _goes_on(request: Request, view: ProposalView) -> int | None:
     return judgement.id if judgement.can_go_on and caller_of(request).state().ready else None
 
 
-def _row(language: Language, view: ProposalView, line: Line) -> Row:
+def _row(language: Language, view: ProposalView, line: Line, back: str) -> Row:
     taken, name = taken_of(line), line_name(language, line)
     tick: Tick = "mixed"
     if taken == line.pages:
@@ -242,7 +260,7 @@ def _row(language: Language, view: ProposalView, line: Line) -> Row:
         following = "ask"  # and with it what the model has said about each page
     link = ""
     if line.singles:
-        link = f"/proposals/{view.id}/lines/{line.number}"
+        link = lines_path(view.id, line.number, next=back)
     elif line.node:
         place = {"node": line.node} | ({"origin": line.origin} if line.origin else {})
         link = f"/sources/{view.source_id}?{urlencode(place)}#pages"

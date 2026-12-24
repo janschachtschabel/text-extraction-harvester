@@ -10,6 +10,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Chat: say in one sentence what you want, such as "Get all articles of www.example.org". An AI looks at
+  the website and suggests the next step on a card; nothing changes before you press its button. It works
+  on the start page, under "Chat", and beside the pages of a source. With this, all that v0.3 is to
+  bring is there; it was not tried with a real model yet.
+- Cards for a new source, a selection of pages, metadata, a new metadata set, settings and the start of
+  the reading. Each one says what it changes and what it costs, and leads to the page where you can do the
+  same yourself.
+- "Suggest pages" and "Find misfits" at a source: the AI judges all pages by their titles and addresses, and
+  you see the result before it counts. A search of the web can take the new hits that fit by itself.
+- While it reads for the fields, the AI can check whether each page fits. What may not fit stays out of the
+  results until you decide.
+- Only you see your chats. Each one says to which address its texts go and what it has cost, and stops at
+  0.50 USD until you allow more.
+- A [guide](docs/user-guide/en/chat.md) to the chat, in English and German, with a command that measures how
+  well a model of your own does.
 - Updates: "Update" looks for pages again and reads only what is new or may have changed. A report in
   one line says what is new, changed and gone, and every figure leads to its pages. A schedule does
   this by itself, daily, weekly or monthly, and says what the AI costs at most in a month.

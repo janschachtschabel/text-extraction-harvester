@@ -1,0 +1,665 @@
+"""The chat in the pages, by forms alone: whom it belongs to, what it shows, and its cards."""
+
+import re
+from collections.abc import Iterator
+from decimal import Decimal
+from typing import Any, get_args
+
+import pytest
+from fastapi import FastAPI
+from fastapi.routing import APIRoute, iter_route_contexts
+from sqlalchemy import update
+from starlette.testclient import TestClient
+
+from conftest import Clock
+from fakes.chat import Script, say, use
+from fakes.llm import FakeLlm, failure
+from harvester.accounts.service import Language
+from harvester.chat.service import EventCode
+from harvester.chat.specs import BY_NAME
+from harvester.db import Database
+from harvester.llm.caller import Cap
+from harvester.metadata.definition import SetDefinition
+from harvester.proposals.kinds import Kind
+from harvester.selection import service as selection_service
+from harvester.sources.models import Page
+from harvester.sources.service import SourceDraft
+from harvester.ui import chat_words
+from harvester.ui.i18n import CATALOGUES, LANGUAGES
+from selection.cases import CASES
+from selection.oracle import Oracle
+from ui.chatting import (
+    SET_CARD,
+    SOURCE_CARD,
+    WISH,
+    add_card,
+    add_message,
+    calls,
+    chats_of,
+    chatting,
+    rest,
+    set_chat,
+)
+from ui.conftest import PASSWORD, browse, text_of
+from ui.judging import connect, finish
+from ui.source_data import HTMX, add_discovery, add_website, sources_of
+from ui.test_search import add_searcher
+
+
+@pytest.fixture
+def llm(app: FastAPI, anna: TestClient) -> Iterator[FakeLlm]:
+    with FakeLlm() as fake:
+        connect(app, fake)
+        yield fake
+
+
+@pytest.fixture
+def german(app: FastAPI, anna: TestClient) -> TestClient:
+    anna.post("/account/language", data={"language": "de"})
+    return anna
+
+
+def messages_of(page: str) -> list[str]:
+    """The ids of the messages on a page, in their order."""
+    return re.findall(r'id="(message-\d+)"', page)
+
+
+def new_chat(app: FastAPI, *, user_id: int = 1, source_id: int | None = None) -> int:
+    """With one question and its answer."""
+    chat_id = chats_of(app).create(user_id, source_id)
+    chats_of(app).send(chat_id, user_id, "Was gibt es?", "first")
+    add_message(app, chat_id, "assistant", "Zwei Blogs.")
+    set_chat(app, chat_id, state="idle")
+    return chat_id
+
+
+# Whom it belongs to
+
+
+def _chat_routes(app: FastAPI) -> list[tuple[str, str]]:
+    found = []
+    for context in iter_route_contexts(app.routes):
+        route = context.original_route
+        path = context.path or ""
+        if isinstance(route, APIRoute) and path.startswith("/chats/{chat_id}"):
+            found += [(method, path) for method in route.methods or ()]
+    return found
+
+
+def test_other_users_chat_is_404(app: FastAPI, llm: FakeLlm, ben: TestClient) -> None:
+    """Also for an admin, and on every route there is."""
+    anna = browse(app, token=app.state.accounts.log_in("Anna", PASSWORD, ""))
+    chat_id = new_chat(app, user_id=2)
+    routes = _chat_routes(app)
+    assert len(routes) >= 8
+    for method, path in routes:
+        for headers in ({}, HTMX):
+            answer = anna.request(
+                method,
+                path.replace("{chat_id}", str(chat_id)),
+                data={"text": "x", "sure": "yes"},
+                headers=headers,
+            )
+            assert answer.status_code == 404, (method, path)
+            assert "Zwei Blogs" not in answer.text
+    assert ben.get(f"/chats/{chat_id}").status_code == 200
+    assert "Was gibt es?" not in anna.get("/chats").text
+
+
+def test_the_chat_of_another_user_is_not_shown_beside_the_pages(
+    app: FastAPI, database: Database, llm: FakeLlm, ben: TestClient, anna: TestClient
+) -> None:
+    source_id = add_website(app, database)
+    chat_id = new_chat(app, user_id=2, source_id=source_id)
+
+    assert "Was gibt es?" not in anna.get(f"/sources/{source_id}/chat").text
+    assert anna.get(f"/sources/{source_id}/chat?chat={chat_id}").status_code == 404
+    assert "Was gibt es?" in ben.get(f"/sources/{source_id}/chat").text
+
+
+# To say something and to get an answer
+
+
+def test_the_first_sentence_begins_a_chat(app: FastAPI, llm: FakeLlm, anna: TestClient) -> None:
+    llm.reply = script = Script(say("Gern. Wie heißt die Website?"))
+    assert 'id="chat-text"' not in anna.get("/").text  # nobody could read a page yet
+    add_searcher(app)
+    assert 'id="chat-text"' in anna.get("/").text
+
+    answer = anna.post("/chats", data={"text": "Erschließe einen Blog", "once": "a"})
+
+    assert answer.status_code == 303
+    path = answer.headers["location"]
+    assert re.fullmatch(r"/chats/1#chat-end", path)
+    page = anna.get(path).text
+    assert "Erschließe einen Blog" in page
+    assert "Look whether the answer is there" in page  # for a browser without a script
+    assert "every 1s" in page
+    with chatting(app):
+        rest(app, 1)
+    page = anna.get(path).text
+    assert "Gern. Wie heißt die Website?" in page
+    assert "every 1s" not in page  # nothing asks any more
+    assert "Look whether the answer is there" not in page
+    script.done()
+
+
+def test_an_answer_comes_with_the_next_look(app: FastAPI, llm: FakeLlm, anna: TestClient) -> None:
+    chat_id = new_chat(app)
+    page = anna.get(f"/chats/{chat_id}").text
+    first, second = messages_of(page)
+    last = second.removeprefix("message-")
+    sent = anna.post(
+        f"/chats/{chat_id}/messages",
+        data={"text": "Und der dritte?", "once": "b", "after": last},
+        headers=HTMX,
+    )
+    assert sent.status_code == 200
+    assert sent.headers["hx-trigger"] == "chat-sent"
+    (mine,) = messages_of(sent.text)
+    assert 'hx-swap-oob="beforeend:#chat-messages"' in sent.text
+    assert "Und der dritte?" in sent.text
+    assert re.search(r'id="chat-once"[^>]*hx-swap-oob="true"', sent.text)
+
+    new = f"/chats/{chat_id}/new?after={mine.removeprefix('message-')}"
+    assert messages_of(anna.get(new, headers=HTMX).text) == []
+    add_message(app, chat_id, "assistant", "Den gibt es nicht.")
+    set_chat(app, chat_id, state="idle")
+    answer = anna.get(new, headers=HTMX).text
+    assert len(messages_of(answer)) == 1
+    assert "Den gibt es nicht." in answer
+    assert "data-finished=" in answer
+    assert first not in answer
+    # Opened as a page it leads to the chat.
+    assert anna.get(new).headers["location"].startswith(f"/chats/{chat_id}")
+
+
+def test_what_cannot_be_sent(app: FastAPI, llm: FakeLlm, anna: TestClient) -> None:
+    chat_id = new_chat(app)
+    path = f"/chats/{chat_id}/messages"
+    for text, words in (("  ", "Write something first"), ("ü" * 4001, "4,000")):
+        plain = anna.post(path, data={"text": text, "once": "c"})
+        assert plain.status_code == 422
+        assert words in text_of(plain.text)
+        live = anna.post(path, data={"text": text, "once": "c"}, headers=HTMX)
+        assert live.status_code == 200
+        assert "hx-trigger" not in live.headers  # so the field keeps the text
+        assert words in text_of(live.text)
+    assert anna.post("/chats", data={"text": " "}).status_code == 422
+
+    set_chat(app, chat_id, state="working")
+    plain = anna.post(path, data={"text": "Noch etwas", "once": "d"})
+    assert plain.status_code == 409
+    assert ">Noch etwas</textarea>" in plain.text
+    live = anna.post(path, data={"text": "Noch etwas", "once": "d"}, headers=HTMX)
+    assert "still an answer on its way" in text_of(live.text)
+    assert len(chats_of(app).messages(chat_id, 1)) == 2
+
+
+def test_without_prices_tokens_are_counted(app: FastAPI, german: TestClient) -> None:
+    with FakeLlm() as llm:
+        connect(app, llm, price_input=None, price_cached=None, price_output=None)
+        chat_id = new_chat(app)
+        page = text_of(german.get(f"/chats/{chat_id}").text)
+        assert "Bisher 0 von höchstens 1.000.000 Tokens" in page
+
+
+def test_two_clicks_say_it_once(app: FastAPI, llm: FakeLlm, anna: TestClient) -> None:
+    chat_id = new_chat(app)
+    for _ in range(2):
+        answer = anna.post(f"/chats/{chat_id}/messages", data={"text": "Hallo", "once": "e"})
+        assert answer.status_code == 303
+    assert len(chats_of(app).messages(chat_id, 1)) == 3
+
+
+def test_what_it_does_now_in_words(app: FastAPI, llm: FakeLlm, german: TestClient) -> None:
+    chat_id = new_chat(app)
+    asks = calls(("search_web", {"terms": "Vulkane <b>"}))
+    add_message(app, chat_id, "assistant", calls=asks)
+    set_chat(app, chat_id, state="working")
+    page = german.get(f"/chats/{chat_id}").text
+    assert "Sucht im Web: Vulkane &lt;b&gt;" in page
+    assert "Anhalten" in page
+
+    german.post(f"/chats/{chat_id}/stop")
+    page = german.get(f"/chats/{chat_id}").text
+    assert "Du hast die Antwort angehalten." in page
+    assert "Noch einmal" in page
+    german.post(f"/chats/{chat_id}/again")
+    assert chats_of(app).get(chat_id, 1).state == "working"
+
+
+def test_the_steps_of_an_answer_are_one_folded_line(
+    app: FastAPI, llm: FakeLlm, german: TestClient
+) -> None:
+    chat_id = new_chat(app)
+    names = [("list_groups", {}), ("search_web", {"terms": "Vulkane"}), ("rm -rf", {})]
+    for name, arguments in names:
+        add_message(app, chat_id, "assistant", calls=calls((name, arguments)))
+        add_message(app, chat_id, "tool", "for the model", tool=name)
+    last = add_message(app, chat_id, "assistant", "Das habe ich gefunden.")
+
+    page = german.get(f"/chats/{chat_id}").text
+    assert "for the model" not in page
+    assert "3 Schritte" in page
+    assert "Im Web gesucht: Vulkane" in page
+    assert "rm -rf" not in page
+    # The same for the one who has seen the steps go by.
+    answer = german.get(f"/chats/{chat_id}/new?after={last - 1}", headers=HTMX).text
+    assert "3 Schritte" in answer
+
+
+def test_old_messages_come_when_asked_for(app: FastAPI, llm: FakeLlm, anna: TestClient) -> None:
+    chat_id = new_chat(app)
+    for number in range(80):
+        add_message(app, chat_id, "assistant", f"Antwort {number}.")
+    seen: list[str] = []
+    page = anna.get(f"/chats/{chat_id}").text
+    while True:
+        shown = messages_of(page)
+        assert len(shown) <= 30
+        seen = shown + seen
+        older = re.search(r'hx-get="(/chats/\d+/older\?before=\d+)"', page)
+        if older is None:
+            break
+        plain = older[1].replace("/older", "")
+        assert messages_of(anna.get(plain).text)  # without a script, as a page
+        page = anna.get(older[1], headers=HTMX).text
+    assert len(seen) == len(set(seen)) == 82
+
+
+def test_the_cost_and_the_cap(app: FastAPI, llm: FakeLlm, german: TestClient) -> None:
+    chat_id = new_chat(app)
+    page = text_of(german.get(f"/chats/{chat_id}").text)
+    assert "Nur du siehst diesen Chat" in page
+    assert "127.0.0.1" in page  # where the texts go
+    assert "Bisher 0,00 USD von höchstens 0,50 USD." in page
+
+    add_message(app, chat_id, "event", code="ask_error", reason="cap")
+    page = german.get(f"/chats/{chat_id}").text
+    assert "Die Grenze für die Kosten ist erreicht" in page
+    assert 'value="0.50"' in page
+    german.post(f"/chats/{chat_id}/cap", data={"seen": "0.50"})
+    german.post(f"/chats/{chat_id}/cap", data={"seen": "0.50"})  # pressed twice
+    view = chats_of(app).get(chat_id, 1)
+    assert (view.cap, view.state) == (Decimal("1.00"), "working")
+    assert german.post(f"/chats/{chat_id}/cap", data={"seen": "x"}).status_code == 303
+
+
+def test_the_own_chats_are_listed_and_removed(
+    app: FastAPI, llm: FakeLlm, anna: TestClient, clock: Clock
+) -> None:
+    for _ in range(27):
+        new_chat(app)
+        clock.advance(seconds=1)
+    first, second = anna.get("/chats").text, anna.get("/chats?page=2").text
+    rows = [re.findall(r'<a href="/chats/(\d+)"', page) for page in (first, second)]
+    assert [len(one) for one in rows] == [25, 2]
+    assert rows[0][0] == "27"
+
+    asked = anna.post("/chats/27/remove")
+    assert asked.status_code == 200
+    assert "cannot be undone" in text_of(asked.text)
+    assert anna.post("/chats/27/remove", data={"sure": "yes"}).headers["location"] == "/chats"
+    assert anna.get("/chats/27").status_code == 404
+
+
+# What the model writes is only text
+
+
+def test_model_text_is_text(app: FastAPI, llm: FakeLlm, anna: TestClient) -> None:
+    chat_id = new_chat(app)
+    evil = (
+        "![x](https://evil.example/?q=1) [hier](https://evil.example) https://evil.example "
+        '<img src=x onerror="a()"><script>b()</script><a href="https://evil.example">c</a>'
+    )
+    add_message(app, chat_id, "assistant", evil, calls=calls(("search_web", {"terms": evil})))
+    add_message(app, chat_id, "assistant", evil)
+    add_card(app, chat_id, "source", SOURCE_CARD | {"name": evil[:150], "wish": evil})
+    page = anna.get(f"/chats/{chat_id}").text
+    assert "![x](https://evil.example/?q=1)" in page
+    assert not re.search(r'(?:href|src|action)="[^"]*evil\.example', page)
+    assert "<img" not in page
+    assert "<script>" not in page
+
+
+# Without a language model
+
+
+def test_without_a_model_there_is_no_chat(
+    app: FastAPI, database: Database, anna: TestClient, ben: TestClient
+) -> None:
+    card = anna.get("/").text
+    assert '<section class="card" id="chat-setup">' in card
+    assert 'id="chat-setup"' not in ben.get("/").text
+    source_id = add_website(app, database)
+    for client in (anna, ben):
+        for path in ("/", "/sources", f"/sources/{source_id}"):
+            page = client.get(path).text
+            assert '<a href="/chats"' not in page  # no entry in the navigation
+            assert f'href="/sources/{source_id}/chat"' not in page
+            assert 'id="chat-text"' not in page
+    # Where there is more to see, it is a link beside the sources.
+    assert '<a id="chat-setup" href="/chats">' in anna.get("/").text
+    assert 'id="chat-setup"' not in ben.get("/").text
+    admins, others = (one.get("/chats").text for one in (anna, ben))
+    assert 'href="/llm"' in admins.split("<main")[1]
+    assert "Ask an admin" in text_of(others)
+    assert 'id="chat-text"' not in admins + others
+    assert ben.post("/chats", data={"text": "Hallo"}).status_code == 409
+    assert chats_of(app).list(2).total == 0
+
+
+def test_with_a_profile_nobody_is_asked_to_set_up_a_chat(llm: FakeLlm, anna: TestClient) -> None:
+    page = anna.get("/").text
+    assert 'id="chat-setup"' not in page
+    assert 'href="/chats"' in page
+
+
+def test_old_chats_can_be_read_when_the_model_is_switched_off(
+    app: FastAPI, database: Database, llm: FakeLlm, german: TestClient
+) -> None:
+    source_id = add_website(app, database)
+    chat_id = new_chat(app, source_id=source_id)
+    app.state.llm_profiles.set_enabled(1, False)
+    for path in (f"/chats/{chat_id}", f"/sources/{source_id}/chat"):
+        page = german.get(path).text
+        assert "Zwei Blogs." in page
+        assert 'id="chat-text"' not in page
+        assert "Die Verbindung zur KI ist ausgeschaltet." in page
+    assert 'href="/chats"' in german.get("/").text
+    data = {"text": "Hallo", "once": "f"}
+    assert german.post(f"/chats/{chat_id}/messages", data=data).status_code == 409
+
+
+# Beside the pages of a source
+
+
+def test_a_source_opens_its_newest_chat(
+    app: FastAPI, database: Database, llm: FakeLlm, anna: TestClient, clock: Clock
+) -> None:
+    source_id, other = add_website(app, database), add_website(app, database, name="Other")
+    path = f"/sources/{source_id}/chat"
+    page = anna.get(path).text
+    assert f'href="{path}" aria-current="page"' in page
+    assert 'id="chat-text"' in page
+    assert 'id="tree"' in page
+
+    begun = anna.post("/chats", data={"text": "Alle Artikel", "source_id": str(source_id)})
+    assert begun.headers["location"] == f"{path}?chat=1#chat-end"
+    set_chat(app, 1, state="idle")
+    old = 1
+    new = new_chat(app, source_id=source_id)
+    assert f'action="/chats/{new}/messages"' in anna.get(path).text
+    assert f'href="{path}?chat={old}"' in anna.get(path).text
+    assert f'action="/chats/{old}/messages"' in anna.get(f"{path}?chat={old}").text
+    assert 'action="/chats"' in anna.get(f"{path}?chat=new").text
+    # One about another source is not shown beside these pages.
+    foreign = new_chat(app, source_id=other)
+    assert anna.get(f"{path}?chat={foreign}").headers["location"] == f"/chats/{foreign}"
+
+
+def test_the_pages_beside_the_chat(
+    app: FastAPI, database: Database, llm: FakeLlm, anna: TestClient
+) -> None:
+    source_id = add_website(app, database)
+    page = anna.get(f"/sources/{source_id}/chat").text
+    assert "selection-changed from:body" in page
+    assert page.count('id="count-selected"') == 1
+    part = anna.post(
+        f"/sources/{source_id}/view", data={"beside": "1", "next": ""}, headers=HTMX
+    ).text
+    assert 'id="tree"' in part
+    assert 'class="tabs"' not in part  # the head stands above both
+    assert f'href="/sources/{source_id}/chat"' in anna.get(f"/sources/{source_id}").text
+
+
+def test_the_first_questions_fit_the_source(
+    app: FastAPI, database: Database, llm: FakeLlm, german: TestClient
+) -> None:
+    source_id = add_website(app, database)
+    path = f"/sources/{source_id}/chat"
+
+    def questions() -> list[str]:
+        return re.findall(r'name="text" value="([^"]+)"', german.get(path).text)
+
+    assert "Welche Bereiche hat diese Website?" in questions()
+    assert "Finde unpassende Seiten in der Auswahl" not in questions()
+    sources_of(app).decide_node(source_id, "school.example/", "", True)
+    assert "Finde unpassende Seiten in der Auswahl" in questions()
+    with database.write() as session:
+        session.execute(update(Page).values(read_state="failed"))
+    assert questions()[0] == "Warum sind Seiten fehlgeschlagen?"
+    assert len(questions()) <= 3
+
+    page = german.get("/chats").text
+    assert 'data-fill="Erschließe alle Artikel von "' in page
+    filled = german.get("/chats?text=Hallo+Welt").text
+    assert ">Hallo Welt</textarea>" in filled
+
+
+# The cards
+
+
+def cards(source_id: int) -> dict[Kind, tuple[dict[str, Any], list[str], str]]:
+    """What each kind says, what must stand on it, and where it can be done by hand."""
+    page = f"/sources/{source_id}"
+    return {
+        "source": (
+            SOURCE_CARD,
+            ["neu.example", WISH, "5.000 Seiten", "60 Seiten pro Minute"],
+            "/sources/new?start_url=https%3A%2F%2Fneu.example%2Fblog%2F",
+        ),
+        "metadata": (
+            {"set_id": 2, "extension": None, "llm": True, "cap": "2.5"},
+            ["WLO Basis", "2,50 USD", "KI"],
+            f"{page}/metadata",
+        ),
+        "set": (SET_CARD, ["Rezepte", "2 Felder", "Dauer", "Zutaten"], "/metadata"),
+        "settings": (
+            {
+                "format": "text",
+                "pages_per_minute": 20,
+                "schedule": {"every": "weekly", "at": "03:00", "day": 0},
+            },
+            ["Nur der reine Text", "20", "Wöchentlich", "Montag", "3:00"],
+            f"{page}/settings",
+        ),
+        "reading": (
+            {"what": "new", "pages": 5, "minutes": 2, "cost": "0.40"},
+            ["5 Seiten", "2 Minuten", "0,40 USD"],
+            f"{page}/start",
+        ),
+        "selection": (
+            {
+                "wish": WISH,
+                "lines": [
+                    {
+                        **{"number": 1, "node": "school.example/", "verdict": "take"},
+                        **{"choice": "take", "pages": 5},
+                    }
+                ],
+            },
+            ["Übernehmen", "school.example"],
+            page,
+        ),
+    }
+
+
+@pytest.mark.parametrize("kind", get_args(Kind.__value__))
+def test_every_kind_of_card_can_be_confirmed(
+    app: FastAPI, database: Database, llm: FakeLlm, german: TestClient, kind: Kind
+) -> None:
+    source_id = add_website(app, database)
+    sources_of(app).decide_node(source_id, "school.example/", "", True)
+    chat_id = new_chat(app, source_id=source_id)
+    payload, words, by_hand = cards(source_id)[kind]
+    card = add_card(app, chat_id, kind, payload, source_id=source_id)
+
+    page = german.get(f"/chats/{chat_id}").text
+    shown = text_of(page)
+    for one in words:
+        assert one in shown, one
+    assert f'href="{by_hand}"' in page
+    form = re.search(rf'<form[^>]*action="/proposals/{card}/confirm"[^>]*>', page)
+    assert form
+    main = re.findall(rf'<button(?![^>]*secondary)[^>]*id="proposal-{card}-[^>]*>', page)
+    assert len(main) == 1  # one main button
+
+    # Without a script it leads back to the chat, with one the card alone comes.
+    answer = german.post(f"/proposals/{card}/confirm", data={"next": f"/chats/{chat_id}"})
+    assert answer.headers["location"] == f"/chats/{chat_id}#proposal-{card}"
+    done = app.state.proposals.get(card, 1)
+    assert done.state == "accepted"
+    part = german.post(f"/proposals/{card}/confirm", headers=HTMX)
+    assert part.headers["hx-trigger"] == "selection-changed"
+    result = part.text
+    assert f'href="{done.link}"' in result
+    assert german.get(done.link).status_code == 200  # a page for each result
+    assert "<form" not in result
+
+
+def test_a_refused_card_stays_in_the_chat(
+    app: FastAPI, database: Database, llm: FakeLlm, german: TestClient
+) -> None:
+    chat_id = new_chat(app)
+    first = add_card(app, chat_id, "set", SET_CARD)
+    german.post(f"/proposals/{first}/confirm")
+    again = add_card(app, chat_id, "set", SET_CARD | {"name": "Andere"})
+    app.state.metadata.create(SetDefinition(), "Andere", "", 1)
+    answer = german.post(f"/proposals/{again}/confirm", data={"next": f"/chats/{chat_id}"})
+    assert answer.status_code == 303
+    assert answer.headers["location"] == f"/chats/{chat_id}#proposal-{again}"
+    assert "mit diesem Namen gibt es schon" in german.get(f"/chats/{chat_id}").text
+
+
+def test_an_address_that_is_not_from_the_user_is_named(
+    app: FastAPI, llm: FakeLlm, german: TestClient
+) -> None:
+    chat_id = new_chat(app)
+    add_card(app, chat_id, "source", SOURCE_CARD)
+    warning = "Diese Adresse stammt nicht von dir"
+    assert warning not in german.get(f"/chats/{chat_id}").text
+    add_card(app, chat_id, "source", SOURCE_CARD, foreign_address=True)
+    assert german.get(f"/chats/{chat_id}").text.count(warning) == 1
+
+
+def test_a_newer_card_puts_the_older_one_away(
+    app: FastAPI, llm: FakeLlm, german: TestClient
+) -> None:
+    chat_id = new_chat(app)
+    old = add_card(app, chat_id, "source", SOURCE_CARD)
+    last = messages_of(german.get(f"/chats/{chat_id}").text)[-1].removeprefix("message-")
+    new = add_card(app, chat_id, "source", SOURCE_CARD | {"start_url": "https://b.example/"})
+    part = german.get(f"/chats/{chat_id}/new?after={last}", headers=HTMX).text
+    assert re.search(rf'id="proposal-{old}" hx-swap-oob="innerHTML"', part)
+    assert re.search(rf'id="proposal-{new}"[^>]*data-live', part)
+
+
+def test_a_card_that_another_tab_has_confirmed(
+    app: FastAPI, llm: FakeLlm, german: TestClient
+) -> None:
+    chat_id = new_chat(app)
+    card = add_card(app, chat_id, "set", SET_CARD)
+    last = messages_of(german.get(f"/chats/{chat_id}").text)[-1].removeprefix("message-")
+    german.post(f"/proposals/{card}/confirm")
+    part = german.get(f"/chats/{chat_id}/new?after={last}", headers=HTMX).text
+    assert re.search(rf'id="proposal-{card}" hx-swap-oob="innerHTML"', part)
+    assert "every 1s" in part  # the chat goes on by itself
+
+
+def test_from_the_wish_to_the_new_source(app: FastAPI, llm: FakeLlm, german: TestClient) -> None:
+    llm.reply = script = Script(
+        use(
+            "suggest_source",
+            {"kind": "website", "address": "neu.example", "terms": None, "wish": "alle Artikel"},
+        ),
+        say("Hier ist die Karte."),
+    )
+    with chatting(app):
+        german.post("/chats", data={"text": "Erschließe alle Artikel von neu.example"})
+        rest(app, 1)
+    script.done()
+    page = german.get("/chats/1").text
+    (card,) = re.findall(r'action="/proposals/(\d+)/confirm"', page)
+    german.post(f"/proposals/{card}/confirm", data={"next": "/chats/1"})
+    page = german.get("/chats/1").text
+    assert 'href="/sources/1/chat?chat=1"' in page  # now the pages can stand beside it
+    assert "Sucht die Seiten" in text_of(page)
+
+
+def test_a_judgement_goes_on_from_a_card_of_the_chat(
+    app: FastAPI,
+    llm: FakeLlm,
+    german: TestClient,
+    ben: TestClient,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    case = CASES["school"]
+    monkeypatch.setattr(selection_service, "CAP", Cap(Decimal(1), 10**6, 1))
+    source_id = sources_of(app).create(SourceDraft("website", start_url=case.start_url), 1)
+    with app.state.database.write() as session:
+        sources_of(app).add_found(session, source_id, case.found())
+    chat_id = new_chat(app, source_id=source_id)
+    path, texts = f"/sources/{source_id}/chat", CATALOGUES["de"]
+    form = {"chat_id": str(chat_id), "wish": case.wishes[0].text, "next": path}
+    assert ben.post(f"/sources/{source_id}/suggest", data=form).status_code == 404
+
+    judge = Oracle(case, case.wishes[0])
+    script = Script(
+        use("suggest_selection", {"wish": case.wishes[0].text, "among": "all"}),
+        say("Ein Teil fehlt noch."),
+    )
+    llm.reply = lambda body: (
+        script(body) if "You are the assistant" in str(body["messages"][0]) else judge(body)
+    )
+    german.post(f"/chats/{chat_id}/messages", data={"text": "Los", "once": "x"})
+    with chatting(app):
+        rest(app, chat_id)
+    script.done()
+    page = german.get(path).text
+    assert texts["suggest.not_all"] in page
+    begun = re.search(r'name="goes_on" value="(\d+)"', page)
+    assert begun
+
+    form = {"chat_id": str(chat_id), "goes_on": begun[1], "next": path}
+    answer = german.post(f"/sources/{source_id}/suggest", data=form)
+    assert answer.headers["location"] == f"{path}#chat-end"
+    page = german.get(path).text
+    assert "every 1s" in page  # though the chat itself has nothing to do
+    assert 'id="chat-stop"' in page
+    llm.failures = [failure(401) for _ in range(3)]
+    clock.advance(minutes=1)
+    finish(app, source_id)
+    page = text_of(german.get(path).text)
+    assert texts["ask_error.auth.what"] in page
+    assert texts["chat.works"] not in page
+
+
+# Whatever happens has a text
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_every_event_and_every_tool_has_a_text(language: Language) -> None:
+    texts = CATALOGUES[language]
+    for code in get_args(EventCode.__value__):
+        if code not in {*chat_words.SILENT, "ask_error", "search_over"}:  # these have more words
+            assert f"chat_event.{code}" in texts
+    for tool in [*BY_NAME, "other"]:
+        assert {f"chat_doing.{tool}", f"chat_did.{tool}"} <= texts.keys()
+    for state in ("finished.one", "finished.other", "failed", "cancelled"):
+        assert f"chat_search.{state}" in texts
+
+
+def test_the_end_of_a_search_is_told(
+    app: FastAPI, database: Database, llm: FakeLlm, german: TestClient, clock: Clock
+) -> None:
+    source_id = add_website(app, database)
+    add_discovery(database, clock, source_id)
+    chat_id = new_chat(app, source_id=source_id)
+    add_message(app, chat_id, "event", code="search_over", state="finished", found=5, error=None)
+    add_message(app, chat_id, "event", code="search_over", state="failed", found=0, error="timeout")
+    shown = text_of(german.get(f"/chats/{chat_id}").text)
+    assert "Die Suche ist fertig: 5 Seiten gefunden." in shown
+    assert "Die Suche nach Seiten hat nicht geklappt." in shown

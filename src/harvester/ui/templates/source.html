@@ -4,6 +4,7 @@
 {% from "_steps.html" import steps %}
 {% block title %}{{ source.name }}{% endblock %}
 {% block heading %}{{ source.name }}{% endblock %}
+{% block width %}column{{ " wide-column" if part == "source_chat.html" }}{% endblock %}
 {% block content %}
 {% if source.start_url and address(source.start_url).link %}
 <p class="lead"><a href="{{ source.start_url }}" target="_blank" rel="noopener noreferrer">{{ address(source.start_url).text }}</a></p>
@@ -23,6 +24,8 @@
 <div class="live" id="live-source" tabindex="-1" data-live hx-target="#live-source" hx-swap="innerHTML" hx-sync="#live-source:replace" hx-include="#view-path, #live-source [name=loaded], #live-source [name=wide]">
 {% include part %}
 </div>
+{% elif part == "source_chat.html" %}
+{% include part %}
 {% else %}
 {% if not starting %}
 <div class="live" id="live-head" tabindex="-1" data-live>

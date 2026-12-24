@@ -24,8 +24,17 @@
   {% endif %}
 </section>
 {% endif %}
+{% if talk %}
+{% include "_chat.html" %}
+{% elif asks_for_model and not source_count %}
+<section class="card" id="chat-setup">
+  <h2>{{ t("chat.set_up") }}</h2>
+  <p>{{ t("chat.what_it_is") }} {{ t("chat.needs_ai") }}</p>
+  <p class="card-action"><a class="button secondary" href="/llm">{{ t("suggest.set_up_link") }}</a></p>
+</section>
+{% endif %}
 {% if source_count %}
-<p class="row"><a class="button{{ '' if has_worker else ' secondary' }}" href="/sources/new">{{ t("sources.new") }}</a> <a href="/sources">{{ tn("start.sources", source_count) }}</a></p>
+<p class="row"><a class="button{{ '' if has_worker else ' secondary' }}" href="/sources/new">{{ t("sources.new") }}</a> <a href="/sources">{{ tn("start.sources", source_count) }}</a>{% if asks_for_model and not talk %} <a id="chat-setup" href="/chats">{{ t("chat.set_up") }}</a>{% endif %}</p>
 {% endif %}
 {% set is_running = running.lines or open_jobs.working %}
 <div class="tiles{{ ' in-order' if source_count }}">

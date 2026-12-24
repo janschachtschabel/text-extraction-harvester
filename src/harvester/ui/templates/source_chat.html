@@ -1,0 +1,28 @@
+{#- The tab of a source with the chat. From 1,000 px on the pages stand beside it, the same live
+    part as on their own tab; a card that was confirmed has it load again. -#}
+<div class="with-chat">
+  <div class="live" id="live-head" tabindex="-1" data-live hx-get="/sources/{{ source.id }}/head?tab=chat" hx-trigger="selection-changed from:body">
+{% include "_source_head.html" %}
+  </div>
+  <div class="chat-side">
+    {% if talk.chat %}
+    <div class="row chat-ways">
+      <a class="button secondary small" id="chat-new" href="/sources/{{ source.id }}/chat?chat=new">{{ t("chat.new") }}</a>
+      <a class="only-narrow" href="/sources/{{ source.id }}">{{ t("chat.to_pages") }}</a>
+    </div>
+    {% endif %}
+{% include "_chat.html" %}
+    {% if earlier %}
+    <details class="more" id="chat-earlier">
+      <summary id="chat-earlier-summary">{{ t("chat.earlier") }}</summary>
+      <ul class="plain-list">
+        {% for one in earlier %}<li><a href="/sources/{{ source.id }}/chat?chat={{ one.id }}">{{ one.title or t("chat.title") }}</a> <span class="muted">{{ when(one.active_at) }}</span></li>{% endfor %}
+        {% if has_more_chats %}<li><a href="/chats">{{ t("chat.all") }}</a></li>{% endif %}
+      </ul>
+    </details>
+    {% endif %}
+  </div>
+  <div class="live beside" id="live-source" tabindex="-1" data-live data-beside hx-post="/sources/{{ source.id }}/view" hx-trigger="selection-changed from:body" hx-vals='{"beside": "1"}' hx-target="#live-source" hx-swap="innerHTML" hx-sync="#live-source:replace" hx-include="#view-path, #live-source [name=loaded], #live-source [name=wide]">
+{% include "_source_pages.html" %}
+  </div>
+</div>

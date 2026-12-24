@@ -2,14 +2,14 @@
 
 Every button works as a plain form that leads back to the page with the card (``next``). Asked by
 htmx the answer is the card alone; after a decision it brings the event ``selection-changed``, so
-that a page which shows the tree beside the chat can load it again.
+that a page which shows the tree beside the chat can load it again. A card of a chat always leads
+back to this chat, where it says itself why something was refused.
 """
 
 import contextlib
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Final
-from urllib.parse import quote
 
 import structlog
 from fastapi import APIRouter
@@ -30,7 +30,7 @@ from harvester.sources.service import PageView
 from harvester.ui.errors import error_page
 from harvester.ui.forms import Form, Problem, RowId, SecondId, SentForm, whole_number
 from harvester.ui.lists import keep_rows, other_rows, pager_of, place_of, sheet_of
-from harvester.ui.proposal_cards import Tick, card_of, line_name, proposals_of
+from harvester.ui.proposal_cards import Tick, card_of, line_name, lines_path, proposals_of
 from harvester.ui.proposal_words import origin_text, problem_text, state_text, title_of
 from harvester.ui.routes_selection import pages_page
 from harvester.ui.security import is_local_path
@@ -52,6 +52,9 @@ def _next_of(form: Form) -> str:
 
 def _back(view: ProposalView, form: Form, **query: Any) -> Response:
     """To the page with the card."""
+    if view.chat_id is not None:
+        path = _next_of(form) or f"/chats/{view.chat_id}"
+        return see_other(f"{path}#proposal-{view.id}")
     if path := _next_of(form):
         return see_other(path)
     if view.source_id is None:
@@ -70,6 +73,8 @@ def _refused(request: Request, view: ProposalView, form: Form, status: int, text
     """The page with the reason above; the card says it by itself."""
     if for_live_part(request):
         return _card(request, view, form)
+    if view.chat_id is not None:
+        return _back(view, form)
     if view.source_id is None:
         return error_page(request, status, "proposal_problem.source_gone")
     return pages_page(request, view.source_id, Problem(status, text))
@@ -178,7 +183,7 @@ def choose(request: Request, user: CurrentUser, proposal_id: RowId, form: SentFo
             values = _pages_values(request, view, line, form)
             return render(request, "_proposal_pages.html", **values)
         page = whole_number(form["at"]) or 1
-        return see_other(f"{_pages_path(view.id, line, page, _next_of(form))}#pages")
+        return see_other(f"{lines_path(view.id, line, page, _next_of(form))}#pages")
     if for_live_part(request):
         return _card(request, view, form)
     return _back(view, form)
@@ -193,15 +198,6 @@ class SingleRow:
     tick: Tick
     next: LineChoice
     reason: str
-
-
-def _pages_path(proposal_id: int, line: int, page: int, next: str) -> str:
-    query: dict[str, object] = {"page": page} if page > 1 else {}
-    base = f"/proposals/{proposal_id}/lines/{line}"
-    if next:
-        query |= {"next": quote(next, safe="/")}
-    text = "&".join(f"{name}={value}" for name, value in query.items())
-    return f"{base}?{text}" if text else base
 
 
 def _single_row(line: Line, single: SinglePage, page: PageView) -> SingleRow:
@@ -238,13 +234,13 @@ def _pages_values(request: Request, view: ProposalView, number: int, form: Form)
         "pager": pager_of(
             sheet,
             place.rows,
-            lambda page: _pages_path(view.id, number, page, back),
+            lambda page: lines_path(view.id, number, page, back),
             card="pages",
         ),
         "title_of": title_of,
         "origin_of": lambda page: origin_text(language, page.origin),
         "is_misfits": payload.among == "selected",
-        "return_to": back or f"/sources/{view.source_id}#proposal-{view.id}",
+        "return_to": f"{back or f'/sources/{view.source_id}'}#proposal-{view.id}",
         "next": back,
     }
 
@@ -258,7 +254,7 @@ def line_pages(request: Request, user: CurrentUser, proposal_id: RowId, line: Se
     if view.state != "open":
         return _back(view, asked)
     values = _pages_values(request, view, line, asked)
-    address = _pages_path(proposal_id, line, values["sheet"].page, values["next"])
+    address = lines_path(proposal_id, line, values["sheet"].page, values["next"])
     if elsewhere := other_rows(request, values["place"], address, _ROWS):
         return elsewhere
     return keep_rows(

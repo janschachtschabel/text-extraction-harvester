@@ -130,7 +130,7 @@ main:focus {
 .user-menu {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
 }
 
@@ -150,7 +150,7 @@ button.plain {
   display: inline-flex;
   align-items: center;
   min-height: var(--control);
-  padding: 0 8px;
+  padding: 0 6px;
   border: 0;
   border-radius: var(--radius-field);
   background: none;
@@ -1435,6 +1435,317 @@ button[aria-pressed="true"] {
 
 .proposal-over .row {
   margin-top: 12px;
+}
+
+/* The other kinds of cards */
+.proposal-change > p {
+  margin: 8px 0 0;
+}
+
+.proposal-change > .eyebrow {
+  margin: 0;
+}
+
+.proposal-change .notice {
+  margin: 12px 0;
+}
+
+.proposal-facts {
+  margin: 12px 0 0;
+}
+
+.proposal-facts > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+
+.proposal-facts dt {
+  color: var(--muted);
+}
+
+.proposal-facts dt::after {
+  content: ":";
+}
+
+.proposal-facts dd {
+  min-width: 0;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.proposal-change .tags {
+  margin-top: 8px;
+}
+
+.proposal-buttons {
+  margin-top: 16px;
+}
+
+.row > a.proposal-hand {
+  padding-inline: 0;
+  font-size: 14px;
+}
+
+/* The chat: _chat.html */
+.chat {
+  padding: 16px;
+}
+
+.chat-new {
+  padding: 20px 24px;
+}
+
+.chat label:not(.visually-hidden) {
+  font-size: 19px;
+}
+
+.chat .choice label:not(.visually-hidden) {
+  font-size: 16px;
+}
+
+.chat-write {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.chat-write textarea {
+  flex: 1;
+  min-width: 0;
+  max-height: 40vh;
+  resize: none;
+  field-sizing: content; /* it grows with its text, where the browser knows how */
+}
+
+#chat-problem:empty {
+  display: none;
+}
+
+.chat-first {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.chat-first > * {
+  text-align: left;
+}
+
+#chat-cost {
+  font-size: 13px;
+}
+
+#chat-about > p {
+  margin-bottom: 12px;
+}
+
+.chat-ways > a:not(.button) {
+  padding-inline: 0;
+}
+
+.chat-ways {
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+
+.message {
+  margin: 0 0 16px;
+}
+
+.message > p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.message-user {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.message-user > p {
+  max-width: 85%;
+  padding: 8px 14px;
+  border-radius: 14px 14px 2px;
+  background: var(--accent-wash);
+}
+
+.message-event > p {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.message-card > .live {
+  padding: 16px;
+  border: 1px solid var(--field-line);
+  border-radius: var(--radius-card);
+}
+
+.message-card .proposal-over .proposal-heading {
+  font-size: 16px;
+}
+
+.message-card .proposal-over p {
+  margin: 4px 0 0;
+}
+
+.chat-steps > summary {
+  min-height: 32px;
+  font-size: 14px;
+}
+
+.chat-steps .plain-list {
+  margin: 0 0 8px 20px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.chat-older {
+  text-align: center;
+}
+
+.chat-now:has(button, .notice) {
+  padding-bottom: 12px;
+}
+
+.chat-work {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.chat-work progress {
+  flex: 1 0 100%;
+  height: 4px;
+  margin: 0;
+}
+
+.chat-work p {
+  flex: 1 1 160px;
+  margin: 0;
+}
+
+.chat-end {
+  position: sticky; /* the field stays in view while the page scrolls */
+  bottom: 0;
+  padding-top: 8px;
+  background: var(--paper);
+}
+
+.chat-new.chat-end {
+  position: static;
+}
+
+.chat-list li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.chat-list li > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.chat-list form {
+  flex: none;
+}
+
+@media (min-width: 720px) and (min-height: 600px) {
+  .chat:not(.chat-new) {
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 32px);
+  }
+
+  .chat-scroll {
+    display: flex;
+    flex-direction: column-reverse; /* so it begins at its end, also without a script */
+    min-height: 0;
+    margin: 0 -8px;
+    padding: 0 8px;
+    overflow-y: auto;
+  }
+
+  .medium .chat:not(.chat-new) {
+    max-height: max(420px, 100vh - 260px);
+  }
+
+  .chat-end {
+    flex: none;
+    position: static;
+  }
+}
+
+/* The chat beside the pages of a source */
+.beside {
+  display: none;
+}
+
+@media (min-width: 1000px) {
+  .wide-column {
+    max-width: 1440px;
+  }
+
+  body:has(.wide-column) .masthead-inner {
+    max-width: 1440px;
+  }
+
+  .with-chat {
+    display: grid;
+    grid-template: auto 1fr / minmax(0, 1fr) 400px;
+    gap: 0 24px;
+    align-items: start;
+  }
+
+  .chat-side {
+    position: sticky;
+    top: 16px;
+    grid-area: 1 / 2 / 3 / 3;
+    display: flex;
+    flex-direction: column;
+    max-height: max(420px, 100vh - 32px);
+  }
+
+  .chat-side > * {
+    flex: none;
+  }
+
+  .chat-side > .chat:not(.chat-new) {
+    flex: 0 1 auto;
+    min-height: 0;
+    max-height: max(420px, 100vh - 250px);
+  }
+
+  .beside {
+    display: block;
+  }
+
+  .only-narrow {
+    display: none;
+  }
+}
+
+@media (min-width: 1000px) and (max-width: 1279.98px) {
+  .beside .selection {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .beside .tree {
+    position: static;
+  }
+}
+
+.to-chat {
+  margin: 8px 0 0;
 }
 
 form:has(#take-review:checked) .only-fitting,

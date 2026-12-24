@@ -11,6 +11,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from harvester.accounts.errors import BusyError, UserNotFoundError
+from harvester.chat.errors import ChatNotFoundError
 from harvester.exports.service import ExportNotFoundError
 from harvester.feeds.service import FeedNotFoundError
 from harvester.llm.errors import JobNotFoundError, ProfileNotFoundError
@@ -113,5 +114,6 @@ def add_error_pages(app: FastAPI) -> None:
         *(RecordNotFoundError, ExportNotFoundError, ProfileNotFoundError),
         *(SetNotFoundError, VocabularyNotFoundError, JobNotFoundError, FeedNotFoundError),
         *(UpdateNotFoundError, ProposalNotFoundError, JudgementNotFoundError),
+        ChatNotFoundError,
     ):
         app.add_exception_handler(error, _not_found)

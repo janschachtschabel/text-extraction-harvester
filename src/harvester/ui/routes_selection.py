@@ -9,7 +9,7 @@ import hashlib
 from collections.abc import Collection, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
-from typing import Any, Final
+from typing import Any, Final, Literal
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from fastapi import APIRouter
@@ -220,9 +220,11 @@ def _start_of(node: str, pages: Sequence[PageView]) -> str:
     return f"https://{_host(node)}/"
 
 
-def _values(request: Request, view: View, opened: Opened) -> dict[str, Any]:
+def _values(
+    request: Request, view: View, opened: Opened, tab: Literal["pages", "chat"] = "pages"
+) -> dict[str, Any]:
     service, language = sources_of(request), language_of(request)
-    values = head_values(request, view.source_id, "pages")
+    values = head_values(request, view.source_id, tab)
     rows = view.place.rows
     pages = service.pages(view.source_id, view.filter, view.page, rows)
     view = replace(view, place=Place(pages.page, rows))
@@ -258,8 +260,16 @@ def _values(request: Request, view: View, opened: Opened) -> dict[str, Any]:
             if one != "doubtful" or values["card"].doubtful or view.show == one
         ),
         "title_of": title_of,
-        "suggestion": suggestion_of(request, values),
+        # Beside a chat the head stands above both, and the chat is asked instead.
+        "beside": tab == "chat",
+        "suggestion": None if tab == "chat" else suggestion_of(request, values),
     }
+
+
+def values_beside(request: Request, source_id: int) -> dict[str, Any]:
+    """The pages of a source, for the tab with the chat."""
+    view = View.of(request, source_id, {})
+    return _values(request, view, Opened(), "chat") | {"list_news": None}
 
 
 def pages_page(
@@ -283,7 +293,7 @@ def pages_page(
 def _part(request: Request, view: View, form: Form) -> Response:
     """The live part again, with the same branches."""
     opened = Opened.of(form)
-    values = _values(request, view, opened)
+    values = _values(request, view, opened, "chat" if form["beside"] == "1" else "pages")
     if values["source"].removing_at is not None:
         return Response(status_code=204, headers={"hx-redirect": "/sources"})
     live = bool(opened.loaded)

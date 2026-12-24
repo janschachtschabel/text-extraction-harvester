@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from fastapi import FastAPI
 
 from harvester.accounts.service import AccountService
+from harvester.chat.service import ChatService
 from harvester.db import Database, utcnow
 from harvester.exports.service import ExportService
 from harvester.feeds.service import FeedService
@@ -64,10 +65,9 @@ def create_public_app(
     )
     workers = app.state.workers = WorkerService(database, secrets, now)
     queue = app.state.queue = QueueStore(database, now)
-    # The server starts and stops the dispatcher, the discoveries, the judgements, the updates, the
-    # exports, the stable links, and the runners of the metadata, of the language models and of the
-    # previews.
-    # Where they do not run, work only waits.
+    # The server starts and stops the dispatcher, the discoveries, the judgements, the chats, the
+    # updates, the exports, the stable links, and the runners of the metadata, of the language
+    # models and of the previews. Where they do not run, work only waits.
     dispatcher = app.state.dispatcher = Dispatcher(database, workers, queue, store_result, now=now)
     exports = app.state.exports = ExportService(
         database, settings.data_dir, now, keep=timedelta(days=settings.export_days)
@@ -115,9 +115,16 @@ def create_public_app(
         *(database, now, sources, discoveries, metadata, updates), on_run=dispatcher.wake
     )
     proposals.settle_interrupted()
-    updates.judges = app.state.judgements = SelectionService(
+    judgements = updates.judges = app.state.judgements = SelectionService(
         *(database, sources, dispatcher, caller, proposals, now)
     )
+    chats = app.state.chats = ChatService(
+        *(database, caller, proposals, judgements, sources, discoveries),
+        *(app.state.records, metadata, updates, app.state.statistics, dispatcher),
+        *(app.state.llm_estimates, now),
+        workers=workers,
+    )
+    proposals.on_decided = chats.note
     app.state.kept_keys = KeptKeys[WorkerCheck](now)
     app.state.kept_llm_keys = KeptKeys[LlmCheck](now)
     app.state.uploads = Uploads(settings.data_dir)
