@@ -20,7 +20,7 @@
     <tr role="row" id="{{ name }}">
       <th role="rowheader" scope="row"><span class="one-line">{% if source.removing_at %}{{ source.name }}{% else %}<a id="{{ name }}-link" href="/sources/{{ source.id }}">{{ source.name }}</a>{% endif %}</span>
         <span class="aside-line one-line on-desktop">{% if source.start_url %}{{ address(source.start_url).text }}{% else %}{{ t("sources.is_list") }}{% endif %}</span></th>
-      <td role="cell">{{ state_pill(t, one.stage) }}</td>
+      <td role="cell">{{ state_pill(t, one.stage, one.card.ai_paused and not source.removing_at) }}</td>
       <td role="cell" class="source-pages">
         {% if one.stage == "removal_broken" %}
         <p>{{ t("sources.removal_broken") }}{% if source.contract and user.role != "admin" %} {{ t("queue.tell_admin") }}{% endif %}</p>

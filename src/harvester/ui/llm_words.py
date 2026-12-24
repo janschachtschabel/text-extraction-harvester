@@ -10,6 +10,7 @@ from typing import Any, Final, Literal
 from starlette.requests import Request
 
 from harvester.accounts.service import Language
+from harvester.llm.answer import NOTES
 from harvester.llm.errors import NoProfileError
 from harvester.llm.estimate import Estimate, Estimator
 from harvester.llm.figures import Draft, LlmFigures, fills
@@ -27,6 +28,7 @@ from harvester.ui.templating import cap_text
 
 USUAL_CAP: Final = Decimal(5)  # USD, for a source that has none yet
 _MOST_NAMES: Final = 5  # sources in one sentence or list
+_NOTE_SIGN: Final = " | "  # between two notes, see `values.as_note`
 
 # What only an admin can solve, on the page of the language models. Everybody sees the same
 # sentence (`llm_pause.<reason>`), and then either the way there or whom to tell.
@@ -145,6 +147,18 @@ def failure_text(language: Language, error: str | None) -> str:
     return _known(language, f"llm_record.{error}", "llm_record.other")
 
 
+def note_text(language: Language, note: str) -> str:
+    """A note on an answer, which is stored in German; what is no such note stays as it is."""
+    if language == "de":
+        return note
+    parts = note.split(_NOTE_SIGN)
+    for number, part in enumerate(parts):
+        for key, german in NOTES.items():
+            if part.startswith(f"{german}: "):
+                parts[number] = translate(language, f"answer_note.{key}") + part[len(german) :]
+    return _NOTE_SIGN.join(parts)
+
+
 def _known(language: Language, key: str, fallback: str) -> str:
     return translate(language, key if key in CATALOGUES[language] else fallback)
 
@@ -168,6 +182,7 @@ class JobCard:
 
 def _card(request: Request, job: JobView, *, with_figures: bool = True) -> JobCard:
     language = language_of(request)
+    # With the pauses, as its label says.
     until = job.finished_at or request.app.state.now()
     paid = job.cost is not None and job.done and job.cost
     asks_cap = job.state == "paused" and job.reason == "cap"

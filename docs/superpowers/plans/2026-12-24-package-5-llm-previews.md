@@ -107,7 +107,7 @@
 - Source: the job with a bar, filled fields, tokens, cost, cap, "Anhalten", "Weiter", "Beenden", and the reason of a pause with what to do. Start page: paused jobs under "Braucht Aufmerksamkeit".
 - "Neu berechnen" says how many calls it needs and what they cost, before it starts; choices: "Nur ohne KI", "Leere Felder", "Alles neu".
 - Results and record: badge "KI" with the model, the quote as evidence in the page ("Beleg"), a filter for values from the LLM, "Mit KI neu lesen" for one record. Exports: origin `llm`, detail, evidence as an option.
-- **Done when (with the fake):** 100 pages with all WLO Basis fields, with origins and a cost that equals the sum of the usage. A script `scripts/measure_llm.py` runs the same against a real profile and a real worker and prints time, tokens, cost and filled fields per page; it needs a key from the user and runs by hand.
+- **Done when (with the fake):** 100 pages with all WLO Basis fields, with origins and a cost that equals the sum of the usage. There is no script for a measurement with a real key: the card of the job shows tokens, cost, filled fields per page and the time, which counts pauses, too.
 
 - [ ] **Step 1: Failing tests**, both languages, without JavaScript, axe and overflow at 1440 and 390 px; a run with real workers as in package 4 and the fake LLM.
 - [ ] **Step 2: Fail, implement, screenshots, full check, commit** `feat: LLM metadata in sources, results and exports`

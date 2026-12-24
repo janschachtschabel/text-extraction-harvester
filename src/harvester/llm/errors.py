@@ -148,6 +148,13 @@ class CapTooLowError(Exception):
         super().__init__("the cap is not above the cost")
 
 
+class CapChangedError(Exception):
+    """The cap is another one than the user has seen, or the job does not wait for one any more."""
+
+    def __init__(self) -> None:
+        super().__init__("the cap was changed")
+
+
 class LlmOffError(Exception):
     """Nobody has switched the LLM on for this source."""
 

@@ -286,4 +286,29 @@ MORE_BAD: Final = (
     "Alle mit CC gekennzeichneten Inhalte dieser Seite stehen unter <<CC BY 4.0>>.",
     "Alle Inhalte mit CC Zeichen: <<CC BY 4.0>>",
     "Dieses Arbeitsblatt: <<CC BY 4.0>>, Lösungen: alle Rechte vorbehalten",
+    # From the last review of the package. Nothing tells a person from a website, so these are lost.
+    "Material von Anna Müller, lizenziert unter <<CC BY 4.0>>",
+    "Text by Jane Doe is licensed under <<CC BY-SA 4.0>>",
+    "Material von Serlo Education, lizenziert unter <<CC BY-SA 4.0>>.",
+    "Alle Arbeitsblätter von Mathe Klaro stehen unter <<CC BY 4.0>>.",
+    "Der Inhalt von Kapitel 2 steht unter <<CC BY 4.0>>.",
+    "Unsere Partnerseite steht unter <<CC BY-SA 4.0>>.",
+    # "Die Unterrichtseinheit" counts only where nothing near it may be meant.
+    "Serlo hat gute Aufgaben. Die Unterrichtseinheit steht unter <<CC BY 4.0>>.",
+    "Eine Einheit von Serlo zum Thema Wasser.\n\nDie Unterrichtseinheit steht unter <<CC BY 4.0>>.",
+    "## Linktipps\n\nDie Unterrichtseinheit steht unter <<CC BY 4.0>>.",
+    "Die Unterrichtseinheit von Serlo steht unter <<CC BY 4.0>>.",
+    "Die Unterrichtseinheiten stehen unter <<CC BY 4.0>>.",
+    "Die Unterrichtseinheit steht unter <<CC BY 4.0>>. Sie ist von Serlo.",
+    "[Wasser](https://serlo.example/wasser)\n\nDie Unterrichtseinheit steht unter <<CC BY 4.0>>.",
+)
+
+# These have to be read, each one.
+SURE_GOOD: Final = (
+    ("Die Unterrichtseinheit steht unter der Lizenz <<CC BY-SA 4.0>>.", "CC_BY_SA"),
+    ("Das Unterrichtsmaterial ist unter <<CC BY 4.0>> lizenziert.", "CC_BY"),
+    ("Unsere Webseiten stehen unter <<CC BY 4.0>>.", "CC_BY"),
+    ("Diese Themenseite steht unter <<CC BY 4.0>>.", "CC_BY"),
+    ("- Jahrgangsstufe: 7\n- Lizenz: <<CC BY 4.0>>", "CC_BY"),
+    ("Jahrgang: 7\nLizenz: <<CC BY 4.0>>", "CC_BY"),
 )

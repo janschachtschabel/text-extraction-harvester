@@ -38,7 +38,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from harvester.accounts.models import User
 from harvester.db import Database, contains
 from harvester.llm.errors import ProfileNotFoundError
-from harvester.llm.models import LlmProfile
+from harvester.llm.models import LlmJob, LlmProfile
 from harvester.metadata.definition import SetDefinition
 from harvester.metadata.errors import (
     ExtensionNotFoundError,
@@ -209,6 +209,7 @@ class SourceCard:
     last_run: LastRun | None
     running: bool  # a run or a discovery is not over
     active_at: datetime  # when something last happened: a run, a discovery or a change
+    ai_paused: bool  # the LLM waits until somebody does something about it
 
 
 @dataclass(frozen=True)
@@ -967,6 +968,11 @@ def _cards(session: Session, sources: Sequence[Source]) -> list[SourceCard]:
     newest = select(func.max(Run.id)).where(Run.source_id.in_(ids)).group_by(Run.source_id)
     runs = {run.source_id: run for run in session.scalars(select(Run).where(Run.id.in_(newest)))}
     running = set(session.scalars(select(Source.id).where(_is_running(Source.id))))
+    # Of those whose records are still being collected nobody has to do anything.
+    waits = (LlmJob.state == "paused", LlmJob.reason != "filling")
+    ai_paused = set(
+        session.scalars(select(LlmJob.source_id).where(LlmJob.source_id.in_(ids), *waits))
+    )
     searched = {
         source_id: moment
         for source_id, moment in session.execute(
@@ -999,6 +1005,7 @@ def _cards(session: Session, sources: Sequence[Source]) -> list[SourceCard]:
             else LastRun(run.id, cast(RunState, run.state), run.created_at, run.finished_at),
             running=source.id in running,
             active_at=active_at(source),
+            ai_paused=source.id in ai_paused,
         )
         for source in sources
     ]

@@ -18,7 +18,7 @@ from harvester.previews.paths import is_path
 from harvester.records.service import FieldView, ManualView, RecordView
 from harvester.sources.service import SourceView
 from harvester.ui.i18n import CATALOGUES, translate
-from harvester.ui.llm_words import failure_text, figures_of, offer_of
+from harvester.ui.llm_words import failure_text, figures_of, note_text, offer_of
 from harvester.ui.metadata_words import metadata_of, set_name
 from harvester.ui.session import accounts_of, language_of
 from harvester.ui.source_page import sources_of
@@ -223,7 +223,7 @@ def shown_metadata(
             field.type == "long_text",
             value.origin if value else None,
             _detail(language, value) if value else "",
-            one.note or "",
+            note_text(language, one.note or ""),
             kind,
             names.get(manual.by or 0, "") if manual else "",
             manual.at if manual else None,

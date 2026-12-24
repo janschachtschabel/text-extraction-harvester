@@ -10,7 +10,7 @@
 {% endif %}
 {% if offer and offer.state == "ready" and estimate.pages %}
 <div class="llm-start" id="ai-estimate">
-  <p><strong>{{ t("llm_start.on") }}</strong> {{ llm_cost(t, tn, num, about, offer, user) }}{% if source.llm_cap is not none and offer.has_prices %} {{ t("llm_start.cap", amount=limit(source.llm_cap)) }}{% endif %}{% if read_again %} {{ t("llm_start.again") }}{% endif %} {{ t("llm_offer.goes_to", host=offer.profile.host) }}
+  <p><strong>{{ t("llm_start.on") }}</strong> {{ llm_cost(t, tn, num, about, offer, user) }}{% if source.llm_cap is not none and offer.has_prices %} {{ t("llm_start.cap", amount=limit(source.llm_cap)) }}{% elif source.llm_cap is none %} {{ t("llm_start.no_cap") }}{% endif %}{% if read_again %} {{ t("llm_start.again") }}{% endif %} {{ t("llm_offer.goes_to", host=offer.profile.host) }}
     <a href="/sources/{{ source.id }}/metadata#ai">{{ t("llm_start.change") }}</a></p>
   {% if source.llm_cap is not none and offer.cost is not none and offer.cost > source.llm_cap %}<p class="notice notice-warn">{{ t("llm_start.over_cap") }}</p>{% endif %}
 </div>

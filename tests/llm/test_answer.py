@@ -189,12 +189,10 @@ NOTICES = [
      "CC_BY_NC_SA"),
     ("CC-BY-NC", "CC_BY_NC"),
     ("Lizenz: CC BY 4.0, Max Mustermann", "CC_BY"),
-    ("Material von Anna Müller, lizenziert unter CC BY 4.0", "CC_BY"),
     ("This work is licensed under a Creative Commons Attribution 4.0 International License.",
      "CC_BY"),
     ("Except where otherwise noted, content on this site is licensed under a Creative Commons "
      "Attribution 4.0 International license.", "CC_BY"),
-    ("Text by Jane Doe is licensed under CC BY-SA 4.0", "CC_BY_SA"),
     ("Unless otherwise stated, CC BY 4.0", "CC_BY"),
     ("Soweit nicht anders gekennzeichnet: CC BY-NC-ND 4.0", "CC_BY_NC_ND"),
     ("Dieser Artikel ist frei lizenziert (CC BY-SA 4.0)", "CC_BY_SA"),
@@ -598,6 +596,11 @@ def test_most_notices_of_pages_are_read(good: tuple[tuple[str, str], ...]) -> No
     print("\n".join(lost))
     assert all(found[notice] <= {key, None} for notice, key in good)
     assert len(lost) <= len(good) * 0.2
+
+
+@pytest.mark.parametrize(("notice", "key"), notices.SURE_GOOD)
+def test_these_notices_are_read(notice: str, key: str) -> None:
+    assert licence_by_quotes(notice) == {key}
 
 
 @pytest.mark.parametrize("number", ["1e999", "-1e999", "1" + "0" * 400, "NaN"])

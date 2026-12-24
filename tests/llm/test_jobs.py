@@ -11,6 +11,7 @@ from fakes.llm import FakeLlm
 from harvester.db import Database
 from harvester.llm import jobs as module
 from harvester.llm.errors import (
+    CapChangedError,
     CapTooLowError,
     JobNotFoundError,
     JobOpenError,
@@ -274,3 +275,24 @@ def test_the_profile_is_only_kept_by_open_jobs(setting: LlmSetting, llm: FakeLlm
 @pytest.fixture
 def llm(setting: LlmSetting) -> FakeLlm:
     return setting.fake
+
+
+def test_a_cap_counts_only_for_the_one_that_was_seen(setting: LlmSetting) -> None:
+    recompute(setting, setting.add(2), cap=Decimal(1))
+    with setting.database.write() as session:
+        session.execute(update(LlmJob).values(state="paused", reason="cap"))
+    mark = setting.job().cap_mark
+    assert mark
+    for seen in ("", "7"):
+        with pytest.raises(CapChangedError):
+            setting.jobs.resume(1, Decimal(2), seen=seen)
+    assert (setting.job().state, setting.job().cap) == ("paused", Decimal(1))
+    setting.jobs.resume(1, Decimal(2), seen=mark)
+    setting.jobs.resume(1, Decimal(2), seen=mark)  # two clicks
+    with pytest.raises(CapChangedError):
+        setting.jobs.resume(1, Decimal(3), seen=mark)
+    setting.jobs.pause(1)  # by a user: nobody was asked for another cap
+    assert setting.job().cap_mark == ""
+    with pytest.raises(CapChangedError):
+        setting.jobs.resume(1, Decimal(3), seen="")
+    assert (setting.job().state, setting.job().cap) == ("paused", Decimal(2))

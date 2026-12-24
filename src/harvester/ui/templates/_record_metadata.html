@@ -30,12 +30,12 @@
   <p class="muted">{{ t("record_meta.set", name=shown.set_name, number=num(shown.version)) }}{% if shown.model %} · {{ t("record_meta.model", name=shown.model) }}{% endif %}</p>
   {% if record.metadata.due %}<p class="notice" role="status">{{ t("record_meta.due") }}</p>
   {% elif record.metadata.stale %}<p class="notice notice-warn">{{ t("record_meta.stale") }} <a href="/sources/{{ record.source_id }}/results">{{ t("record_meta.to_results") }}</a></p>{% endif %}
-  {% if ai %}
+  {% if ai or ask_note == "llm_off" %}
   <div class="record-ai" id="ask">
     {% if ask_note %}<p class="notice" role="status">{{ t("record_ai." ~ ask_note) }}</p>{% endif %}
-    {% if ai.is_waiting %}<p role="status">{{ t("record_ai.paused") if ai.pause else t("record_ai.waiting") }} <a id="ask-job" href="/sources/{{ record.source_id }}/runs#ai">{{ t("llm_line.to_job") }}</a></p>
-    {% elif ai.failure %}<p class="field-problem">{{ t("record_ai.failed") }} {{ ai.failure }}</p>{% endif %}
-    {% if ai.may_ask and not ask_note %}<form method="post" action="{{ path }}/ask"><button class="secondary small" id="ask-again" aria-describedby="ask-hint">{{ t("record_ai.ask") }}</button> <span class="hint" id="ask-hint">{{ t("record_ai.hint", host=ai.host) }}</span></form>{% endif %}
+    {% if ai and ai.is_waiting %}<p role="status">{{ t("record_ai.paused") if ai.pause else t("record_ai.waiting") }} <a id="ask-job" href="/sources/{{ record.source_id }}/runs#ai">{{ t("llm_line.to_job") }}</a></p>
+    {% elif ai and ai.failure %}<p class="field-problem">{{ t("record_ai.failed") }} {{ ai.failure }}</p>{% endif %}
+    {% if ai and ai.may_ask and not ask_note %}<form method="post" action="{{ path }}/ask"><button class="secondary small" id="ask-again" aria-describedby="ask-hint">{{ t("record_ai.ask") }}</button> <span class="hint" id="ask-hint">{{ t("record_ai.hint", host=ai.host) }}</span></form>{% endif %}
   </div>
   {% endif %}
   {% for group in shown.groups %}

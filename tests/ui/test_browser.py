@@ -38,6 +38,7 @@ from harvester.llm.profiles import ProfileData
 from harvester.llm.runner import LlmRunner
 from harvester.previews.models import Preview
 from harvester.queue.dispatcher import Dispatcher
+from harvester.queue.models import Run
 from harvester.queue.store import QueueStore
 from harvester.records.models import Record, RecordText
 from harvester.secrets import SecretBox
@@ -1555,6 +1556,45 @@ def test_a_model_fills_the_fields(
         page.click("#ask-again")
         expect(page.locator("#ask")).to_contain_text(text("record_ai.answered"))
         look(page, "ai-asked-again")
+
+
+def test_typing_a_limit_while_the_page_asks(
+    chromium: Browser, thousand: tuple[FastAPI, str, int], database: Database
+) -> None:
+    """A run that is still reading has the part ask again, which must not change what is typed."""
+    app, origin, source_id = thousand
+    paused = {"state": "paused", "reason": "cap", "cap": Decimal(5), "cost": Decimal("4.99")}
+    with browsing(chromium, "de") as page:
+        with database.write() as session:
+            session.execute(update(Source).values(llm_enabled=True, llm_cap=Decimal(5)))
+            run = Run(
+                **{"title": "R", "kind": "harvest", "state": "active", "contract": False},
+                **{"options": {"format": "markdown"}, "pages_per_minute": 1, "pages_at_once": 1},
+                created_at=utcnow(),
+                source_id=source_id,
+            )
+            session.add(run)
+            session.flush()
+            session.add(
+                LlmJob(
+                    **{"source_id": source_id, "run_id": run.id, "kind": "run", "calls": 9},
+                    **{"records": 500, "done": 400, "created_at": utcnow()},
+                    **paused,
+                )
+            )
+        enter(page, app, origin)
+        page.goto(f"{origin}/sources/{source_id}/runs")
+        field = page.locator("#ai-1-cap")
+        expect(field).to_have_value("10")
+        field.press("Control+A")
+        page.keyboard.type("2")
+        with database.write() as session:
+            session.execute(update(LlmJob).values(records=501))
+        with page.expect_response(re.compile("/ai$"), timeout=10_000):
+            pass
+        page.wait_for_timeout(300)  # what the answer would change
+        page.keyboard.type("0")
+        expect(field).to_have_value("20")
 
 
 def test_a_model_fills_without_a_script(

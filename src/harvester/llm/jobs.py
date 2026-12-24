@@ -20,6 +20,7 @@ from sqlalchemy.orm import Session
 
 from harvester.db import Database
 from harvester.llm.errors import (
+    CapChangedError,
     CapTooLowError,
     JobNotFoundError,
     JobOpenError,
@@ -74,6 +75,17 @@ class JobView:
     def waiting(self) -> int:
         """In a stopped job those that nobody asks about any more."""
         return max(self.records - self.done - self.skipped - self.failed, 0)
+
+    @property
+    def cap_mark(self) -> str:
+        """Another one as soon as the job waits for no other cap, or for one above another."""
+        return _cap_mark(self)
+
+
+def _cap_mark(job: LlmJob | JobView) -> str:
+    if job.state != "paused" or job.reason != "cap" or job.cap is None:
+        return ""
+    return f"{job.cap.normalize():f}"
 
 
 def profile_of(session: Session, source: Source) -> LlmProfile | None:
@@ -245,16 +257,21 @@ class JobService:
                 _log.info("llm_job_paused", job_id=job_id, reason="user")
         self._on_change()
 
-    def resume(self, job_id: int, cap: Decimal | None = None) -> None:
+    def resume(self, job_id: int, cap: Decimal | None = None, *, seen: str | None = None) -> None:
         """Go on, with all attempts for what is still waiting, and what the endpoint has refused
-        behind the others; a ``cap`` takes the place of the
-        one before, also while the job works. `CapTooLowError` if it has cost that much already,
-        and `NoProfileError` if there still is none. A job that has made no call yet uses the
-        profile that the source has now."""
+        behind the others; a ``cap`` takes the place of the one before, also while the job works.
+        ``seen``: the ``cap_mark`` that the user had before them; `CapChangedError` if it is
+        another one now, unless the job works with just this ``cap``. `CapTooLowError` if it has
+        cost that much already, and `NoProfileError` if there still is none. A job that has made no
+        call yet uses the profile that the source has now."""
         with self._database.write() as session:
             job = _job(session, job_id)
             if job.state not in OPEN or job.reason == "filling":
                 return
+            if seen is not None and not (seen and seen == _cap_mark(job)):
+                if job.state == "active" and job.cap == cap:
+                    return  # the second one of two clicks
+                raise CapChangedError
             new = job.cap if cap is None else cap
             if new is not None and job.cost is not None and new <= job.cost:
                 raise CapTooLowError

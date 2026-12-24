@@ -23,7 +23,8 @@ the estimate and the limit right.
 1. At the source, under "Metadata", choose the set "WLO Basic" or one of your own.
 2. Tick "Fill empty fields with AI". Beside it you see what it costs, more or less, and to which
    address the texts of the pages are sent.
-3. Enter the most that you want to spend. 5 USD are suggested.
+3. Enter the most that you want to spend. 5 USD are suggested. An empty field means that there is no
+   limit.
 
 Before the start you see the cost and the limit once more. If the pages have been read already, press
 "Also with those that were read already", or later "Compute again".
@@ -47,6 +48,10 @@ what the rest costs and whether you like the result.
 The estimate before the start is a rough one. After the first answers it goes by your real figures.
 
 - The limit counts each time you have pages read or computed again.
+- If there is an agreement with the website for the source, only admins raise the limit. All others can
+  have pages computed again, but only up to the limit of the source. If the source has none, they have
+  to enter one themselves.
+- "Time with pauses" counts from the start, also the time in which the AI was paused.
 - The harvester does not ask about an unchanged page twice with the same settings.
 - What a provider charges is on its bill in the end. If a connection breaks or an answer takes too
   long, it may charge for that all the same. The harvester does not hear of it and does not count it.
@@ -54,7 +59,8 @@ The estimate before the start is a rough one. After the first answers it goes by
 
 ## When AI stops
 
-It always says why, at the source and on the start page. What it has filled already stays.
+It always says why, at the source and on the start page. Under "Sources", the source is then among
+those that need you. What the AI has filled already stays.
 
 | Reason | What helps |
 |---|---|

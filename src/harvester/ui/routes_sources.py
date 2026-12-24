@@ -132,6 +132,13 @@ class ListedSource:
     card: SourceCard
     stage: Stage
 
+    def is_in(self, group: str) -> bool:
+        """Each one is in one group. A paused language model needs somebody whatever else the
+        source does, unless it is being removed."""
+        if self.card.ai_paused and self.card.source.removing_at is None:
+            return group == "needs"
+        return self.stage in _GROUPS[group]
+
 
 # What the list can be narrowed to; texts `sources_shown.<key>`.
 _GROUPS: Final[dict[str, frozenset[Stage]]] = {
@@ -166,7 +173,7 @@ class ListQuery:
 
     def matches(self, one: ListedSource) -> bool:
         wanted, source = self.text.casefold(), one.card.source
-        return (not self.state or one.stage in _GROUPS[self.state]) and (
+        return (not self.state or one.is_in(self.state)) and (
             wanted in source.name.casefold() or wanted in (source.start_url or "").casefold()
         )
 
@@ -177,7 +184,7 @@ def _listed(request: Request, query: ListQuery) -> dict[str, Any]:
     listed = [ListedSource(card, stage_of(request, card)) for card in cards]
     found = [one for one in listed if query.matches(one)]
     found.sort(key=lambda one: one.card.active_at, reverse=True)
-    found.sort(key=lambda one: one.stage not in _GROUPS["needs"])
+    found.sort(key=lambda one: not one.is_in("needs"))
     sheet = sheet_of(found, query.place)
     return {
         "any_source": bool(cards),

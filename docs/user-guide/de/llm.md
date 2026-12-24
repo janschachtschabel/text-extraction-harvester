@@ -23,7 +23,8 @@ stimmen die Schätzung und die Grenze.
 1. Wähle bei der Quelle unter „Metadaten“ das Set „WLO Basis“ oder ein eigenes.
 2. Setze den Haken bei „Leere Felder mit KI füllen“. Daneben steht, was es etwa kostet und an welche
    Adresse die Texte der Seiten gehen.
-3. Trage ein, was du höchstens ausgeben willst. Vorgegeben sind 5 USD.
+3. Trage ein, was du höchstens ausgeben willst. Vorgegeben sind 5 USD. Ein leeres Feld heißt: Es gibt
+   keine Grenze.
 
 Beim Start siehst du Kosten und Grenze noch einmal. Sind die Seiten schon gelesen, drücke „Auch bei
 den schon gelesenen“ oder später „Neu berechnen“.
@@ -48,6 +49,10 @@ Die Schätzung vor dem Start ist ungefähr. Nach den ersten Antworten rechnet si
 Zahlen.
 
 - Die Grenze gilt jedes Mal, wenn du lesen oder neu berechnen lässt.
+- Gibt es für die Quelle eine Vereinbarung mit der Website, erhöhen nur Admins die Grenze. Alle anderen
+  können neu berechnen lassen, aber höchstens bis zur Grenze der Quelle. Hat die Quelle keine, müssen
+  sie selbst eine eintragen.
+- „Dauer mit Pausen“ zählt vom Start an, auch die Zeit, in der die KI angehalten war.
 - Eine unveränderte Seite fragt der Harvester mit denselben Einstellungen kein zweites Mal.
 - Was ein Anbieter berechnet, steht am Ende auf seiner Rechnung. Bricht eine Verbindung ab oder dauert
   eine Antwort zu lange, kann er sie trotzdem berechnen. Der Harvester erfährt davon nichts und zählt
@@ -55,7 +60,8 @@ Zahlen.
 
 ## Wenn die KI anhält
 
-Sie sagt immer, warum, bei der Quelle und auf der Startseite. Was sie schon gefüllt hat, bleibt.
+Sie sagt immer, warum, bei der Quelle und auf der Startseite. Unter „Quellen“ steht die Quelle dann bei
+denen, die dich brauchen. Was die KI schon gefüllt hat, bleibt.
 
 | Grund | Was hilft |
 |---|---|

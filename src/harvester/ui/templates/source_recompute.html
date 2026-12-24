@@ -26,13 +26,11 @@
     </fieldset>
     {% if asks %}
     {% set wrong = problem and problem.field == "cap" %}
-    {% if user.role == "admin" or not source.contract %}
     <div class="field">
       <label for="cap">{{ t("llm_choice.cap") }}</label>
       <input id="cap" name="cap" type="text" inputmode="decimal" class="amount" value="{{ form['cap'] }}" autocomplete="off"{% if wrong %} aria-invalid="true" autofocus{% endif %} aria-describedby="cap-{{ 'problem' if wrong else 'hint' }}">
-      {% if wrong %}<p class="field-problem" id="cap-problem">{{ problem.text }}</p>{% else %}<p class="hint" id="cap-hint">{{ t("llm_choice.cap_hint") }}</p>{% endif %}
+      {% if wrong %}<p class="field-problem" id="cap-problem">{{ problem.text }}</p>{% else %}<p class="hint" id="cap-hint">{{ cap_rule or t("llm_choice.cap_empty") }} {{ t("llm_choice.cap_hint") }}</p>{% endif %}
     </div>
-    {% endif %}
     <p class="muted">{{ t("llm_offer.goes_to", host=offer.profile.host) }}</p>
     {% endif %}
     <div class="row">

@@ -120,7 +120,7 @@ function inUse(part) {
   return (
     waiting !== null || // its form is in this part
     part.matches(":active") || // a button is being pressed
-    [...part.querySelectorAll("input[type=search], .jump input")].some(
+    [...part.querySelectorAll("input[type=search], .jump input, .raise input")].some(
       (one) => one === document.activeElement || one.value !== one.defaultValue,
     ) ||
     part.contains(document.activeElement?.closest("select")) ||

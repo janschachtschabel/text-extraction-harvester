@@ -20,6 +20,7 @@ from fakes import answers
 from fakes.llm import FakeLlm
 from harvester.accounts.service import Language
 from harvester.db import Database
+from harvester.llm.answer import NOTES
 from harvester.llm.errors import LlmErrorKind, PauseReason
 from harvester.llm.jobs import JobService, JobView
 from harvester.llm.models import LlmJob, LlmTask
@@ -27,10 +28,17 @@ from harvester.llm.profiles import ProfileData, ProfileService
 from harvester.llm.runner import LlmRunner
 from harvester.metadata.service import MetadataService
 from harvester.records.models import Record, RecordText
-from harvester.sources.models import Source
+from harvester.sources.models import Page, Source
 from harvester.sources.service import SourceDraft, SourceLlm, SourceMetadata
 from harvester.ui.i18n import CATALOGUES, LANGUAGES
-from harvester.ui.llm_words import _FOR_ADMINS, duration_text, failure_text, pause_text, read_cap
+from harvester.ui.llm_words import (
+    _FOR_ADMINS,
+    duration_text,
+    failure_text,
+    note_text,
+    pause_text,
+    read_cap,
+)
 from harvester.ui.templating import about_text, limit_text, usd_text
 from ui.conftest import error_at, text_of
 from ui.source_data import HTMX, SITE, add_list, add_records, compute, sources_of, until
@@ -165,7 +173,10 @@ def test_the_choice_is_kept(
     # Without a cap, then off.
     ben.post(path, data=form_of(page, llm="on", llm_cap=""))
     assert sources_of(app).get(new).llm_cap is None
-    assert "stops at" not in text_of(ben.get(f"/sources/{new}/start").text)
+    words = text_of(ben.get(f"/sources/{new}/start").text)
+    assert "stops at" not in words
+    assert "There is no limit." in words
+    assert "Leave it empty for no limit." in text_of(ben.get(path).text)
     ben.post(path, data=form_of(ben.get(path).text, llm_cap="5"))
     assert not sources_of(app).get(new).llm_enabled
     assert "AI fills" not in text_of(ben.get(f"/sources/{new}/start").text)
@@ -247,14 +258,47 @@ def test_a_source_with_a_contract(
     form = form_of(anna.get(f"/sources/{school}/metadata").text, llm_cap="9")
     assert ben.post(f"/sources/{school}/metadata", data=form).status_code == 403
     # Nor may a user spend more by way of a job.
-    assert 'name="cap"' not in ben.get(f"/sources/{school}/recompute").text
-    ben.post(f"/sources/{school}/recompute", data={"how": "missing", "cap": "900"})
+    path = f"/sources/{school}/recompute"
+    page = ben.get(path).text
+    assert re.search(r'name="cap"[^>]*value="5"', page)
+    assert "at most 5 USD" in text_of(page)
+    assert "Leave it empty" not in text_of(page)
+    assert "Leave it empty" in text_of(anna.get(path).text)
+    for cap in ("900", "5.01", ""):
+        answer = ben.post(path, data={"how": "missing", "cap": cap})
+        assert answer.status_code == 422
+        assert "at most 5 USD" in error_at(answer.text, "cap")
+    assert not jobs_of(app).list(school)
+    ben.post(path, data={"how": "missing", "cap": "5"})
     assert jobs_of(app).get(1).cap == 5
     put(database, state="paused", reason="cap", cost=Decimal("5.1"), calls=3)
     page = ben.get(f"/sources/{school}/runs").text
     assert 'name="cap"' not in page
     assert "Tell an admin." in text_of(page)
     assert ben.post(f"/sources/{school}/ai/1/resume", data={"cap": "900"}).status_code == 403
+
+
+def test_a_contract_without_a_limit(
+    app: FastAPI, anna: TestClient, ben: TestClient, school: int
+) -> None:
+    contract = SourceDraft("list", name="My list", contract=True, contract_note="Mail")
+    sources_of(app).update(school, contract, 1)
+    switch(app, school, SourceLlm(True, None, None))
+    path = f"/sources/{school}/recompute"
+    page = ben.get(path).text
+    assert re.search(r'name="cap"[^>]*value="5"', page)
+    assert "you need a limit" in text_of(page)
+    answer = ben.post(path, data={"how": "missing", "cap": ""})
+    assert answer.status_code == 422
+    assert "you need a limit" in error_at(answer.text, "cap")
+    ben.post(f"/sources/{school}/results/1/ask")  # a single page has one by itself
+    assert jobs_of(app).get(1).cap == 5
+    ben.post(path, data={"how": "missing", "cap": "2"})
+    assert jobs_of(app).get(2).cap == 2
+    jobs_of(app).stop(2)
+    anna.post(path, data={"how": "missing", "cap": ""})
+    assert jobs_of(app).get(3).cap is None
+    assert "no limit" in text_of(ben.get(f"/sources/{school}/runs").text)
 
 
 # Jobs
@@ -287,6 +331,7 @@ def test_from_the_offer_to_the_figures(
     assert len(fake.bodies) == 3
     words = text_of(ben.get(f"{base}/runs").text)
     assert "AI fills empty fields Finished" in words
+    assert "Time with pauses" in words
     assert "Cost less than 1 cent of at most 2.50 USD" in words
     assert re.search(r"Filled fields 1\d\.\d per page on average", words)
     assert "Read 3,600 tokens, 3,000 of them cheaper from the cache" in words
@@ -331,7 +376,10 @@ def test_what_cannot_be_computed_again(
     switch(app, school, SourceLlm(False, None, None))
     page = ben.get(path).text
     assert 'id="how-missing"' not in page
-    assert ben.post(path, data={"how": "all", "cap": "1"}).status_code == 409
+    answer = ben.post(path, data={"how": "all", "cap": "1"})
+    assert answer.status_code == 409
+    assert "switched off for this source" in text_of(answer.text)
+    assert "No AI is connected" not in text_of(answer.text)
     assert not jobs_of(app).list(school)
 
 
@@ -366,13 +414,71 @@ def test_the_cap_is_reached(app: FastAPI, ben: TestClient, school: int, database
     page = ben.get(f"{base}/runs").text
     assert "Your limit is reached." in text_of(page)
     assert re.search(r'name="cap"[^>]*value="7"', page)  # five more
-    low = ben.post(f"{base}/ai/1/resume", data={"cap": "2"})
+    seen = {"seen": seen_in(page)}
+    low = ben.post(f"{base}/ai/1/resume", data={"cap": "2"} | seen)
     assert low.status_code == 422
     assert "Enter a higher amount." in text_of(low.text)
-    assert ben.post(f"{base}/ai/1/resume", data={"cap": "x"}).status_code == 422
-    assert ben.post(f"{base}/ai/1/resume", data={"cap": "3"}).status_code == 303
+    assert ben.post(f"{base}/ai/1/resume", data={"cap": "x"} | seen).status_code == 422
+    assert ben.post(f"{base}/ai/1/resume", data={"cap": "3"} | seen).status_code == 303
     job = jobs_of(app).get(1)
     assert (job.state, job.cap) == ("active", Decimal(3))
+
+
+def seen_in(page: str) -> str:
+    """The mark in the form for another limit."""
+    found = re.search(r'name="seen" value="([^"]*)"', page)
+    assert found
+    return found[1]
+
+
+def test_two_raise_the_limit(
+    app: FastAPI, anna: TestClient, ben: TestClient, school: int, database: Database
+) -> None:
+    base = f"/sources/{school}"
+    jobs_of(app).recompute(school, 2, cap=Decimal(2), only="missing")
+    put(database, state="paused", reason="cap", calls=2, cost=Decimal("2.01"))
+    mark = seen_in(ben.get(f"{base}/runs").text)
+    path = f"{base}/ai/1/resume"
+    assert anna.post(path, data={"cap": "20", "seen": mark}).status_code == 303
+    assert anna.post(path, data={"cap": "20", "seen": mark}).status_code == 303  # two clicks
+
+    late = ben.post(path, data={"cap": "10", "seen": mark})
+    assert late.status_code == 409
+    assert "Somebody has changed the limit" in text_of(late.text)
+    assert "of at most 20 USD" in text_of(late.text)
+    assert ben.post(path, data={"cap": "10"}).status_code == 409
+    assert (jobs_of(app).get(1).state, jobs_of(app).get(1).cap) == ("active", Decimal(20))
+
+    # It has stopped again: the page shows the form for the new limit.
+    put(database, state="paused", reason="cap", cost=Decimal("20.01"))
+    late = ben.post(path, data={"cap": "30", "seen": mark})
+    assert late.status_code == 409
+    assert jobs_of(app).get(1).cap == 20
+    ben.post(path, data={"cap": "30", "seen": seen_in(late.text)})
+    assert (jobs_of(app).get(1).state, jobs_of(app).get(1).cap) == ("active", Decimal(30))
+
+
+def test_a_source_with_a_paused_ai_needs_somebody(
+    app: FastAPI, ben: TestClient, school: int, database: Database
+) -> None:
+    def shown(state: str) -> bool:
+        return "AI paused" in text_of(ben.get(f"/sources?state={state}").text)
+
+    jobs_of(app).recompute(school, 2, cap=None, only="missing")
+    add_list(app, [f"{SITE}b"], "Later")  # something happened there last
+    with database.write() as session:
+        session.execute(update(Page).where(Page.source_id != school).values(read_state="success"))
+    for reason in ("quota", "cap", "user"):
+        put(database, state="paused", reason=reason)
+        assert shown("needs")
+        assert not shown("done")
+        page = ben.get("/sources").text
+        assert page.index('id="source-1"') < page.index('id="source-2"')
+        assert "AI paused" in text_of(ben.get(f"/sources/{school}/results").text)
+    for values in ({"reason": "filling"}, {"state": "active", "reason": None}, {"state": "done"}):
+        put(database, **values)
+        assert not shown("needs")
+        assert 'id="source-1"' in ben.get("/sources?state=done").text
 
 
 def test_who_can_solve_a_pause(
@@ -400,6 +506,7 @@ def test_many_jobs_stay_short(
     with database.write() as session:
         session.add_all(LlmJob(**known) for _ in range(12))
     page = ben.get(f"/sources/{school}/runs").text
+    assert page.count("with pauses") == 12
     assert page.count('<article class="card run" id="ai-') == 1
     assert "11 earlier passes of the AI" in text_of(page)
 
@@ -521,7 +628,9 @@ def test_the_model_is_off(app: FastAPI, ben: TestClient, school: int) -> None:
     assert "with AI" not in text_of(ben.get(f"/sources/{school}/results/1").text)
     assert 'id="filter-ai"' not in ben.get(f"/sources/{school}/results").text
     answer = ben.post(f"/sources/{school}/results/1/ask")
-    assert "no_profile" in answer.headers["location"]
+    page = ben.get(answer.headers["location"]).text
+    assert "switched off for this source" in text_of(page)
+    assert "no usable AI" not in text_of(page)
 
 
 # Words
@@ -567,6 +676,20 @@ def test_every_reason_has_a_text(language: Language) -> None:
 def test_money(cost: str, about: str, exact: str) -> None:
     assert about_text("en", Decimal(cost)) == about
     assert usd_text("en", Decimal(cost)) == exact
+
+
+def test_notes_of_answers_in_the_language_of_the_page() -> None:
+    """They are stored in German."""
+    known = {key.removeprefix("answer_note."): text for key, text in CATALOGUES["de"].items()}
+    assert {key: known.get(key) for key in NOTES} == NOTES
+    assert {key for key in CATALOGUES["de"] if key.startswith("answer_note.")} == {
+        f"answer_note.{key}" for key in NOTES
+    }
+    note = "Dieses Zitat steht nicht auf der Seite: CC BY | Steht nicht im Zitat: Eva: Berg | Mathe"
+    english = "This quote is not on the page: CC BY | Not in the quote: Eva: Berg | Mathe"
+    assert note_text("en", note) == english
+    assert note_text("de", note) == note
+    assert note_text("en", "Steht nicht im Zitat") == "Steht nicht im Zitat"
 
 
 def test_other_words() -> None:

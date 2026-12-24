@@ -207,8 +207,26 @@ def _is_statement(
         return False  # such as "This is what a good notice looks like:"
     if statement.is_about_page(before, after):
         return True
+    words = plain(text[first:start]).strip()
+    if statement.is_about_the_material(words, before, after):
+        return _stands_alone(text, first, last, names)
     goes_on = first > 0 and text[first - 1] == LINE and above and above[-1] not in ".!?:;|"
     return bool(goes_on and statement.is_about_page(_letters(above, names) + before, after))
+
+
+def _stands_alone(text: str, first: int, last: int, names: Collection[str]) -> bool:
+    """Whether the sentence is a paragraph of its own, and the one above is not about the work of
+    somebody else: a heading or a sentence, in no list of tips, and without anybody whom something
+    is "von"."""
+    if first > 0 and text[first - 1] != PARAGRAPH:
+        return False
+    rest = text[last:].lstrip(".!\"')*_ ")
+    if rest and rest[0] not in LINE + PARAGRAPH:
+        return False
+    above = _above(text, first)
+    said = text[max(first - _WINDOW, 0) : first].rstrip(PARAGRAPH).rpartition(PARAGRAPH)[2]
+    is_plain = not said.strip() or said.lstrip().startswith("#") or said.rstrip()[-1] in ".!?"
+    return is_plain and not _LISTS.search(above) and "BN" not in _letters(said, names)
 
 
 def _is_notice(

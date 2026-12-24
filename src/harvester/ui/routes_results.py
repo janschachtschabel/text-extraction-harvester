@@ -64,7 +64,7 @@ STATES: Final[tuple[RecordState, ...]] = get_args(RecordState.__value__)
 VALUE_ORIGINS: Final[tuple[ValueOrigin, ...]] = (*ORIGINS, "manual")
 LLM_STATES: Final[tuple[Literal["waiting", "failed"], ...]] = ("waiting", "failed")
 # What came of asking the model again without a call; texts `record_ai.<note>`.
-_ASK_NOTES: Final = frozenset({"answered", "full", "no_profile"})
+_ASK_NOTES: Final = frozenset({"answered", "full", "no_profile", "llm_off"})
 
 
 def exports_of(request: Request) -> ExportService:

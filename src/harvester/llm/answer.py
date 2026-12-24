@@ -63,6 +63,28 @@ _TITLES: Final = frozenset(
     ("dr", "prof", "med", "phil", "rer", "nat", "dipl", "ing", "h", "c", "mult", "mag")
 )
 _NAME_PART: Final = re.compile(r"\w+|[,;:/|&]")
+# Why something was left out. A note is stored so, in German, and has ": " and the words behind it;
+# pages in another language have texts of their own, `answer_note.<key>`.
+NOTES: Final[Mapping[str, str]] = {
+    "no_quote": "Kein Zitat von der Seite",
+    "quote_length": "Das Zitat ist zu kurz oder zu lang",
+    "quote_not_there": "Dieses Zitat steht nicht auf der Seite",
+    "address_not_there": "Diese Adresse steht nicht auf der Seite",
+    "no_other_license": "Dieses Zitat nennt keine andere Lizenz",
+    "different": "Die Seite nennt verschiedene Lizenzen",
+    "model_other": "Die KI nannte eine andere Lizenz",
+    "not_in_quote": "Steht nicht im Zitat",
+    "no_version": "Dieses Zitat nennt keine Version einer Lizenz",
+    "no_license": "Dieses Zitat nennt keine eindeutige Lizenz",
+    # A `notice.Doubt`.
+    "half": "Das Zitat lässt einen Teil der Lizenz weg",
+    "unclear": "An dieser Stelle steht keine eindeutige Lizenz",
+    "denied": "Diese Lizenz gilt nicht oder nur mit Einschränkung",
+    "other_part": "Diese Lizenz gilt vielleicht nur für ein Bild oder einen anderen Teil",
+    "no_image": "An dieser Stelle steht nichts von einem Bild",
+    "alone": "Es ist nicht klar, wofür diese Lizenz gilt",
+    "reserved": "Die Seite behält sich an anderer Stelle alle Rechte vor",
+}
 # A sentence about rights has one of these.
 _RIGHTS: Final = re.compile(
     r"©|\(c\)|copyright|\b\w*rechte?[ns]?\b|\w*lizenz|\w*nutz(?:en|ung|bar)|"
@@ -285,11 +307,11 @@ def _checked(
     if not field.needs_quote:
         return _result(value, None, notes)
     if fold(quote) in _NOTHINGS:
-        problem = f"Kein Zitat von der Seite: {_shown(value)}"
+        problem = f"{NOTES['no_quote']}: {_shown(value)}"
     elif len(quote) not in _QUOTE:
-        problem = f"Das Zitat ist zu kurz oder zu lang: {_shown(quote)}"
+        problem = f"{NOTES['quote_length']}: {_shown(quote)}"
     elif not _is_there(field, quote, page):
-        problem = f"Dieses Zitat steht nicht auf der Seite: {_shown(quote)}"
+        problem = f"{NOTES['quote_not_there']}: {_shown(quote)}"
     else:
         value = _proven(field, value, quote, question, page, notes)
         return _result(value, None if value is None else quote, notes)
@@ -341,7 +363,7 @@ def _cleaned(
     if field.type == "url":
         address = page.address(text)
         if address is None:
-            notes.append(f"Diese Adresse steht nicht auf der Seite: {_shown(text)}")
+            notes.append(f"{NOTES['address_not_there']}: {_shown(text)}")
         return address
     return text
 
@@ -365,7 +387,7 @@ def _proven(
         of_image = notice.is_credit_of_image(words) and not license_in(quote)
         if is_statement(quote) and _RIGHTS.search(words) and is_other and not of_image:
             return quote
-        notes.append(f"Dieses Zitat nennt keine andere Lizenz: {_shown(quote)}")
+        notes.append(f"{NOTES['no_other_license']}: {_shown(quote)}")
         return None
     texts = [one for one in (value if isinstance(value, list) else [value]) if isinstance(one, str)]
     of_image = field.type == "text" and _is_image_license(field)
@@ -409,33 +431,22 @@ def _proven_license(
     else:
         result, found = None, None
     if result is None:
-        what = "Version einer Lizenz" if role == "license_version" else "eindeutige Lizenz"
-        notes.append(f"Dieses Zitat nennt keine {what}: {_shown(quote)}")
+        what = "no_version" if role == "license_version" else "no_license"
+        notes.append(f"{NOTES[what]}: {_shown(quote)}")
         return None
     if found:
-        notes.append(f"{_DOUBTS[found]}: {_shown(quote)}")
+        notes.append(f"{NOTES[found]}: {_shown(quote)}")
         return None
     if whose == "page" and page.is_reserved:
-        notes.append(f"{_DOUBTS['reserved']}: {_shown(quote)}")
+        notes.append(f"{NOTES['reserved']}: {_shown(quote)}")
         return None
     if named and whose == "page" and (other := page.other_license(named)):
-        notes.append(f"Die Seite nennt verschiedene Lizenzen: {named.name}, {other.name}")
+        notes.append(f"{NOTES['different']}: {named.name}, {other.name}")
         return None
     said = next(filter(None, map(read_license, texts)), None)
     if named and said and said.key != named.key:
-        notes.append(f"Die KI nannte eine andere Lizenz: {_shown(value)}")
+        notes.append(f"{NOTES['model_other']}: {_shown(value)}")
     return result
-
-
-_DOUBTS: Final[Mapping[notice.Doubt, str]] = {
-    "half": "Das Zitat lässt einen Teil der Lizenz weg",
-    "unclear": "An dieser Stelle steht keine eindeutige Lizenz",
-    "denied": "Diese Lizenz gilt nicht oder nur mit Einschränkung",
-    "other_part": "Diese Lizenz gilt vielleicht nur für ein Bild oder einen anderen Teil",
-    "no_image": "An dieser Stelle steht nichts von einem Bild",
-    "alone": "Es ist nicht klar, wofür diese Lizenz gilt",
-    "reserved": "Die Seite behält sich an anderer Stelle alle Rechte vor",
-}
 
 
 def _place_of_license(words: str) -> tuple[int, int] | None:
@@ -476,7 +487,7 @@ def _listed(value: Any) -> list[Any]:
 def _said_in(texts: list[str], quote: str, notes: list[str]) -> list[str]:
     kept = [one for one in texts if _has_name(quote, one)]
     if left := [one for one in texts if one not in kept]:
-        notes.append(f"Steht nicht im Zitat: {_shown(left)}")
+        notes.append(f"{NOTES['not_in_quote']}: {_shown(left)}")
     return kept
 
 

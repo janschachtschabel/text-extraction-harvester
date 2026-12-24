@@ -32,7 +32,7 @@ _WORDS: Final[tuple[tuple[str, str], ...]] = (
     ),
     (
         "P",
-        r"werke?[ns]?|works?|\w*(?<!buch)seiten?|websites?|webpages?|sites?|pages?|blogs?|wikis?|"
+        r"werke?[ns]?|works?|(?:web|internet|home|haupt|themen|start|unter)?seiten?|websites?|webpages?|sites?|pages?|blogs?|wikis?|"
         r"(?:(?:unterrichts|lehr|lern|bildungs|arbeits|schul|kurs|informations|info|oer)*)"
         r"materiali?(?:en)?s?|materials?|(?:arbeits|aufgaben|übungs|merk|info|lern)bl(?:att|ätter)"
         r"(?:e?s|n)?|worksheets?|(?:blog)?artikels?|articles?|(?:blog)?beitr(?:ag|äge)(?:e?s|n)?|"
@@ -54,7 +54,7 @@ _WORDS: Final[tuple[tuple[str, str], ...]] = (
         "O",
         r"autor(?:in|en|innen)?|authors?|urheber(?:in|innen)?|verfasser(?:in|innen)?|creators?|"
         r"herausgeber(?:in|innen)?|redaktion|name|namensnennung|attribution|stand|datum|date|"
-        r"titel|title|thema|fach|klassen?(?:stufen?)?|jahrgang\\w*|schulform|schulstufe|sprache",
+        r"titel|title|thema|fach|klassen?(?:stufen?)?|jahrgang\w*|schulform|schulstufe|sprache",
     ),
     (
         "K",
@@ -96,8 +96,8 @@ _STRONG: Final = (
     rf"|A?E+[DA]?{_NOUN}{_PLACE}*(?!B)"
     rf"|A?{_NOUN}{_PLACE}+(?!B))"
 )
-# "Der Text", "Content"; "Material von Anna Müller", but no single name, which may be a website.
-_WEAK: Final = r"(?:A?J*T+(?!B)|J*[PT]B(?:N|O)(?:N|-N){1,4})"
+# "Der Text", "Content". No "Material von Anna Müller": nothing tells a person from a website.
+_WEAK: Final = r"A?J*T+(?!B)"
 _MAKER: Final = r"CY?(?:-Y)?B?(?:N|-|&|G|A|R|P|W|,(?=N))*Y?"  # "© 2024 Anna Müller"
 _LEAD: Final = rf"(?:{_MAKER}[,:\-.])?[WFZJYEAG,:\-\"(]*?(?<![RUB])"
 _BETWEEN: Final = r"(?:(?!,A)[PTDEAJWFRUGZ,:\-\"()])*"
@@ -106,6 +106,13 @@ _NO_VERB: Final = re.compile(r"[WZJPT]*[.!)\"]*(?:[,(:\-](?!A).*)?")
 
 _OPEN: Final = re.compile(r"[WFZUJAG,:\-\"(]*")  # "Unter ... stehen alle Inhalte"
 _BEHIND: Final = re.compile(rf"[WFZUG,:\-\")]*{_STRONG}[WFZUJRPTDEA,.:\-()\"]*")
+
+# "Die Unterrichtseinheit": only one, and only where nothing else may be meant.
+_THE_MATERIAL: Final = re.compile(
+    r"(?:die|das) (?:\w*einheit|\w*material|(?:arbeits|aufgaben|übungs|merk|info|lern)blatt|"
+    r"präsentation|handreichung|broschüre) (?:steht|ist|wurde|wird)\b"
+)
+_ITS_LICENCE: Final = re.compile(r"APF[WUAZ]*")
 
 _NOTICE: Final = re.compile(rf"-?(?:{_MAKER}[,:\-.(]?)?[ZWUAJ:,\-\"(]*")
 _BY_WHOM: Final = re.compile(
@@ -138,6 +145,14 @@ def is_about_page(before: str, after: str) -> bool:
         return bool(_NO_VERB.fullmatch(after))
     has_verb = "F" in before + after or "G" in after
     return has_verb and bool(_OPEN.fullmatch(before) and _BEHIND.fullmatch(after))
+
+
+def is_about_the_material(words: str, before: str, after: str) -> bool:
+    """Whether a sentence such as "Das Arbeitsblatt steht unter ..." says nothing else. ``words``:
+    its text up to the licence. What it means depends on what stands around it."""
+    return bool(
+        _THE_MATERIAL.match(words) and _ITS_LICENCE.fullmatch(before) and not after.strip("WZ.!")
+    )
 
 
 def is_notice(before: str, after: str) -> bool:

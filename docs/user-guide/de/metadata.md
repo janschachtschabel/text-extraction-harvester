@@ -112,6 +112,7 @@ Alle Dateien enthalten die Metadaten. In der Tabelle steht für jedes Feld eine 
 eine mit der Herkunft, zum Beispiel „Fach“ und „Fach (Herkunft)“. Heißen zwei Felder gleich, bekommt
 das zweite eine Nummer: „Fach 2“.
 
-Unter „Weitere Einstellungen“ lässt du die Herkunft weg, oder du nimmst die Belege der KI dazu. Für ein anderes Programm wählst du dort
-Kennungen statt Wörtern und bei den Spalten „Technische Namen“: Dann heißen sie zum Beispiel
-`ccm:taxonid` und `ccm:taxonid__origin`. Die JSON-Dateien haben immer die technischen Namen.
+Unter „Weitere Einstellungen“ lässt du die Herkunft weg, oder du nimmst die Belege der KI dazu. Für
+ein anderes Programm wählst du dort Kennungen statt Wörtern und bei den Spalten „Technische Namen“:
+Dann heißen sie zum Beispiel `ccm:taxonid` und `ccm:taxonid__origin`. Die JSON-Dateien haben immer
+die technischen Namen.
