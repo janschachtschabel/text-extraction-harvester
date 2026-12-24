@@ -29,6 +29,9 @@ class Run(Base):
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(UtcDateTime)
     finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    source_id: Mapped[int | None] = mapped_column(
+        ForeignKey("sources.id", ondelete="SET NULL"), index=True
+    )
 
 
 class WorkerJob(Base):
@@ -85,6 +88,9 @@ class Task(Base):
     mode_used: Mapped[str | None] = mapped_column(String)
     sent_at: Mapped[datetime | None] = mapped_column(UtcDateTime)  # stays when it goes back
     finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    page_id: Mapped[int | None] = mapped_column(
+        ForeignKey("pages.id", ondelete="SET NULL"), index=True
+    )
 
 
 class SitePause(Base):

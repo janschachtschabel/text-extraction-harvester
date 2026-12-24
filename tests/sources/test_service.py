@@ -1,0 +1,635 @@
+"""Sources, found pages and the selection."""
+
+import random
+import time
+from collections.abc import Iterable, Sequence
+from dataclasses import replace
+from datetime import timedelta
+from typing import Any
+
+import pytest
+from sqlalchemy import select, update
+
+from conftest import Clock
+from harvester.db import Database
+from harvester.queue.models import Run, Task
+from harvester.queue.store import QueueStore
+from harvester.records.models import Record
+from harvester.sources import service as module
+from harvester.sources.errors import (
+    AdminNeededError,
+    NodeNotFoundError,
+    NothingToReadError,
+    SourceBusyError,
+    SourceInputError,
+    SourceNotFoundError,
+)
+from harvester.sources.models import Discovery, Page, SelectionRule, Source
+from harvester.sources.service import (
+    Added,
+    FoundPage,
+    PageFilter,
+    SourceDraft,
+    SourceService,
+)
+from sourcing import add_users
+
+SITE = "https://example.org"
+ANNA, BEN = 1, 2
+WEBSITE = SourceDraft("website", start_url=SITE)
+
+
+@pytest.fixture
+def sources(database: Database, clock: Clock) -> SourceService:
+    add_users(database)
+    return SourceService(database, clock)
+
+
+@pytest.fixture
+def site(sources: SourceService) -> int:
+    return sources.create(WEBSITE, BEN)
+
+
+def found(*paths: str, origin: str = "link", **values: Any) -> list[FoundPage]:
+    return [FoundPage(SITE + path, origin, **values) for path in paths]
+
+
+def add(
+    sources: SourceService,
+    database: Database,
+    source_id: int,
+    pages: Iterable[FoundPage],
+    **values: Any,
+) -> Added:
+    with database.write() as session:
+        return sources.add_found(session, source_id, pages, **values)
+
+
+def stored(database: Database, source_id: int) -> dict[str, Page]:
+    """The pages by the path of their address."""
+    with database.read() as session:
+        pages = session.scalars(select(Page).where(Page.source_id == source_id).order_by(Page.id))
+        return {page.url.removeprefix(SITE): page for page in pages}
+
+
+def decisions(database: Database, source_id: int) -> dict[str, tuple[str, str | None]]:
+    pages = stored(database, source_id)
+    return {path: (page.decision, page.decided_by) for path, page in pages.items()}
+
+
+def change_page(database: Database, page_id: int, **values: Any) -> None:
+    with database.write() as session:
+        session.execute(update(Page).where(Page.id == page_id).values(**values))
+
+
+# Sources
+
+
+def test_a_new_website(sources: SourceService, clock: Clock) -> None:
+    draft = SourceDraft(
+        "website",
+        start_url=" www.Example.org ",
+        overview_urls=["example.org/a", "https://example.org/a"],
+        languages=["de", "en"],
+        contract_note="nobody asked",
+    )
+    view = sources.get(sources.create(draft, BEN))
+
+    assert (view.name, view.start_url) == ("www.example.org", "https://www.example.org/")
+    assert view.overview_urls == ["https://example.org/a"]
+    assert (view.mode, view.format, view.languages) == ("auto", "markdown", ["de", "en"])
+    assert (view.contract, view.contract_note) == (False, None)
+    assert (view.created_by, view.created_at, view.updated_at) == (BEN, clock(), clock())
+
+
+@pytest.mark.parametrize(
+    ("changes", "problem"),
+    [
+        ({"start_url": None}, "start_url_missing"),
+        ({"start_url": "Startseite"}, "start_url_invalid"),
+        ({"overview_urls": ["x"]}, "overview_urls_invalid"),
+        ({"overview_urls": [f"a.example/{n}" for n in range(51)]}, "overview_urls_invalid"),
+        ({"kind": "list"}, "name_missing"),
+        ({"name": "a\nb"}, "name_invalid"),
+        ({"name": "a" * 201}, "name_invalid"),
+        ({"max_pages": 0}, "max_pages_range"),
+        ({"max_pages": 200_001}, "max_pages_range"),
+        ({"depth": 11}, "depth_range"),
+        ({"pages_per_minute": 0}, "pages_per_minute_range"),
+        ({"pages_at_once": 0}, "pages_at_once_range"),
+        ({"languages": ["Deutsch"]}, "languages_invalid"),
+        ({"mode": "magic"}, "mode_invalid"),
+        ({"format": "html"}, "format_invalid"),
+        ({"contract": True, "contract_note": " "}, "contract_note_missing"),
+    ],
+)
+def test_values_that_are_refused(
+    sources: SourceService, site: int, changes: dict[str, Any], problem: str
+) -> None:
+    draft = replace(WEBSITE, **changes)
+    for call in (lambda: sources.create(draft, ANNA), lambda: sources.update(site, draft, ANNA)):
+        with pytest.raises(SourceInputError) as caught:
+            call()
+        assert caught.value.problem == problem
+
+
+def test_only_an_admin_steers_contract_mode(sources: SourceService, site: int) -> None:
+    contract = replace(WEBSITE, contract=True, contract_note="Mail of 1 December")
+    with pytest.raises(AdminNeededError):
+        sources.create(contract, BEN)
+    with pytest.raises(AdminNeededError):
+        sources.update(site, contract, BEN)
+    sources.update(site, contract, ANNA)
+    assert sources.get(site).contract_note == "Mail of 1 December"
+    with pytest.raises(AdminNeededError):
+        sources.update(site, WEBSITE, BEN)
+    sources.update(site, WEBSITE, ANNA)
+    assert sources.get(site).contract is False
+
+
+def test_update(sources: SourceService, database: Database, site: int, clock: Clock) -> None:
+    add(sources, database, site, found("/a"))
+    clock.advance(minutes=1)
+    sources.update(site, replace(WEBSITE, name="Beispiel", depth=2), BEN)
+
+    view = sources.get(site)
+    assert (view.name, view.depth) == ("Beispiel", 2)
+    assert view.updated_at - view.created_at == timedelta(minutes=1)
+    assert len(stored(database, site)) == 1
+    with pytest.raises(ValueError, match="kind"):
+        sources.update(site, SourceDraft("list", "Liste"), BEN)
+
+
+def test_a_source_that_is_not_there(sources: SourceService, database: Database) -> None:
+    for call in (
+        lambda: sources.get(9),
+        lambda: sources.card(9),
+        lambda: sources.update(9, WEBSITE, ANNA),
+        lambda: sources.remove(9),
+        lambda: sources.start_run(9, ANNA, only_unread=False),
+        lambda: sources.decide_node(9, "example.org/", "", True),
+        lambda: sources.decide_pages(9, [1], True),
+        lambda: sources.replace_list(9, found("/a")),
+        lambda: add(sources, database, 9, found("/a")),
+    ):
+        with pytest.raises(SourceNotFoundError):
+            call()
+
+
+def test_the_cards(sources: SourceService, database: Database, site: int, clock: Clock) -> None:
+    paper = sources.create(SourceDraft("list", "a list"), BEN)
+    sources.replace_list(paper, found(*(f"/{n}" for n in range(6))))
+    sources.replace_list(paper, found(*(f"/{n}" for n in range(1, 6))))
+    pages = stored(database, paper)
+    for path, state in (("/1", "success"), ("/2", "partial"), ("/3", "failed")):
+        change_page(database, pages[path].id, read_state=state)
+    sources.decide_pages(paper, [pages["/4"].id], False)
+    add(sources, database, site, found("/x"))
+
+    first, second = sources.list_sources()
+    assert (first.source.name, second.source.name) == ("a list", "example.org")
+    assert (first.found, first.selected, first.open, first.read, first.failed) == (5, 4, 0, 2, 1)
+    assert first.unread == 2  # "/3" and "/5"
+    assert (second.found, second.open, second.last_run, second.running) == (1, 1, None, False)
+
+    run_id = sources.start_run(paper, BEN, only_unread=True)
+    card = sources.card(paper)
+    assert card.running
+    assert card.last_run is not None
+    assert (card.last_run.id, card.last_run.state) == (run_id, "active")
+    QueueStore(database, clock).cancel(run_id)
+    assert not sources.card(paper).running
+    with database.write() as session:
+        session.add(Discovery(source_id=site, state="waiting", created_at=clock()))
+    assert [card.running for card in sources.list_sources()] == [False, True]
+
+
+def test_remove(
+    sources: SourceService,
+    database: Database,
+    site: int,
+    clock: Clock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(module, "_REMOVE_CHUNK", 2)
+    other = sources.create(WEBSITE, BEN)
+    for source_id in (site, other):
+        add(sources, database, source_id, found(*(f"/{n}" for n in range(5))))
+        sources.decide_node(source_id, "example.org/", "", True)
+    run_id = sources.start_run(site, BEN, only_unread=False)
+    with database.write() as session:
+        discovery = Discovery(source_id=site, state="running", created_at=clock())
+        session.add(discovery)
+        session.add(
+            Record(
+                page_id=1,
+                source_id=site,
+                run_id=run_id,
+                status="new",
+                state="success",
+                word_count=1,
+                format="text",
+                content_hash="",
+                first_read_at=clock(),
+                last_changed_at=clock(),
+                last_checked_at=clock(),
+                content="Text",
+            )
+        )
+
+    with pytest.raises(SourceBusyError):
+        sources.remove(site)
+    QueueStore(database, clock).cancel(run_id)
+    with pytest.raises(SourceBusyError):
+        sources.remove(site)
+    with database.write() as session:
+        session.execute(update(Discovery).values(state="finished"))
+    sources.remove(site)
+
+    with database.read() as session:
+        assert session.scalars(select(Source.id)).all() == [other]
+        assert set(session.scalars(select(Page.source_id))) == {other}
+        assert set(session.scalars(select(SelectionRule.source_id))) == {other}
+        assert session.scalars(select(Record)).all() == []
+        assert session.scalars(select(Discovery)).all() == []
+        # What the run did stays in the queue.
+        assert session.scalars(select(Run.source_id)).all() == [None]
+        assert session.scalars(select(Task.page_id)).all() == [None] * 5
+
+
+# Found pages
+
+
+def test_found_pages(sources: SourceService, database: Database, site: int, clock: Clock) -> None:
+    pages = [
+        FoundPage(f"{SITE}/a", "link", title="Kurz"),
+        FoundPage("http://www.example.org/a/?utm_source=x", "sitemap:a.xml", "Lang", "content"),
+        FoundPage("nonsense", "link"),
+        FoundPage(f"{SITE}/b", "feed", title=" \n", lastmod="2026-12-01", extra={"Fach": "Mathe"}),
+    ]
+    assert add(sources, database, site, pages) == Added(added=2, known=1, invalid=1)
+    first = clock()
+    clock.advance(minutes=1)
+    again = [
+        FoundPage("http://example.org/a", "feed", title="\ud83d Neu"),
+        FoundPage(f"{SITE}/b", "wordpress:post"),
+    ]
+    assert add(sources, database, site, again) == Added(known=2)
+
+    a, b = stored(database, site).values()
+    assert (a.url, a.origin, a.title) == (f"{SITE}/a", "sitemap:a.xml", "? Neu")
+    assert (a.type_guess, a.first_seen_at, a.last_seen_at) == ("content", first, clock())
+    assert (b.origin, b.title, b.lastmod, b.extra) == (
+        "feed",
+        None,
+        "2026-12-01",
+        {"Fach": "Mathe"},
+    )
+    assert (a.decision, a.decided_by) == ("open", None)
+
+
+def test_a_link_gives_way_and_the_rules_are_asked_again(
+    sources: SourceService, database: Database, site: int
+) -> None:
+    add(sources, database, site, found("/a", "/b", "/c"))
+    add(sources, database, site, found("/d", origin="feed"))
+    sources.decide_node(site, "example.org/", "feed", True)
+    sources.decide_pages(site, [stored(database, site)["/b"].id], False)
+
+    add(sources, database, site, found("/a", "/b", origin="feed"))
+    assert decisions(database, site) == {
+        "/a": ("selected", "rule"),
+        "/b": ("rejected", "user"),
+        "/c": ("open", None),
+        "/d": ("selected", "rule"),
+    }
+
+
+def test_a_page_added_by_hand(sources: SourceService, database: Database, site: int) -> None:
+    add(sources, database, site, found("/a"))
+    sources.decide_node(site, "example.org/", "", False)
+    added = add(sources, database, site, found("/a", "/b", origin="hand"), decision="selected")
+    assert added == Added(added=1, known=1)
+    assert set(decisions(database, site).values()) == {("selected", "user")}
+
+
+def test_the_limit_of_a_source(
+    sources: SourceService, database: Database, site: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(module, "MAX_PAGES", 3)
+    assert add(sources, database, site, found("/1", "/2")) == Added(added=2)
+    result = add(sources, database, site, found("/2", "/3", "/4", "/5"))
+    assert result == Added(added=1, known=1, over_limit=2)
+    assert add(sources, database, site, found("/9", "/1")) == Added(known=1, over_limit=1)
+
+
+def test_a_list(
+    sources: SourceService, database: Database, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(module, "_CHUNK", 2)
+    paper = sources.create(SourceDraft("list", "Liste"), BEN)
+    first = [*found("/a", "/b/", "/b/c", origin="file"), FoundPage("b.example", "file")]
+    assert sources.replace_list(paper, [*first, *first[:1]]) == Added(added=4, known=1)
+    assert set(decisions(database, paper).values()) == {("selected", "rule")}
+    with database.read() as session:
+        rules = session.scalars(select(SelectionRule).order_by(SelectionRule.node)).all()
+    assert [(rule.node, rule.take) for rule in rules] == [
+        ("b.example/", True),
+        ("example.org/", True),
+    ]
+
+    sources.decide_node(paper, "example.org/b/", "", False)
+    sources.decide_node(paper, "b.example/", "", False)
+    sources.decide_pages(paper, [stored(database, paper)["/a"].id], False)
+    clock.advance(minutes=1)
+    second = [
+        FoundPage("http://example.org/b/", "file"),
+        *(FoundPage(f"{host}.example/x", "file") for host in ("b", "c")),
+        *found("/b/d", origin="file"),
+    ]
+    assert sources.replace_list(paper, second) == Added(added=3, known=1)
+    pages = stored(database, paper)
+    gone = {path for path, page in pages.items() if page.gone_at is not None}
+    assert gone == {"/a", "/b/c", "https://b.example/"}
+    assert decisions(database, paper) == {
+        "/a": ("rejected", "user"),
+        "http://example.org/b/": ("rejected", "rule"),  # as the list has it now
+        "/b/c": ("rejected", "rule"),
+        "https://b.example/": ("rejected", "rule"),
+        "https://b.example/x": ("rejected", "rule"),
+        "https://c.example/x": ("selected", "rule"),  # a host that is new
+        "/b/d": ("rejected", "rule"),
+    }
+    sources.replace_list(paper, first)
+    pages = stored(database, paper)
+    assert pages["/a"].gone_at is None
+    assert (pages["/a"].decision, pages["/a"].decided_by) == ("rejected", "user")
+    assert pages["https://c.example/x"].gone_at == clock()
+
+    assert sources.replace_list(paper, [FoundPage("?", "file")]) == Added(invalid=1)
+    assert stored(database, paper)["/a"].gone_at is None
+
+
+def test_a_website_is_not_replaced(sources: SourceService, site: int) -> None:
+    with pytest.raises(ValueError, match="list"):
+        sources.replace_list(site, found("/a"))
+
+
+# The selection
+
+
+def test_a_second_discovery(sources: SourceService, database: Database, site: int) -> None:
+    """The user ticks a node, unticks one below, unticks a page, and the site has grown."""
+    add(sources, database, site, found("/a/1", "/a/2", "/a/b/1", "/c/1"))
+    sources.decide_node(site, "example.org/a/", "", True)
+    sources.decide_node(site, "example.org/a/b/", "", False)
+    sources.decide_pages(site, [stored(database, site)["/a/2"].id], False)
+
+    add(sources, database, site, found("/a/1", "/a/2", "/a/b/1", "/c/1"))
+    add(sources, database, site, found("/a/3", "/a/x/1", "/a/b/2", "/a/b/c/1", "/c/2"))
+    assert decisions(database, site) == {
+        "/a/1": ("selected", "rule"),
+        "/a/2": ("rejected", "user"),
+        "/a/b/1": ("rejected", "rule"),
+        "/c/1": ("open", None),
+        "/a/3": ("selected", "rule"),
+        "/a/x/1": ("selected", "rule"),
+        "/a/b/2": ("rejected", "rule"),
+        "/a/b/c/1": ("rejected", "rule"),
+        "/c/2": ("open", None),
+    }
+
+
+def test_a_tick_replaces_what_was_decided_below(
+    sources: SourceService, database: Database, site: int
+) -> None:
+    add(sources, database, site, found("/a/1", "/a/b/1", "/ab/1"))
+    add(sources, database, site, found("/a/2", origin="feed"))
+    pages = stored(database, site)
+    sources.decide_node(site, "example.org/a/b/", "", False)
+    sources.decide_node(site, "example.org/a/", "feed", False)
+    sources.decide_node(site, "example.org/ab/", "", False)
+    sources.decide_pages(site, [pages["/a/1"].id], False)
+
+    sources.decide_node(site, "example.org/a/", "", True)
+    assert decisions(database, site) == {
+        "/a/1": ("selected", "rule"),
+        "/a/b/1": ("selected", "rule"),
+        "/ab/1": ("rejected", "rule"),
+        "/a/2": ("selected", "rule"),
+    }
+    with database.read() as session:
+        rules = session.execute(select(SelectionRule.node, SelectionRule.origin)).all()
+    assert sorted(rules) == [("example.org/a/", ""), ("example.org/ab/", "")]
+
+
+def test_a_tick_on_an_origin(sources: SourceService, database: Database, site: int) -> None:
+    add(sources, database, site, found("/1", "/2", "/a/1"))
+    add(sources, database, site, found("/3", "/a/2", origin="feed"))
+    sources.decide_node(site, "example.org/", "", False)
+    sources.decide_node(site, "example.org/", "feed", True)
+    assert {path for path, (one, _) in decisions(database, site).items() if one == "selected"} == {
+        "/3"
+    }
+
+
+@pytest.mark.parametrize("node", ["", "/", "example.org", "example.org/x", "example.org/x/", "e/"])
+def test_a_tick_where_nothing_is(
+    sources: SourceService, database: Database, site: int, node: str
+) -> None:
+    add(sources, database, site, found("/a/1"))
+    with pytest.raises(NodeNotFoundError):
+        sources.decide_node(site, node, "", True)
+    with pytest.raises(NodeNotFoundError):
+        sources.decide_node(site, "example.org/a/", "feed", True)
+
+
+def test_decisions_agree_with_a_slow_reference(
+    sources: SourceService, database: Database, site: int
+) -> None:
+    dice = random.Random(3)  # noqa: S311 - no secret
+    pages: dict[str, tuple[str, str]] = {}  # path: node and origin
+    rules: dict[tuple[str, str], bool] = {}
+    by_hand: dict[str, bool] = {}
+    origins = ("link", "feed", "sitemap:a.xml")
+
+    def about(rule: tuple[str, str], page: tuple[str, str]) -> bool:
+        node, origin = rule
+        return page == rule if origin else page[0].startswith(node)
+
+    def expected(path: str) -> tuple[str, str | None]:
+        if path in by_hand:
+            return ("selected" if by_hand[path] else "rejected"), "user"
+        fitting = [rule for rule in rules if about(rule, pages[path])]
+        if not fitting:
+            return "open", None
+        best = max(fitting, key=lambda rule: (len(rule[0]), rule[1] != ""))
+        return ("selected" if rules[best] else "rejected"), "rule"
+
+    for _ in range(200):
+        action = dice.choice(("add", "add", "tick", "tick", "hand")) if pages else "add"
+        take = dice.random() < 0.5
+        if action == "add":
+            folders = "".join(f"{dice.choice('ab')}/" for _ in range(dice.randrange(4)))
+            origin = dice.choice(origins)
+            paths = {f"/{folders}{dice.randrange(6)}" for _ in range(3)}
+            for path in paths:
+                before = pages.get(path, ("", "link"))[1]
+                kept = origin if before == "link" else before
+                pages[path] = (f"example.org/{folders}", kept)
+            add(sources, database, site, found(*paths, origin=origin))
+        elif action == "tick":
+            node, origin = pages[dice.choice(list(pages))]
+            rule = (node, dice.choice(("", "", origin)))
+            for other in [
+                one for one in rules if one == rule or (not rule[1] and about(rule, one))
+            ]:
+                del rules[other]
+            for path in [one for one in by_hand if about(rule, pages[one])]:
+                del by_hand[path]
+            rules[rule] = take
+            sources.decide_node(site, *rule, take)
+        else:
+            path = dice.choice(list(pages))
+            by_hand[path] = take
+            sources.decide_pages(site, [stored(database, site)[path].id], take)
+        assert decisions(database, site) == {path: expected(path) for path in pages}
+    assert len({one for one, _ in decisions(database, site).values()}) > 1
+
+
+# Lists of pages
+
+
+def paths(items: Sequence[Any]) -> list[str]:
+    return [item.url.removeprefix(SITE) for item in items]
+
+
+def test_the_filter(sources: SourceService, database: Database, site: int, clock: Clock) -> None:
+    add(sources, database, site, found("/a/1", "/a/b/1", "/ab/1", title="Ein Titel"))
+    add(sources, database, site, found("/a/100%25_x", origin="feed"))
+    pages = stored(database, site)
+    sources.decide_pages(site, [pages["/a/1"].id], True)
+    change_page(database, pages["/ab/1"].id, read_state="failed", gone_at=clock())
+
+    def listed(**values: Any) -> list[str]:
+        return sorted(paths(sources.pages(site, PageFilter(**values)).items))
+
+    assert listed() == ["/a/1", "/a/100%25_x", "/a/b/1"]
+    assert listed(node="example.org/a/", below=False) == ["/a/1", "/a/100%25_x"]
+    assert listed(node="example.org/a/") == ["/a/1", "/a/100%25_x", "/a/b/1"]
+    assert listed(origin="feed") == ["/a/100%25_x"]
+    assert listed(decision="selected") == ["/a/1"]
+    assert listed(decision="open", read_state="unread") == ["/a/100%25_x", "/a/b/1"]
+    assert listed(gone=True) == ["/ab/1"]
+    assert listed(gone=None, read_state="failed") == ["/ab/1"]
+    assert listed(text="TITEL") == ["/a/1", "/a/b/1"]
+    assert listed(text="0%25_") == ["/a/100%25_x"]
+    assert listed(text="1_") == []  # not a wildcard
+
+    sources.decide_filtered(site, PageFilter(text="titel", gone=None), False)
+    assert decisions(database, site) == {
+        "/a/1": ("rejected", "user"),
+        "/a/b/1": ("rejected", "user"),
+        "/ab/1": ("rejected", "user"),
+        "/a/100%25_x": ("open", None),
+    }
+
+
+def test_pages_come_in_portions(sources: SourceService, database: Database, site: int) -> None:
+    add(sources, database, site, found(*(f"/{n:03}" for n in range(120)), "/a/1"))
+    first = sources.pages(site, PageFilter())
+    assert (len(first.items), first.total, first.page, first.pages) == (50, 121, 1, 3)
+    last = sources.pages(site, PageFilter(), 99)
+    assert (len(last.items), last.page) == (21, 3)
+    assert paths(last.items)[-1] == "/a/1"
+    empty = sources.pages(site, PageFilter(origin="feed"), 0)
+    assert (empty.items, empty.total, empty.page, empty.pages) == ([], 0, 1, 1)
+
+
+# Runs
+
+
+def test_start_run(sources: SourceService, database: Database, clock: Clock) -> None:
+    draft = SourceDraft(
+        *("list", "Liste"),
+        mode="browser",
+        format="text",
+        languages=["de"],
+        contract=True,
+        contract_note="Mail",
+        pages_per_minute=30,
+        pages_at_once=2,
+    )
+    paper = sources.create(draft, ANNA)
+    with pytest.raises(NothingToReadError):
+        sources.start_run(paper, BEN, only_unread=False)
+    sources.replace_list(paper, found("/gone", "/a", "/b", "/c", "/d"))
+    sources.replace_list(paper, found("/a", "/b", "/c", "/d"))
+    ids = {path: page.id for path, page in stored(database, paper).items()}
+    sources.decide_pages(paper, [ids["/d"]], False)
+    change_page(database, ids["/a"], read_state="success")
+    change_page(database, ids["/b"], read_state="failed")
+
+    queue = QueueStore(database, clock)
+    everything = sources.start_run(paper, BEN, only_unread=False)
+    (view,) = queue.runs(run_id=everything)
+    assert (view.title, view.source_id, view.created_by) == ("Liste", paper, BEN)
+    assert (view.contract, view.pages_per_minute, view.pages_at_once) == (True, 30, 2)
+    rest = sources.start_run(paper, BEN, only_unread=True)
+    with database.read() as session:
+        query = select(Task.run_id, Task.page_id).order_by(Task.id)
+        tasks = session.execute(query).all()
+        options = session.get_one(Run, rest).options
+    assert tasks == [
+        *((everything, ids[path]) for path in ("/a", "/b", "/c")),
+        *((rest, ids[path]) for path in ("/b", "/c")),
+    ]
+    assert (options["mode"], options["format"], options["languages"]) == ("browser", "text", ["de"])
+    assert options["contract"] is True
+    assert [run.id for run in queue.runs(source_id=paper)] == [rest, everything]
+    assert queue.runs(source_id=paper + 1) == []
+
+    change_page(database, ids["/b"], read_state="partial")
+    change_page(database, ids["/c"], read_state="success")
+    with pytest.raises(NothingToReadError):
+        sources.start_run(paper, BEN, only_unread=True)
+
+
+# Size
+
+
+@pytest.mark.parametrize("shape", ["flat", "deep"])
+def test_a_large_source(sources: SourceService, shape: str) -> None:
+    def path(n: int) -> str:
+        return f"/{n}" if shape == "flat" else f"/{n % 40}/{n % 12:02}/{n % 27:02}/{n}/x"
+
+    pages = [
+        FoundPage(SITE + path(n), "link" if n % 3 else "feed", f"Titel {n}" if n % 2 else None)
+        for n in range(50_000)
+    ]
+    times: dict[str, float] = {}
+
+    def timed(name: str, call: Any) -> Any:
+        began = time.perf_counter()
+        result = call()
+        times[name] = round(time.perf_counter() - began, 3)
+        return result
+
+    paper = sources.create(SourceDraft("list", "Groß"), BEN)
+    timed("add", lambda: sources.replace_list(paper, pages))
+    timed("again", lambda: sources.replace_list(paper, pages))
+    (root,) = timed("roots", lambda: sources.tree(paper))
+    assert root.total == 50_000
+    rows = timed("tree", lambda: sources.tree(paper, root.key))
+    assert len(rows) == (2 if shape == "flat" else 40)
+    timed("list", lambda: sources.pages(paper, PageFilter()))
+    timed("last page", lambda: sources.pages(paper, PageFilter(), 1000))
+    timed("search", lambda: sources.pages(paper, PageFilter(text="titel 77")))
+    timed("node", lambda: sources.pages(paper, PageFilter(node=root.key, decision="selected")))
+    timed("untick", lambda: sources.decide_node(paper, root.key, "", False))
+    timed("tick", lambda: sources.decide_node(paper, root.key, "", True))
+    timed("cards", sources.list_sources)
+    timed("run", lambda: sources.start_run(paper, BEN, only_unread=False))
+    for name in ("roots", "tree", "list", "last page", "search", "node", "cards"):
+        assert times[name] < 0.5, name
+    assert max(times["untick"], times["tick"]) < 2

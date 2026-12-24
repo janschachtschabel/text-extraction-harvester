@@ -83,6 +83,7 @@ class RunView:
     created_by: int | None
     created_at: datetime
     finished_at: datetime | None
+    source_id: int | None
     counts: dict[TaskState, int]  # every state is there
     errors: dict[str, int]  # the failed pages by error code, most frequent first
     waits: WaitReason | None
@@ -209,17 +210,23 @@ class QueueStore:
         pages_per_minute: int = 60,
         pages_at_once: int = 8,
         created_by: int | None = None,
+        source_id: int | None = None,
+        page_ids: Sequence[int | None] | None = None,
     ) -> int:
         """Queue ``urls`` in their order, the same one only once. An address that no worker can
         read fails at once with ``invalid_url``. ``contract`` and not the options decides about
-        contract mode, so that the caller has to ask for it."""
+        contract mode, so that the caller has to ask for it. ``page_ids``: the page of the source
+        for each of the ``urls``."""
         if options.contract and not contract:
             raise ValueError("contract mode has to be asked for with contract=True")
         if pages_per_minute < 1 or pages_at_once < 1:
             raise ValueError("a run needs at least 1 page per minute and 1 at once")
         now = self._now()
+        pages: dict[str, int | None] = {}
+        for url, page_id in zip(urls, page_ids or [None] * len(urls), strict=True):
+            pages.setdefault(url.strip(), page_id)
         rows: list[dict[str, Any]] = []
-        for position, url in enumerate(dict.fromkeys(url.strip() for url in urls)):
+        for position, (url, page_id) in enumerate(pages.items()):
             host = _site_of(url)
             rows.append(
                 {
@@ -231,6 +238,7 @@ class QueueStore:
                     "attempts": 0,
                     "error_code": None if host else INVALID_URL,
                     "finished_at": None if host else now,
+                    "page_id": page_id,
                 }
             )
         if not rows:
@@ -246,6 +254,7 @@ class QueueStore:
                 pages_at_once=pages_at_once,
                 created_by=created_by,
                 created_at=now,
+                source_id=source_id,
             )
             session.add(run)
             session.flush()
@@ -339,6 +348,7 @@ class QueueStore:
         self,
         *,
         run_id: int | None = None,
+        source_id: int | None = None,
         states: Collection[RunState] | None = None,
         limit: int = PAGE_SIZE,
     ) -> list[RunView]:
@@ -346,6 +356,8 @@ class QueueStore:
         query = select(Run).order_by(Run.id.desc()).limit(limit)
         if run_id is not None:
             query = query.where(Run.id == run_id)
+        if source_id is not None:
+            query = query.where(Run.source_id == source_id)
         if states is not None:
             query = query.where(Run.state.in_(states))
         with self._database.read() as session:
@@ -385,6 +397,7 @@ class QueueStore:
                     created_by=run.created_by,
                     created_at=run.created_at,
                     finished_at=run.finished_at,
+                    source_id=run.source_id,
                     counts=counts[run.id],
                     errors=errors[run.id],
                     waits=wait.reason,

@@ -222,6 +222,11 @@ def test_a_removed_user_leaves_the_run(
     assert view(store, run_id).created_by is None
 
 
+def test_every_address_needs_its_page(store: QueueStore) -> None:
+    with pytest.raises(ValueError, match="zip"):
+        store.create_run("Run", urls(2), OPTIONS, page_ids=[1])
+
+
 def test_the_list_of_runs(store: QueueStore) -> None:
     ids = [store.create_run(f"Run {n}", urls(1), OPTIONS) for n in range(4)]
     store.cancel(ids[1])

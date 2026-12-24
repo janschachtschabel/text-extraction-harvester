@@ -1,0 +1,708 @@
+"""Sources, their pages and the selection.
+
+Every page stores its decision, so the tree, the lists and the counters are plain queries. A tick
+changes all pages it is about in one statement; a page that is found later asks the rules once.
+
+All methods use the database and block, so async code calls them in a thread.
+"""
+
+import json
+from collections import Counter, defaultdict
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Final, Literal, cast
+from urllib.parse import urlsplit
+
+import structlog
+from pydantic import ValidationError
+from sqlalchemy import (
+    ColumnElement,
+    ColumnExpressionArgument,
+    bindparam,
+    delete,
+    exists,
+    func,
+    insert,
+    or_,
+    select,
+    update,
+)
+from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+from sqlalchemy.orm import Session
+
+from harvester.accounts.models import User
+from harvester.db import Database
+from harvester.queue.models import Run
+from harvester.queue.store import QueueStore, RunState
+from harvester.sources.errors import (
+    AdminNeededError,
+    InputProblem,
+    NodeNotFoundError,
+    NothingToReadError,
+    SourceBusyError,
+    SourceInputError,
+    SourceNotFoundError,
+)
+from harvester.sources.models import Discovery, Page, SelectionRule, Source
+from harvester.sources.tree import Decision, TreeNode, below, children, covered, decide
+from harvester.sources.urls import clean_url, node_of, url_key
+from harvester.workers.client import ExtractOptions, Format, Mode
+
+type SourceKind = Literal["website", "list", "search"]
+type Scope = Literal["host", "path"]
+type ReadState = Literal["success", "partial", "failed"]
+
+MAX_PAGES: Final = 200_000  # of a source
+MAX_DEPTH: Final = 10
+MAX_OVERVIEW_URLS: Final = 50
+MAX_PER_MINUTE: Final = 6000
+MAX_AT_ONCE: Final = 200
+PAGE_SIZE: Final = 50
+LINK: Final = "link"  # the origin that says the least
+_MAX_NAME: Final = 200
+_MAX_NOTE: Final = 2000
+_CHUNK: Final = 5000  # pages in one transaction
+_REMOVE_CHUNK: Final = 1000  # with their records, which are larger
+
+_log = structlog.get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class SourceDraft:
+    """What a user enters. Only a website has the first three fields after ``name``."""
+
+    kind: SourceKind
+    name: str = ""  # of a website, empty: its host
+    start_url: str | None = None
+    overview_urls: Sequence[str] = ()
+    scope: Scope = "host"
+    max_pages: int = 10_000
+    depth: int = 5
+    mode: Mode = "auto"
+    format: Format = "markdown"
+    languages: Sequence[str] = ()
+    contract: bool = False
+    contract_note: str | None = None  # needed with ``contract``
+    pages_per_minute: int = 60
+    pages_at_once: int = 8
+
+
+@dataclass(frozen=True)
+class SourceView:
+    id: int
+    kind: SourceKind
+    name: str
+    start_url: str | None
+    overview_urls: Sequence[str]
+    scope: Scope
+    max_pages: int
+    depth: int
+    mode: Mode
+    format: Format
+    languages: Sequence[str]
+    contract: bool
+    contract_note: str | None
+    pages_per_minute: int
+    pages_at_once: int
+    created_by: int | None
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True)
+class LastRun:
+    id: int
+    state: RunState
+    created_at: datetime
+    finished_at: datetime | None
+
+
+@dataclass(frozen=True)
+class SourceCard:
+    """A source with its numbers, which leave out the pages that are gone."""
+
+    source: SourceView
+    found: int
+    selected: int
+    open: int  # that wait for a decision
+    unread: int  # selected ones that a run with ``only_unread`` would read
+    read: int  # with a result, also in part
+    failed: int
+    last_run: LastRun | None
+    running: bool  # a run or a discovery is not over
+
+
+@dataclass(frozen=True)
+class FoundPage:
+    """A page as it was found. ``origin`` is ``sitemap:<file name>``, ``wordpress:<post type>``,
+    ``drupal:<type>``, ``feed``, ``link``, ``overview``, ``file`` or ``hand``."""
+
+    url: str
+    origin: str
+    title: str | None = None
+    type_guess: str | None = None
+    lastmod: str | None = None
+    extra: Mapping[str, str] | None = None
+
+
+@dataclass(frozen=True)
+class Added:
+    """What became of found pages."""
+
+    added: int = 0
+    known: int = 0  # before, or twice among them
+    invalid: int = 0
+    over_limit: int = 0  # beyond `MAX_PAGES`
+
+    def __add__(self, other: "Added") -> "Added":
+        return Added(
+            self.added + other.added,
+            self.known + other.known,
+            self.invalid + other.invalid,
+            self.over_limit + other.over_limit,
+        )
+
+
+@dataclass(frozen=True)
+class PageFilter:
+    """Which pages of a source; None: any."""
+
+    node: str | None = None
+    below: bool = True  # with the pages below the node
+    origin: str | None = None
+    decision: Decision | None = None
+    read_state: ReadState | Literal["unread"] | None = None
+    text: str | None = None  # somewhere in the address or the title
+    gone: bool | None = False
+
+
+@dataclass(frozen=True)
+class PageView:
+    id: int
+    url: str
+    node: str
+    origin: str
+    title: str | None
+    type_guess: str | None
+    lastmod: str | None
+    decision: Decision
+    decided_by: Literal["rule", "user"] | None
+    first_seen_at: datetime
+    last_seen_at: datetime
+    gone_at: datetime | None
+    read_at: datetime | None
+    read_state: ReadState | None
+    error_code: str | None
+
+
+@dataclass(frozen=True)
+class PagePage:
+    items: Sequence[PageView]
+    total: int
+    page: int  # from 1
+    pages: int  # at least 1
+
+
+def _checked(draft: SourceDraft) -> dict[str, Any]:
+    """The columns for a draft."""
+    start_url: str | None = None
+    overview: list[str] = []
+    if draft.kind == "website":
+        if not (draft.start_url or "").strip():
+            raise SourceInputError("start_url_missing")
+        start_url = clean_url(draft.start_url or "")
+        if start_url is None:
+            raise SourceInputError("start_url_invalid")
+        cleaned = [clean_url(url) for url in draft.overview_urls]
+        overview = list(dict.fromkeys(url for url in cleaned if url is not None))
+        if None in cleaned or len(overview) > MAX_OVERVIEW_URLS:
+            raise SourceInputError("overview_urls_invalid")
+    name = draft.name.strip() or (urlsplit(start_url).hostname if start_url else None)
+    if not name:
+        raise SourceInputError("name_missing")
+    if len(name) > _MAX_NAME or not name.isprintable():
+        raise SourceInputError("name_invalid")
+    ranges: tuple[tuple[int, int, int, InputProblem], ...] = (
+        (1, draft.max_pages, MAX_PAGES, "max_pages_range"),
+        (0, draft.depth, MAX_DEPTH, "depth_range"),
+        (1, draft.pages_per_minute, MAX_PER_MINUTE, "pages_per_minute_range"),
+        (1, draft.pages_at_once, MAX_AT_ONCE, "pages_at_once_range"),
+    )
+    for least, value, most, problem in ranges:
+        if not least <= value <= most:
+            raise SourceInputError(problem)
+    note = (draft.contract_note or "").strip()
+    if draft.contract and not 0 < len(note) <= _MAX_NOTE:
+        raise SourceInputError("contract_note_missing")
+    try:
+        _options(draft)
+    except ValidationError as error:
+        field = error.errors()[0]["loc"][0]
+        raise SourceInputError(cast(InputProblem, f"{field}_invalid")) from None
+    return {
+        "kind": draft.kind,
+        "name": name,
+        "start_url": start_url,
+        "overview_urls": overview,
+        "scope": draft.scope,
+        "max_pages": draft.max_pages,
+        "depth": draft.depth,
+        "mode": draft.mode,
+        "format": draft.format,
+        "languages": list(draft.languages),
+        "contract": draft.contract,
+        "contract_note": note if draft.contract else None,
+        "pages_per_minute": draft.pages_per_minute,
+        "pages_at_once": draft.pages_at_once,
+    }
+
+
+def _options(source: SourceDraft | Source) -> ExtractOptions:
+    return ExtractOptions(
+        mode=cast(Mode, source.mode),
+        format=cast(Format, source.format),
+        languages=tuple(source.languages),
+        contract=source.contract,
+    )
+
+
+def _source(session: Session, source_id: int) -> Source:
+    source = session.get(Source, source_id)
+    if source is None:
+        raise SourceNotFoundError
+    return source
+
+
+def _require_admin(session: Session, user_id: int) -> None:
+    user = session.get(User, user_id)
+    if user is None or user.role != "admin":
+        raise AdminNeededError
+
+
+def _is_running(source_id: ColumnExpressionArgument[int] | int) -> ColumnElement[bool]:
+    return or_(
+        exists().where(Run.source_id == source_id, Run.state.in_(("active", "paused"))),
+        exists().where(
+            Discovery.source_id == source_id, Discovery.state.in_(("waiting", "running"))
+        ),
+    )
+
+
+# Found pages
+
+
+def _text(value: str | None) -> str | None:
+    """A foreign text on one line, or None if it says nothing. Half a character, which JSON can
+    carry, does not go into the database."""
+    text = " ".join((value or "").split())
+    return text.encode("utf-8", "replace").decode() or None
+
+
+def _prepare(pages: Iterable[FoundPage]) -> tuple[dict[str, dict[str, Any]], Added]:
+    """The values of the pages by their key, and how many are left out."""
+    rows: dict[str, dict[str, Any]] = {}
+    known = invalid = 0
+    for page in pages:
+        url = clean_url(page.url)
+        if url is None:
+            invalid += 1
+            continue
+        key = url_key(url)
+        row = {
+            "url": url,
+            "url_key": key,
+            "node": node_of(url),
+            "origin": _text(page.origin) or LINK,
+            "title": _text(page.title),
+            "type_guess": _text(page.type_guess),
+            "lastmod": _text(page.lastmod),
+            "extra": dict(page.extra) if page.extra else None,
+        }
+        before = rows.setdefault(key, row)
+        if before is not row:
+            known += 1
+            if before["origin"] == LINK:
+                before["origin"] = row["origin"]
+            for name in ("title", "type_guess", "lastmod", "extra"):
+                before[name] = before[name] or row[name]
+    return rows, Added(known=known, invalid=invalid)
+
+
+def _is_one_of(column: ColumnExpressionArgument[str], values: Collection[str]) -> Any:
+    """``column IN values``, however many these are."""
+    listed = func.json_each(json.dumps(list(values))).table_valued("value")
+    return cast(Any, column).in_(select(listed.c.value))
+
+
+_REFRESH: Final = (
+    update(Page)
+    .where(Page.id == bindparam("page_id"))
+    .values(
+        url=bindparam("new_url"),
+        node=bindparam("new_node"),
+        origin=bindparam("new_origin"),
+        title=func.coalesce(bindparam("new_title"), Page.title),
+        type_guess=func.coalesce(bindparam("new_type_guess"), Page.type_guess),
+        lastmod=func.coalesce(bindparam("new_lastmod"), Page.lastmod),
+        extra=func.coalesce(bindparam("new_extra", type_=Page.extra.type), Page.extra),
+        decision=bindparam("new_decision"),
+        decided_by=bindparam("new_decided_by"),
+        last_seen_at=bindparam("seen_at", type_=Page.last_seen_at.type),
+        gone_at=None,
+    )
+)
+
+
+class SourceService:
+    """All rules about sources. Safe to use from several threads."""
+
+    def __init__(self, database: Database, now: Callable[[], datetime]) -> None:
+        self._database = database
+        self._now = now
+        self._queue = QueueStore(database, now)
+
+    # Sources
+
+    def create(self, draft: SourceDraft, by: int) -> int:
+        """A list gets its pages afterwards, with ``replace_list``."""
+        values, now = _checked(draft), self._now()
+        with self._database.write() as session:
+            if draft.contract:
+                _require_admin(session, by)
+            source = Source(**values, created_by=by, created_at=now, updated_at=now)
+            session.add(source)
+        _log.info("source_created", source_id=source.id, kind=draft.kind, contract=draft.contract)
+        return source.id
+
+    def update(self, source_id: int, draft: SourceDraft, by: int) -> None:
+        """Change everything but the kind. The pages and the rules stay."""
+        values = _checked(draft)
+        with self._database.write() as session:
+            source = _source(session, source_id)
+            if draft.kind != source.kind:
+                raise ValueError("the kind of a source does not change")
+            if draft.contract or source.contract:
+                _require_admin(session, by)
+            for name, value in values.items():
+                setattr(source, name, value)
+            source.updated_at = self._now()
+        _log.info("source_changed", source_id=source_id, contract=draft.contract)
+
+    def get(self, source_id: int) -> SourceView:
+        with self._database.read() as session:
+            return _view(_source(session, source_id))
+
+    def list_sources(self) -> list[SourceCard]:
+        """All sources, by name."""
+        with self._database.read() as session:
+            sources = session.scalars(select(Source).order_by(func.lower(Source.name), Source.id))
+            return _cards(session, sources.all())
+
+    def card(self, source_id: int) -> SourceCard:
+        """One source with its numbers."""
+        with self._database.read() as session:
+            (card,) = _cards(session, [_source(session, source_id)])
+        return card
+
+    def remove(self, source_id: int) -> None:
+        """Delete a source with its pages and records. It goes in portions, so that others can
+        write in between; when it is broken off, the rest of the source stays."""
+        some = select(Page.id).where(Page.source_id == source_id).limit(_REMOVE_CHUNK)
+        while True:
+            with self._database.write() as session:
+                source = _source(session, source_id)
+                if session.scalar(select(_is_running(source_id))):
+                    raise SourceBusyError
+                if session.scalar(some.limit(1)) is None:
+                    session.delete(source)
+                    break
+                session.execute(
+                    delete(Page).where(Page.id.in_(some)),
+                    execution_options={"synchronize_session": False},
+                )
+        _log.info("source_removed", source_id=source_id)
+
+    # Pages
+
+    def add_found(
+        self,
+        session: Session,
+        source_id: int,
+        pages: Iterable[FoundPage],
+        *,
+        decision: Decision | None = None,
+    ) -> Added:
+        """Store found pages in the transaction of the caller, at most some thousand at once. A
+        new page follows the rules, or gets the ``decision`` of a user, as does a known one
+        then. What was found last replaces older titles and dates, but never with nothing."""
+        rows, left_out = _prepare(pages)
+        return left_out + self._store(session, source_id, list(rows.values()), decision=decision)
+
+    def replace_list(self, source_id: int, pages: Iterable[FoundPage]) -> Added:
+        """Make ``pages`` the pages of a list. Those that are missing now are marked as gone and
+        keep their decision and their record. Without a usable address nothing changes."""
+        rows, result = _prepare(pages)
+        if not rows:
+            return result
+        with self._database.read() as session:
+            if _source(session, source_id).kind != "list":
+                raise ValueError("only a list can be replaced")
+        values = list(rows.values())
+        for start in range(0, len(values), _CHUNK):
+            with self._database.write() as session:
+                chunk = values[start : start + _CHUNK]
+                result += self._store(session, source_id, chunk, new_address=True)
+        with self._database.write() as session:
+            session.execute(
+                update(Page)
+                .where(
+                    Page.source_id == source_id,
+                    Page.gone_at.is_(None),
+                    ~_is_one_of(Page.url_key, rows),
+                )
+                .values(gone_at=self._now()),
+                execution_options={"synchronize_session": False},
+            )
+        _log.info("source_list_replaced", source_id=source_id, pages=len(rows))
+        return result
+
+    def _store(
+        self,
+        session: Session,
+        source_id: int,
+        rows: Sequence[dict[str, Any]],
+        *,
+        decision: Decision | None = None,
+        new_address: bool = False,
+    ) -> Added:
+        """``new_address``: a known page takes over how its address is written now."""
+        source, now = _source(session, source_id), self._now()
+        if not rows:
+            return Added()
+        known = {
+            page.url_key: page
+            for page in session.execute(
+                select(
+                    *(Page.id, Page.url_key, Page.url, Page.node, Page.origin),
+                    *(Page.decision, Page.decided_by),
+                ).where(
+                    Page.source_id == source_id,
+                    _is_one_of(Page.url_key, [row["url_key"] for row in rows]),
+                )
+            )
+        }
+        count = select(func.count()).select_from(Page).where(Page.source_id == source_id)
+        room = max(MAX_PAGES - (session.scalar(count) or 0), 0)
+        unknown = [row for row in rows if row["url_key"] not in known]
+        added = unknown[:room]
+        if source.kind == "list":
+            _take_new_hosts(session, source_id, added)
+        rules = _rules(session, source_id)
+
+        def decided(node: str, origin: str) -> tuple[Decision, str | None]:
+            if decision is not None:
+                return decision, "user"
+            by_rule = decide(rules, node, origin)
+            return by_rule, None if by_rule == "open" else "rule"
+
+        new, seen = [], []
+        for row in added:
+            choice, by = decided(row["node"], row["origin"])
+            new.append(
+                row
+                | {"source_id": source_id, "decision": choice, "decided_by": by}
+                | {"first_seen_at": now, "last_seen_at": now}
+            )
+        for row in rows:
+            page = known.get(row["url_key"])
+            if page is None:
+                continue
+            url, node = (row["url"], row["node"]) if new_address else (page.url, page.node)
+            origin = row["origin"] if page.origin == LINK else page.origin
+            choice, by = page.decision, page.decided_by
+            if decision is not None or by != "user":
+                choice, by = decided(node, origin)
+            seen.append(
+                {"page_id": page.id, "new_url": url, "new_node": node, "new_origin": origin}
+                | {f"new_{name}": row[name] for name in ("title", "type_guess", "lastmod")}
+                | {"new_extra": row["extra"], "new_decision": choice, "new_decided_by": by}
+                | {"seen_at": now}
+            )
+        if new:
+            session.connection().execute(insert(Page), new)
+        if seen:
+            session.connection().execute(_REFRESH, seen)
+        return Added(added=len(new), known=len(seen), over_limit=len(unknown) - len(new))
+
+    def tree(self, source_id: int, node: str | None = None) -> list[TreeNode]:
+        """The rows below ``node``, the largest first; without a node the hosts."""
+        with self._database.read() as session:
+            return children(session, source_id, node)
+
+    def pages(self, source_id: int, filter: PageFilter, page: int = 1) -> PagePage:
+        """50 of the pages, in the order of the tree. A ``page`` beyond the last one is the
+        last."""
+        wanted = _matching(source_id, filter)
+        with self._database.read() as session:
+            total = session.scalar(select(func.count()).select_from(Page).where(*wanted)) or 0
+            pages = max((total + PAGE_SIZE - 1) // PAGE_SIZE, 1)
+            page = min(max(page, 1), pages)
+            query = (
+                select(*(getattr(Page, name) for name in PageView.__dataclass_fields__))
+                .where(*wanted)
+                .order_by(Page.node, Page.id)
+                .limit(PAGE_SIZE)
+                .offset((page - 1) * PAGE_SIZE)
+            )
+            items = [PageView(*row) for row in session.execute(query)]
+        return PagePage(items, total, page, pages)
+
+    # The selection
+
+    def decide_node(self, source_id: int, node: str, origin: str, take: bool) -> None:
+        """Take or leave a row of the tree, now and for pages that are found later. This replaces
+        every decision below it."""
+        pages = (Page.source_id == source_id, covered(node, origin))
+        rule = SelectionRule
+        rules = (rule.node == node, rule.origin == origin) if origin else (below(node, rule.node),)
+        with self._database.write() as session:
+            _source(session, source_id)
+            found = node.endswith("/") and session.scalar(select(Page.id).where(*pages).limit(1))
+            if not found:
+                raise NodeNotFoundError
+            session.execute(delete(rule).where(rule.source_id == source_id, *rules))
+            session.add(rule(source_id=source_id, node=node, origin=origin, take=take))
+            _set_decision(session, pages, take, "rule")
+        _log.info("source_node_decided", source_id=source_id, take=take)
+
+    def decide_pages(self, source_id: int, page_ids: Collection[int], take: bool) -> None:
+        """Take or leave single pages, whatever the rules say."""
+        with self._database.write() as session:
+            _source(session, source_id)
+            pages = (Page.source_id == source_id, Page.id.in_(page_ids))
+            _set_decision(session, pages, take, "user")
+
+    def decide_filtered(self, source_id: int, filter: PageFilter, take: bool) -> None:
+        """The same for all pages of a filtered list."""
+        with self._database.write() as session:
+            _source(session, source_id)
+            _set_decision(session, _matching(source_id, filter), take, "user")
+
+    def start_run(self, source_id: int, by: int, *, only_unread: bool) -> int:
+        """Read the selected pages that are not gone; with ``only_unread`` those without a
+        result, which includes the failed ones."""
+        with self._database.read() as session:
+            source = _source(session, source_id)
+            query = select(Page.url, Page.id).where(
+                Page.source_id == source_id, Page.decision == "selected", Page.gone_at.is_(None)
+            )
+            if only_unread:
+                query = query.where(or_(Page.read_state.is_(None), Page.read_state == "failed"))
+            pages = session.execute(query.order_by(Page.id)).all()
+        if not pages:
+            raise NothingToReadError
+        return self._queue.create_run(
+            source.name,
+            [url for url, _ in pages],
+            _options(source),
+            contract=source.contract,
+            pages_per_minute=source.pages_per_minute,
+            pages_at_once=source.pages_at_once,
+            created_by=by,
+            source_id=source_id,
+            page_ids=[page_id for _, page_id in pages],
+        )
+
+
+def _view(source: Source) -> SourceView:
+    return SourceView(**{name: getattr(source, name) for name in SourceView.__dataclass_fields__})
+
+
+def _cards(session: Session, sources: Sequence[Source]) -> list[SourceCard]:
+    ids = [source.id for source in sources]
+    counts: defaultdict[int, Counter[str]] = defaultdict(Counter)
+    for source_id, decision, read_state, count in session.execute(
+        select(Page.source_id, Page.decision, Page.read_state, func.count())
+        .where(Page.source_id.in_(ids), Page.gone_at.is_(None))
+        .group_by(Page.source_id, Page.decision, Page.read_state)
+    ):
+        names = ["found", decision]
+        if read_state is not None:
+            names.append("failed" if read_state == "failed" else "read")
+        if decision == "selected" and read_state in (None, "failed"):
+            names.append("unread")
+        counts[source_id].update(dict.fromkeys(names, count))
+    newest = select(func.max(Run.id)).where(Run.source_id.in_(ids)).group_by(Run.source_id)
+    runs = {run.source_id: run for run in session.scalars(select(Run).where(Run.id.in_(newest)))}
+    running = set(session.scalars(select(Source.id).where(_is_running(Source.id))))
+    return [
+        SourceCard(
+            source=_view(source),
+            found=counts[source.id]["found"],
+            selected=counts[source.id]["selected"],
+            open=counts[source.id]["open"],
+            unread=counts[source.id]["unread"],
+            read=counts[source.id]["read"],
+            failed=counts[source.id]["failed"],
+            last_run=None
+            if (run := runs.get(source.id)) is None
+            else LastRun(run.id, cast(RunState, run.state), run.created_at, run.finished_at),
+            running=source.id in running,
+        )
+        for source in sources
+    ]
+
+
+def _rules(session: Session, source_id: int) -> dict[tuple[str, str], bool]:
+    rule = SelectionRule
+    query = select(rule.node, rule.origin, rule.take).where(rule.source_id == source_id)
+    return {(node, origin): take for node, origin, take in session.execute(query)}
+
+
+def _take_new_hosts(session: Session, source_id: int, rows: Iterable[dict[str, Any]]) -> None:
+    """A list is there to be read: a host that has no rule yet gets one."""
+    hosts = {row["node"][: row["node"].index("/") + 1] for row in rows}
+    if hosts:
+        session.execute(
+            sqlite_insert(SelectionRule).on_conflict_do_nothing(),
+            [{"source_id": source_id, "node": h, "origin": "", "take": True} for h in hosts],
+        )
+
+
+def _matching(source_id: int, filter: PageFilter) -> list[ColumnElement[bool]]:
+    wanted = [Page.source_id == source_id]
+    if filter.node is not None:
+        wanted.append(below(filter.node) if filter.below else Page.node == filter.node)
+    if filter.origin is not None:
+        wanted.append(Page.origin == filter.origin)
+    if filter.decision is not None:
+        wanted.append(Page.decision == filter.decision)
+    if filter.read_state == "unread":
+        wanted.append(Page.read_state.is_(None))
+    elif filter.read_state is not None:
+        wanted.append(Page.read_state == filter.read_state)
+    if filter.text:
+        wanted.append(
+            or_(
+                Page.url.icontains(filter.text, autoescape=True),
+                Page.title.icontains(filter.text, autoescape=True),
+            )
+        )
+    if filter.gone is not None:
+        wanted.append(Page.gone_at.is_not(None) if filter.gone else Page.gone_at.is_(None))
+    return wanted
+
+
+def _set_decision(
+    session: Session,
+    pages: Iterable[ColumnElement[bool]],
+    take: bool,
+    by: Literal["rule", "user"],
+) -> None:
+    decision = "selected" if take else "rejected"
+    changes = or_(Page.decision != decision, Page.decided_by.is_distinct_from(by))
+    session.execute(
+        update(Page).where(*pages, changes).values(decision=decision, decided_by=by),
+        execution_options={"synchronize_session": False},
+    )

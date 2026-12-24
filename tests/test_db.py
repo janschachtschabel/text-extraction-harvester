@@ -250,3 +250,38 @@ def test_a_migration_that_breaks_a_reference_is_undone(
     with database.read() as session:
         assert session.scalar(text("SELECT count(*) FROM users")) == 1
         assert session.scalar(text("PRAGMA foreign_keys")) == 1
+
+
+def test_the_migration_to_sources_keeps_runs_and_tasks(engine: Engine) -> None:
+    config = Config()
+    config.set_main_option("script_location", "harvester:migrations")
+
+    def go(step: Callable[[Config, str], None], revision: str) -> None:
+        with engine.begin() as connection:
+            config.attributes["connection"] = connection
+            step(config, revision)
+
+    go(command.upgrade, "0003")
+    with engine.begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO runs "
+                "VALUES (7, 'R', 'harvest', 'active', '{}', 0, 60, 8, NULL, :t, NULL)"
+            ),
+            {"t": NOW.isoformat(" ")},
+        )
+        connection.execute(
+            text(
+                "INSERT INTO tasks (id, run_id, position, url, host, state, attempts) "
+                "VALUES (9, 7, 0, 'https://a.example/', 'a.example', 'queued', 0)"
+            )
+        )
+    migrate(engine)
+
+    with engine.begin() as connection:
+        assert connection.execute(text("SELECT id, title, source_id FROM runs")).all() == [
+            (7, "R", None)
+        ]
+        assert connection.execute(text("SELECT id, url, page_id FROM tasks")).all() == [
+            (9, "https://a.example/", None)
+        ]

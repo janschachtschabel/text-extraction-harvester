@@ -11,6 +11,7 @@ from harvester.queue.dispatcher import Dispatcher
 from harvester.queue.store import QueueStore
 from harvester.secrets import SecretBox
 from harvester.settings import Settings
+from harvester.sources.service import SourceService
 from harvester.tracing import TraceMiddleware
 from harvester.ui import add_ui
 from harvester.ui.kept_keys import KeptKeys
@@ -44,7 +45,7 @@ def create_public_app(
     queue = app.state.queue = QueueStore(database, now)
     # The server starts and stops it. Where it does not run, runs only wait.
     app.state.dispatcher = Dispatcher(database, workers, queue, now=now)
-
+    app.state.sources = SourceService(database, now)
     app.state.kept_keys = KeptKeys(now)
 
     add_ui(app)

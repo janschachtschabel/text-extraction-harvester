@@ -1,0 +1,117 @@
+"""The tables of the sources."""
+
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import JSON, CheckConstraint, ForeignKey, Index, String, UniqueConstraint
+from sqlalchemy.orm import Mapped, mapped_column
+
+from harvester.db import Base, UtcDateTime
+
+
+class Source(Base):
+    """A website or a list of addresses, and how its pages are found and read."""
+
+    __tablename__ = "sources"
+    __table_args__ = (
+        CheckConstraint("kind IN ('website', 'list', 'search')", name="kind"),
+        CheckConstraint("scope IN ('host', 'path')", name="scope"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String)
+    kind: Mapped[str] = mapped_column(String)
+    start_url: Mapped[str | None] = mapped_column(String)
+    overview_urls: Mapped[list[str]] = mapped_column(JSON)  # pages whose links are read, too
+    max_pages: Mapped[int]  # with the next two: how far a discovery goes
+    depth: Mapped[int]
+    scope: Mapped[str] = mapped_column(String)
+    mode: Mapped[str] = mapped_column(String)  # with the next two: as in `ExtractOptions`
+    format: Mapped[str] = mapped_column(String)
+    languages: Mapped[list[str]] = mapped_column(JSON)
+    contract: Mapped[bool]
+    contract_note: Mapped[str | None] = mapped_column(String)  # on the agreement with the site
+    pages_per_minute: Mapped[int]  # as in `Run`, as is the next one
+    pages_at_once: Mapped[int]
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime)
+
+
+class Page(Base):
+    """An address of a source. ``decision`` always agrees with the rules, unless a user has
+    decided about this page (``decided_by``)."""
+
+    __tablename__ = "pages"
+    __table_args__ = (
+        CheckConstraint("decision IN ('open', 'selected', 'rejected')", name="decision"),
+        CheckConstraint("decided_by IN ('rule', 'user')", name="decided_by"),
+        CheckConstraint("read_state IN ('success', 'partial', 'failed')", name="read_state"),
+        UniqueConstraint("source_id", "url_key"),
+        Index(None, "source_id", "node"),
+        # Begins with (source_id, decision); the rest counts the pages without reading the rows.
+        Index(None, "source_id", "decision", "gone_at", "read_state"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"))
+    url: Mapped[str] = mapped_column(String)
+    url_key: Mapped[str] = mapped_column(String)  # `urls.url_key`
+    node: Mapped[str] = mapped_column(String)  # `urls.node_of`
+    origin: Mapped[str] = mapped_column(String)  # where it was found: "link", "sitemap:<file>"
+    title: Mapped[str | None] = mapped_column(String)
+    type_guess: Mapped[str | None] = mapped_column(String)
+    lastmod: Mapped[str | None] = mapped_column(String)  # as the website writes it
+    decision: Mapped[str] = mapped_column(String)
+    decided_by: Mapped[str | None] = mapped_column(String)
+    first_seen_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    last_seen_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    gone_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    read_at: Mapped[datetime | None] = mapped_column(UtcDateTime)  # the last attempt
+    read_state: Mapped[str | None] = mapped_column(String)
+    error_code: Mapped[str | None] = mapped_column(String)
+    # The columns of an uploaded file. The last one, since SQLite reads through it to later ones.
+    extra: Mapped[dict[str, str] | None] = mapped_column(JSON(none_as_null=True))
+
+
+class SelectionRule(Base):
+    """Take or leave the pages of a node and below; with an ``origin`` only those of this origin
+    that lie directly in the node. The most specific rule wins."""
+
+    __tablename__ = "selection_rules"
+    __table_args__ = (UniqueConstraint("source_id", "node", "origin"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"))
+    node: Mapped[str] = mapped_column(String)
+    origin: Mapped[str] = mapped_column(String, default="")
+    take: Mapped[bool]
+
+
+class Discovery(Base):
+    """One search for the pages of a source."""
+
+    __tablename__ = "discoveries"
+    __table_args__ = (
+        CheckConstraint(
+            "state IN ('waiting', 'running', 'finished', 'failed', 'cancelled')", name="state"
+        ),
+        # The id of a removed row is never used again, so late pages cannot reach another.
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"), index=True)
+    worker_id: Mapped[int | None] = mapped_column(ForeignKey("workers.id", ondelete="SET NULL"))
+    job_id: Mapped[str | None] = mapped_column(String)
+    state: Mapped[str] = mapped_column(String)
+    stage: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    found: Mapped[int] = mapped_column(default=0)
+    added: Mapped[int] = mapped_column(default=0)
+    outside: Mapped[int] = mapped_column(default=0)
+    blocked: Mapped[int] = mapped_column(default=0)
+    error_code: Mapped[str | None] = mapped_column(String)
+    warnings: Mapped[list[str]] = mapped_column(JSON, default=list)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
