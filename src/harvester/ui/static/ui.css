@@ -953,7 +953,7 @@ button.link {
   }
 
   #live-tasks .list-rows {
-    max-height: max(240px, 100vh - 460px); /* the runs stand above it */
+    max-height: max(240px, 100vh - 500px); /* the runs stand above it */
   }
 
   .list-rows {
@@ -2434,8 +2434,9 @@ mark:target {
 
   .task-state > span {
     display: flex;
+    flex-wrap: wrap; /* with a wide font the time does not fit beside the state */
     align-items: baseline;
-    gap: 8px;
+    gap: 0 8px;
   }
 
   .task-state .aside-line {
