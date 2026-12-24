@@ -25,6 +25,12 @@ for (const button of document.querySelectorAll("button[data-copy]")) {
   });
 }
 
+// What only a browser without a script needs. (`noscript` stays empty where a browser that knows
+// scripts has them switched off for the page.)
+for (const part of document.querySelectorAll("[data-without-script]")) {
+  part.hidden = true;
+}
+
 // Ask before a form with data-confirm-title is sent. The document listens, since the live parts
 // bring new forms.
 const dialog = document.getElementById("confirm");

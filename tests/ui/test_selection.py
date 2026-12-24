@@ -76,14 +76,14 @@ def test_the_first_sight(ben: TestClient, school: int) -> None:
 
 def test_a_tick(app: FastAPI, ben: TestClient, school: int, database: Database) -> None:
     part = decide(ben, school, take=ARTICLES)
-    assert "Start reading: 65 pages" in text_of(part)
+    assert "Continue with 65 pages" in text_of(part)
     assert ticks(part)["Read articles"] == "true"
     assert ticks(part)["Read school.example"] == "mixed"
 
     part = decide(ben, school, f"?node={OLD}", leave=OLD, loaded=[ARTICLES])
     states = ticks(part)
     assert (states["Read articles"], states["Read old"]) == ("mixed", "false")
-    assert "Start reading: 60 pages" in text_of(part)
+    assert "Continue with 60 pages" in text_of(part)
     assert titles(part) == [f"Old {n}" for n in range(1, 6)]
     assert re.search(r'id="view-path"[^>]*value="/sources/1\?node=school.example%2Farticles', part)
 
@@ -123,7 +123,7 @@ def test_a_row_for_the_way_pages_were_found(
     page = ben.get(f"/sources/{source_id}").text
     assert names(page) == ["school.example", "WordPress: posts", "WordPress: pages"]
     part = decide(ben, source_id, take="school.example/ wordpress:posts")
-    assert "Start reading: 18 pages" in text_of(part)
+    assert "Continue with 18 pages" in text_of(part)
     query = urlencode({"node": "school.example/", "origin": "wordpress:pages"})
     assert len(titles(view(ben, source_id, f"?{query}"))) == 3
 
@@ -156,7 +156,7 @@ def test_without_a_script(ben: TestClient, school: int, database: Database) -> N
     assert answer.status_code == 303
     assert answer.headers["location"] == f"{path}#tree"
     page = ben.get(answer.headers["location"]).text
-    assert "Start reading: 65 pages" in text_of(page)
+    assert "Continue with 65 pages" in text_of(page)
     assert "Page 2 of 2" in text_of(page)
     # A filter is a form of its own; its answer is an address that can be kept.
     answer = ben.post(f"/sources/{school}/view", data={"text": "Old", "show": "selected"})
@@ -167,7 +167,7 @@ def test_the_filters(ben: TestClient, school: int, database: Database, clock: Cl
     part = view(ben, school, "?text=Old")
     assert len(titles(part)) == 5
     part = decide(ben, school, "?text=Old", all="take")
-    assert "Start reading: 5 pages" in text_of(part)
+    assert "Continue with 5 pages" in text_of(part)
     part = decide(ben, school, "?text=Old", all="leave")
     assert 'id="source-start"' not in part
     # Without a filter that would be everything, for which there is the tree.

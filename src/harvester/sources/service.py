@@ -155,6 +155,14 @@ class SourceMetadata:
 
 
 @dataclass(frozen=True)
+class Column:
+    """A column of the uploaded list, which its pages have kept."""
+
+    name: str
+    example: str  # one of its cells
+
+
+@dataclass(frozen=True)
 class LastRun:
     id: int
     state: RunState
@@ -508,6 +516,41 @@ class SourceService:
             source.updated_at = self._now()
         _log.info("source_metadata_changed", source_id=source_id, set_id=set_id)
 
+    def columns(self, source_id: int) -> list[Column]:
+        """The columns of the pages that are not gone, about in the order of the file: a page
+        brings only those that are filled for it."""
+        cell = func.json_each(Page.extra).table_valued("key", "value", "id")
+        query = (
+            select(cell.c.key, func.min(cell.c.value))
+            .select_from(Page)
+            .join(cell, Page.extra.is_not(None))
+            .where(Page.source_id == source_id, Page.gone_at.is_(None))
+            .group_by(cell.c.key)
+            .order_by(func.max(cell.c.id), func.min(Page.id))
+        )
+        with self._database.read() as session:
+            return [Column(name, str(example)) for name, example in session.execute(query)]
+
+    def read_before_selectors(self, source_id: int) -> int:
+        """The records that were read without one of the selectors as it is now. Only another
+        reading brings its values."""
+        with self._database.read() as session:
+            wanted = _source(session, source_id).selectors
+            if not wanted:
+                return 0
+            query = select(Record.run_id, func.count()).where(Record.source_id == source_id)
+            counts = {run_id: count for run_id, count in session.execute(query.group_by("run_id"))}
+            runs = session.execute(select(Run.id, Run.options).where(Run.id.in_(counts)))
+            options = {run_id: options for run_id, options in runs}
+        found = 0
+        for run_id, count in counts.items():
+            used = options.get(run_id, {})
+            keys = used.get("selector_keys", {}).items()
+            rules = {key: used["selectors"][name] for name, key in keys}
+            if any(rules.get(key) != rule for key, rule in wanted.items()):
+                found += count
+        return found
+
     def get(self, source_id: int) -> SourceView:
         with self._database.read() as session:
             return _view(_source(session, source_id))
@@ -735,6 +778,11 @@ class SourceService:
         """The rows below ``node``, the largest first; without a node the hosts."""
         with self._database.read() as session:
             return children(session, source_id, node)
+
+    def has_page(self, source_id: int, url: str) -> bool:
+        with self._database.read() as session:
+            query = select(Page.id).where(Page.source_id == source_id, Page.url == url)
+            return session.scalar(query) is not None
 
     def pages(self, source_id: int, filter: PageFilter, page: int = 1) -> PagePage:
         """50 of the pages, in the order of the tree. A ``page`` beyond the last one is the

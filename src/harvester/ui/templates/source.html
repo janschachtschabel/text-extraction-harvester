@@ -10,8 +10,9 @@
 {% else %}
 <p class="lead">{{ t("sources.is_list") }}</p>
 {% endif %}
-{% set starting = part == "source_start.html" %}
-{% if card.last_run is none and tab == "pages" %}{{ steps(t, 3 if starting else 2) }}{% endif %}
+{% set is_new = card.last_run is none %}
+{% set starting = part == "source_start.html" or is_new and tab == "metadata" %}
+{% if is_new and tab in ("pages", "metadata") %}{{ steps(t, 3 if tab == "metadata" else 4 if starting else 2) }}{% endif %}
 {{ form_problem(problem) }}
 <p class="notice notice-warn" data-stale hidden>{{ t("live.stale") }}</p>
 <p class="visually-hidden" role="status" id="live-status"></p>

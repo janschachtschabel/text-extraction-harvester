@@ -28,6 +28,7 @@ class Export(Base):
     file_name: Mapped[str | None] = mapped_column(String)
     size: Mapped[int | None]  # bytes
     rows: Mapped[int | None]
+    outdated: Mapped[int | None]  # of the rows, those whose metadata were still to be computed
     error_code: Mapped[str | None] = mapped_column(String)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(UtcDateTime)

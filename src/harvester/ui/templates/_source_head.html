@@ -17,7 +17,7 @@
     {% if tab in ("pages", "runs") %}
     <div class="row source-actions">
       {% if card.unread and not run %}
-      <a class="button{{ ' secondary' if not fresh }}" id="source-start" href="{{ base }}/start">{{ tn("source.start", fresh) if fresh else tn("source.start_again", card.unread) }}</a>
+      <a class="button{{ ' secondary' if not fresh }}" id="source-start" href="{{ base }}/{{ 'metadata' if card.last_run is none and fresh else 'start' }}">{{ tn("source.next", fresh) if card.last_run is none and fresh else tn("source.start", fresh) if fresh else tn("source.start_again", card.unread) }}</a>
       {% endif %}
       {% if card.read and not fresh %}
       <a class="button" id="source-results" href="{{ base }}/results">{{ t("source.to_results") }}</a>

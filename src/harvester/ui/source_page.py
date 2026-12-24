@@ -11,6 +11,7 @@ from starlette.responses import Response
 from harvester.accounts.service import UserView
 from harvester.queue.limits import RequestBudget
 from harvester.queue.store import RunView, WaitReason
+from harvester.records.service import RecordService
 from harvester.sources.discovery import DiscoveryService, DiscoveryView
 from harvester.sources.service import SourceCard, SourceService, SourceView
 from harvester.ui.forms import Problem
@@ -33,8 +34,8 @@ type Stage = Literal[
     "ready",  # ticked pages wait to be read for the first time
     "read",
 ]
-type Tab = Literal["pages", "results", "runs", "settings"]
-TABS: Final[tuple[Tab, ...]] = ("pages", "results", "runs", "settings")
+type Tab = Literal["pages", "metadata", "results", "runs", "settings"]
+TABS: Final[tuple[Tab, ...]] = ("pages", "metadata", "results", "runs", "settings")
 OPEN_DISCOVERY: Final = ("waiting", "running")
 
 
@@ -46,6 +47,26 @@ def sources_of(request: Request) -> SourceService:
 def discoveries_of(request: Request) -> DiscoveryService:
     service: DiscoveryService = request.app.state.discoveries
     return service
+
+
+def records_of(request: Request) -> RecordService:
+    service: RecordService = request.app.state.records
+    return service
+
+
+@dataclass(frozen=True)
+class MetadataNews:
+    """Why the metadata of the records are not what the source asks for now."""
+
+    stale: int  # records to compute again
+    unread: int  # records to read again, since a selector is new
+
+
+def metadata_news(request: Request, source_id: int) -> MetadataNews:
+    return MetadataNews(
+        records_of(request).stale_count(source_id),
+        sources_of(request).read_before_selectors(source_id),
+    )
 
 
 def may_change(source: SourceView, user: UserView) -> bool:

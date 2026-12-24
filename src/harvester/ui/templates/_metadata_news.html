@@ -1,0 +1,14 @@
+{#- That the source asks for other metadata by now than the records have (`MetadataNews`). -#}
+{% macro metadata_news(t, tn, source_id, news) %}
+{% if news.stale %}
+<div class="notice notice-warn" id="stale">
+  <p>{{ tn("metadata_news.stale", news.stale) }}</p>
+  <form method="post" action="/sources/{{ source_id }}/recompute"><button class="secondary small" id="recompute">{{ t("metadata_news.recompute") }}</button></form>
+</div>
+{% endif %}
+{% if news.unread %}
+<div class="notice notice-warn" id="read-again">
+  <p>{{ tn("metadata_news.unread", news.unread) }} <a href="/sources/{{ source_id }}/start?which=all">{{ t("metadata_news.read") }}</a></p>
+</div>
+{% endif %}
+{% endmacro %}

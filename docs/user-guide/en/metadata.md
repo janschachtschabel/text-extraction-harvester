@@ -1,0 +1,108 @@
+# Metadata
+
+Deutsch: [Metadaten](../de/metadata.md)
+
+Metadata are the details about a page: title, subject, educational level, licence and more. This guide
+shows how you say which ones you get, and how you check and improve them.
+
+## Choose a set
+
+A set is a collection of fields. You choose it in the third step of a new source, and later at the
+source under "Metadata".
+
+| Set | What for |
+|---|---|
+| Page data only | What a page says itself, such as title, description and licence. Good to begin with |
+| WLO Basic | Also subject, type of content and more, as WirLernenOnline needs them. Good for learning resources |
+| WLO Basic with extensions | Also fields of their own for events, persons, organisations and more |
+
+What a page does not say stays empty. Later AI will fill in such fields; it does nothing yet. Until
+then the next sections help you.
+
+## Fill more fields
+
+All of this is optional. You find it at the source under "Metadata".
+
+- **Columns of your list:** if you have uploaded a list, you say which column goes into which field.
+  If a column is called like a field, for example "Title", it is assigned already.
+- **The same for all pages:** a value that is right for every page of the source, such as the
+  publisher.
+- **Places on the page:** for advanced users, see below.
+
+With "WLO Basic with extensions" you also choose the type of content. If all pages are events, choose
+that. Otherwise the field for the type of content of each page decides.
+
+### A place on the page
+
+When something is at the same place on all pages, the Harvester can take it from there. You describe
+the place with a CSS selector. Your browser helps you: click on the text with the right mouse button
+and then on "Inspect".
+
+1. Under "Advanced" choose a field and press "Add".
+2. Enter the selector, for example `.author` or `h1 + p`. If you want an attribute and not the text,
+   enter it beside that, for example `href`.
+3. Press "Test at this page". You see what is there and what becomes of it.
+4. Save.
+
+Pages that have been read already do not have this value yet. Press "Read again" to get it.
+
+## Where a value comes from
+
+Open a page under "Results". Every value says its origin:
+
+| Origin | What it means |
+|---|---|
+| from your list | A column of the list that you have uploaded |
+| the same for all | A value that counts for all pages of the source |
+| from the page | The page says so itself, mostly invisible, for search engines |
+| place on the page | A selector has found it |
+| AI | Artificial intelligence has read it in the text. This comes later |
+| by hand | Somebody has entered or corrected it |
+
+If there are several values, the first one in this order counts. In a set of your own you can change
+the order for every field. What was entered by hand always counts.
+
+The Harvester does not guess. If a page has a word that the list does not know, the field stays empty,
+and you read: "Found: 'Mathe LK'. The list does not know this." Nor does it use a licence that may
+belong to a picture only; it tells you about it.
+
+## Correct a value
+
+1. Open the page under "Results" and press "Correct" at the value. At empty fields this is "Enter a
+   value"; you find them at the bottom under "fields are still empty".
+2. Change the value and press "Save". If you save nothing, the field stays empty on purpose.
+
+Your correction stays, even when the page is read again or the set changes. With "Take the correction
+back" the earlier value counts again.
+
+## Find pages by metadata
+
+Under "Results", "Filter by metadata" helps you: which pages have no subject? Where was something
+entered by hand? Which pages belong to Mathematics? Under "Choose columns" you take up to four fields
+into the list.
+
+## A set of your own
+
+1. Open "Metadata" at the top and press "Copy and adapt" at a template.
+2. Switch fields on or off with the tick. Click on a name to change a field.
+3. Then choose the set at your source under "Metadata".
+
+Sets belong to everybody: whoever is logged in can use and change them.
+
+### When something changes
+
+When you change a set or the metadata of a source, the results stay as they are at first. The source
+then says how many were computed with older settings. Press "Compute again" when you are ready. The
+pages are not read again for that.
+
+## Lists of your own
+
+Fields such as the subject take only values from a list. Under "Metadata" and "Lists" you see all of
+them. You can copy and change the lists of WLO, or make one of your own, also from a file. Enter other
+ways to write an entry, such as "Maths" for "Mathematics". Then the Harvester knows these, too.
+
+## Metadata in the files
+
+All files have the metadata. The table has a column for every field and beside it one with the origin,
+called like the field with `__origin` at the end. Under "More settings" you leave the origins out or
+choose identifiers instead of words, for example for another program.

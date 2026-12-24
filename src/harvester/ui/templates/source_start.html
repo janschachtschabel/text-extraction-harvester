@@ -1,4 +1,4 @@
-{#- Step 3: how to read, and how long it takes. -#}
+{#- Step 4: how to read, and how long it takes. -#}
 {% from "fields.html" import radios %}
 {% set may_change = user.role == "admin" or not source.contract %}
 <section class="card start-card" aria-labelledby="start-title">
@@ -22,7 +22,8 @@
     </div>
     <div class="row">
       <button id="start-submit">{{ t("start_run.submit") }}</button>
-      <a class="button secondary" href="/sources/{{ source.id }}">{{ t("start_run.back") }}</a>
+      {% if card.last_run is none %}<a class="button secondary" href="/sources/{{ source.id }}/metadata">{{ t("start_run.back_to_metadata") }}</a>
+      {% else %}<a class="button secondary" href="/sources/{{ source.id }}">{{ t("start_run.back") }}</a>{% endif %}
     </div>
   </form>
 </section>

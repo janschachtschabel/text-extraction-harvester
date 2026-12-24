@@ -1,0 +1,46 @@
+{#- The input for a value (`ValueInput`), with what is wrong with it. ``hides``: the label is there
+    for screen readers only, since a heading above says the same. -#}
+{% macro value_input(t, one, wrong="", hides=false) %}
+{% set describe = one.name ~ "-problem" if wrong else one.name ~ "-hint" if one.hint else "" %}
+{% macro state() %}{% if wrong %} aria-invalid="true" autofocus{% endif %}{% if describe %} aria-describedby="{{ describe }}"{% endif %}{% endmacro %}
+{% if one.kind in ("boxes", "object") %}
+<fieldset class="field {{ 'boxes' if one.kind == 'boxes' else 'parts' }}"{% if describe %} aria-describedby="{{ describe }}"{% endif %}>
+  <legend class="{{ 'visually-hidden' if hides else 'label' }}">{{ one.label }}</legend>
+  {% if one.kind == "boxes" %}
+  {% for choice in one.choices %}
+  <div class="choice">
+    <input type="checkbox" id="{{ one.name }}-{{ loop.index }}" name="{{ one.name }}" value="{{ choice.value }}"{% if choice.chosen %} checked{% endif %}>
+    <label for="{{ one.name }}-{{ loop.index }}">{{ choice.text }}</label>
+  </div>
+  {% endfor %}
+  {% else %}
+  <input type="hidden" name="{{ one.name }}/n" value="{{ one["items"] | length }}">
+  {% for parts in one["items"] %}
+  <div class="part-of"{% if one["items"] | length > 1 %} role="group" aria-label="{{ t('value_input.number', number=loop.index) }}"{% endif %}>
+    {% for part in parts %}{{ value_input(t, part) }}{% endfor %}
+  </div>
+  {% endfor %}
+  {% endif %}
+  {% if wrong %}<p class="field-problem" id="{{ one.name }}-problem">{{ wrong }}</p>{% endif %}
+</fieldset>
+{% else %}
+<div class="field">
+  <label for="{{ one.name }}"{% if hides %} class="visually-hidden"{% endif %}>{{ one.label }}</label>
+  {% if one.kind == "menu" %}
+  {% for value in one.menus %}
+  <select id="{{ one.name }}{{ '-' ~ loop.index if loop.index > 1 }}" name="{{ one.name }}"{% if loop.index > 1 %} aria-label="{{ one.label }} {{ loop.index }}"{% else %}{{ state() }}{% endif %}>
+    <option value="">{{ t("value_input.nothing") }}</option>
+    {% for choice in one.choices %}<option value="{{ choice.value }}"{% if choice.value == value %} selected{% endif %}>{{ choice.text }}</option>{% endfor %}
+    {% if value and value not in one.choices | map(attribute="value") %}<option value="{{ value }}" selected>{{ value }}</option>{% endif %}
+  </select>
+  {% endfor %}
+  {% elif one.kind == "lines" %}
+  <textarea id="{{ one.name }}" name="{{ one.name }}" rows="4"{{ state() }}>{{ one.value }}</textarea>
+  {% else %}
+  <input id="{{ one.name }}" name="{{ one.name }}" type="{{ one.html_type }}" value="{{ one.value }}" autocomplete="off"{% if one.html_type in ("number", "time") %} step="any"{% endif %}{% if one.choices %} list="{{ one.name }}-list"{% endif %}{{ state() }}>
+  {% if one.choices %}<datalist id="{{ one.name }}-list">{% for choice in one.choices %}<option value="{{ choice.value }}"></option>{% endfor %}</datalist>{% endif %}
+  {% endif %}
+  {% if wrong %}<p class="field-problem" id="{{ one.name }}-problem">{{ wrong }}</p>{% elif one.hint %}<p class="hint" id="{{ one.name }}-hint">{{ one.hint }}</p>{% endif %}
+</div>
+{% endif %}
+{% endmacro %}
