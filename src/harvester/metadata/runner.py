@@ -29,10 +29,12 @@ from harvester.metadata.page_values import Facts
 from harvester.metadata.service import MetadataService, Recipe, Tools
 from harvester.previews.models import Preview
 from harvester.previews.paths import path_of
+from harvester.queue.models import Run
 from harvester.records.models import Record
 from harvester.records.service import is_stale
 from harvester.sources.errors import SourceNotFoundError
 from harvester.sources.models import Page, Source
+from harvester.updates.report import CONTENT, TITLE, Difference, store_differences, value_of
 
 LOOK_EVERY: Final = 1.0  # seconds; a run stores results without a word to this thread
 TRY_AGAIN: Final = 60.0  # seconds after an error, such as a locked database
@@ -193,6 +195,7 @@ class MetadataRunner:
                 return
             if self.metadata.recipe(session, source).fingerprint != recipe.fingerprint:
                 return
+            store_differences(session, _differences(session, done), self._now())
             if done:
                 session.connection().execute(_DONE, done)
             if broken:
@@ -214,9 +217,52 @@ _DONE: Final = _STILL.values(
     notes=bindparam("new_notes", type_=_ROW.notes.type),
     computed_at=bindparam("now", type_=_ROW.computed_at.type),
     keeps_version=False,
+    cause_run_id=None,
 )
 # It keeps what it had, and without a fingerprint it counts as out of date.
-_BROKEN: Final = _STILL.values(state="done", fingerprint=None, keeps_version=False)
+_BROKEN: Final = _STILL.values(
+    state="done", fingerprint=None, keeps_version=False, cause_run_id=None
+)
+
+
+def _differences(session: Session, done: Sequence[Mapping[str, Any]]) -> list[Difference]:
+    """What the new values change, before they are stored: of the records that a run has read anew
+    (`mark_due`), but not of those that this run has read for the first time."""
+    row = RecordMetadata
+    before = {
+        one.record_id: one
+        for one in session.execute(
+            select(row.record_id, row.revision, row.cause_run_id, row.fingerprint, row.values)
+            .join(Record, Record.id == row.record_id)
+            .join(Run, Run.id == row.cause_run_id)
+            .where(row.record_id.in_([one["record"] for one in done]))
+            .where(row.state == "due", row.computed_at.is_not(None))
+            .where(Record.first_read_at < Run.created_at)
+        )
+    }
+    found = []
+    for one in done:
+        known = before.get(one["record"])
+        if known is None or known.revision != one["seen"]:
+            continue
+        old, new = known.values, one["new_values"]
+        keys = [*old, *(key for key in new if key not in old)]
+        if known.fingerprint != one["new_fingerprint"]:
+            # What only one of two sets has says nothing about the page.
+            keys = [key for key in old if key in new]
+        for key in keys:
+            sides = _side(old.get(key)), _side(new.get(key))
+            # A field with one of these keys would repeat what the reading has noted.
+            if value_of(sides[0]) != value_of(sides[1]) and key not in (CONTENT, TITLE):
+                found.append(Difference(known.record_id, known.cause_run_id, key, *sides))
+    return found
+
+
+def _side(value: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """One side of a `Change`, from `Value.dump`."""
+    if value is None or value.get("value") is None:
+        return None
+    return {name: value[name] for name in ("value", "label", "origin") if name in value}
 
 
 def facts_of(

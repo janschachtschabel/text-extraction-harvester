@@ -29,6 +29,7 @@ from harvester.ui import add_ui
 from harvester.ui.kept_keys import KeptKeys
 from harvester.ui.routes_llm import LlmCheck
 from harvester.ui.uploads import Uploads
+from harvester.updates.service import UpdateService
 from harvester.workers.service import CheckResult as WorkerCheck
 from harvester.workers.service import WorkerService
 
@@ -58,9 +59,9 @@ def create_public_app(
     )
     workers = app.state.workers = WorkerService(database, secrets, now)
     queue = app.state.queue = QueueStore(database, now)
-    # The server starts and stops the dispatcher, the discoveries, the exports, and the runners of
-    # the metadata, of the language models and of the previews. Where they do not run, work only
-    # waits.
+    # The server starts and stops the dispatcher, the discoveries, the updates, the exports, and the
+    # runners of the metadata, of the language models and of the previews. Where they do not run,
+    # work only waits.
     dispatcher = app.state.dispatcher = Dispatcher(database, workers, queue, store_result, now=now)
     exports = app.state.exports = ExportService(
         database, settings.data_dir, now, keep=timedelta(days=settings.export_days)
@@ -79,10 +80,22 @@ def create_public_app(
     app.state.records = RecordService(database, metadata, now)
     metadata_runner = app.state.metadata_runner = MetadataRunner(database, metadata, now)
     llm_runner = app.state.llm_runner = LlmRunner(database, profiles, metadata_runner, now=now)
-    app.state.llm_jobs = JobService(database, now, on_change=llm_runner.wake)
+    llm_jobs = app.state.llm_jobs = JobService(database, now, on_change=llm_runner.wake)
     app.state.llm_estimates = Estimator(database, metadata, profiles)
     app.state.llm_figures = LlmFigures(database, metadata, profiles)
-    app.state.discoveries = DiscoveryService(database, sources, dispatcher, now=now)
+    discoveries = DiscoveryService(database, sources, dispatcher, now=now)
+    app.state.discoveries = discoveries
+    app.state.updates = UpdateService(
+        database,
+        sources,
+        discoveries,
+        llm_jobs,
+        now,
+        settings.zone,
+        keep_tasks=timedelta(days=settings.keep_tasks_days) or None,
+        keep_changes=timedelta(days=settings.keep_changes_days) or None,
+        on_run=dispatcher.wake,
+    )
     app.state.kept_keys = KeptKeys[WorkerCheck](now)
     app.state.kept_llm_keys = KeptKeys[LlmCheck](now)
     app.state.uploads = Uploads(settings.data_dir)

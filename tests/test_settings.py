@@ -1,4 +1,5 @@
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from pydantic import ValidationError
@@ -23,6 +24,9 @@ def test_defaults() -> None:
         "setup_window_minutes": 60,
         "session_days": 14,
         "export_days": 30,
+        "keep_tasks_days": 90,
+        "keep_changes_days": 365,
+        "time_zone": "Europe/Berlin",
         "ui_default_language": "de",
     }
     assert settings.database_path == Path("data/harvester.db")
@@ -40,6 +44,12 @@ def test_values_come_from_the_environment(monkeypatch: pytest.MonkeyPatch) -> No
     assert settings.setup_code is not None
     assert settings.setup_code.get_secret_value() == "geheim"
     assert "geheim" not in repr(settings)
+
+
+def test_the_time_zone(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert load_settings().zone == ZoneInfo("Europe/Berlin")
+    monkeypatch.setenv("TIME_ZONE", "America/New_York")
+    assert load_settings().zone == ZoneInfo("America/New_York")
 
 
 def test_an_empty_variable_counts_as_not_set(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -73,6 +83,12 @@ def test_blanks_around_the_setup_code_do_not_count(
         ("SESSION_DAYS", "91"),
         ("EXPORT_DAYS", "0"),
         ("EXPORT_DAYS", "366"),
+        ("KEEP_TASKS_DAYS", "-1"),
+        ("KEEP_TASKS_DAYS", "3651"),
+        ("KEEP_CHANGES_DAYS", "-1"),
+        ("TIME_ZONE", "Berlin"),
+        ("TIME_ZONE", "Europe"),
+        ("TIME_ZONE", "../etc/passwd"),
         ("PUBLIC_PORT", "70000"),
         ("LOG_LEVEL", "LOUD"),
         ("LOG_FORMAT", "xml"),

@@ -32,6 +32,8 @@ class Run(Base):
     source_id: Mapped[int | None] = mapped_column(
         ForeignKey("sources.id", ondelete="SET NULL"), index=True
     )
+    # Its figures, once its tasks are removed: "states" and "errors", as in `store.RunView`.
+    counts: Mapped[dict[str, dict[str, int]] | None] = mapped_column(JSON(none_as_null=True))
 
 
 class WorkerJob(Base):

@@ -39,7 +39,7 @@ def fake() -> Iterator[FakeWorker]:
         for url, title in EVERY.items():
             text = f"# {title}\n\nText; with „quotes“ of {url}"
             worker.outcomes[url] = [done(title=title, content=text, word_count=7)]
-        worker.outcomes[BROKEN] = [failed("not_found", upstream_status=404)]
+        worker.outcomes[BROKEN] = [failed("target_http_error", upstream_status=403)]
         yield worker
 
 

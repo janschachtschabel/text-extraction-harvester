@@ -20,6 +20,7 @@ class Source(Base):
         CheckConstraint(
             "preview IN ('page_or_screenshot', 'screenshot', 'page', 'none')", name="preview"
         ),
+        CheckConstraint("schedule IN ('never', 'daily', 'weekly', 'monthly')", name="schedule"),
         # The id of a removed row is never used again, so an old tab cannot reach another source.
         {"sqlite_autoincrement": True},
     )
@@ -62,6 +63,12 @@ class Source(Base):
     )
     # Whether everybody who has the address of a screenshot sees it.
     preview_public: Mapped[bool] = mapped_column(default=True, server_default="1")
+    # When it is updated by itself, as `updates.schedule.Schedule` has it.
+    schedule: Mapped[str] = mapped_column(String, default="never", server_default="never")
+    schedule_at: Mapped[str | None] = mapped_column(String)
+    schedule_day: Mapped[int | None]
+    next_update_at: Mapped[datetime | None] = mapped_column(UtcDateTime, index=True)
+    schedule_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
 
 
 class Page(Base):
@@ -73,6 +80,7 @@ class Page(Base):
         CheckConstraint("decision IN ('open', 'selected', 'rejected')", name="decision"),
         CheckConstraint("decided_by IN ('rule', 'user')", name="decided_by"),
         CheckConstraint("read_state IN ('success', 'partial', 'failed')", name="read_state"),
+        CheckConstraint("gone_by IN ('answer', 'missing', 'list')", name="gone_by"),
         UniqueConstraint("source_id", "url_key"),
         Index(None, "source_id", "node"),
         # Begins with (source_id, decision); the rest counts the pages without reading the rows.
@@ -98,8 +106,15 @@ class Page(Base):
     read_at: Mapped[datetime | None] = mapped_column(UtcDateTime)  # the last attempt
     read_state: Mapped[str | None] = mapped_column(String)
     error_code: Mapped[str | None] = mapped_column(String)
-    # The columns of an uploaded file. The last one, since SQLite reads through it to later ones.
+    # The columns of an uploaded file. SQLite reads through it to the later ones, so these are
+    # none that a list or a counter needs.
     extra: Mapped[dict[str, str] | None] = mapped_column(JSON(none_as_null=True))
+    # Complete discoveries in a row that did not have it.
+    missed: Mapped[int] = mapped_column(default=0, server_default="0")
+    read_lastmod: Mapped[str | None] = mapped_column(String)  # the ``lastmod`` that was read
+    # Why it is gone: it has answered 404 or 410, two complete discoveries in a row did not have
+    # it, or a new list does not.
+    gone_by: Mapped[str | None] = mapped_column(String)
 
 
 class SelectionRule(Base):

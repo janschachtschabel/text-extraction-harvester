@@ -12,6 +12,7 @@ from harvester.previews import models as _previews  # noqa: F401
 from harvester.queue import models as _queue  # noqa: F401
 from harvester.records import models as _records  # noqa: F401
 from harvester.sources import models as _sources  # noqa: F401
+from harvester.updates import models as _updates  # noqa: F401
 from harvester.workers import models as _workers  # noqa: F401
 
 context.configure(

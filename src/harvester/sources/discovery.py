@@ -18,7 +18,7 @@ import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from functools import partial
 from itertools import takewhile
@@ -59,6 +59,7 @@ LOWERED_PAGES: Final = 1000  # what every worker allows, unless its operator has
 LOWERED_DEPTH: Final = 5
 WORKER_LOST: Final = "worker_lost"
 PAGE_LIMIT: Final = "page_limit_reached"  # the source has as many pages as it may have
+LIMITS_LOWERED: Final = "limits_lowered"  # to what the worker allows
 _ATTEMPTS: Final = 2  # to get a job to its end, and to read an overview page
 _REFUSED_ORDERS: Final = 10  # until no worker is asked any more
 _LOOK_AGAIN: Final = 5.0  # seconds, after a failure or without a worker
@@ -88,6 +89,7 @@ class DiscoveryView:
     outside: int  # addresses left out because they are not on this website
     blocked: int  # and because of robots.txt or a reservation of rights
     missing: int  # known pages that a finished discovery has not seen
+    is_complete: bool  # so that a page that two of them in a row have not seen is gone
     error_code: str | None
     warnings: Sequence[str]  # codes
     created_by: int | None
@@ -185,8 +187,15 @@ class DiscoveryService:
 
     # For the pages; these block
 
-    def begin(self, source_id: int, by: int) -> int:
-        """Look for the pages of a website. Only one discovery of a source at a time."""
+    def begin(
+        self,
+        source_id: int,
+        by: int | None,
+        *,
+        on_begun: Callable[[Session, int], None] | None = None,
+    ) -> int:
+        """Look for the pages of a website. Only one discovery of a source at a time.
+        ``on_begun`` gets the id of the discovery in the same transaction."""
         with self._database.write() as session:
             source = session.get(Source, source_id)
             if source is None:
@@ -201,6 +210,9 @@ class DiscoveryService:
                 source_id=source_id, state="waiting", created_by=by, created_at=self._now()
             )
             session.add(row)
+            if on_begun is not None:
+                session.flush()
+                on_begun(session, row.id)
         _log.info("discovery_begun", discovery_id=row.id, source_id=source_id)
         self._wake()
         return row.id
@@ -472,7 +484,8 @@ class DiscoveryService:
             ),
             worker_id=view.id,
         )
-        await self._in_thread(self._store_job, order, view.id, job_id, attempt, lowered)
+        shallow = not order.is_sitemap and options.depth < order.depth
+        await self._in_thread(self._store_job, order, view.id, job_id, attempt, lowered, shallow)
         return job_id
 
     async def _follow(self, order: _Order, worker_id: int, job_id: str) -> Collector | None:
@@ -602,7 +615,13 @@ class DiscoveryService:
             row.stage = row.stage | {"waits": reason}
 
     def _store_job(
-        self, order: _Order, worker_id: int, job_id: str, attempt: int, lowered: bool
+        self,
+        order: _Order,
+        worker_id: int,
+        job_id: str,
+        attempt: int,
+        lowered: bool,
+        shallow: bool,
     ) -> None:
         with self._database.write() as session:
             row = session.get(Discovery, order.id)
@@ -613,8 +632,10 @@ class DiscoveryService:
             if row.state in _OPEN:
                 row.state = "running"
                 row.stage = {"name": "site", "attempt": attempt, "done": 0, "total": 1}
+                if shallow:
+                    row.stage |= {"shallow": True}
                 if lowered:
-                    row.warnings = _merged(row.warnings, ["limits_lowered"])
+                    row.warnings = _merged(row.warnings, [LIMITS_LOWERED])
 
     async def _keep(
         self,
@@ -646,6 +667,7 @@ class DiscoveryService:
         ready = prepare(pages)
         with self._database.write() as session:
             row = self._row(session, order)
+            ready = replace(ready, since=row.created_at)
             result = self._sources.add_found(session, order.source_id, ready)
             row.added += result.added
             warnings = collector.warnings + ([PAGE_LIMIT] if result.over_limit else [])
@@ -688,8 +710,20 @@ class DiscoveryService:
                 row.outside, row.blocked = collector.outside, collector.blocked
             row.state, row.error_code, row.finished_at = state, code, self._now()
             row.warnings = [one for one in row.warnings if one != code]
+            if _is_complete(row, order):
+                row.stage = row.stage | {"complete": True}
+                self._sources.note_missing(session, order.source_id, row.created_at)
             found = row.found
         _log.info("discovery_over", discovery_id=order.id, state=state, error=code, pages=found)
+
+
+def _is_complete(row: Discovery, order: _Order) -> bool:
+    """Whether a page that it did not find is not there any more. Any other warning than these two
+    may be the reason for that: the first is about new pages alone, and with the second a limit
+    that counts has a warning of its own, or it is ``shallow``."""
+    if row.state != "finished" or order.is_sitemap or row.blocked or row.stage.get("shallow"):
+        return False
+    return set(row.warnings) <= {PAGE_LIMIT, LIMITS_LOWERED}
 
 
 def _or(limit: int | None, otherwise: int) -> int:
@@ -734,6 +768,7 @@ def _view(row: Discovery) -> DiscoveryView:
         outside=row.outside,
         blocked=row.blocked,
         missing=stage.get("missing", 0),
+        is_complete=stage.get("complete", False),
         error_code=row.error_code,
         warnings=row.warnings,
         created_by=row.created_by,

@@ -4,7 +4,7 @@ All methods use the database and block, so async code calls them in a thread. Af
 sends or stops pages, call ``Dispatcher.wake()``; without it the change counts a little later.
 """
 
-from collections import Counter, defaultdict
+from collections import Counter
 from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
@@ -12,7 +12,7 @@ from typing import Any, Final, Literal, Protocol, cast
 from urllib.parse import urlsplit
 
 import structlog
-from sqlalchemy import Select, case, exists, func, insert, select, update
+from sqlalchemy import Select, case, delete, exists, func, insert, select, update
 from sqlalchemy.orm import Session
 
 from harvester.db import Database, contains
@@ -89,6 +89,7 @@ class RunView:
     source_id: int | None
     counts: dict[TaskState, int]  # every state is there
     errors: dict[str, int]  # the failed pages by error code, most frequent first
+    is_cleaned_up: bool  # its pages were removed; only these figures are left
     waits: WaitReason | None
     # With the last two reasons: when the first paused website goes on (after its pause and the
     # wait of its first page), this website, and the first attempt at another.
@@ -235,12 +236,13 @@ class QueueStore:
         created_by: int | None = None,
         source_id: int | None = None,
         page_ids: Sequence[int | None] | None = None,
+        on_created: Callable[[Session, int], None] | None = None,
     ) -> int:
         """Queue ``urls`` in their order, the same one only once. An address that no worker can
         read fails at once with ``invalid_url``. ``contract`` and not the options decides about
         contract mode, so that the caller has to ask for it. ``page_ids``: the page of the source
         for each of the ``urls``. A source has only one run at a time that is not over, else
-        `SourceBusyError`."""
+        `SourceBusyError`. ``on_created`` gets the id of the run in the same transaction."""
         if options.contract and not contract:
             raise ValueError("contract mode has to be asked for with contract=True")
         if pages_per_minute < 1 or pages_at_once < 1:
@@ -288,6 +290,8 @@ class QueueStore:
                 chunk = [{"run_id": run.id} | row for row in rows[start : start + _CHUNK]]
                 session.connection().execute(insert(Task), chunk)
             finish_idle_runs(session, [run.id], now)
+            if on_created is not None:
+                on_created(session, run.id)
         _log.info("run_created", run_id=run.id, kind=kind, pages=len(rows), contract=contract)
         return run.id
 
@@ -328,12 +332,13 @@ class QueueStore:
     ) -> int:
         """Queue failed pages again, with all attempts: all of the run, those with one error, or
         a single one. A finished run goes on with them. Returns their number, which is 0 for a
-        cancelled run. An address that no worker can read stays failed, and a page whose answer
-        was unreadable keeps this error, so that it is sent alone. `SourceBusyError` when the
+        cancelled run and for one whose pages were cleaned up. An address that no worker can read
+        stays failed, and a page whose answer was unreadable keeps this error, so that it is sent
+        alone. `SourceBusyError` when the
         run is finished and its source is in use by another run or change."""
         with self._database.write() as session:
             run = _run(session, run_id)
-            if run.state == "cancelled":
+            if run.state == "cancelled" or run.counts is not None:
                 return 0
             if run.state == "finished" and run.source_id is not None:
                 self.refuse_second_run(session, run.source_id)
@@ -371,6 +376,37 @@ class QueueStore:
         _log.info("run_retried", run_id=run_id, pages=count)
         return count
 
+    def drop_tasks(self, before: datetime) -> bool:
+        """Remove some of the tasks of a run that ended ``before``; its figures stay. False: there
+        is none any more."""
+        with self._database.read() as session:
+            run_id = session.scalar(
+                select(Run.id)
+                .where(Run.state.in_(("finished", "cancelled")), Run.finished_at < before)
+                .where(exists().where(Task.run_id == Run.id))
+                .order_by(Run.id)
+                .limit(1)
+            )
+        if run_id is None:
+            return False
+        with self._database.write() as session:
+            run = _run(session, run_id)
+            if run.finished_at is None or run.finished_at >= before:
+                return True  # it has just begun again
+            if run.counts is None:
+                counts, errors = _figures(session, [run_id])
+                run.counts = {
+                    "states": cast(dict[str, int], counts[run_id]),
+                    "errors": errors[run_id],
+                }
+                _log.info("run_cleaned_up", run_id=run_id)
+            some = select(Task.id).where(Task.run_id == run_id).limit(_CHUNK)
+            session.execute(
+                delete(Task).where(Task.id.in_(some)),
+                execution_options={"synchronize_session": False},
+            )
+        return True
+
     # Views
 
     def runs(
@@ -391,24 +427,11 @@ class QueueStore:
             query = query.where(Run.state.in_(states))
         with self._database.read() as session:
             runs = session.scalars(query).all()
-            ids = [run.id for run in runs]
-            counts: dict[int, dict[TaskState, int]] = {
-                one: dict.fromkeys(TASK_STATES, 0) for one in ids
-            }
-            for one, state, count in session.execute(
-                select(Task.run_id, Task.state, func.count())
-                .where(Task.run_id.in_(ids))
-                .group_by(Task.run_id, Task.state)
-            ):
-                counts[one][cast(TaskState, state)] = count
-            errors: defaultdict[int, dict[str, int]] = defaultdict(dict)
-            for one, code, count in session.execute(
-                select(Task.run_id, Task.error_code, func.count())
-                .where(Task.run_id.in_(ids), Task.state == "failed")
-                .group_by(Task.run_id, Task.error_code)
-                .order_by(func.count().desc(), Task.error_code)
-            ):
-                errors[one][code or "internal_error"] = count
+            counts, errors = _figures(session, [run.id for run in runs if run.counts is None])
+            for run in runs:
+                if run.counts is not None:
+                    counts[run.id] = cast(dict[TaskState, int], run.counts["states"])
+                    errors[run.id] = run.counts["errors"]
             waits = {
                 run.id: self._why_it_waits(session, run)
                 for run in runs
@@ -427,6 +450,7 @@ class QueueStore:
                     created_at=run.created_at,
                     finished_at=run.finished_at,
                     source_id=run.source_id,
+                    is_cleaned_up=run.counts is not None,
                     counts=counts[run.id],
                     errors=errors[run.id],
                     waits=wait.reason,
@@ -549,6 +573,30 @@ def _run(session: Session, run_id: int) -> Run:
     if run is None:
         raise RunNotFoundError
     return run
+
+
+def _figures(
+    session: Session, run_ids: Collection[int]
+) -> tuple[dict[int, dict[TaskState, int]], dict[int, dict[str, int]]]:
+    """``counts`` and ``errors`` of `RunView`, from the tasks of the runs."""
+    counts: dict[int, dict[TaskState, int]] = {
+        one: dict.fromkeys(TASK_STATES, 0) for one in run_ids
+    }
+    for one, state, count in session.execute(
+        select(Task.run_id, Task.state, func.count())
+        .where(Task.run_id.in_(run_ids))
+        .group_by(Task.run_id, Task.state)
+    ):
+        counts[one][cast(TaskState, state)] = count
+    errors: dict[int, dict[str, int]] = {one: {} for one in run_ids}
+    for one, code, count in session.execute(
+        select(Task.run_id, Task.error_code, func.count())
+        .where(Task.run_id.in_(run_ids), Task.state == "failed")
+        .group_by(Task.run_id, Task.error_code)
+        .order_by(func.count().desc(), Task.error_code)
+    ):
+        errors[one][code or "internal_error"] = count
+    return counts, errors
 
 
 def _filtered[*T](query: Select[*T], filter: TaskFilter) -> Select[*T]:

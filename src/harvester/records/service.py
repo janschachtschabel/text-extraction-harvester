@@ -48,7 +48,14 @@ from harvester.queue.models import Run, Task
 from harvester.records.models import Record, RecordText
 from harvester.sources.errors import SourceNotFoundError
 from harvester.sources.models import Page, Source
-from harvester.workers.client import PageResult
+from harvester.updates.report import (
+    CONTENT,
+    Difference,
+    content_difference,
+    store_differences,
+)
+from harvester.updates.report import TITLE as TITLE_KEY
+from harvester.workers.client import PageData, PageResult
 
 type RecordStatus = Literal["new", "changed", "unchanged"]
 type RecordState = Literal["success", "partial"]
@@ -88,8 +95,28 @@ def store_result(session: Session, task: Task, result: PageResult) -> None:
     if state == "partial" and _has_lost_most(session, page, result):
         state, code = "failed", code or "content_too_short"
     if state != "failed":
+        _comes_back(session, page)
         _store(session, page, task.run_id, result, now)
+        # A discovery that has seen the page since may have brought the date of a newer text.
+        if task.sent_at is None or page.last_seen_at <= task.sent_at:
+            page.read_lastmod = page.lastmod
+    elif page.gone_at is None and _says_gone(result):
+        page.gone_at, page.gone_by = now, "answer"
     page.read_at, page.read_state, page.error_code = now, state, code
+
+
+def _says_gone(result: PageResult) -> bool:
+    """Whether the website says that there is no such page any more."""
+    if result.status != "failed" or result.error_code == "bot_protection":
+        return False
+    return result.data is not None and result.data.upstream_status in (404, 410)
+
+
+def _comes_back(session: Session, page: Page) -> None:
+    """A page that answers is not gone, unless a user has taken it out of the list."""
+    if page.gone_at is not None and page.gone_by != "list":
+        page.gone_at, page.gone_by, page.missed = None, None, 0
+        session.flush()
 
 
 def _has_lost_most(session: Session, page: Page, result: PageResult) -> bool:
@@ -107,7 +134,7 @@ def _store(session: Session, page: Page, run_id: int, result: PageResult, now: d
     content_hash = _hash(content, data.title, page_data)
     known = session.execute(
         select(
-            *(Record.id, Record.content_hash, Record.final_url),
+            *(Record.id, Record.content_hash, Record.final_url, Record.title, Record.word_count),
             *(Record.page_data, Record.selected_values),
         ).where(Record.page_id == page.id)
     ).one_or_none()
@@ -153,16 +180,39 @@ def _store(session: Session, page: Page, run_id: int, result: PageResult, now: d
         return
     changes = [update(Record).where(Record.id == known.id).values(values)]
     if not is_same:
+        _note_changes(session, known.id, run_id, (known.title, known.word_count), data, now)
         text = update(RecordText).where(RecordText.record_id == known.id)
         changes.append(text.values(content=content))
     for change in changes:
         session.execute(change, execution_options={"synchronize_session": False})
     before = (known.final_url, known.page_data, known.selected_values)
     if not is_same or before != (data.final_url, page_data, selected):
-        mark_due(session, select(Record.id).where(Record.id == known.id))
+        mark_due(session, select(Record.id).where(Record.id == known.id), run_id=run_id)
     want_preview(session, known.id, now)
     if not is_same:
         add_for_run(session, page.source_id, run_id, known.id, now)
+
+
+def _note_changes(
+    session: Session,
+    record_id: int,
+    run_id: int,
+    before: tuple[str | None, int],
+    data: PageData,
+    now: datetime,
+) -> None:
+    """Into the history, before the new text is stored: ``before`` has the title and the number of
+    words until now."""
+    title, words = before
+    found = []
+    old = session.scalars(select(RecordText.content).where(RecordText.record_id == record_id)).one()
+    new = data.content or ""
+    if old.split() != new.split():
+        sides = content_difference(old, words, new, data.word_count)
+        found.append(Difference(record_id, run_id, CONTENT, *sides))
+    if title != data.title:
+        found.append(Difference(record_id, run_id, TITLE_KEY, title, data.title))
+    store_differences(session, found, now)
 
 
 def _hash(content: str, title: str | None, page_data: Mapping[str, Any]) -> str:

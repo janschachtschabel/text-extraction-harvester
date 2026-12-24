@@ -32,6 +32,7 @@ from harvester.llm.models import LlmJob, LlmProfile, LlmTask
 from harvester.records.models import Record
 from harvester.sources.errors import SourceNotFoundError
 from harvester.sources.models import Source
+from harvester.updates.models import Update
 
 type JobKind = Literal["run", "recompute", "record"]  # the last one: for a single record
 type JobState = Literal["active", "paused", "stopped", "done"]
@@ -158,6 +159,43 @@ def _add_tasks(session: Session, job_id: int, record_ids: Sequence[int]) -> None
         execution_options={"synchronize_session": False},
     )
     session.execute(insert(LlmTask), [{"job_id": job_id, "record_id": one} for one in record_ids])
+
+
+def gather_paused(session: Session, job: LlmJob, now: datetime) -> None:
+    """At the end of an update with this ``job``: leave no more than one paused job of the updates
+    of a source, however many of them pause. What the older ones still have to ask about goes into
+    this one if it is paused, too. A job that has finished does not take it over: that would spend
+    more without a user. What a user has paused stays as it is."""
+    of_updates = select(Update.run_id).where(Update.source_id == job.source_id)
+    older = select(LlmJob).where(
+        LlmJob.source_id == job.source_id,
+        LlmJob.id < job.id,
+        LlmJob.kind == "run",
+        LlmJob.state == "paused",
+        LlmJob.reason != "user",
+        LlmJob.run_id.in_(of_updates),
+    )
+    in_bulk = {"synchronize_session": False}
+    for one in session.scalars(older.order_by(LlmJob.id)).all():
+        waiting = (LlmTask.job_id == one.id, LlmTask.state == "waiting")
+        # The newer job has asked about these again, or will.
+        again = select(LlmTask.record_id).where(LlmTask.job_id == job.id)
+        doubled = session.scalars(
+            delete(LlmTask)
+            .where(*waiting, LlmTask.record_id.in_(again))
+            .returning(LlmTask.record_id),
+            execution_options=in_bulk,
+        ).all()
+        one.records -= len(doubled)
+        if job.state == "paused":
+            moved = session.scalars(
+                update(LlmTask).where(*waiting).values(job_id=job.id).returning(LlmTask.record_id),
+                execution_options=in_bulk,
+            ).all()
+            one.records -= len(moved)
+            job.records += len(moved)
+        if not session.scalar(select(LlmTask.record_id).where(*waiting).limit(1)):
+            close(session, one, "stopped", now)
 
 
 def drop_unfilled(database: Database, before: datetime | None = None) -> None:
