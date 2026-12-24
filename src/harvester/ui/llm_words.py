@@ -188,7 +188,7 @@ def job_values(request: Request, source: SourceView) -> dict[str, Any]:
     """The jobs of a source for its page: the open ones and the last one in full, the others as
     lines. A job for a single page is a line once it is over."""
     jobs = jobs_of(request).list(source.id)
-    last = next((one for one in jobs if one.records != 1), None)
+    last = next((one for one in jobs if one.kind != "record"), None)
     full = [one for one in jobs if one.state in OPEN or one is last]
     user = visitor(request)
     is_working = any(one.state == "active" or one.reason == "filling" for one in full)
