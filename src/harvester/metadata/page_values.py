@@ -27,7 +27,9 @@ _LICENSES: Final = ("license", "license_version", "custom_license")
 
 @dataclass(frozen=True)
 class Facts:
-    """What is stored of a page. The last three go by the keys of the fields."""
+    """What is stored of a page. All after ``page_data`` go by the keys of the fields, the
+    ``answers`` of the LLM first by the stage of the question. An answer has the ``value``, the
+    ``quote`` that proves it, the ``model``, and a ``note`` about what was left out."""
 
     url: str
     final_url: str | None = None
@@ -35,6 +37,7 @@ class Facts:
     imported: Mapping[str, Mapping[str, str]] = field(default_factory=dict)  # cells by column
     selected: Mapping[str, Any] = field(default_factory=dict)
     fixed: Mapping[str, Any] = field(default_factory=dict)
+    answers: Mapping[str, Mapping[str, Mapping[str, Any]]] = field(default_factory=dict)
 
 
 def read(source_name: PageSource, facts: Facts) -> tuple[Any, str] | None:

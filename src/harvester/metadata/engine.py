@@ -12,7 +12,10 @@ from harvester.metadata.values import as_note, normalize
 from harvester.metadata.vocabulary import Matcher
 
 type ValueOrigin = Origin | Literal["manual"]
-type _Candidate = tuple[Any, str | None]  # a raw value, and the detail of `Value`
+# The first question to the LLM, and with a type of content that only its answer has named, the
+# second one with the fields of the extension.
+type Stage = Literal["base", "extension"]
+type _Candidate = tuple[Any, str | _Model | None]  # a raw value, and the detail of `Value`
 type _Found = tuple[Value | None, str | None]  # with the note
 
 
@@ -25,8 +28,9 @@ class Value:
     value: Any  # as JSON has it; a list if the field takes several
     label: Any  # of an entry of a vocabulary: {"de": ..., "en": ...}, or a list with them
     origin: ValueOrigin
-    detail: str | None  # the column of the file, or the place in the page
+    detail: str | None  # the column of the file, the place in the page, or the model
     computed: "Value | None" = None  # what stands here again without the ``manual`` one
+    evidence: str | None = None  # the words of the page that prove an answer of the model
 
     def shown(self, language: Literal["de", "en"]) -> Any:
         """The value with the labels of its entries in their place."""
@@ -39,6 +43,7 @@ class Value:
         """As JSON, without what is not there."""
         parts = {"value": self.value, "label": self.label, "origin": self.origin}
         parts |= {"detail": self.detail, "computed": self.computed and self.computed.dump()}
+        parts |= {"evidence": self.evidence}
         return {name: part for name, part in parts.items() if part is not None}
 
     @classmethod
@@ -50,7 +55,16 @@ class Value:
             data["origin"],
             data.get("detail"),
             computed and cls.load(computed),
+            data.get("evidence"),
         )
+
+
+@dataclass(frozen=True)
+class _Model:
+    """Where an answer is from, and what it quotes."""
+
+    name: str | None
+    quote: str | None
 
 
 @dataclass(frozen=True)
@@ -82,6 +96,48 @@ def compute(
     return Computed(settled(fields, values, manual, matchers), notes)
 
 
+def asked(definition: SetDefinition, stage: Stage, extension: str | None) -> list[FieldDef]:
+    """The fields of a question to the LLM. With the ``extension`` of the source, the first
+    question has its fields, too."""
+    fields = definition.fields_for(extension)
+    if stage == "extension":
+        fields = fields[len(definition.fields_for(None)) :]
+    return [one for one in fields if "llm" in one.origins]
+
+
+def wanted(
+    definition: SetDefinition,
+    extension: str | None,
+    facts: Facts,
+    manual: Mapping[str, Any],
+    matchers: Mapping[str, Matcher],
+    stage: Stage,
+) -> bool:
+    """Whether a field of this question is empty without its answer. ``extension`` as for
+    `compute`."""
+    if stage == "extension" and extension is not None:
+        return False
+    others = {name: answer for name, answer in facts.answers.items() if name != stage}
+    facts = replace(facts, answers=others)
+    values = compute(definition, extension, facts, manual, matchers).values
+    if stage == "extension":
+        extension = extension_of(definition, None, values)
+    done = closed(definition, values)
+    return any(one.key not in done for one in asked(definition, stage, extension))
+
+
+def closed(definition: SetDefinition, values: Mapping[str, Value]) -> set[str]:
+    """The fields that need no answer beside these values: those that have one, and the other
+    parts of a licence or an image that is named already."""
+    keys = set(values)
+    every = [*definition.fields, *(field for one in definition.extensions for field in one.fields)]
+    for _, members in _groups(every):
+        named = [one.key for one in members if role_of(one) in _NAMES]
+        if any(key in values and values[key].value is not None for key in named):
+            keys |= {one.key for one in members}
+    return keys
+
+
 def _filled(
     fields: Sequence[FieldDef],
     facts: Facts,
@@ -96,6 +152,8 @@ def _filled(
         together |= _compute_group(sources, members, facts, matchers)
     for field in fields:
         value, note = together.get(field.key) or _compute(field, facts, matchers)
+        if value is None or value.origin == "llm":
+            note = as_note(filter(None, (note, _note_of_model(field, facts))))
         if field.key in manual:
             value, left = corrected(field, manual[field.key], matchers, value)
             note = left or note
@@ -115,7 +173,8 @@ def extension_of(
     kind = values.get(definition.type_field or "")
     if kind is None or kind.value is None:
         return None
-    return next((one.key for one in definition.extensions if one.type_value == kind.value), None)
+    fitting = (one for one in definition.extensions if one.type_value == kind.value)
+    return next((one.key for one in fitting if one.by_llm or kind.origin != "llm"), None)
 
 
 def corrected(
@@ -176,7 +235,9 @@ def _first(
         found = normalize(field, raw, matchers, imported=origin == "import")
         note = [found.note] if found.note else []
         if found.value is not None:
-            return Value(found.value, _label(field, found.value, matchers), origin, detail), note
+            label = _label(field, found.value, matchers)
+            said = detail if isinstance(detail, _Model) else _Model(detail, None)
+            return Value(found.value, label, origin, said.name, evidence=said.quote), note
         left += note
     return None, left
 
@@ -198,7 +259,24 @@ def _candidates(origin: Origin, field: FieldDef, facts: Facts) -> Iterator[_Cand
         yield facts.selected.get(field.key), None
     elif origin == "page":
         yield from filter(None, (read(name, facts) for name in field.page_sources))
-    # `llm` has nothing here: its values need a call.
+    elif role_of(field) not in _LICENSE and (answer := _answer(field, facts)):
+        yield answer  # the parts of a licence are read together in `_said_by_model`
+
+
+def _answer(field: FieldDef, facts: Facts) -> tuple[Any, _Model] | None:
+    """The value of the LLM, if it has the quote that the field needs."""
+    for answers in facts.answers.values():
+        said = answers.get(field.key, {})
+        if said.get("value") is not None and (said.get("quote") or not field.needs_quote):
+            return said["value"], _Model(said.get("model"), said.get("quote"))
+    return None
+
+
+def _note_of_model(field: FieldDef, facts: Facts) -> str | None:
+    if "llm" not in field.origins:
+        return None
+    notes = (answers.get(field.key, {}).get("note") for answers in facts.answers.values())
+    return next(filter(None, notes), None)
 
 
 # Fields that belong together: the parts of a licence, an image and where it comes from. Parts of
@@ -206,6 +284,7 @@ def _candidates(origin: Origin, field: FieldDef, facts: Facts) -> Iterator[_Cand
 
 _LICENSE: Final = ("license", "license_version", "custom_license")
 _IMAGE: Final = ("image", "image_origin")
+_NAMES: Final = ("license", "custom_license", "image")  # the others name nothing alone
 
 
 def role_of(field: FieldDef) -> PageSource | None:
@@ -303,6 +382,8 @@ def _said(
         if text := port(facts):
             found["port"] = text, None
         return found
+    if origin == "llm" and sources is _LICENSE:
+        return _said_by_model(members, facts, matchers)
     if sources is _IMAGE:
         by_role = {role_of(one): one for one in members}
         image, place = by_role.get("image"), by_role.get("image_origin")
@@ -330,6 +411,42 @@ def _said(
             if text and is_statement(text):
                 other = other or {"custom_license": (text, detail)}
     return other
+
+
+def _said_by_model(
+    members: Sequence[FieldDef], facts: Facts, matchers: Mapping[str, Matcher]
+) -> dict[str, _Candidate]:
+    """The licence as the quotes of the page name it, whatever the LLM makes of them."""
+    fields = {role_of(one): one for one in members}
+    quotes = {
+        role: (answer[1].quote or "", answer[1])
+        for role, one in fields.items()
+        if (answer := _answer(one, facts))
+    }
+    said: dict[str, _Candidate] = {}
+    license_ = None
+    if "license" in quotes:
+        field, (text, model) = fields["license"], quotes["license"]
+        license_ = read_license(text)
+        if license_:
+            said["license"] = _key_for(field, text, license_, matchers), model
+            if license_.version:
+                said["license_version"] = license_.version, model
+            if license_.is_port:
+                said["port"] = text, None
+        elif field.vocabulary and matchers[field.vocabulary].match(text):
+            said["license"] = text, model
+    if "license_version" in quotes and "license_version" not in said:
+        text, model = quotes["license_version"]
+        other = read_license(text)
+        is_same = other and license_ and other.key == license_.key
+        if other and other.version and (is_same or "license" not in fields):
+            said["license_version"] = other.version, model
+    if "custom_license" in quotes and "license" not in said:
+        text, model = quotes["custom_license"]
+        if is_statement(text):
+            said["custom_license"] = text, model
+    return said
 
 
 def _in_group(

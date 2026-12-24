@@ -7,7 +7,14 @@ import pytest
 
 from harvester.metadata import page_values
 from harvester.metadata.definition import SetDefinition, parse_definition
-from harvester.metadata.engine import Computed, Value, ValueOrigin, compute, extension_of
+from harvester.metadata.engine import (
+    Computed,
+    Value,
+    ValueOrigin,
+    compute,
+    extension_of,
+    wanted,
+)
 from harvester.metadata.page_values import Facts
 from harvester.metadata.service import _package
 from harvester.metadata.vocabulary import Matcher, parse_vocabulary
@@ -515,3 +522,147 @@ def test_strange_page_data_are_left_out(strange: Any) -> None:
             "cclom:general_keyword",
             "cm:author",
         }
+
+
+# What the model has answered
+
+
+def by_llm(stage: str = "base", **answers: Any) -> dict[str, Any]:
+    """Pairs of a value and its quote, or a value alone."""
+    given = {}
+    for key, one in answers.items():
+        value, quote = one if isinstance(one, tuple) else (one, None)
+        given[key] = {"value": value, "quote": quote, "model": "m"}
+    return {"answers": {stage: given}}
+
+
+def test_an_answer_fills_what_is_empty() -> None:
+    one = field(page_sources=["title"])
+    found = computed(one, **by_llm(a="of the model"))
+    assert found.values == {"a": Value("of the model", None, "llm", "m")}
+    of_page = computed(one, page_data={"title": "of the page"}, **by_llm(a="of the model"))
+    assert of_page.values["a"].origin == "page"
+    assert computed(field(origins=["page"]), **by_llm(a="x")).values == {}
+    mine = computed(one, manual={"a": "mine"}, **by_llm(a="x")).values["a"]
+    assert (mine.value, mine.computed) == ("mine", Value("x", None, "llm", "m"))
+
+
+def test_words_of_the_model_find_their_entries() -> None:
+    one = field("l", "vocabulary", vocabulary="levels", multiple=True)
+    found = computed(one, **by_llm(l=["primary", "Klasse 5"]))
+    assert found.values["l"].value == ["https://v.example/p"]
+    assert found.values["l"].label == [PRIMARY]
+    assert found.notes == {"l": "Klasse 5"}
+    assert computed(one, **by_llm(l=["Klasse 5"])) == Computed({}, {"l": "Klasse 5"})
+
+
+def test_evidence_goes_with_the_value() -> None:
+    found = computed(field(quote=True), **by_llm(a=("Anna", "von Anna"))).values["a"]
+    assert (found.value, found.evidence) == ("Anna", "von Anna")
+    assert Value.load(found.dump()) == found
+    assert computed(field(quote=True), **by_llm(a="Anna")).values == {}
+
+
+def test_the_note_of_an_answer() -> None:
+    answers = {"base": {"a": {"value": None, "quote": None, "note": "Kein Zitat", "model": "m"}}}
+    one = field(page_sources=["title"])
+    assert computed(one, answers=answers) == Computed({}, {"a": "Kein Zitat"})
+    assert computed(one, answers=answers, page_data={"title": "T"}).notes == {}
+    answers["base"]["a"] = {"value": "x", "quote": None, "note": "y fehlt", "model": "m"}
+    assert computed(one, answers=answers).notes == {"a": "y fehlt"}
+
+
+def test_a_licence_of_the_model_comes_whole_from_its_quote() -> None:
+    quote = "CC BY-SA 4.0"
+    both = {"key": ("CC_BY_SA", "llm"), "version": ("4.0", "llm")}
+    assert licensed(**by_llm(key=("CC_BY", quote))) == (both, {})
+    same = by_llm(key=("CC_BY_SA", "CC BY-SA"), version=("4.0", quote))
+    assert licensed(**same) == (both, {})
+    # The version of another licence is not that of this one.
+    other = by_llm(key=("CC_BY_SA", "CC BY-SA"), version=("3.0", "CC BY 3.0"))
+    assert licensed(**other)[0] == {"key": ("CC_BY_SA", "llm")}
+    # Nor is there a second licence beside it.
+    two = by_llm(key=("CC_BY_SA", quote), custom=("x", "Alle Rechte vorbehalten"))
+    assert licensed(**two)[0] == both
+    custom = by_llm(custom=("Alle Rechte", "Alle Rechte vorbehalten"))
+    assert licensed(**custom)[0] == {"custom": ("Alle Rechte vorbehalten", "llm")}
+    for nothing in (("CC_BY", None), ("CC_BY", "Arbeitsblatt"), (None, None)):
+        assert licensed(**by_llm(key=nothing))[0] == {}, nothing
+    assert licensed(**by_llm(version=("4.0", quote)))[0] == {}  # it names no licence alone
+    assert licensed(VERSION, **by_llm(version=("4.0", quote)))[0] == {"version": ("4.0", "llm")}
+
+
+def test_the_evidence_of_a_licence() -> None:
+    matchers = {key: Matcher(one) for key, one in _package()[1].items()}
+    said = facts(**by_llm(key=("CC_BY_SA", "CC BY-SA"), version=("4.0", "CC BY-SA 4.0")))
+    found = compute(definition(KEY, VERSION, CUSTOM), None, said, {}, matchers).values
+    assert (found["key"].evidence, found["version"].evidence) == ("CC BY-SA", "CC BY-SA 4.0")
+    assert found["key"].detail == "m"
+
+
+def test_a_licence_of_the_page_goes_before_that_of_the_model() -> None:
+    said = by_llm(key=("CC_BY", "CC BY 3.0"), custom=("x", "Alle Rechte vorbehalten"))
+    values, notes = licensed(page_data=BY_SA, **said)
+    assert values == {"key": ("CC_BY_SA", "page"), "version": ("4.0", "page")}
+    assert "custom" not in values
+    reserved, _ = licensed(page_data=RESERVED, **said)
+    assert reserved == {"custom": ("Alle Rechte vorbehalten", "page")}
+    assert notes.keys() <= {"custom"}
+
+
+def test_a_list_of_licences_of_a_user_and_the_model() -> None:
+    entries = [{"value": "x", "label": {"de": "Pixabay-Lizenz"}}]
+    own = parse_vocabulary({"key": "own", "name": LABEL, "entries": entries})
+    said = facts(**by_llm(key=("Pixabay-Lizenz", "Pixabay-Lizenz")))
+    set_ = definition(KEY | {"vocabulary": "own"}, CUSTOM)
+    found = compute(set_, None, said, {}, {"own": Matcher(own)}).values
+    assert {key: one.value for key, one in found.items()} == {"key": "x"}
+
+
+def test_the_type_of_the_first_answer_chooses_the_second_question() -> None:
+    set_ = definition(KIND, **EXTENSIONS)
+    base = by_llm(k="Event")["answers"]
+    both = base | by_llm("extension", place="Ulm")["answers"]
+    found = compute(set_, None, facts(answers=both), {}, MATCHERS).values
+    assert (found["k"].value, found["place"].value) == ("event", "Ulm")
+    found = compute(set_, None, facts(answers=both), {"k": "person"}, MATCHERS).values
+    assert "place" not in found
+    # Some extensions are only for a user to choose.
+    by_hand = [EXTENSIONS["extensions"][0] | {"by_llm": False}]  # type: ignore[operator]
+    closed = definition(KIND, type_field="k", extensions=by_hand)
+    assert compute(closed, None, facts(answers=both), {}, MATCHERS).values.keys() == {"k"}
+
+
+def test_whether_a_question_is_needed() -> None:
+    title = field(page_sources=["title"])
+    set_ = definition(title, KIND, field("no", origins=["page"]), **EXTENSIONS)
+    page: dict[str, Any] = {"page_data": {"title": "T"}}
+    kind: dict[str, Any] = {"fixed": {"k": "event"}}
+
+    def needed(stage: Any, extension: str | None = None, manual: Any = None, **known: Any) -> bool:
+        return wanted(set_, extension, facts(**known), manual or {}, MATCHERS, stage)
+
+    assert needed("base")
+    assert needed("base", **page)
+    assert not needed("base", **page, **kind)
+    assert not needed("base", manual={"a": "x", "k": None})  # a user wants it empty
+    # An answer that is there already does not count as filled without it.
+    assert needed("base", **by_llm(a="x", k="event"))
+    assert not needed("extension")
+    assert needed("extension", **by_llm(k="event"))
+    assert not needed("extension", **by_llm(k="person"))
+    assert not needed("extension", **by_llm(k="event"), manual={"place": "Ulm"})
+    # With the type of the source all is one question.
+    assert needed("base", "e", manual={"a": "x"})
+    assert not needed("base", "e", manual={"a": "x", "place": "Ulm"})
+    assert not needed("extension", "e")
+
+
+def test_a_page_with_a_licence_needs_no_question_for_the_other_one() -> None:
+    set_ = definition(KEY, VERSION, CUSTOM)
+    matchers = {key: Matcher(one) for key, one in _package()[1].items()}
+    no_version = {"license": {"label": "CC BY-SA", "source": "meta", "confidence": "high"}}
+    for data in (BY_SA, RESERVED, no_version):
+        assert not wanted(set_, None, facts(page_data=data), {}, matchers, "base")
+    assert wanted(set_, None, facts(), {}, matchers, "base")
+    assert not wanted(set_, None, facts(), {"key": "CC_BY"}, matchers, "base")
