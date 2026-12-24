@@ -25,10 +25,13 @@ from harvester.settings import ConfigError
 
 _LOCK_FILE = "harvester.lock"
 _PRAGMAS = (
-    "PRAGMA busy_timeout=5000",  # first: the switch to WAL may have to wait for a lock
+    # First, since the switch to WAL may have to wait for a lock. Longer than the longest write:
+    # a decision about 200,000 pages at once takes seconds.
+    "PRAGMA busy_timeout=15000",
     "PRAGMA journal_mode=WAL",
     "PRAGMA synchronous=NORMAL",
     "PRAGMA foreign_keys=ON",
+    "PRAGMA cache_size=-32000",  # KiB per connection, used only when needed
 )
 
 
@@ -169,7 +172,7 @@ class Database:
     @contextmanager
     def write(self) -> Iterator[Session]:
         """A session that is the only writer from its start: committed at the end, rolled back
-        on an error. Keep it short, since every other writer waits (at most 5 s)."""
+        on an error. Keep it short, since every other writer waits (at most 15 s)."""
         with Session(self._write_engine, expire_on_commit=False) as session, session.begin():
             session.connection()  # take the write lock now, not at the first statement
             yield session

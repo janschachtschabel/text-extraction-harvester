@@ -34,6 +34,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   again with a single page every 5 minutes.
 - "Check now" shows its result, also for a worker that is switched off.
 - A second harvester on the same data does not start.
+- What is read is kept as records and can be written to JSON, JSONL, CSV and ZIP files, which stay
+  for `EXPORT_DAYS` (30). The compose files have this new setting.
 
 ### Security
 

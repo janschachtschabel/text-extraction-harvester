@@ -77,6 +77,29 @@ def test_ready_does_not_wait_long_for_the_database(
     assert client.get("/ready").status_code == 200
 
 
+def test_ready_while_a_write_takes_long(database: Database) -> None:
+    """Readers do not wait for the write lock, also when other writers already do."""
+    readiness = Readiness()
+    readiness.mark_listening()
+    client = client_for(database, readiness)
+
+    def write() -> None:
+        with database.write():
+            pass
+
+    waiting = [threading.Thread(target=write) for _ in range(4)]
+    with database.write():
+        for thread in waiting:
+            thread.start()
+        time.sleep(0.2)
+        started = time.monotonic()
+        assert client.get("/ready").status_code == 200
+        assert time.monotonic() - started < 1
+        assert all(thread.is_alive() for thread in waiting)
+    for thread in waiting:
+        thread.join()
+
+
 def test_ready_needs_the_dispatcher(database: Database) -> None:
     running = [True]
     readiness = Readiness(lambda: running[0])

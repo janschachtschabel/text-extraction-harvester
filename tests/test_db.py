@@ -40,7 +40,8 @@ def test_every_connection_gets_the_pragmas(engine: Engine) -> None:
         for connection in (first, second):
             assert connection.scalar(text("PRAGMA journal_mode")) == "wal"
             assert connection.scalar(text("PRAGMA foreign_keys")) == 1
-            assert connection.scalar(text("PRAGMA busy_timeout")) == 5000
+            assert connection.scalar(text("PRAGMA busy_timeout")) == 15_000
+            assert connection.scalar(text("PRAGMA cache_size")) == -32_000  # KiB
             assert connection.scalar(text("PRAGMA synchronous")) == 1  # NORMAL
 
 

@@ -100,6 +100,7 @@ deploy again (on a command line: `docker compose up -d`).
 | `SETUP_CODE` | empty | Secret. The code that the first page asks for |
 | `SETUP_WINDOW_MINUTES` | `60` | How many minutes after a start the main admin can be created (1 to 1440) |
 | `SESSION_DAYS` | `14` | How many days a login lasts (1 to 90) |
+| `EXPORT_DAYS` | `30` | How many days a file built for a download stays on the server (1 to 365) |
 | `UI_DEFAULT_LANGUAGE` | `de` | `de` or `en`, for browsers that ask for neither |
 | `LOG_LEVEL` | `INFO` | How much the log says: `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL` |
 | `LOG_FORMAT` | `json` | `json` or `text` |
@@ -140,8 +141,9 @@ Docker Manager with the [current one](../../../docker-compose.yml).
 ## Backup
 
 All data is in one Docker volume. Deleting the project with its volume deletes the data. A backup is
-one file with everything in it. The commands below run in the folder of the project. At Hostinger,
-open the web console of the VPS and go there first:
+one file with everything in it, except for the files built for downloads: you can build these again
+at any time. The commands below run in the folder of the project. At Hostinger, open the web console
+of the VPS and go there first:
 
 ```bash
 cd /docker/text-extraction-harvester
