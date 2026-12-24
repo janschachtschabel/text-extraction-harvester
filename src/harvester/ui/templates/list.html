@@ -1,0 +1,76 @@
+{#- One list with its entries. -#}
+{% extends "frame.html" %}
+{% block title %}{{ row.name }}{% endblock %}
+{% block heading %}{{ row.name }}{% endblock %}
+{% block content %}
+<p class="lead"><a href="/metadata/lists">{{ t("lists.back") }}</a></p>
+{% if news %}<p class="notice notice-good" role="status">{{ tn("lists.added", news.added) }}{% if news.known %} {{ tn("lists.known", news.known) }}{% endif %}</p>{% endif %}
+{% if note %}<p class="notice notice-good" role="status">{{ t("lists.note." ~ note) }}</p>{% endif %}
+<section class="card set-head" aria-label="{{ t('lists.head') }}">
+  <div>
+    {% if row.builtin %}<p>{{ t("lists.is_builtin") }}</p>{% endif %}
+    <p>{{ t("list_form.closed") if view.vocabulary.closed else t("list_form.open") }}</p>
+    <p class="muted">{{ t("sets.used_by", names=row.used_by) if row.used_by else t("lists.unused_yet") }}</p>
+  </div>
+  <div class="row">
+    {% if row.builtin %}
+    <form method="post" action="/metadata/lists/{{ row.id }}/copy"><button id="copy">{{ t("sets.copy_and_change") }}</button></form>
+    {% else %}
+    <a class="button secondary" id="settings" href="/metadata/lists/{{ row.id }}/settings">{{ t("source_tab.settings") }}</a>
+    {% endif %}
+    <a class="button secondary" id="export" href="/metadata/lists/{{ row.id }}/file" download>{{ t("sets.export") }}</a>
+  </div>
+</section>
+<section class="card" id="entries" aria-labelledby="entries-title">
+  <div class="card-head">
+    <h2 id="entries-title">{{ t("lists.entries") }}</h2>
+    {% if not row.builtin %}
+    <div class="row">
+      <a class="button small" id="add-entry" href="/metadata/lists/{{ row.id }}/entry">{{ t("lists.add_entry") }}</a>
+      <a class="button secondary small" id="more-entries" href="/metadata/lists/{{ row.id }}/upload">{{ t("lists.more") }}</a>
+    </div>
+    {% endif %}
+  </div>
+  {% if row.entries %}
+  <form class="page-filter list-filter" method="get" action="/metadata/lists/{{ row.id }}#entries">
+    <div class="field">
+      <label for="filter-text">{{ t("lists.search") }}</label>
+      <input id="filter-text" name="text" type="search" value="{{ text }}" autocomplete="off" autocapitalize="none" spellcheck="false">
+    </div>
+    <button class="secondary" id="filter-submit">{{ t("queue.show") }}</button>
+  </form>
+  <p class="muted">{{ tn("lists.found", found) }}{% if text %} · <a href="/metadata/lists/{{ row.id }}#entries">{{ t("lists.show_all") }}</a>{% endif %}</p>
+  {% endif %}
+  {% if entries %}
+  <table class="users entries" role="table" aria-labelledby="entries-title">
+    <thead role="rowgroup"><tr role="row">
+      <th role="columnheader" scope="col">{{ t("entry_form.word") }}</th>
+      <th role="columnheader" scope="col">{{ t("entry_form.synonyms_short") }}</th>
+      <th role="columnheader" scope="col">{{ t("entry_form.value_short") }}</th>
+      {% if not row.builtin %}<th role="columnheader" scope="col">{{ t("users.actions") }}</th>{% endif %}
+    </tr></thead>
+    <tbody role="rowgroup">
+      {% for one in entries %}
+      {% set word = one.label.get(lang) %}
+      {% set other = one.label.en if lang == "de" else one.label.de %}
+      <tr role="row">
+        <th role="rowheader" scope="row">{{ word }}{% if other and other != word %}<span class="aside-line">{{ other }}</span>{% endif %}</th>
+        <td role="cell"{% if one.synonyms %} data-label="{{ t('entry_form.synonyms_short') }}"{% endif %}><span>{{ one.synonyms | join(", ") }}</span></td>
+        <td role="cell" data-label="{{ t('entry_form.value_short') }}"><span class="entry-value">{{ one.value }}</span></td>
+        {% if not row.builtin %}<td role="cell" class="actions"><a class="button secondary small" href="{{ entry_address(one) }}">{{ t("lists.edit") }}<span class="visually-hidden"> {{ word }}</span></a></td>{% endif %}
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% if pages > 1 %}
+  <nav class="pager row" aria-label="{{ t('queue.pager') }}">
+    {% if page > 1 %}<a class="button secondary" id="pager-previous" href="{{ address(page - 1) }}#entries">{{ t("queue.previous") }}</a>{% endif %}
+    <span>{{ t("queue.page_of", page=num(page), pages=num(pages)) }}</span>
+    {% if page < pages %}<a class="button secondary" id="pager-next" href="{{ address(page + 1) }}#entries">{{ t("queue.next") }}</a>{% endif %}
+  </nav>
+  {% endif %}
+  {% else %}
+  <p>{{ t("lists.none_found") if row.entries else t("lists.empty") }}</p>
+  {% endif %}
+</section>
+{% endblock %}

@@ -7,6 +7,8 @@ import pytest
 from fakes import contract
 from harvester.accounts.service import Language
 from harvester.exports.service import ExportProblem
+from harvester.metadata import definition
+from harvester.metadata import errors as metadata_errors
 from harvester.queue import ledger, store
 from harvester.queue.store import TASK_STATES, RunState, WaitReason
 from harvester.records.service import PAGE_FIELDS
@@ -70,6 +72,22 @@ def test_every_word_of_the_sources_has_a_text(language: Language) -> None:
     keys |= {f"search_note.{one}" for one in notes - {"max_pages_reached", "limits_lowered"}}
     assert keys - texts.keys() == set()
     assert set(get_args(source_errors.InputProblem.__value__)) == _FIELDS.keys()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_every_word_of_the_metadata_has_a_text(language: Language) -> None:
+    words = {
+        "definition_problem": metadata_errors.ProblemCode,
+        "metadata_input": metadata_errors.InputProblem,
+        "metadata_file": metadata_errors.FileProblem,
+        "field_type": definition.FieldType,
+        "origin": definition.Origin,
+        "origin_mark": definition.Origin,
+        "origin_text": definition.Origin,
+        "page_source": definition.PageSource,
+    }
+    keys = {f"{group}.{one}" for group, names in words.items() for one in get_args(names.__value__)}
+    assert keys - CATALOGUES[language].keys() == set()
 
 
 def test_a_code_of_a_newer_worker() -> None:

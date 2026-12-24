@@ -59,3 +59,29 @@
 <p class="notice notice-error" role="alert">{{ problem.text }}</p>
 {% endif %}
 {% endmacro %}
+
+{#- One of several: ``options`` has a value and a text for each. -#}
+{% macro select(name, label, options, chosen, problem, hint="", empty=none, id=none, group="") %}
+{% set id = id or name %}
+{% set wrong = problem is not none and problem.field == name %}
+<div class="field {{ group }}">
+  <label for="{{ id }}">{{ label }}</label>
+  <select id="{{ id }}" name="{{ name }}"{% if wrong %} aria-invalid="true" autofocus{% endif %}{% if wrong or hint %} aria-describedby="{{ id ~ ('-problem' if wrong else '-hint') }}"{% endif %}>
+    {% if empty is not none %}<option value="">{{ empty }}</option>{% endif %}
+    {% for value, text in options %}
+    <option value="{{ value }}"{% if value == chosen %} selected{% endif %}>{{ text }}</option>
+    {% endfor %}
+  </select>
+  {% if wrong %}<p class="field-problem" id="{{ id }}-problem">{{ problem.text }}</p>{% elif hint %}<p class="hint" id="{{ id }}-hint">{{ hint }}</p>{% endif %}
+</div>
+{% endmacro %}
+
+{#- A file, with a check of its size before it is sent. -#}
+{% macro file_field(name, label, problem, accept, most, too_large, hint) %}
+{% set wrong = problem is not none and problem.field == name %}
+<div class="field">
+  <label for="{{ name }}">{{ label }}</label>
+  <input id="{{ name }}" name="{{ name }}" type="file" accept="{{ accept }}" data-most-bytes="{{ most }}" data-too-large="{{ too_large }}"{% if wrong %} aria-invalid="true" autofocus{% endif %} aria-describedby="{{ name }}-{{ 'problem' if wrong else 'hint' }}">
+  {% if wrong %}<p class="field-problem" id="{{ name }}-problem">{{ problem.text }}</p>{% else %}<p class="hint" id="{{ name }}-hint">{{ hint }}</p>{% endif %}
+</div>
+{% endmacro %}

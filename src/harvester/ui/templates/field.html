@@ -1,0 +1,124 @@
+{#- One field: its form, or in a template only its settings. A field of several parts has them below. -#}
+{% extends "frame.html" %}
+{% from "fields.html" import field as text_field, text_area, select, checkbox, form_problem %}
+{% set headline = field.label.get(lang) if field else (t("field_form.new_part") if is_part else t("field_form.new")) %}
+{% block title %}{{ headline }}{% endblock %}
+{% block heading %}{{ headline }}{% endblock %}
+{% block content %}
+<p class="lead">{{ t("field_form.in_set") }} <a id="back" href="{{ back }}">{{ set_name }}</a></p>
+{% if note %}<p class="notice notice-good" role="status">{{ t("sets.note." ~ note) }}</p>{% endif %}
+{{ form_problem(problem) }}
+{% if changed %}
+<section class="card form-card" id="changed" aria-labelledby="changed-title">
+  <h2 id="changed-title">{{ t("field_form.now_stored") }}</h2>
+  <dl class="facts">
+    {% for one in changed %}
+    <div><dt>{{ t("field_form." ~ one.name) }}</dt><dd>{{ one.value or t("field_form.nothing") }}</dd></div>
+    {% endfor %}
+  </dl>
+</section>
+{% endif %}
+{% if view.builtin_key %}
+<section class="card form-card">
+  <p>{{ t("sets.is_template") }}</p>
+  <dl class="facts">
+    {% set skipped = ["label_" ~ lang, "label_" ~ ("en" if lang == "de" else "de"), "instruction_" ~ ("en" if lang == "de" else "de")] %}
+    {% for one in facts if one.value and one.name not in skipped and not (is_part and one.name in ("origins", "page_sources")) %}
+    <div><dt>{{ t("field_form." ~ one.name) }}</dt><dd>{% if one.name == "vocabulary" and known_list %}<a href="/metadata/lists/{{ known_list.id }}">{{ one.value }}</a>{% else %}{{ one.value }}{% endif %}</dd></div>
+    {% endfor %}
+  </dl>
+</section>
+{% else %}
+<section class="card form-card">
+  <form class="field-form" method="post" action="{{ action }}">
+    <input type="hidden" name="seen" value="{{ seen }}">
+    <div class="pair">
+      {{ text_field("label_de", t("field_form.label_de"), problem, value=form["label_de"], required=false) }}
+      {{ text_field("label_en", t("field_form.label_en"), problem, value=form["label_en"], hint=t("field_form.label_en_hint"), required=false) }}
+    </div>
+    {% set options = namespace(all=[]) %}
+    {% for one in types %}{% set options.all = options.all + [(one, t("field_type." ~ one))] %}{% endfor %}
+    {{ select("type", t("field_form.type"), options.all, form["type"], problem, hint=t("field_form.type_chooses") if chooses else t("field_form.type_parts") if field and field.type == "object" else "") }}
+    <div class="only-vocabulary">
+      {% set options.all = [] %}
+      {% for one in vocabularies %}{% set options.all = options.all + [(one.vocabulary.key, one.vocabulary.name.get(lang) ~ " (" ~ one.vocabulary.entries | length ~ ")")] %}{% endfor %}
+      {{ select("vocabulary", t("field_form.vocabulary"), options.all, form["vocabulary"], problem, empty=t("source_columns.choose")) }}
+      <p class="hint under">{% if known_list %}<a href="/metadata/lists/{{ known_list.id }}">{{ t("field_form.show_list") }}</a> · {% endif %}<a href="/metadata/lists/new">{{ t("lists.new") }}</a></p>
+    </div>
+    {{ checkbox("multiple", t("field_form.multiple"), form["multiple"] == "on", t("field_form.multiple_hint")) }}
+    {{ checkbox("required", t("field_form.required"), form["required"] == "on", t("field_form.required_hint")) }}
+    <div class="pair">
+      {{ text_area("instruction_de", t("field_form.instruction_de"), problem, value=form["instruction_de"], hint=t("field_form.instruction_hint"), rows=5) }}
+      {{ text_area("instruction_en", t("field_form.instruction_en"), problem, value=form["instruction_en"], rows=5) }}
+    </div>
+    {% if not is_part %}
+    <fieldset class="field">
+      <legend class="label">{{ t("field_form.origins") }}</legend>
+      <p class="hint">{{ t("field_form.origins_hint") }}</p>
+      {% set wrong = problem is not none and problem.field == "origin" %}
+      {% if wrong %}<p class="field-problem" id="origin-problem">{{ problem.text }}</p>{% endif %}
+      {% set chosen = form.all("origin") | select | list %}
+      <ol class="ranks">
+        {% for _ in origins %}
+        {% set place = loop.index0 %}
+        <li><select id="origin-{{ loop.index }}" name="origin" aria-label="{{ t('field_form.origin_place', number=loop.index) }}"{% if wrong %} aria-invalid="true" aria-describedby="origin-problem"{% endif %}>
+          <option value="">{{ t("field_form.no_origin") }}</option>
+          {% for one in origins %}<option value="{{ one }}"{% if place < chosen | length and chosen[place] == one %} selected{% endif %}>{{ t("origin." ~ one) }}</option>{% endfor %}
+        </select></li>
+        {% endfor %}
+      </ol>
+      <p class="hint">{{ t("field_form.llm_later") }}</p>
+    </fieldset>
+    <fieldset class="field">
+      <legend class="label">{{ t("field_form.page_sources") }}</legend>
+      <p class="hint">{{ t("field_form.page_sources_hint") }}</p>
+      {% set used = form.all("page_source") | select | list %}
+      <ol class="ranks">
+        {% for number in range([2, used | length + 1] | max) %}
+        <li><select id="page_source-{{ loop.index }}" name="page_source" aria-label="{{ t('field_form.page_source_place', number=loop.index) }}">
+          <option value="">{{ t("field_form.no_page_source") }}</option>
+          {% for one in page_sources %}<option value="{{ one }}"{% if number < used | length and used[number] == one %} selected{% endif %}>{{ t("page_source." ~ one) }}</option>{% endfor %}
+        </select></li>
+        {% endfor %}
+      </ol>
+    </fieldset>
+    {% endif %}
+    <details class="more" id="more"{% if form["new_group"] or problem is not none and problem.field in ("key", "pattern", "max_length", "group", "new_group") %} open{% endif %}>
+      <summary>{{ t("worker_form.more") }}</summary>
+      {% if not is_part %}
+      <div class="pair">
+        {% set options.all = [] %}
+        {% for one in choices %}{% set options.all = options.all + [(one.id, one.label.get(lang))] %}{% endfor %}
+        {{ select("group", t("field_form.group"), options.all, form["group"], problem, hint=t("field_form.group_hint"), empty=t("sets.no_group")) }}
+        {{ text_field("new_group", t("field_form.new_group"), problem, value=form["new_group"], required=false) }}
+      </div>
+      {% endif %}
+      {{ text_field("key", t("field_form.key"), problem, value=form["key"], hint=t("field_form.key_change_hint") if field else t("field_form.key_hint"), required=false) }}
+      <div class="only-text">
+        {{ text_field("max_length", t("field_form.max_length"), problem, value=form["max_length"], hint=t("field_form.max_length_hint"), required=false) }}
+        {{ text_field("pattern", t("field_form.pattern"), problem, value=form["pattern"], hint=t("field_form.pattern_hint"), required=false) }}
+      </div>
+      {{ checkbox("quote", t("field_form.quote"), form["quote"] == "on", t("field_form.quote_hint")) }}
+    </details>
+    <div class="row">
+      <button id="save">{{ t("worker_form.save") }}</button>
+      <a class="button secondary" href="{{ back }}">{{ t("confirm.no") }}</a>
+    </div>
+  </form>
+</section>
+{% endif %}
+{% if field and field.type == "object" %}
+{% include "_live_fields.html" %}
+{% endif %}
+{% if field and not view.builtin_key and not chooses %}
+<section class="card form-card" aria-labelledby="remove-title">
+  <h2 id="remove-title">{{ t("field_form.remove") }}</h2>
+  <p>{{ t("field_form.remove_text") }}</p>
+  <form method="post" action="{{ remove_action }}" data-confirm-title="{{ t('source.remove_title', name=headline) }}" data-confirm-text="{{ t('field_form.remove_text') }}" data-confirm-yes="{{ t('field_form.remove') }}">
+    <input type="hidden" name="sure" value="">
+    <button class="secondary" id="remove">{{ t("field_form.remove") }}</button>
+  </form>
+</section>
+{% endif %}
+{% include "_confirm.html" %}
+{% endblock %}

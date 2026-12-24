@@ -573,6 +573,10 @@ _PHRASES: Final[dict[str, tuple[tuple[str, str], ...]]] = {
         (r": null(?: zurückgeben)?(?: \(keine Angabe\))?\.", ": Feld leer lassen."),
         (r"Gib nur EINEN Namen als String zurück\.", "Nur ein Name."),
         (r"Gib den ISO-639-1-Code in Kleinbuchstaben zurück\. ", ""),
+        (r"Verwende ISO 639-1-Codes \(2 Buchstaben, klein\)", "Nimm Kürzel aus 2 Buchstaben"),
+        (r"konvertiere ins ISO 8601-Duration-Format", "schreibe sie als Kürzel"),
+        (r"als ISO 8601(?: Duration)?", "als Kürzel"),
+        (r" als ISO-8601", ""),
         (
             r"Suche nach Impressum, Copyright-Hinweisen, Domainnamen oder Logos",
             "Suche im Impressum und in Copyright-Hinweisen",
@@ -633,6 +637,10 @@ _PHRASES: Final[dict[str, tuple[tuple[str, str], ...]]] = {
         (r": (?:return )?null(?: \(not stated\))?\.", ": leave the field empty."),
         (r"Return only ONE name as string\.", "Only one name."),
         (r"Return ISO 639-1 code in lowercase\. ", ""),
+        (r"Use ISO 639-1 codes \(2 lowercase letters\)", "Use codes of 2 lowercase letters"),
+        (r"convert to ISO 8601 duration format", "write it as a short code"),
+        (r"as ISO 8601(?: Duration)?", "as a short code"),
+        (r" as ISO-8601", ""),
         (
             r"Look for imprint, copyright notices, domain names, or logos",
             "Look in the imprint and in copyright notices",

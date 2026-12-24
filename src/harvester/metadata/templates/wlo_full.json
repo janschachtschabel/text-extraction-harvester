@@ -1160,8 +1160,8 @@
       "type": "text",
       "group": "learning_material:didactics",
       "instruction": {
-       "de": "Bearbeitungsaufwand als ISO 8601, z. B. 'PT45M' (45 Min.), 'PT2H' (2 Std.), 'P2D' (2 Tage).",
-       "en": "Time required as ISO 8601, e.g. 'PT45M' (45 min.), 'PT2H' (2 hrs.), 'P2D' (2 days)."
+       "de": "Bearbeitungsaufwand als Kürzel, z. B. 'PT45M' (45 Min.), 'PT2H' (2 Std.), 'P2D' (2 Tage).",
+       "en": "Time required as a short code, e.g. 'PT45M' (45 min.), 'PT2H' (2 hrs.), 'P2D' (2 days)."
       },
       "pattern": "^P(T(?=.)(\\d+H)?(\\d+M)?(\\d+S)?)$|^P(\\d+W)$|^P(\\d+Y)?(\\d+M)?(\\d+D)?(T(\\d+H)?(\\d+M)?(\\d+S)?)?$"
      },
@@ -1532,8 +1532,8 @@
       "type": "text",
       "group": "education_offer:workload",
       "instruction": {
-       "de": "Regelstudienzeit als ISO 8601 Duration, z. B. 'P6M' (6 Monate), 'P3Y' (3 Jahre).",
-       "en": "Standard duration as ISO 8601 Duration, e.g. 'P6M' (6 months), 'P3Y' (3 years)."
+       "de": "Regelstudienzeit als Kürzel, z. B. 'P6M' (6 Monate), 'P3Y' (3 Jahre).",
+       "en": "Standard duration as a short code, e.g. 'P6M' (6 months), 'P3Y' (3 years)."
       },
       "pattern": "^P(T?\\d+[YMWDHS].*)?$"
      },
@@ -1546,8 +1546,8 @@
       "type": "text",
       "group": "education_offer:workload",
       "instruction": {
-       "de": "Dauer der Veranstaltung als ISO 8601 Duration, z. B. 'PT2H' (2 Stunden), 'PT90M' (90 Minuten), 'P3D' (3 Tage), 'P4W' (4 Wochen).",
-       "en": "Duration of the event as ISO 8601 Duration, e.g. 'PT2H' (2 hours), 'PT90M' (90 minutes), 'P3D' (3 days), 'P4W' (4 weeks)."
+       "de": "Dauer der Veranstaltung als Kürzel, z. B. 'PT2H' (2 Stunden), 'PT90M' (90 Minuten), 'P3D' (3 Tage), 'P4W' (4 Wochen).",
+       "en": "Duration of the event as a short code, e.g. 'PT2H' (2 hours), 'PT90M' (90 minutes), 'P3D' (3 days), 'P4W' (4 weeks)."
       },
       "pattern": "^P(T?\\d+[YMWDHS].*)?$"
      },
@@ -2089,8 +2089,8 @@
       "type": "text",
       "group": "event:schedule",
       "instruction": {
-       "de": "Extrahiere die Dauer der Veranstaltung und konvertiere ins ISO 8601-Duration-Format. Umrechnungen: Minuten → PTxM, Stunden → PTxH, Tage → PxD, Wochen → PxW. Kombinationen möglich: PT1H30M. Beispiele: 'PT90M' (bei '90 Minuten' oder '1,5 Stunden'), 'PT2H' (bei '2 Stunden'), 'P3D' (bei '3-tägig').",
-       "en": "Extract the event duration and convert to ISO 8601 duration format. Conversions: minutes → PTxM, hours → PTxH, days → PxD, weeks → PxW. Combinations allowed: PT1H30M. Examples: 'PT90M' (for '90 minutes'), 'PT2H' (for '2 hours'), 'P3D' (for '3-day event')."
+       "de": "Extrahiere die Dauer der Veranstaltung und schreibe sie als Kürzel. Umrechnungen: Minuten → PTxM, Stunden → PTxH, Tage → PxD, Wochen → PxW. Kombinationen möglich: PT1H30M. Beispiele: 'PT90M' (bei '90 Minuten' oder '1,5 Stunden'), 'PT2H' (bei '2 Stunden'), 'P3D' (bei '3-tägig').",
+       "en": "Extract the event duration and write it as a short code. Conversions: minutes → PTxM, hours → PTxH, days → PxD, weeks → PxW. Combinations allowed: PT1H30M. Examples: 'PT90M' (for '90 minutes'), 'PT2H' (for '2 hours'), 'P3D' (for '3-day event')."
       },
       "pattern": "^P(T(?=\\d)(\\d+H)?(\\d+M)?(\\d+S)?)?(\\d+D)?$|^P\\d+W$|^P\\d+M$|^P\\d+Y$"
      },
@@ -2270,8 +2270,8 @@
       "multiple": true,
       "group": "event:attendance",
       "instruction": {
-       "de": "Extrahiere die Sprache(n), in der/denen die Veranstaltung durchgeführt wird. Verwende ISO 639-1-Codes (2 Buchstaben, klein). Suche nach 'Sprache:', 'in englischer Sprache', 'auf Deutsch', 'bilingual'. Beispiele: 'de'; 'en'; 'de', 'en'; 'de', 'en', 'fr'.",
-       "en": "Extract the language(s) the event is conducted in. Use ISO 639-1 codes (2 lowercase letters). Look for 'Language:', 'in English', 'in German', 'bilingual'. Examples: 'de'; 'en'; 'de', 'en'; 'de', 'en', 'fr'."
+       "de": "Extrahiere die Sprache(n), in der/denen die Veranstaltung durchgeführt wird. Nimm Kürzel aus 2 Buchstaben. Suche nach 'Sprache:', 'in englischer Sprache', 'auf Deutsch', 'bilingual'. Beispiele: 'de'; 'en'; 'de', 'en'; 'de', 'en', 'fr'.",
+       "en": "Extract the language(s) the event is conducted in. Use codes of 2 lowercase letters. Look for 'Language:', 'in English', 'in German', 'bilingual'. Examples: 'de'; 'en'; 'de', 'en'; 'de', 'en', 'fr'."
       }
      },
      {
@@ -4541,8 +4541,8 @@
       "type": "text",
       "group": "didactic_planning_tools:planning_core",
       "instruction": {
-       "de": "Typischer Zeitbedarf als ISO 8601 Duration. Beispiele: 'PT15M' (15 Min.), 'PT45M' (45 Min.), 'PT1H30M' (90 Min.), 'PT2H' (2 Stunden).",
-       "en": "Typical learning time as ISO 8601 Duration. Examples: 'PT15M' (15 min), 'PT45M' (45 min), 'PT1H30M' (90 min), 'PT2H' (2 hours)."
+       "de": "Typischer Zeitbedarf als Kürzel. Beispiele: 'PT15M' (15 Min.), 'PT45M' (45 Min.), 'PT1H30M' (90 Min.), 'PT2H' (2 Stunden).",
+       "en": "Typical learning time as a short code. Examples: 'PT15M' (15 min), 'PT45M' (45 min), 'PT1H30M' (90 min), 'PT2H' (2 hours)."
       }
      },
      {
@@ -4880,8 +4880,8 @@
       "type": "datetime",
       "group": "source:harvesting",
       "instruction": {
-       "de": "Zeitpunkt des letzten Crawl/Imports als ISO-8601, z. B. '2026-01-15T10:30:00Z'.",
-       "en": "Timestamp of the last crawl/import as ISO-8601, e.g. '2026-01-15T10:30:00Z'."
+       "de": "Zeitpunkt des letzten Crawl/Imports, z. B. '2026-01-15T10:30:00Z'.",
+       "en": "Timestamp of the last crawl/import, e.g. '2026-01-15T10:30:00Z'."
       }
      },
      {
@@ -4893,8 +4893,8 @@
       "type": "datetime",
       "group": "source:harvesting",
       "instruction": {
-       "de": "Geplanter nächster Lauf als ISO-8601, z. B. '2026-02-01T06:00:00Z'.",
-       "en": "Scheduled next run as ISO-8601, e.g. '2026-02-01T06:00:00Z'."
+       "de": "Geplanter nächster Lauf, z. B. '2026-02-01T06:00:00Z'.",
+       "en": "Scheduled next run, e.g. '2026-02-01T06:00:00Z'."
       }
      },
      {

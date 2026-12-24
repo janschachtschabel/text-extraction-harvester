@@ -1,0 +1,44 @@
+{#- The metadata sets: the templates and what each is good for, then the own ones. -#}
+{% extends "frame.html" %}
+{% from "_metadata_tabs.html" import metadata_tabs %}
+{% block title %}{{ t("nav.metadata") }}{% endblock %}
+{% block heading %}{{ t("nav.metadata") }}{% endblock %}
+{% macro holds(card) %}
+<p class="muted holds"><span>{{ tn("sets.fields", card.fields) }}</span>{% if card.switched_off %} · <span>{{ t("sets.switched_off", count=card.switched_off) }}</span>{% endif %}{% if card.extensions %} · <span>{{ tn("sets.extensions", card.extensions) }}</span>{% endif %}{% if card.used_by %}<br>{{ t("sets.used_by", names=card.used_by) }}{% endif %}</p>
+{% endmacro %}
+{% block content %}
+<p class="lead">{{ t("sets.intro") }}</p>
+{{ metadata_tabs(t, "sets") }}
+{% if note %}<p class="notice notice-good" role="status">{{ t("sets.note." ~ note) }}</p>{% endif %}
+{% set own = cards | rejectattr("builtin") | list %}
+{% if own %}
+<h2>{{ t("sets.own") }}</h2>
+{% for card in own %}
+<article class="card source-card set-card" id="set-{{ card.id }}" aria-labelledby="set-{{ card.id }}-title">
+  <div>
+    <h3 id="set-{{ card.id }}-title"><a href="/metadata/sets/{{ card.id }}">{{ card.name }}</a></h3>
+    {% if card.description %}<p>{{ card.description }}</p>{% endif %}
+    {{ holds(card) }}
+  </div>
+  <form method="post" action="/metadata/sets/{{ card.id }}/copy"><button class="secondary small">{{ t("sets.copy") }}<span class="visually-hidden"> {{ card.name }}</span></button></form>
+</article>
+{% endfor %}
+{% endif %}
+<h2 class="part">{{ t("sets.templates") }}</h2>
+<p class="muted">{{ t("sets.templates_text") }}</p>
+<div class="tiles">
+  {% for card in cards if card.builtin %}
+  <article class="card" id="set-{{ card.id }}" aria-labelledby="set-{{ card.id }}-title">
+    <h3 id="set-{{ card.id }}-title"><a href="/metadata/sets/{{ card.id }}">{{ card.name }}</a></h3>
+    <p>{{ card.description }}</p>
+    {{ holds(card) }}
+    <form class="card-action" method="post" action="/metadata/sets/{{ card.id }}/copy"><button>{{ t("sets.copy_and_change") }}<span class="visually-hidden"> {{ card.name }}</span></button></form>
+  </article>
+  {% endfor %}
+</div>
+<h2 class="part">{{ t("sets.other_ways") }}</h2>
+<div class="row">
+  <a class="button secondary" id="new-set" href="/metadata/new">{{ t("sets.new") }}</a>
+  <a class="button secondary" id="import-set" href="/metadata/new#import">{{ t("sets.import") }}</a>
+</div>
+{% endblock %}
