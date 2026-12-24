@@ -159,6 +159,12 @@ class Caller:
         with self._database.read() as session:
             return _used(session, chat_id, judgement_id)
 
+    def price(self, usage: Usage) -> Decimal | None:
+        """What such calls would cost, in USD. None: without a profile, or it has no prices."""
+        with self._database.read() as session:
+            found = self._profiles.chat(session)
+        return cost(usage, found) if isinstance(found, Profile) else None
+
     def note_tools(self, tools: ToolUse) -> None:
         """Remember what a call has shown about the profile for the chat: "steps" after an
         `AskError` about "tools"."""

@@ -267,10 +267,11 @@ def read(question: Question, completion_text: str, page: PageText) -> Answer:
     return Answer(fields)
 
 
-def repair_message(problems: list[str]) -> dict[str, Any]:
-    """Asks for the same answer again, after the messages of the question and the answer."""
-    text = "Your answer could not be used. Send it again as one complete JSON object with the "
-    text += "fields f1, f2, ... and nothing else: no comments, no Markdown.\n"
+def repair_message(problems: list[str], fields: str = "the fields f1, f2, ...") -> dict[str, Any]:
+    """Asks for the same answer again, after the messages of the question and the answer.
+    ``fields``: what it has to have."""
+    text = f"Your answer could not be used. Send it again as one complete JSON object with {fields}"
+    text += " and nothing else: no comments, no Markdown.\n"
     return {"role": "user", "content": text + "\n".join(problems)}
 
 
