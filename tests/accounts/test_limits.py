@@ -4,12 +4,19 @@ import pytest
 
 from conftest import Clock, MakeService, in_parallel
 from harvester.accounts import passwords
-from harvester.accounts.errors import LoginFailedError, SetupCodeError, TooManyAttemptsError
+from harvester.accounts.errors import (
+    BusyError,
+    LoginFailedError,
+    PasswordUnchangedError,
+    SetupCodeError,
+    TooManyAttemptsError,
+)
 from harvester.accounts.limits import AttemptLimiter
 from harvester.accounts.service import AccountService
 
 PASSWORD = "correct horse"  # noqa: S105
 WRONG = "wrong horse"
+NEW = "another horse"
 
 
 def fail(service: AccountService, times: int, name: str = "Anna", client: str = "a") -> None:
@@ -66,6 +73,18 @@ def test_a_released_attempt_does_not_count(clock: Clock) -> None:
     limiter.reset("key")
     limiter.release("key", clock())  # after a reset there is nothing to take back
     limiter.check("key")
+
+
+def test_reset_where_forgets_the_matching_keys(clock: Clock) -> None:
+    limiter = AttemptLimiter(clock, limit=1)
+    for key in (("anna", "a"), ("anna", "b"), ("ben", "a")):
+        limiter.check(key)
+
+    limiter.reset_where(lambda key: isinstance(key, tuple) and key[0] == "anna")
+
+    assert len(limiter) == 1
+    with pytest.raises(TooManyAttemptsError):
+        limiter.check(("ben", "a"))
 
 
 def test_old_keys_are_dropped(clock: Clock) -> None:
@@ -214,3 +233,99 @@ def test_wrong_setup_codes_are_limited_over_all_visitors(
 
     clock.advance(minutes=15)
     service.complete_setup("Anna", PASSWORD, "open sesame")
+
+
+# A new start password
+
+
+def test_a_password_reset_lifts_the_login_limits_of_this_name(service: AccountService) -> None:
+    service.complete_setup("Anna", PASSWORD, None)
+    ben, _ = service.create_user("Ben", "user")
+    for client in "abcdefghij":  # 10 x 10: each client and the name are at their limit
+        fail(service, 10, client=client)
+    fail(service, 10, name="Ben")
+
+    start = service.reset_password(1)
+
+    for client in "ab":
+        service.log_in("Anna", start, client)
+    with pytest.raises(TooManyAttemptsError):
+        service.log_in(ben.name, PASSWORD, "a")
+
+
+# The change of the own password
+
+
+def fail_change(service: AccountService, times: int, user_id: int = 1) -> None:
+    for _ in range(times):
+        with pytest.raises(LoginFailedError):
+            service.change_password(user_id, WRONG, NEW)
+
+
+def test_wrong_current_passwords_are_limited(service: AccountService, clock: Clock) -> None:
+    service.complete_setup("Anna", PASSWORD, None)
+    ben, start = service.create_user("Ben", "user")
+    fail_change(service, 10)
+
+    with pytest.raises(TooManyAttemptsError) as caught:
+        service.change_password(1, PASSWORD, NEW)
+    assert caught.value.retry_after == 900
+    assert service.log_in("Anna", PASSWORD, "a")
+    assert service.change_password(ben.id, start, NEW)  # another user is not affected
+
+    clock.advance(minutes=15)
+    assert service.change_password(1, PASSWORD, NEW)
+
+
+def test_a_successful_change_resets_the_count(service: AccountService) -> None:
+    service.complete_setup("Anna", PASSWORD, None)
+    fail_change(service, 9)
+    service.change_password(1, PASSWORD, NEW)
+
+    fail_change(service, 10)
+    with pytest.raises(TooManyAttemptsError):
+        service.change_password(1, NEW, PASSWORD)
+
+
+def test_a_password_reset_lifts_the_limit_on_changes(service: AccountService) -> None:
+    """The user has to replace the start password at once."""
+    service.complete_setup("Anna", PASSWORD, None)
+    fail_change(service, 10)
+
+    assert service.change_password(1, service.reset_password(1), NEW)
+
+
+def test_a_refused_new_password_is_no_attempt(service: AccountService) -> None:
+    service.complete_setup("Anna", PASSWORD, None)
+    for _ in range(11):
+        with pytest.raises(PasswordUnchangedError):
+            service.change_password(1, PASSWORD, PASSWORD)
+
+    assert service.change_password(1, PASSWORD, NEW)
+
+
+def test_waiting_in_vain_for_a_hashing_slot_is_no_attempt(
+    make_service: MakeService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = make_service(setup_code="open sesame")
+
+    def busy(*_: object) -> bool:
+        raise BusyError
+
+    with monkeypatch.context() as patch:
+        patch.setattr(passwords, "hash_password", busy)
+        patch.setattr(passwords, "verify_password", busy)
+        for _ in range(11):
+            with pytest.raises(BusyError):
+                service.complete_setup("Anna", PASSWORD, "open sesame")
+    service.complete_setup("Anna", PASSWORD, "open sesame")
+    with monkeypatch.context() as patch:
+        patch.setattr(passwords, "verify_password", busy)
+        for _ in range(11):
+            with pytest.raises(BusyError):
+                service.log_in("Anna", PASSWORD, "a")
+            with pytest.raises(BusyError):
+                service.change_password(1, PASSWORD, NEW)
+
+    assert service.log_in("Anna", PASSWORD, "a")
+    assert service.change_password(1, PASSWORD, NEW)

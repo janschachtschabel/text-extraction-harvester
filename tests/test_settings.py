@@ -50,6 +50,18 @@ def test_an_empty_variable_counts_as_not_set(monkeypatch: pytest.MonkeyPatch) ->
     assert Settings.model_validate({"setup_code": ""}).setup_code is None
 
 
+@pytest.mark.parametrize(("value", "code"), [(" open sesame\n", "open sesame"), (" \t ", None)])
+def test_blanks_around_the_setup_code_do_not_count(
+    monkeypatch: pytest.MonkeyPatch, value: str, code: str | None
+) -> None:
+    """The service strips what the visitor enters, so such a code could never be matched."""
+    monkeypatch.setenv("SETUP_CODE", value)
+
+    setup_code = load_settings().setup_code
+
+    assert (None if setup_code is None else setup_code.get_secret_value()) == code
+
+
 @pytest.mark.parametrize(
     ("name", "value"),
     [

@@ -74,6 +74,12 @@ class AttemptLimiter:
         with self._lock:
             self._attempts.pop(key, None)
 
+    def reset_where(self, matches: Callable[[Hashable], bool]) -> None:
+        """Forget all attempts of every key that ``matches``."""
+        with self._lock:
+            for key in [key for key in self._attempts if matches(key)]:
+                del self._attempts[key]
+
     def _drop_old(self, now: datetime) -> None:
         while self._attempts:
             key, attempts = next(iter(self._attempts.items()))

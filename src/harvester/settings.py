@@ -42,8 +42,10 @@ class Settings(BaseSettings):
 
     @field_validator("setup_code")
     @classmethod
-    def _empty_is_none(cls, value: SecretStr | None) -> SecretStr | None:
-        return value if value else None
+    def _stripped(cls, value: SecretStr | None) -> SecretStr | None:
+        """Without blanks around it, as the visitor's input is compared; empty means none."""
+        code = value.get_secret_value().strip() if value else ""
+        return SecretStr(code) if code else None
 
     @property
     def database_path(self) -> Path:

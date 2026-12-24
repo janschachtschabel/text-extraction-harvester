@@ -7,7 +7,7 @@ from argon2 import PasswordHasher
 
 from conftest import in_parallel
 from harvester.accounts import passwords
-from harvester.accounts.errors import AccountError, PasswordRuleError
+from harvester.accounts.errors import AccountError, BusyError, PasswordRuleError
 
 
 def test_a_password_matches_only_its_own_hash() -> None:
@@ -101,3 +101,22 @@ def test_at_most_two_run_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert results == ["hash"] * 3 + [True] * 3
     assert most == 2
+
+
+def test_the_wait_for_a_slot_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert passwords.SLOT_WAIT_SECONDS == 15
+    monkeypatch.setattr(passwords, "SLOT_WAIT_SECONDS", 0.05)
+    slots = threading.BoundedSemaphore(1)
+    monkeypatch.setattr(passwords, "_SLOTS", slots)
+
+    with slots:
+        for call in (
+            lambda: passwords.hash_password("x"),
+            lambda: passwords.verify_password(None, "x"),
+        ):
+            with pytest.raises(BusyError) as caught:
+                call()
+            assert isinstance(caught.value, AccountError)
+
+    assert not passwords.verify_password(None, "x")
+    assert slots.acquire(blocking=False)  # each slot was given back, none twice

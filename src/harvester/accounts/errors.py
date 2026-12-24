@@ -37,6 +37,13 @@ class PasswordRuleError(AccountError):
     """The new password is too short or too long."""
 
 
+class PasswordUnchangedError(AccountError):
+    """The new password is the current one."""
+
+    def __init__(self) -> None:
+        super().__init__("the new password is the current one")
+
+
 class LoginFailedError(AccountError):
     """The name is unknown, the password is wrong or the user is deactivated; never says which."""
 
@@ -64,3 +71,10 @@ class UserNotFoundError(AccountError):
 
     def __init__(self) -> None:
         super().__init__("no such user")
+
+
+class BusyError(AccountError):
+    """Too many passwords are being checked at this moment; a later try can succeed."""
+
+    def __init__(self) -> None:
+        super().__init__("the service is busy, try again in a moment")

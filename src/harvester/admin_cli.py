@@ -62,6 +62,11 @@ def _parser() -> argparse.ArgumentParser:
     reset = commands.add_parser(
         "reset-password",
         help="give a user a new start password, activate the account and end its sessions",
+        description=(
+            "Give a user a new start password, activate the account and end its sessions. "
+            "The limit on failed logins stays, since only the running service knows it: after too "
+            "many failed logins, wait 15 minutes (at most an hour) or restart the service."
+        ),
     )
     reset.add_argument("name")
     backup = commands.add_parser("backup", help="write the database to one consistent file")

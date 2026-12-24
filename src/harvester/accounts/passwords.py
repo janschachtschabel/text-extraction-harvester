@@ -2,12 +2,14 @@
 
 import secrets
 import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 from argon2.profiles import RFC_9106_LOW_MEMORY
 
-from harvester.accounts.errors import PasswordRuleError
+from harvester.accounts.errors import BusyError, PasswordRuleError
 
 MIN_LENGTH = 10
 MAX_LENGTH = 256
@@ -21,8 +23,21 @@ _DUMMY_HASH = (
 )
 # One run takes 64 MiB. Without a bound, many logins at once would exhaust a small server.
 _SLOTS = threading.BoundedSemaphore(2)
+# Each waiting request holds a thread of the server; none waits longer than this.
+SLOT_WAIT_SECONDS = 15.0
 
 _START_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"  # without i, l, o, 0 and 1
+
+
+@contextmanager
+def _slot() -> Iterator[None]:
+    """One of the hash operations allowed at the same time; ``BusyError`` when none gets free."""
+    if not _SLOTS.acquire(timeout=SLOT_WAIT_SECONDS):
+        raise BusyError
+    try:
+        yield
+    finally:
+        _SLOTS.release()
 
 
 def _encode(raw: str) -> bytes:
@@ -31,16 +46,16 @@ def _encode(raw: str) -> bytes:
 
 
 def hash_password(raw: str) -> str:
-    """The Argon2id hash of ``raw`` with a new salt. At most two hash operations run at once;
-    never call this inside a write transaction."""
-    with _SLOTS:
+    """The Argon2id hash of ``raw`` with a new salt. At most two hash operations run at once,
+    ``BusyError`` after a long wait; never call this inside a write transaction."""
+    with _slot():
         return _HASHER.hash(_encode(raw))
 
 
 def verify_password(stored: str | None, raw: str) -> bool:
     """Whether ``raw`` is the password of the hash ``stored``. Without a hash (unknown user) it
     does the same work and answers False. Shares the bound of `hash_password`."""
-    with _SLOTS:
+    with _slot():
         try:
             _HASHER.verify(_DUMMY_HASH if stored is None else stored, _encode(raw))
         except VerifyMismatchError:

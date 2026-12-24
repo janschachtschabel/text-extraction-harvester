@@ -8,7 +8,7 @@ from sqlalchemy import func, select, update
 
 from conftest import Clock
 from harvester.accounts import passwords
-from harvester.accounts.errors import LoginFailedError, PasswordRuleError
+from harvester.accounts.errors import LoginFailedError, PasswordRuleError, PasswordUnchangedError
 from harvester.accounts.models import LoginSession, User
 from harvester.accounts.service import AccountService
 from harvester.db import Database
@@ -141,6 +141,8 @@ def test_a_refused_change_keeps_everything(service: AccountService, anna: int) -
         service.change_password(anna, "wrong horse", NEW)
     with pytest.raises(PasswordRuleError):
         service.change_password(anna, PASSWORD, "short")
+    with pytest.raises(PasswordUnchangedError):
+        service.change_password(anna, PASSWORD, PASSWORD)
 
     assert service.user_for(token)
     assert service.log_in("Anna", PASSWORD, "client")

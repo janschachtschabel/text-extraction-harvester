@@ -25,6 +25,7 @@ from harvester.accounts.errors import (
     LoginFailedError,
     NameInvalidError,
     NameTakenError,
+    PasswordUnchangedError,
     SetupClosedError,
     SetupCodeError,
     TooManyAttemptsError,
@@ -150,6 +151,8 @@ class AccountService:
         self._setup_attempts = AttemptLimiter(now, limit=10, window=timedelta(minutes=15))
         self._client_attempts = AttemptLimiter(now, limit=10, window=timedelta(minutes=15))
         self._name_attempts = AttemptLimiter(now, limit=100, window=timedelta(minutes=60))
+        # Wrong current passwords at a change of the own one, by user id.
+        self._change_attempts = AttemptLimiter(now, limit=10, window=timedelta(minutes=15))
 
     # The first setup
 
@@ -305,12 +308,29 @@ class AccountService:
 
     def change_password(self, user_id: int, current: str, new: str) -> str:
         """Set a new password, end all sessions of the user and return the token of a new one.
-        A wrong ``current`` raises ``LoginFailedError`` and changes nothing."""
+        A wrong ``current`` raises ``LoginFailedError`` and changes nothing; too many of them
+        raise ``TooManyAttemptsError``, since a stolen session must not allow to guess."""
         passwords.check_password_rules(new)
-        while True:
-            token = self._try_change_password(user_id, current, new)
-            if token is not None:
-                return token
+        if new == current:
+            raise PasswordUnchangedError
+        try:
+            attempt = self._change_attempts.check(user_id)
+        except TooManyAttemptsError:
+            _log.warning("password_change_limited", user_id=user_id)
+            raise
+        try:
+            while True:
+                token = self._try_change_password(user_id, current, new)
+                if token is not None:
+                    break
+        except LoginFailedError:
+            _log.warning("password_change_failed", user_id=user_id)
+            raise
+        except BaseException:  # our own fault, not a wrong password
+            self._change_attempts.release(user_id, attempt)
+            raise
+        self._change_attempts.reset(user_id)
+        return token
 
     def _try_change_password(self, user_id: int, current: str, new: str) -> str | None:
         """The token, or None as in `_try_log_in`."""
@@ -364,11 +384,17 @@ class AccountService:
         return _view(user), start
 
     def reset_password(self, user_id: int) -> str:
-        """Set and return a new start password; all sessions of the user end."""
+        """Set and return a new start password; all sessions of the user end, and the limits on
+        failed attempts of this user are lifted, so the new password works at once."""
         start = passwords.new_start_password()
         password_hash = passwords.hash_password(start)
         with self._database.write() as session:
-            _set_start_password(session, _user(session, user_id), password_hash)
+            user = _user(session, user_id)
+            _set_start_password(session, user, password_hash)
+        name_key = user.name_key
+        self._client_attempts.reset_where(lambda key: isinstance(key, tuple) and key[0] == name_key)
+        self._name_attempts.reset(name_key)
+        self._change_attempts.reset(user_id)
         _log.info("password_reset", user_id=user_id)
         return start
 

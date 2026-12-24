@@ -67,6 +67,16 @@ def test_reset_password_ends_the_sessions(service: AccountService, token: str) -
     assert service.user_for(token) is None
 
 
+def test_the_help_says_that_login_limits_stay(capsys: pytest.CaptureFixture[str]) -> None:
+    """The limits are in the memory of the service, which is another process."""
+    with pytest.raises(SystemExit):
+        main(["reset-password", "--help"])
+
+    text = " ".join(capsys.readouterr().out.split())
+    assert "wait 15 minutes" in text
+    assert "restart the service" in text
+
+
 @pytest.mark.parametrize("name", ["ben", "not a name", "\udcff"])
 def test_an_unknown_name(
     service: AccountService, token: str, capsys: pytest.CaptureFixture[str], name: str
