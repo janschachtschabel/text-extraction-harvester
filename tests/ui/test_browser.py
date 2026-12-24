@@ -781,10 +781,10 @@ def test_the_tree_stays_as_it_is(
         # The number shows its pages, and a filter narrows them; the address says so.
         page.get_by_role("link", name=re.compile("Seiten.*articles")).click()
         expect(page.locator("#pages-title")).to_contain_text("articles")
-        page.fill("#filter-text", "Article 5")
+        page.fill("#filter-text", "articles/5")
         page.keyboard.press("Enter")
         expect(page.locator(".page-title")).to_have_count(11)
-        assert "text=Article+5" in page.url
+        assert "text=articles%2F5" in page.url
         page.locator("#leave-all").click()
         expect(page.locator(".page-table [aria-checked=true]")).to_have_count(0)
         page.reload()
@@ -860,7 +860,7 @@ def test_the_tree_without_a_script(chromium: Browser, school: tuple[FastAPI, str
         old.click()
         expect(old).to_have_attribute("aria-checked", "true")
         expect(page.locator("#source-start")).to_contain_text("10 pages")
-        page.fill("#filter-text", "Article 6")
+        page.fill("#filter-text", "articles/6")
         page.locator("#filter-submit").click()
         expect(page.locator(".page-title")).to_have_count(2)
         page.locator("#take-all").click()
