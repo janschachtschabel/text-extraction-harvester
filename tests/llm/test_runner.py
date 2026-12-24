@@ -638,6 +638,18 @@ def test_the_cap(setting: LlmSetting, llm: FakeLlm) -> None:
     assert len(llm.bodies) == 60
 
 
+def test_the_cap_holds_without_a_word_about_the_usage(setting: LlmSetting, llm: FakeLlm) -> None:
+    source_id = setting.add(60)
+    llm.latency = 0.01
+    llm.reply = lambda _: Reply('{"f1": "Kurz"}', tells_usage=False)
+    order(setting, source_id, cap=20 * ONE)
+    setting.work()
+    job = setting.job()
+    assert (job.state, job.reason) == ("paused", "cap")
+    assert job.cost is not None
+    assert 0 < job.cost <= 20 * ONE
+
+
 def test_the_cap_counts_nothing_without_prices(
     database: Database, secrets: SecretBox, llm: FakeLlm
 ) -> None:

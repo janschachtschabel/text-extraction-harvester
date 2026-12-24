@@ -11,12 +11,24 @@ from typing import Any, Final, Literal
 from urllib.parse import unquote
 
 import httpx
-from sqlalchemy import ColumnElement, Row, Subquery, and_, func, null, or_, select, union_all
+from sqlalchemy import (
+    ColumnElement,
+    Row,
+    Subquery,
+    and_,
+    false,
+    func,
+    null,
+    or_,
+    select,
+    union,
+    union_all,
+)
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from harvester.queue.models import Run
 from harvester.records.models import Record
-from harvester.sources.models import Page
+from harvester.sources.models import Page, SelectionRule
 from harvester.sources.urls import words_of
 from harvester.updates.models import Update
 
@@ -92,9 +104,9 @@ def rule_for(rules: Rules, node: str, origin: str) -> tuple[str, str] | None:
 
 
 def is_news(source_id: int) -> ColumnElement[bool]:
-    """A page that waits for a decision: no rule decides about it, and it was found by the first
-    update or the first reading of the source, or after them. What was there before and was not
-    ticked was left out on purpose."""
+    """A page that waits for a decision. Below a rule that asks this is every open one. Where no
+    rule is, it is what was found by the first update or the first reading of the source, or after
+    them: what was there before and was not ticked was left out on purpose."""
     began = _began([source_id])
     return _is_news(
         select(began.c.ran).scalar_subquery(), select(began.c.updated).scalar_subquery()
@@ -104,9 +116,14 @@ def is_news(source_id: int) -> ColumnElement[bool]:
 def count_news(session: Session, source_ids: Sequence[int]) -> dict[int, int]:
     """How many pages `is_news` finds in each source that has some."""
     began = _began(source_ids)
+    # The others have none, and may have many open pages.
+    asking = select(SelectionRule.source_id).where(
+        SelectionRule.source_id.in_(source_ids), SelectionRule.take.is_(None)
+    )
     query = (
         select(Page.source_id, func.count())
-        .join(began, began.c.source_id == Page.source_id)
+        .outerjoin(began, began.c.source_id == Page.source_id)
+        .where(Page.source_id.in_(union(select(began.c.source_id), asking)))
         .where(_is_news(began.c.ran, began.c.updated))
         .group_by(Page.source_id)
     )
@@ -134,7 +151,8 @@ def _began(source_ids: Sequence[int]) -> Subquery:
 
 def _is_news(ran: ColumnElement[Any], updated: ColumnElement[Any]) -> ColumnElement[bool]:
     is_late = or_(Page.first_seen_at > ran, Page.first_seen_at >= updated)
-    return and_(Page.decision == "open", Page.gone_at.is_(None), is_late)
+    is_asked = func.coalesce(Page.decided_by == "rule", false())
+    return and_(Page.decision == "open", Page.gone_at.is_(None), or_(is_asked, is_late))
 
 
 def _counts(source_id: int) -> list[ColumnElement[Any]]:

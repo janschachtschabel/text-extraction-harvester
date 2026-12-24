@@ -52,6 +52,7 @@ class Reply:
     output: int = 30
     finish_reason: str = "stop"
     refusal: str | None = None
+    tells_usage: bool = True  # some compatible servers do not
     tool_calls: tuple[dict[str, Any], ...] = ()
 
 
@@ -234,6 +235,15 @@ class FakeLlm:
         message = {"role": "assistant", "content": reply.content, "refusal": reply.refusal}
         if reply.tool_calls:
             message["tool_calls"] = list(reply.tool_calls)  # type: ignore[assignment]
+        usage = {
+            "prompt_tokens": reply.input,
+            "completion_tokens": reply.output,
+            "total_tokens": reply.input + reply.output,
+            "prompt_tokens_details": {
+                "cached_tokens": reply.cached,
+                "cache_write_tokens": reply.written,
+            },
+        }
         return JSONResponse(
             {
                 "id": "chatcmpl-1",
@@ -241,14 +251,6 @@ class FakeLlm:
                 "created": 1_800_000_000,
                 "model": f"{self.model}-2026-11-01",
                 "choices": [{"index": 0, "message": message, "finish_reason": reply.finish_reason}],
-                "usage": {
-                    "prompt_tokens": reply.input,
-                    "completion_tokens": reply.output,
-                    "total_tokens": reply.input + reply.output,
-                    "prompt_tokens_details": {
-                        "cached_tokens": reply.cached,
-                        "cache_write_tokens": reply.written,
-                    },
-                },
+                **({"usage": usage} if reply.tells_usage else {}),
             }
         )

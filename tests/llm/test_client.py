@@ -242,6 +242,14 @@ def test_a_request_that_is_too_large_does_not_wait(llm: FakeLlm, answer: Respons
     assert not error_of(profile(llm)).too_large
 
 
+def test_a_tool_call_with_nothing_in_the_place_of_its_id(llm: FakeLlm) -> None:
+    function = {"name": "f", "arguments": None}
+    llm.reply = lambda _: Reply(tool_calls=({"id": None, "function": function},))
+    (call,) = ask(profile(llm)).tool_calls
+    assert (call.name, call.arguments) == ("f", "")
+    assert call.id
+
+
 def test_answers_that_are_none_are_paid_all_the_same(llm: FakeLlm) -> None:
     paid = Usage(input=1200, cached=1000, output=30)
     llm.reply = lambda _: Reply("{", finish_reason="length")
@@ -297,7 +305,7 @@ def test_usage_that_is_missing_or_odd(llm: FakeLlm) -> None:
             }
         ),
     ]
-    assert ask(profile(llm)).usage == Usage()
+    assert ask(profile(llm)).usage is None  # which is something else than nothing
     assert ask(profile(llm)).usage == Usage(input=5, output=2)
     done = ask(profile(llm))
     assert done.usage == Usage(input=5, cached=5)

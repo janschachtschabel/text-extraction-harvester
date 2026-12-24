@@ -148,7 +148,9 @@ def test_calls_keep_to_the_budget(harness: Harness, monkeypatch: pytest.MonkeyPa
 def test_calls_and_batches_do_not_starve_each_other(
     database: Database, secrets: SecretBox, rate_limit: int, pages: int
 ) -> None:
-    harness = Harness(database, secrets, scale=600)
+    """On a clock that only waiting moves, so a busy machine has no part in it. Still caught: a
+    run that calls hold up, calls that a run holds up, and more requests than allowed."""
+    harness = Harness(database, secrets, simulated=True)
 
     async def test() -> None:
         with harness.fake(rate_limit_per_minute=rate_limit) as fake:
@@ -157,7 +159,7 @@ def test_calls_and_batches_do_not_starve_each_other(
                 "Run", urls(pages), OPTIONS, pages_per_minute=6000, pages_at_once=200
             )
             async with harness.running():
-                await harness.until(lambda: harness.state() == "ready")
+                await harness.simulate_until(lambda: harness.state() == "ready", 60)
 
                 async def call_without_end() -> None:
                     while True:
@@ -165,14 +167,12 @@ def test_calls_and_batches_do_not_starve_each_other(
 
                 callers = [asyncio.create_task(call_without_end()) for _ in range(5)]
                 began = harness.time.timestamp()
-                await harness.until(lambda: harness.finished(run_id), seconds=30)
+                await harness.simulate_until(lambda: harness.finished(run_id), 1800)
                 ended = harness.time.timestamp()
                 for caller in callers:
                     caller.cancel()
                 await asyncio.gather(*callers, return_exceptions=True)
-            assert (
-                busiest_minute([call.at for call in fake.calls]) <= rate_limit + 1
-            )  # the clock runs fast
+            assert busiest_minute([call.at for call in fake.calls]) <= max(1, 0.7 * rate_limit)
             during = [at for at in extract_times(fake) if began <= at <= ended]
             budget = RequestBudget()
             budget.per_minute = rate_limit

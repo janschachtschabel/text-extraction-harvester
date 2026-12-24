@@ -7,6 +7,7 @@ from datetime import datetime
 from typing import Final
 
 from harvester.proposals.kinds import Line, LineChoice, Selection, SinglePage
+from harvester.sources.service import MAX_CHOICES
 from harvester.sources.tree import Rules, rule_for
 
 _SAID: Final[Mapping[str, bool | None]] = {"take": True, "leave": False, "unsure": None}
@@ -47,7 +48,9 @@ def laid_over(
     - A folder that is new since the judgement, in one whose parts have lines of their own, gets a
       line that asks. In a folder that was judged as a whole it follows this verdict.
     - A rule that would be replaced without a word gets a line, too, and says what it says now.
-    - A single page that a user has decided in the meantime is left out."""
+    - A single page that a user has decided in the meantime is left out.
+
+    With very many rules of users it can have more lines than `Selection` allows."""
     numbers = iter(range(max((one.number for one in selection.lines), default=0) + 1, 10**9))
     lines = {(one.node, one.origin): one for one in selection.lines if one.is_rule}
     said: dict[bool | None, LineChoice] = {True: "take", False: "leave", None: "ask"}
@@ -69,7 +72,9 @@ def laid_over(
 
     add_own_rules()
     if selection.among == "all":
-        new, too_many = _new_folders(places, lines, rules, judged_at)
+        others = sum(not one.is_rule for one in selection.lines)
+        room = min(MOST_NEW, MAX_CHOICES - len(lines) - others)
+        new, too_many = _new_folders(places, lines, rules, judged_at, max(room, 0))
         for node in new:
             lines[node, ""] = Line(
                 number=next(numbers), node=node, verdict="unsure", note="new", choice="ask"
@@ -84,11 +89,9 @@ def laid_over(
         if (found := rule_for(keys, place.node, place.origin)) is not None:
             counts[found] += place.pages
     split = _split(lines)
-    others = iter([one for one in selection.lines if not one.is_rule])
+    rest = iter([one for one in selection.lines if not one.is_rule])
     kept: list[Line] = [lines[key] for key in added]
-    kept += [
-        lines[one.node, one.origin] if one.is_rule else next(others) for one in selection.lines
-    ]
+    kept += [lines[one.node, one.origin] if one.is_rule else next(rest) for one in selection.lines]
     result = []
     for line in kept:
         singles = tuple(one for one in line.singles if _still_counts(one, pages, judged_at))
@@ -106,6 +109,7 @@ def _new_folders(
     lines: Mapping[tuple[str, str], Line],
     rules: Rules,
     judged_at: datetime,
+    most: int,
 ) -> tuple[list[str], set[tuple[str, str]]]:
     """The highest folders that hold only new pages and have no verdict; and the lines whose
     folder has more of them than fit, so that their verdict cannot stand for all."""
@@ -132,8 +136,8 @@ def _new_folders(
             found[folder] += place.pages
             above[folder] = key
     shown = [folder for folder, _ in found.most_common()]
-    too_many = {above[one] for one in shown[MOST_NEW:]}
-    return shown[:MOST_NEW], {key for key in too_many if key is not None}
+    too_many = {above[one] for one in shown[most:]}
+    return shown[:most], {key for key in too_many if key is not None}
 
 
 def _folders(node: str) -> Iterator[str]:

@@ -7,9 +7,11 @@ from pydantic import ValidationError
 
 from harvester.metadata.errors import DefinitionError
 from harvester.proposals.kinds import Kind, as_json, parse_payload
+from harvester.sources.service import MAX_CHOICES
 from harvester.updates.schedule import ScheduleInputError
 from proposals.conftest import line
 
+ONE = {"page_id": 4, "verdict": "take", "take": True}
 FULL: dict[Kind, dict[str, Any]] = {
     "selection": {"lines": [line(1, "/blog/", "take")]},
     "source": {"kind": "website", "start_url": "https://e.example"},
@@ -53,6 +55,19 @@ def test_no_kind_can_delete(kind: Kind, name: str) -> None:
         ("selection", {"lines": [line(1, "/a/", "take"), line(2, "/a/", "leave")]}),
         ("selection", {"lines": [line(1, "/a", "take")]}),
         ("selection", {"lines": [line(1, "/a/", "reject")]}),
+        ("selection", {"lines": [line(1, "/a/", "take", singles=[ONE, ONE])]}),
+        (
+            "selection",
+            {
+                "lines": [
+                    line(n, f"/{n}/", "take", singles=[ONE | {"take": n == 1}]) for n in (1, 2)
+                ]
+            },
+        ),
+        ("selection", {"lines": [line(1, "/a/", "take", singles=[ONE | {"page_id": 2**63}])]}),
+        ("selection", {"lines": [line(n, f"/{n}/", "take") for n in range(1, MAX_CHOICES + 2)]}),
+        ("metadata", {"set_id": 2**63}),
+        ("metadata", {"set_id": 0}),
     ],
 )
 def test_what_is_refused(kind: Kind, changes: dict[str, Any]) -> None:
@@ -71,4 +86,5 @@ def test_a_set_and_a_schedule_that_make_no_sense() -> None:
 def test_single_pages_need_no_folder() -> None:
     singles = [{"page_id": 4, "verdict": "leave", "take": False}]
     one = {"number": 1, "is_rule": False, "verdict": "mixed", "choice": "ask", "singles": singles}
-    parse_payload("selection", {"lines": [one, one | {"number": 2}]})
+    other = one | {"number": 2, "singles": [singles[0] | {"page_id": 5}]}
+    parse_payload("selection", {"lines": [one, other]})

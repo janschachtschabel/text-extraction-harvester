@@ -37,11 +37,13 @@ from harvester.sources.errors import (
     AdminNeededError,
     NothingToReadError,
     SourceBusyError,
+    SourceChangedError,
     SourceInputError,
     SourceNotFoundError,
 )
 from harvester.sources.models import Discovery, Source
 from harvester.sources.service import (
+    MAX_CHOICES,
     SourceDraft,
     SourceLlm,
     SourceMetadata,
@@ -217,6 +219,28 @@ def test_rights_of_the_moment(
     assert proposals.get(one, ANNA).problem is None
 
 
+def test_a_user_who_was_switched_off_decides_nothing(
+    proposals: ProposalService, add: Add, site: int, database: Database
+) -> None:
+    known = page_id(database, "/blog/1")
+    page = {"page_id": known, "verdict": "take", "take": True}
+    one = add("selection", {"lines": [line(1, "/blog/", "ask", singles=[page])]}, site)
+    with database.write() as session:
+        session.execute(update(User).where(User.id == BEN).values(active=False))
+    before = proposals.get(one, ANNA)
+    calls: list[Callable[[], object]] = [
+        lambda: proposals.confirm(one, BEN),
+        lambda: proposals.decline(one, BEN),
+        lambda: proposals.refresh(one, BEN),
+        lambda: proposals.choose(one, 1, "leave", BEN),
+        lambda: proposals.choose_page(one, known, False, BEN),
+    ]
+    for call in calls:
+        with pytest.raises(UserInactiveError):
+            call()
+    assert proposals.get(one, ANNA) == before
+
+
 def test_a_chat_belongs_to_its_user(
     proposals: ProposalService, add: Add, site: int, chat: int
 ) -> None:
@@ -316,9 +340,11 @@ def test_working_at_start_is_unclear(
 
     assert proposals.get(one, BEN).state == "unclear"
     assert proposals.get(other, BEN).state == "open"
-    for call in (proposals.confirm, proposals.decline):
-        with pytest.raises(ProposalOverError):
-            call(one, BEN)
+    with pytest.raises(ProposalOverError):
+        proposals.confirm(one, BEN)
+    # Who has looked puts it away.
+    proposals.decline(one, BEN)
+    assert proposals.get(one, BEN).state == "declined"
 
 
 def test_a_refusal_leaves_it_open(
@@ -335,6 +361,81 @@ def test_a_refusal_leaves_it_open(
         proposals.confirm(other, BEN)
     view = proposals.get(other, BEN)
     assert (view.state, view.problem) == ("open", "busy")
+
+
+def test_a_refused_one_does_not_come_back_beside_a_newer_one(
+    proposals: ProposalService,
+    sources: SourceService,
+    add: Add,
+    site: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    one = add("selection", SELECTION, site)
+    newer: list[int] = []
+
+    def refuse(*_: object, **__: object) -> None:
+        newer.append(add("selection", SELECTION, site))
+        raise SourceBusyError
+
+    monkeypatch.setattr(sources, "apply_selection", refuse)
+    with pytest.raises(SourceBusyError):
+        proposals.confirm(one, BEN)
+    assert proposals.get(one, BEN).state == "replaced"
+    assert proposals.get(newer[0], BEN).state == "open"
+
+
+@pytest.mark.parametrize("goes", ["chat", "source"])
+def test_what_it_was_for_goes_during_the_change(
+    proposals: ProposalService,
+    sources: SourceService,
+    add: Add,
+    site: int,
+    chat: int,
+    database: Database,
+    monkeypatch: pytest.MonkeyPatch,
+    goes: str,
+) -> None:
+    """The change is made, so nobody hears that it has failed."""
+    told = proposals.on_decided = Mock()
+    apply_selection = sources.apply_selection
+
+    def apply_and_lose(*given: Any, **named: Any) -> Any:
+        done = apply_selection(*given, **named)
+        with database.write() as session:
+            session.execute(delete(Chat if goes == "chat" else Source))
+        return done
+
+    monkeypatch.setattr(sources, "apply_selection", apply_and_lose)
+    one = add("selection", SELECTION, site, chat_id=chat)
+
+    assert proposals.confirm(one, BEN).figures["selected"] == 2
+
+    if goes == "chat":
+        told.assert_not_called()
+        assert decisions(database, site)["/blog/1"] == "selected"
+        return
+    view = proposals.get(one, BEN)
+    assert (view.state, view.source_id) == ("accepted", None)
+    told.assert_called_once_with(view)
+
+
+def test_the_chat_goes_before_a_refusal(
+    proposals: ProposalService,
+    sources: SourceService,
+    add: Add,
+    site: int,
+    chat: int,
+    database: Database,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def lose(*_: object, **__: object) -> None:
+        with database.write() as session:
+            session.execute(delete(Chat))
+        raise SourceChangedError
+
+    monkeypatch.setattr(sources, "apply_selection", lose)
+    with pytest.raises(ProposalOverError):
+        proposals.confirm(add("selection", SELECTION, site, chat_id=chat), BEN)
 
 
 def test_an_error_nobody_expects(
@@ -582,6 +683,22 @@ def test_refresh_costs_no_call(
     assert decisions(database, site)["/news/1"] == "open"
     with pytest.raises(ProposalOverError):
         proposals.refresh(one, BEN)
+
+
+def test_a_refresh_that_has_no_room_changes_nothing(
+    proposals: ProposalService, sources: SourceService, add: Add, site: int, clock: Clock
+) -> None:
+    lines = [line(n, f"/{n}/", "take") for n in range(1, MAX_CHOICES)]
+    one = add("selection", {"lines": [*lines, line(MAX_CHOICES, "/", "leave")]}, site)
+    find(sources, site, *(f"/{n}/x" for n in range(1, MAX_CHOICES)))
+    clock.advance(minutes=1)
+    sources.decide_node(site, "e.example/shop/", "", take=True)  # would need a line of its own
+    with pytest.raises(ProposalOverError) as caught:
+        proposals.refresh(one, BEN)
+    assert caught.value.problem == "changed"
+    payload = proposals.get(one, BEN).payload
+    assert isinstance(payload, Selection)
+    assert len(payload.lines) == MAX_CHOICES
 
 
 def test_refresh_replaces_the_open_one(

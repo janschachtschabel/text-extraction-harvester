@@ -28,7 +28,9 @@ from harvester.llm.profiles import ProfileData
 from harvester.proposals.kinds import Among
 from harvester.proposals.models import Proposal
 from harvester.secrets import SecretBox
+from harvester.selection.errors import JudgementNotFoundError, JudgementOpenError
 from harvester.selection.models import Judgement
+from harvester.selection.service import SelectionService
 from harvester.settings import Settings
 from harvester.sources.models import Page, Source
 from harvester.sources.service import FoundPage, SourceDraft
@@ -68,8 +70,11 @@ class FakeSelection:
         chat_id: int | None = None,
     ) -> int:
         state = self._app.state
-        self.begun.append((source_id, wish, among))
+        is_open = (Judgement.source_id == source_id, Judgement.state == "waiting")
         with state.database.write() as session:
+            if (other := session.scalar(select(Judgement.id).where(*is_open))) is not None:
+                raise JudgementOpenError(other)
+            self.begun.append((source_id, wish, among))
             row = Judgement(
                 **{"source_id": source_id, "chat_id": chat_id, "among": among, "wish": wish},
                 **{"automatic": False, "created_by": by, "created_at": state.now()},
@@ -104,18 +109,20 @@ class FakeSelection:
 
     def get(self, judgement_id: int) -> Judged:
         with self._app.state.database.read() as session:
-            row = session.get_one(Judgement, judgement_id)
+            row = session.get(Judgement, judgement_id)
+            if row is None:
+                raise JudgementNotFoundError
             query = select(Proposal.id).where(Proposal.judgement_id == judgement_id)
             return Judged(row.reason, session.scalar(query))
 
     def cancel(self, judgement_id: int) -> None:
-        self.cancelled.append(judgement_id)
         with self._app.state.database.write() as session:
-            session.execute(
-                update(Judgement)
-                .where(Judgement.id == judgement_id, Judgement.state == "waiting")
-                .values(state="cancelled")
-            )
+            row = session.get(Judgement, judgement_id)
+            if row is None:
+                raise JudgementNotFoundError
+            self.cancelled.append(judgement_id)
+            if row.state == "waiting":
+                row.state = "cancelled"
 
 
 class Stage:
@@ -298,6 +305,28 @@ class LiveStage(Stage):
             for one in self.worker.calls
             if one.path not in ("/v1/info", "/health", "/v1/version")
         ]
+
+
+class RealStage(Stage):
+    """With the real judgements. A new start is one for them, too."""
+
+    def renew(self) -> ChatService:
+        state = self.app.state
+        self.selection: Any = SelectionService(
+            *(state.database, state.sources, state.dispatcher, state.llm_caller, state.proposals),
+            self.clock,
+            sleep=self._sleep,
+        )
+        return super().renew()
+
+    @contextlib.asynccontextmanager
+    async def running(self) -> AsyncIterator[None]:
+        async with super().running():
+            self.selection.start()
+            try:
+                yield
+            finally:
+                await self.selection.stop()
 
 
 HOME = "https://example.org/"

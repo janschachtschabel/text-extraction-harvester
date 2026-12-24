@@ -39,6 +39,7 @@ type ChatMessage = Mapping[str, Any]
 
 TOTAL_SECONDS: float = 120
 _CONNECT_SECONDS: Final = 10
+PER_TOKEN: Final = 3.5  # characters, as in `text.fit`
 MOST_TOKENS: Final = 100_000_000  # of one call that are believed; more is a broken endpoint
 _MAX_MODEL: Final = 200  # characters of its name
 _MAX_RETRY_AFTER: Final = 3600.0
@@ -122,9 +123,38 @@ class ToolCall:
 class Completion:
     text: str
     tool_calls: tuple[ToolCall, ...]
-    usage: Usage
+    usage: Usage | None  # None: the endpoint has not told it; see `paid_for`
     model: str  # as the endpoint names it
     finish_reason: str | None
+
+
+def about_tokens(*parts: object) -> int:
+    """How many tokens these have at most, about."""
+    return int(len(json.dumps(parts, ensure_ascii=False)) / PER_TOKEN) + 1
+
+
+def paid_for(
+    done: Completion | LlmError,
+    messages: Sequence[ChatMessage],
+    schema: Mapping[str, Any] | None,
+    max_tokens: int,
+    tools: Sequence[Mapping[str, Any]] | None = None,
+) -> Usage | None:
+    """What a call has used, as the endpoint says. Some never say it; then about as much as was
+    sent and has come back, or no cap would ever be reached. None: there was no answer to pay."""
+    if done.usage is not None:
+        return done.usage
+    if isinstance(done, Completion):
+        parts = [
+            done.text,
+            *(text for one in done.tool_calls for text in (one.name, one.arguments)),
+        ]
+        written = math.ceil(sum(map(len, parts)) / PER_TOKEN)
+    elif done.status is None and done.kind in ("refused", "cut_off"):  # by an answer
+        written = max_tokens if done.kind == "cut_off" else 0
+    else:
+        return None
+    return Usage(input=about_tokens(messages, schema, tools), output=written)
 
 
 def cost(usage: Usage, profile: Profile) -> Decimal | None:
@@ -183,11 +213,11 @@ def request_of(
 
 class _Function(BaseModel):
     name: str
-    arguments: str = ""
+    arguments: str | None = None
 
 
 class _Call(BaseModel):
-    id: str = ""
+    id: str | None = None
     function: _Function
 
 
@@ -212,7 +242,9 @@ class _Usage(BaseModel):
     completion_tokens: int | None = None
     prompt_tokens_details: _PromptDetails | None = None
 
-    def read(self) -> Usage:
+    def read(self) -> Usage | None:
+        if not self.prompt_tokens:  # no request has none, so this says nothing
+            return None
         details = self.prompt_tokens_details or _PromptDetails()
         whole = _count(self.prompt_tokens, MOST_TOKENS)
         cached = _count(details.cached_tokens, whole)
@@ -262,10 +294,10 @@ def _calls(raw: Sequence[_Call]) -> tuple[ToolCall, ...]:
     or the same one again."""
     calls: dict[str, ToolCall] = {}
     for one in raw:
-        call_id = _clean(one.id)
+        call_id = _clean(one.id or "")
         if not call_id or call_id in calls:
             call_id = f"call_{uuid4().hex[:24]}"
-        name, arguments = _clean(one.function.name), _clean(one.function.arguments)
+        name, arguments = _clean(one.function.name), _clean(one.function.arguments or "")
         calls[call_id] = ToolCall(call_id, name, arguments)
     return tuple(calls.values())
 

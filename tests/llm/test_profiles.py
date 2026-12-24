@@ -501,6 +501,19 @@ def test_a_call_that_does_not_fit_is_none(
     assert run_check(profiles, llm).tools == "steps"
 
 
+@pytest.mark.parametrize("status", [429, 500, 503, 504])
+def test_trouble_that_passes_says_nothing_about_tools(
+    profiles: ProfileService, llm: FakeLlm, status: int
+) -> None:
+    def fails_later(_: dict[str, Any]) -> Reply:
+        llm.failures = [failure(status)]
+        return Reply(json.dumps({"capital": "Paris", "country": "France"}))
+
+    llm.reply = fails_later
+    found = run_check(profiles, llm)
+    assert (found.problem, found.mode, found.tools) == (None, "schema", None)
+
+
 def test_a_slow_answer_about_tools_does_not_fail_the_check(
     profiles: ProfileService, llm: FakeLlm, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -511,7 +524,7 @@ def test_a_slow_answer_about_tools_does_not_fail_the_check(
         return Reply(json.dumps({"capital": "Paris", "country": "France"}))
 
     llm.reply = slow_later
-    assert (run_check(profiles, llm).problem, run_check(profiles, llm).tools) == (None, "steps")
+    assert (run_check(profiles, llm).problem, run_check(profiles, llm).tools) == (None, None)
 
 
 def test_which_profile_the_chat_uses(profiles: ProfileService, database: Database) -> None:

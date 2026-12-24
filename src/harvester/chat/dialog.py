@@ -22,7 +22,7 @@ from typing import Any, Final, Literal, cast
 from harvester.chat import prompt
 from harvester.chat.models import ChatMessage
 from harvester.chat.specs import SPECS, Spec
-from harvester.llm.caller import PER_TOKEN
+from harvester.llm.client import PER_TOKEN
 
 type Role = Literal["user", "assistant", "tool", "event"]
 type Way = Literal["native", "steps"]

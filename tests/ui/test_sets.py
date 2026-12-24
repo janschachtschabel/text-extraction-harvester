@@ -482,9 +482,14 @@ def test_the_largest_template_is_fast(app: FastAPI, ben: TestClient) -> None:
         lambda: ben.post(f"/metadata/sets/{set_id}/fields", data=data, headers=HTMX),
     ]
     for call in calls:
-        began = time.monotonic()
-        assert call().status_code == 200
-        assert time.monotonic() - began < 1
+        # The best of three, since something else may want the machine; what is slow by itself is
+        # so each time.
+        times = []
+        for _ in range(3):
+            began = time.monotonic()
+            assert call().status_code == 200
+            times.append(time.monotonic() - began)
+        assert min(times) < 1, times
 
 
 # Two people

@@ -200,10 +200,11 @@ def test_pages_and_groups(stage: Stage) -> None:
         use("list_pages", ALL_PAGES),
         use("list_pages", ALL_PAGES | {"text": "blog"}, check=shown),
         use("list_groups", {"folder": None}, check=lambda sent: _has(sent, "3 pages, part 1 of 1")),
-        use("list_groups", lambda sent: {"folder": sent.number("e.example/ |")}),
+        use("list_groups", lambda sent: {"folder": sent.number("e.example/blog/ |")}),
         use(
             "list_pages",
             lambda sent: ALL_PAGES | {"group": sent.number("e.example/blog/ |")},
+            check=lambda sent: _has(sent, "no groups below this folder"),
         ),
         use("list_pages", ALL_PAGES | {"show": "selected"}, check=lambda s: _has(s, "3 pages,")),
         say("Gut.", lambda sent: _has(sent, "no such pages")),
@@ -212,6 +213,9 @@ def test_pages_and_groups(stage: Stage) -> None:
     first, second = stage.results()[:2]
     (line,) = [one for one in first.splitlines() if "/blog/2 " in one]
     assert line in second
+    groups = stage.results()[2]
+    assert "e.example/blog/ | 3 pages, none selected | such as: " in groups
+    assert "e.example/ (the rest of this folder) | 1 pages, none selected" in groups
 
 
 def test_a_group_of_another_source(stage: Stage) -> None:

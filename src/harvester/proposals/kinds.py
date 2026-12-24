@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, model_validator
 from harvester.metadata.definition import SetDefinition, Strict, parse_definition
 from harvester.previews.paths import PreviewMode
 from harvester.sources.search import Period, SearchOrder
-from harvester.sources.service import MAX_CAP, SETTINGS, SourceDraft
+from harvester.sources.service import MAX_CAP, MAX_CHOICES, SETTINGS, SourceDraft
 from harvester.updates.schedule import Every, Schedule
 from harvester.workers.client import Format, Mode, Scope
 
@@ -31,16 +31,17 @@ type Among = Literal["all", "open", "selected"]
 TAKES: Final[Mapping[LineChoice, bool | None]] = {"take": True, "leave": False, "ask": None}
 MAX_WISH: Final = 4000  # signs
 MAX_REASON: Final = 500
-_MAX_LINES: Final = 1000
+_MAX_ID: Final = 2**63 - 1  # that the database can hold
 
 type Wish = Annotated[str, Field(max_length=MAX_WISH)]
+type RowId = Annotated[int, Field(ge=1, le=_MAX_ID)]
 type Reason = Annotated[str, Field(max_length=MAX_REASON)]
 
 
 class SinglePage(Strict):
     """A decision about one page, which changes no rule."""
 
-    page_id: int
+    page_id: RowId
     verdict: Literal["take", "leave", "unsure"]
     reason: Reason = ""
     take: bool | None = None  # as the user has it now; None: what the line says
@@ -73,17 +74,20 @@ class Line(Strict):
 class Selection(Strict):
     wish: Wish = ""
     among: Among = "all"
-    lines: tuple[Line, ...] = Field(max_length=_MAX_LINES)
+    lines: tuple[Line, ...] = Field(max_length=MAX_CHOICES)
     # Pages that were found later are new to the verdicts. None: when it was stored.
     judged_at: datetime | None = None
 
     @model_validator(mode="after")
-    def _numbers_and_folders_are_there_once(self) -> Self:
+    def _nothing_is_there_twice(self) -> Self:
         if len({one.number for one in self.lines}) < len(self.lines):
             raise ValueError("two lines have the same number")
         rules = [(one.node, one.origin) for one in self.lines if one.is_rule]
         if len(set(rules)) < len(rules):
             raise ValueError("two lines are about the same folder")
+        pages = [single.page_id for one in self.lines for single in one.singles]
+        if len(set(pages)) < len(pages):
+            raise ValueError("a page is named twice")
         return self
 
 
@@ -129,7 +133,7 @@ class NewSource(Strict):
 
 
 class MetadataValues(Strict):
-    set_id: int | None  # None: the template with the data of the page alone
+    set_id: RowId | None  # None: the template with the data of the page alone
     extension: str | None
     llm: bool
     cap: Decimal | None = Field(default=None, gt=0, le=MAX_CAP)  # USD; None: as it is

@@ -209,6 +209,9 @@ def upgrade() -> None:
     # SQLite copies the table for this; nothing refers to it.
     with op.batch_alter_table("selection_rules") as batch:
         batch.alter_column("take", existing_type=sa.Boolean(), nullable=True)
+    op.create_index(
+        op.f("ix_pages_source_id_origin_decided_by"), "pages", ["source_id", "origin", "decided_by"]
+    )
     op.add_column("pages", sa.Column("doubt", sa.String(), nullable=True))
     op.create_index(op.f("ix_pages_source_id_moved_at"), "pages", ["source_id", "moved_at"])
     op.add_column("sources", sa.Column("wish", sa.String(), nullable=True))
@@ -241,7 +244,9 @@ def downgrade() -> None:
     op.drop_column("sources", "wish")
     op.drop_index(op.f("ix_pages_source_id_moved_at"), "pages")
     op.drop_column("pages", "doubt")
+    op.drop_index(op.f("ix_pages_source_id_origin_decided_by"), "pages")
     # What such a rule holds back is open already.
+    op.execute("UPDATE pages SET decided_by = NULL WHERE decision = 'open'")
     op.execute("DELETE FROM selection_rules WHERE take IS NULL")
     with op.batch_alter_table("selection_rules") as batch:
         batch.alter_column("take", existing_type=sa.Boolean(), nullable=False)

@@ -97,6 +97,8 @@ type SourceKind = Literal["website", "list", "search"]
 type ReadState = Literal["success", "partial", "failed"]
 
 MAX_PAGES: Final = 200_000  # of a source
+# Of a selection. SQLite takes conditions that are at most 1000 deep, and each folder is one more.
+MAX_CHOICES: Final = 500
 SETTINGS: Final = ("name", "format", "mode", "preview", "languages", "pages_per_minute")
 MAX_DEPTH: Final = 10
 MAX_OVERVIEW_URLS: Final = 50
@@ -440,15 +442,22 @@ def selection_mark(session: Session, source_id: int) -> str:
     """See `SourceService.selection_mark`."""
     _source(session, source_id)
     rules = sorted((*key, take) for key, take in _rules(session, source_id).items())
-    is_gone = Page.gone_at.is_not(None)
-    pages = session.execute(
-        # The newest id tells when one page has come and another one has gone.
-        select(Page.decision, is_gone, func.count(), func.max(Page.id))
-        .where(Page.source_id == source_id)
-        .group_by(Page.decision, is_gone)
-        .order_by(Page.decision, is_gone)
-    )
-    counts = [list(row) for row in pages]
+    # Two questions, each of which an index answers alone.
+    states = (Page.decision, Page.gone_at.is_not(None))
+    places = (Page.origin, Page.decided_by)
+    counts = [
+        [
+            list(row)
+            for row in session.execute(
+                # The newest id tells when one page has come and another one has gone.
+                select(*kinds, func.count(), func.max(Page.id))
+                .where(Page.source_id == source_id)
+                .group_by(*kinds)
+                .order_by(*kinds)
+            )
+        ]
+        for kinds in (states, places)
+    ]
     moved_at = session.scalar(select(func.max(Page.moved_at)).where(Page.source_id == source_id))
     text = json.dumps([rules, counts, None if moved_at is None else moved_at.isoformat()])
     return hashlib.sha256(text.encode()).hexdigest()[:16]
@@ -1035,10 +1044,10 @@ class SourceService:
         def decided(node: str, origin: str) -> tuple[Decision, str | None]:
             if decision is not None:
                 return decision, "user"
-            by_rule = decide(rules, node, origin)
-            if takes_all and rule_for(rules, node, origin) is None:
-                return "selected", "user"  # who has said so once for all new hits
-            return by_rule, None if by_rule == "open" else "rule"
+            if rule_for(rules, node, origin) is not None:
+                return decide(rules, node, origin), "rule"
+            # Else a user has said so once for all new hits.
+            return ("selected", "user") if takes_all else ("open", None)
 
         new, seen, refilled = [], [], []
         for row in added:
@@ -1155,8 +1164,9 @@ class SourceService:
             _set_decision(session, _matching(source_id, filter), take, "user", self._now())
 
     def selection_mark(self, source_id: int) -> str:
-        """Another one whenever a rule, the pages or the decisions about them are, for
-        ``apply_selection``. Read it before what a proposal is made from."""
+        """Another one whenever a rule, the pages, where they were found, or the decisions about
+        them and who has made these are others, for ``apply_selection``. Read it before what a
+        proposal is made from."""
         with self._database.read() as session:
             return selection_mark(session, source_id)
 
@@ -1177,10 +1187,12 @@ class SourceService:
         source are ignored. ``wish``: see ``create``; None leaves it as it is.
 
         `SourceChangedError` if ``seen`` is not the ``selection_mark`` any more, and
-        `SourceBusyError` as in ``update``."""
+        `SourceBusyError` as in ``update``. At most `MAX_CHOICES`."""
         rules = {(one.node, one.origin): one.take for one in choices}
         if any(node.find("/") < 1 or not node.endswith("/") for node, _ in rules):
             raise NodeNotFoundError
+        if len(rules) > MAX_CHOICES:
+            raise ValueError("too many choices")
         now, rule = self._now(), SelectionRule
         with self._database.write() as session:
             self.refuse_changing(session, source_id)
@@ -1541,13 +1553,14 @@ def _decide_by(
     ordered = sorted(rules, key=lambda key: (-len(key[0]), not key[1]))
     words = {True: "selected", False: "rejected", None: "open"}
     decision = case(*((covered(*key), words[rules[key]]) for key in ordered))
-    by = case((decision == "open", None), else_="rule")
     moves = (Page.decision == "selected") != (decision == "selected")
-    changes = or_(Page.decision != decision, Page.decided_by.is_distinct_from(by))
+    changes = or_(Page.decision != decision, Page.decided_by.is_distinct_from("rule"))
     is_meant = or_(*(covered(*key) for key in _outermost(rules)))
     session.execute(
         update(Page)
         .where(Page.source_id == source_id, is_meant, *others, changes)
-        .values(decision=decision, decided_by=by, moved_at=case((moves, now), else_=Page.moved_at)),
+        .values(
+            decision=decision, decided_by="rule", moved_at=case((moves, now), else_=Page.moved_at)
+        ),
         execution_options={"synchronize_session": False},
     )

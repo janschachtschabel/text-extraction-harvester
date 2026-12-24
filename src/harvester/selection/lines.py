@@ -7,9 +7,9 @@ from typing import Any, Final
 from harvester.proposals.kinds import Line, LineChoice, LineNote, SinglePage, Verdict
 from harvester.selection.groups import Group
 from harvester.selection.progress import OwnRule, Progress
+from harvester.sources.service import MAX_CHOICES
 from harvester.sources.tree import Rules, rule_for
 
-MOST_LINES: Final = 1000  # as `Selection` allows
 _WHOLE: Final = 0.8  # share of misfits, from which their whole folder is offered
 _LEAST_FOLDER: Final = 5  # pages; a rule for fewer is more than was asked for
 _CHOICES: Final[Mapping[Verdict, LineChoice]] = {
@@ -148,7 +148,7 @@ def _with_rules(rows: list[dict[str, Any]], rules: Sequence[OwnRule]) -> list[di
         and (key := rule_for(keys, one.node, one.origin)) is not None
     ]
     others.sort(key=lambda pair: -pair[1].pages)
-    room = MOST_LINES - len(rows)
+    room = MAX_CHOICES - len(rows)
     untouched = {key for key, _ in others[room:]}
     for row in rows:
         if row["is_rule"] and (row["node"], row["origin"]) in untouched:

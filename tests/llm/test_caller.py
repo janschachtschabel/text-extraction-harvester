@@ -1,8 +1,10 @@
 """Paid calls for the chat and the selection."""
 
 import asyncio
+import contextlib
 import json
 from collections.abc import Awaitable, Callable, Iterator
+from dataclasses import replace
 from decimal import Decimal
 from typing import Any, get_args
 
@@ -211,6 +213,13 @@ def test_tools_that_are_not_there_are_remembered(setting: Setting) -> None:
     assert caller.state().tools == "native"
 
 
+def test_a_check_counts_more_than_what_was_noted_before_it(setting: Setting) -> None:
+    caller, profiles = setting.caller, setting.profiles
+    caller.note_tools("steps")
+    profiles.record_check(1, CheckResult(mode="json", tools="native"), profiles.get(1))
+    assert caller.state().tools == "native"
+
+
 def test_the_cap_holds_before_a_call(setting: Setting, llm: FakeLlm) -> None:
     # About 50 tokens to read and 500 to write: 0.00026 USD at the most.
     assert setting.fails(cap=Cap(Decimal("0.0002"), 10**9, None)).reason == "cap"
@@ -261,6 +270,106 @@ def test_two_at_once_cannot_pass_the_cap_together(setting: Setting, llm: FakeLlm
     cap = Cap(Decimal("0.0009"), 0, None)
     assert setting.fails(cap=cap).reason == "auth"
     setting.once(cap=cap)
+
+
+@pytest.mark.parametrize("has_prices", [True, False])
+def test_an_endpoint_that_does_not_tell_what_it_used(
+    setting: Setting, llm: FakeLlm, has_prices: bool
+) -> None:
+    """Without a number there would be no cap at all."""
+    if not has_prices:
+        data = ProfileData(
+            *("One", llm.url), price_input=None, price_cached=None, price_output=None
+        )
+        setting.profiles.update(1, data)
+    llm.reply = lambda _: Reply("x" * 1750, tells_usage=False)  # 500 tokens
+    cap = Cap(Decimal("0.0006"), 1200, None)
+    setting.once(cap=cap)
+    setting.once(cap=cap)
+    assert setting.fails(cap=cap).reason == "cap"
+    assert len(llm.bodies) == 2
+    used = setting.caller.used(chat_id=1)
+    assert used.calls == 2
+    assert 1000 < used.tokens < 1200
+    assert (used.cost > Decimal("0.0005")) == has_prices
+
+
+def test_what_is_booked_for_answers_without_a_number(setting: Setting, llm: FakeLlm) -> None:
+    def written(reply: Reply) -> int:
+        llm.reply = lambda _: replace(reply, tells_usage=False)
+        with contextlib.suppress(AskError):
+            setting.once(max_tokens=700)
+        return setting.rows()[-1].tokens_output
+
+    assert written(called("find", text="x" * 334)) == 100
+    assert written(Reply("{", finish_reason="length")) == 700
+    assert written(Reply(refusal="No.")) == 0
+    assert all(one.tokens_input > 20 for one in setting.rows())
+    # Where there was no answer, nothing was paid.
+    llm.failures = [failure(401)]
+    setting.fails()
+    assert len(setting.rows()) == 3
+
+
+def test_the_cap_of_a_chat_sees_the_open_calls_of_its_judgements(
+    setting: Setting, llm: FakeLlm
+) -> None:
+    llm.latency = 0.3
+    llm.reply = lambda _: Reply("x", input=50, cached=0, output=500)
+    cap = Cap(Decimal("0.0003"), 0, None)  # room for one
+
+    async def both() -> None:
+        judging = asyncio.create_task(setting.ask(cap=cap, judgement_id=2))
+        while not llm.bodies:  # noqa: ASYNC110
+            await asyncio.sleep(0.005)
+        with pytest.raises(AskError) as caught:
+            await setting.ask(cap=cap)
+        assert caught.value.reason == "cap"
+        await setting.ask(cap=cap, chat_id=2)
+        await judging
+
+    asyncio.run(both())
+    assert setting.caller.used(chat_id=1).cost <= cap.usd
+
+
+def test_calls_that_wait_go_to_the_profile_of_that_moment(setting: Setting, llm: FakeLlm) -> None:
+    """Whoever switches a host off does not want it to get another text."""
+    with FakeLlm() as other:
+        two = setting.profiles.create(ProfileData("Two", base_url=other.url), other.key).id
+        llm.latency = 0.3
+
+        async def all_of_them() -> list[Any]:
+            calls = [asyncio.create_task(setting.ask()) for _ in range(6)]
+            while len(llm.bodies) < 4:  # noqa: ASYNC110
+                await asyncio.sleep(0.005)
+            setting.profiles.set_enabled(1, False)
+            setting.profiles.use_for(two, "chat")
+            return await asyncio.gather(*calls)
+
+        assert len(asyncio.run(all_of_them())) == 6
+        assert (len(llm.bodies), len(other.bodies)) == (4, 2)
+    assert [one.profile_id for one in setting.rows()] == [1] * 4 + [two] * 2
+
+
+@pytest.mark.parametrize(
+    ("status", "is_chosen", "reason"),
+    [(429, True, "profile_off"), (500, True, "profile_off"), (429, False, "rate_limit")],
+)
+def test_no_second_try_with_a_profile_that_is_not_the_one_any_more(
+    setting: Setting, llm: FakeLlm, status: int, is_chosen: bool, reason: AskReason
+) -> None:
+    two = setting.profiles.create(ProfileData("Two", base_url=llm.url), llm.key).id
+
+    async def rest(_: float) -> None:
+        if is_chosen:
+            setting.profiles.set_enabled(1, False)
+        else:
+            setting.profiles.use_for(two, "chat")
+
+    setting.caller._sleep = rest
+    llm.failures = [failure(status)]
+    assert setting.fails().reason == reason
+    assert len(llm.bodies) == 1
 
 
 def test_four_at_once_and_the_sum(setting: Setting, llm: FakeLlm) -> None:

@@ -37,16 +37,15 @@ from harvester.accounts.models import User
 from harvester.chat import dialog, prompt
 from harvester.chat.dialog import Answer, Call, Message, Role, Way, content, message_of, pending
 from harvester.chat.errors import ChatBusyError, ChatInputError, ChatNotFoundError
+from harvester.chat.groups import ListedGroups, judged_groups
 from harvester.chat.models import Chat, ChatMessage
 from harvester.chat.specs import BY_NAME
 from harvester.chat.tools import (
     Context,
-    ListedGroups,
     Numbers,
     Result,
     SelectionJudge,
     Toolbox,
-    groups_of_tree,
     problem_of,
 )
 from harvester.db import Database
@@ -60,6 +59,7 @@ from harvester.proposals.service import ProposalService, ProposalView
 from harvester.queue.dispatcher import Dispatcher
 from harvester.queue.timing import Alarm, Sleep
 from harvester.records.service import RecordService
+from harvester.selection.errors import JudgementNotFoundError
 from harvester.selection.models import Judgement
 from harvester.sources.discovery import DiscoveryService
 from harvester.sources.errors import SourceNotFoundError
@@ -76,6 +76,7 @@ type EventCode = Literal[
     "proposal_accepted",
     "proposal_declined",
     "proposal_expired",
+    "proposal_added",  # a judgement that a user had go on has made it; "proposal_id" is the card
     "search_over",  # for the pages of a source: "state", "found", "error"
     "stopped",  # by the user
     "limit",  # of calls or tools in one answer
@@ -206,8 +207,8 @@ class ChatService:
         groups: ListedGroups | None = None,
         sleep: Sleep = asyncio.sleep,
     ) -> None:
-        """``groups``: how the pages of a source are divided for the model; else as in the
-        tree."""
+        """``groups``: how the pages of a source are divided for the model; else as for a
+        judgement."""
         self._database = database
         self._caller = caller
         self._proposals = proposals
@@ -219,7 +220,7 @@ class ChatService:
         self._tools = Toolbox(
             *(database, selection, sources, discoveries, records, metadata, updates),
             *(statistics, dispatcher, estimates, workers),
-            groups or groups_of_tree(sources),
+            groups or judged_groups(database),
             now,
             sleep,
         )
@@ -369,11 +370,15 @@ class ChatService:
     def remove(self, chat_id: int, user_id: int) -> None:
         """Delete the chat with its messages and cards."""
         with self._database.write() as session:
-            chat = _own(session, chat_id, user_id)
-            judgement_id = (chat.waits_for or {}).get("judgement")
+            _own(session, chat_id, user_id)
+            # Also one that the chat does not wait for: without it the card would be of the team.
+            query = select(Judgement.id).where(
+                Judgement.chat_id == chat_id, Judgement.state.in_(_JUDGING)
+            )
+            judgement_ids = session.scalars(query).all()
             session.execute(delete(Chat).where(Chat.id == chat_id))
         _log.info("chat_removed", chat_id=chat_id)
-        self._break_off(chat_id, judgement_id)
+        self._break_off(chat_id, *judgement_ids)
 
     def note(self, proposal: ProposalView) -> None:
         """For `ProposalService.on_decided`: a card was confirmed, declined, or found to have
@@ -483,17 +488,16 @@ class ChatService:
             with contextlib.suppress(RuntimeError):  # the loop has just been closed
                 self._loop.call_soon_threadsafe(self._alarm.ring)
 
-    def _break_off(self, chat_id: int, judgement_id: int | None) -> None:
+    def _break_off(self, chat_id: int, *judgement_ids: int | None) -> None:
         if self._loop is not None and self._main is not None:
             with contextlib.suppress(RuntimeError):
                 self._loop.call_soon_threadsafe(self._cancel, chat_id)
-        if judgement_id is not None:
-            self._cancel_judgement(judgement_id)
+        for judgement_id in judgement_ids:
+            if judgement_id is not None:
+                self._cancel_judgement(judgement_id)
 
     def _cancel_judgement(self, judgement_id: int) -> None:
-        with self._database.read() as session:
-            is_there = session.get(Judgement, judgement_id) is not None
-        if is_there:  # else it has gone with its source
+        with contextlib.suppress(JudgementNotFoundError):  # it has gone with its source
             self._selection.cancel(judgement_id)
 
     def _cancel(self, chat_id: int) -> None:
@@ -849,14 +853,15 @@ class ChatService:
     ) -> tuple[str, dict[str, Any]]:
         """What came of a judgement, for the model and for the message."""
         about: dict[str, Any] = {"tool": "suggest_selection", "judgement_id": judgement_id}
-        if state is None:
+        try:
+            judged = self._selection.get(judgement_id)
+        except JudgementNotFoundError:
             return "The source was removed, so there is no card.", about
-        judged = self._selection.get(judgement_id)
         if state != "done" or judged.proposal_id is None:
             why = {
                 "cancelled": "It was cancelled.",
                 "done": "There was no page to judge, or none that does not belong there.",
-            }.get(state, f"Reason: {judged.reason}.")
+            }.get(state or "", f"Reason: {judged.reason}.")
             return f"There is no card with a selection. {why}", about
         try:
             view = self._proposals.get(judged.proposal_id, user_id)
@@ -993,6 +998,7 @@ def _view(message: Message) -> MessageView:
         more.pop("numbers", None)
         return MessageView(
             *(message.id, message.role, "", message.at),
+            proposal_id=more["proposal_id"] if code == "proposal_added" else None,
             event=code,
             values=more,
         )

@@ -35,6 +35,7 @@ from sqlalchemy import exists, select
 from sqlalchemy.orm import Session
 
 from harvester.accounts.models import User
+from harvester.chat.cards import name_card
 from harvester.db import Database
 from harvester.llm.caller import AT_ONCE, Caller, Cap
 from harvester.llm.client import ChatMessage, Usage
@@ -796,7 +797,7 @@ class SelectionService:
         with self._database.write() as session:
             row = self._row(session, order)
             if lines:
-                self._proposals.add(
+                proposal_id = self._proposals.add(
                     session,
                     "selection",
                     payload,
@@ -806,6 +807,9 @@ class SelectionService:
                     chat_id=order.chat_id,
                     judgement_id=order.id,
                 )
+                if progress.goes_on and order.chat_id is not None:
+                    # A button has begun it, so nothing in the chat waits for the card.
+                    name_card(session, order.chat_id, proposal_id, self._now())
             row.state, row.progress, row.finished_at = "done", stored, self._now()
         _log.info(
             "judgement_over",

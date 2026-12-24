@@ -18,11 +18,12 @@ from functools import partial
 from typing import Any, Final, Literal, Protocol
 
 from pydantic import BaseModel, ValidationError
-from sqlalchemy import exists, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from harvester.chat import prompt
 from harvester.chat.dialog import Message
+from harvester.chat.groups import ListedGroups
 from harvester.chat.prompt import explain, line
 from harvester.chat.specs import (
     BY_NAME,
@@ -84,6 +85,7 @@ from harvester.queue.store import site_of
 from harvester.queue.timing import Sleep
 from harvester.records.models import Record, RecordText
 from harvester.records.service import RecordService
+from harvester.selection.errors import JudgementOpenError
 from harvester.selection.models import Judgement
 from harvester.sources.discovery import DiscoveryService
 from harvester.sources.errors import SourceBusyError, SourceInputError, SourceNotFoundError
@@ -111,11 +113,9 @@ READS: Final = 5  # pages that one turn may read
 SEARCHES: Final = 3
 _ROOM: Final = 7400  # of `MAX_RESULT` for the lines; the rest is for what we say about them
 _MOST_SOURCES: Final = 20
-_MOST_GROUPS: Final = 60
 _MOST_HITS: Final = 10
 _MOST_FIELDS: Final = 50
 _MOST_ERRORS: Final = 8
-_SAMPLES: Final = 3
 _PATIENCE: Final = timedelta(seconds=30)  # with a website or a worker that is busy
 _USUAL_CAP: Final = Decimal(5)  # USD, for a source without one, as its page suggests
 _OPEN: Final = ("waiting", "running")
@@ -150,35 +150,6 @@ class Judged(Protocol):
 
     @property
     def proposal_id(self) -> int | None: ...
-
-
-@dataclass(frozen=True)
-class ShownGroup:
-    """Pages of a source that belong together."""
-
-    node: str  # as in a rule of the selection, with the next one
-    origin: str
-    pages: int
-    now: Literal["all", "some", "none"]  # how many of them are selected
-    samples: Sequence[str] = ()
-    is_rest: bool = False  # what the other groups leave in this folder
-    more: int = 0  # not 0: it stands for so many further ones, and is no group itself
-
-
-type ListedGroups = Callable[[int, str | None], Sequence[ShownGroup]]
-
-
-def groups_of_tree(sources: SourceService) -> ListedGroups:
-    """The rows of the tree as groups."""
-
-    def groups(source_id: int, node: str | None) -> list[ShownGroup]:
-        return [
-            ShownGroup(row.key, row.origin, row.total, row.state, row.samples, more=row.more)
-            for row in sources.tree(source_id, node, _MOST_GROUPS)
-            if row.total
-        ]
-
-    return groups
 
 
 # What a tool gets and gives
@@ -516,13 +487,12 @@ class Toolbox:
                 else "This source has no pages yet."
             )
         for one in found:
-            if one.more:
-                lines.add(f"and {one.more} more groups with {one.pages} pages together")
-                continue
-            name = line(one.node, 150) + (f" ({line(one.origin, 80)})" if one.origin else "")
-            if one.is_rest:
+            name = line(one.node or "all other websites", 150) + (
+                f" ({line(one.origin, 80)})" if one.origin else ""
+            )
+            if one.is_rest and one.node:
                 name += " (the rest of this folder)"
-            samples = "; ".join(line(text, 80) for text in one.samples[:_SAMPLES])
+            samples = "; ".join(line(text, 80) for text in one.samples)
             text = f"{name} | {one.pages} pages, {one.now} selected | such as: {samples}"
             ref = (source_id, one.node, one.origin, one.is_rest)
             lines.number(numbers, "group", ref, text)
@@ -694,29 +664,26 @@ class Toolbox:
             raise RefusalError("This source is being removed.")
         with self._database.read() as session:
             begun = _begun(session, context, arguments.wish)
-            is_open = exists().where(
-                Judgement.source_id == source_id, Judgement.state.in_(("waiting", "judging"))
-            )
-            is_busy = session.scalar(select(is_open))
         if begun is not None:  # before a restart
             return Result("", judgement_id=begun)
-        if is_busy:
-            raise RefusalError(
-                "The pages of this source are being judged already, by somebody else or on the "
-                "page of the source. Wait until that is over."
-            )
         search = self._discoveries.latest(source_id)
         if not card.found and (search is None or search.state not in _OPEN):
             raise RefusalError(
                 "This source has no pages yet. The user can search for them on its page."
             )
-        judgement_id = self._selection.begin(
-            source_id,
-            context.user_id,
-            arguments.wish,
-            among=arguments.among,
-            chat_id=context.chat_id,
-        )
+        try:
+            judgement_id = self._selection.begin(
+                source_id,
+                context.user_id,
+                arguments.wish,
+                among=arguments.among,
+                chat_id=context.chat_id,
+            )
+        except JudgementOpenError:
+            raise RefusalError(
+                "The pages of this source are being judged already, by somebody else or on the "
+                "page of the source. Wait until that is over."
+            ) from None
         return Result("", judgement_id=judgement_id)
 
     def _suggest_source(self, arguments: SuggestSource, context: Context) -> Result:

@@ -78,7 +78,8 @@ class Source(Base):
 
 class Page(Base):
     """An address of a source. ``decision`` always agrees with the rules, unless a user has
-    decided about this page (``decided_by``)."""
+    decided about this page (``decided_by``). An open one with "rule" lies below a rule that asks;
+    without a rule it is None."""
 
     __tablename__ = "pages"
     __table_args__ = (
@@ -88,6 +89,7 @@ class Page(Base):
         CheckConstraint("gone_by IN ('answer', 'missing', 'list')", name="gone_by"),
         UniqueConstraint("source_id", "url_key"),
         Index(None, "source_id", "node"),
+        Index(None, "source_id", "origin", "decided_by"),  # their counts, for `selection_mark`
         # Begins with (source_id, decision); the rest counts the pages without reading the rows.
         Index(None, "source_id", "decision", "gone_at", "read_state"),
         Index(None, "source_id", "moved_at"),  # the last move, for `selection_mark`

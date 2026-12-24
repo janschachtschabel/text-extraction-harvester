@@ -83,7 +83,7 @@ class CheckResult:
     seconds: float | None = None  # until the answer
     sends_effort: bool = True  # False: the endpoint does not take the effort of the profile
     limit_name: LimitName = "max_completion_tokens"
-    tools: ToolUse | None = None  # None: a check from before this was asked
+    tools: ToolUse | None = None  # None: not known, as in checks from before this was asked
 
 
 @dataclass(frozen=True)
@@ -506,6 +506,7 @@ _TOOL: Final = {
     },
 }
 _TOOL_SECONDS: Final = 15
+_PASSES: Final = frozenset({"rate_limit", "quota", "timeout", "unreachable"})
 
 
 def _fits(text: str) -> bool:
@@ -535,9 +536,10 @@ async def check(profile: Profile) -> CheckResult:
     return replace(result, tools=await _check_tools(found))
 
 
-async def _check_tools(profile: Profile) -> ToolUse:
+async def _check_tools(profile: Profile) -> ToolUse | None:
     """Whether the model calls a tool when it has to. A server that knows none refuses this or
-    says nothing about it, so whatever is no such call means that the chat asks in steps."""
+    says nothing about it, so whatever is no such call means that the chat asks in steps. None:
+    trouble that passes, which says nothing about tools; the first call of a chat finds out."""
     try:
         async with asyncio.timeout(_TOOL_SECONDS), LlmClient(profile) as client:
             answer = await client.complete(
@@ -545,7 +547,13 @@ async def _check_tools(profile: Profile) -> ToolUse:
             )
         (call,) = answer.tool_calls
         arguments = json.loads(call.arguments)
-    except (LlmError, TimeoutError, ValueError, RecursionError):  # not one call, or no JSON
+    except TimeoutError:
+        return None
+    except LlmError as error:
+        # Without a status it is an answer that nobody can read.
+        is_down = error.kind == "server" and error.status is not None
+        return None if is_down or error.kind in _PASSES else "steps"
+    except (ValueError, RecursionError):  # not one call, or no JSON
         return "steps"
     is_fine = isinstance(arguments, dict) and isinstance(arguments.get("city"), str)
     return "native" if call.name == "weather" and is_fine else "steps"

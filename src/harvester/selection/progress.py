@@ -49,6 +49,7 @@ class Progress:
     whys: list[str] = field(default_factory=list)
     pages: dict[int, tuple[PageCode, int]] = field(default_factory=dict)  # with a place in `whys`
     is_limited: bool = False  # it has reached the cap before it was through
+    goes_on: bool = False  # with the verdicts of another one
 
     def keep_pages(self, ids: Iterable[int], said: Iterable[SaidOfPage] | None) -> None:
         for page_id, one in zip(ids, said, strict=True) if said is not None else ():
@@ -73,6 +74,7 @@ class Progress:
             read=self.read,
             whys=self.whys,
             pages={one: said for one, said in self.pages.items() if said[0] != "none"},
+            goes_on=True,
         )
 
     def as_json(self) -> dict[str, Any]:
@@ -93,7 +95,7 @@ class Progress:
             "texts": {str(page_id): list(texts) for page_id, texts in self.texts.items()},
             "whys": list(self.whys),
             "pages": {str(page_id): list(said) for page_id, said in self.pages.items()},
-            "is_limited": self.is_limited,
+            **{"is_limited": self.is_limited, "goes_on": self.goes_on},
         }
 
     @classmethod
@@ -115,4 +117,5 @@ class Progress:
             whys=list(stored["whys"]),
             pages={int(one): (said[0], said[1]) for one, said in stored["pages"].items()},
             is_limited=stored["is_limited"],
+            goes_on=stored["goes_on"],
         )

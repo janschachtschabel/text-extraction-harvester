@@ -133,6 +133,11 @@ def event_text(more: Mapping[str, Any]) -> str | None:
             return f"The user has declined {card}. Nothing was changed."
         case "proposal_expired":
             return f"{card.capitalize()} cannot be used any more. {problem(more['problem'])}"
+        case "proposal_added":
+            return (
+                "The user had the judging of the pages go on, and sees a new card about the "
+                "selection of pages now. The one before cannot be used any more."
+            )
         case "search_over":
             if more["state"] == "finished":
                 return (

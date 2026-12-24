@@ -584,23 +584,25 @@ def test_a_correction_by_hand_is_a_change(
     MetadataRunner(database, metadata, clock)._compute_some()
     records = RecordService(database, metadata, clock)
     key = records.get(1).metadata.fields[0].field.key
-    _, token = feeds.create(source_id, "A", format, ExportOptions(), ANNA)
+    # The clock moves before the thread can look for the first time, and later only after a change:
+    # a look at the new time but before the change would be the last one for ten minutes.
     clock.advance(minutes=5)
+    _, token = feeds.create(source_id, "A", format, ExportOptions(), ANNA)
     seen = served(feeds, token)
     for by_hand in (True, False):
-        clock.advance(minutes=10)
         if by_hand:
             records.set_manual(1, key, "Von Hand", BEN)
         else:
             records.clear_manual(1, key)
+        clock.advance(minutes=10)
         feeds.wake()
         until(partial(lambda etag: feeds.open(token).etag != etag, seen.etag))
         as_of, seen = seen.as_of, feeds.open(token)
         some = b"".join(changes(seen, as_of + exports_module.SETTLED))
         assert some.count(b"example.org/1") == some.count(b"example.org/") > 0
         assert (b"Von Hand" in some) == by_hand
-    clock.advance(minutes=10)
     records.clear_manual(1, key)  # nothing is there any more
+    clock.advance(minutes=10)
     feeds.wake()
     time.sleep(0.1)
     assert feeds.open(token).etag == seen.etag

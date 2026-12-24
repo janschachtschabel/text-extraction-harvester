@@ -21,6 +21,7 @@ from harvester.sources.errors import (
 from harvester.sources.models import Page, SelectionRule
 from harvester.sources.search import SearchOrder
 from harvester.sources.service import (
+    MAX_CHOICES,
     Applied,
     Choice,
     FoundPage,
@@ -28,7 +29,7 @@ from harvester.sources.service import (
     SourceDraft,
     SourceService,
 )
-from harvester.sources.tree import decide
+from harvester.sources.tree import decide, rule_for
 from sourcing import add_users
 
 SITE = "https://e.example"
@@ -115,7 +116,7 @@ def test_apply_selection_is_one_step(
         "a": ("rejected", "rule"),
         "shop/1": ("rejected", "rule"),
         "blog/1": ("selected", "rule"),
-        "blog/2020/1": ("open", None),
+        "blog/2020/1": ("open", "rule"),  # which asks
         "blog/2020/2": ("selected", "user"),
         "blog/old/1": ("rejected", "rule"),
         "blog/2": ("rejected", "rule"),
@@ -182,6 +183,8 @@ def test_what_is_found_below_a_rule_that_asks(
     add(sources, site, "/x/1", "/blog/1")
     choices = [Choice("e.example/", "", take=True), Choice("e.example/blog/", "", None)]
     apply(sources, site, choices)
+    # Also what was there before the first reading waits for a decision, and says so.
+    assert sources.card(site).news == 1
     with database.write() as session:
         session.add(
             Run(
@@ -194,14 +197,15 @@ def test_what_is_found_below_a_rule_that_asks(
     add(sources, site, "/x/2", "/blog/2", "/blog/2027/1")
     assert decisions(database, site) == {
         "x/1": ("selected", "rule"),
-        "blog/1": ("open", None),
+        "blog/1": ("open", "rule"),
         "x/2": ("selected", "rule"),
-        "blog/2": ("open", None),
-        "blog/2027/1": ("open", None),
+        "blog/2": ("open", "rule"),
+        "blog/2027/1": ("open", "rule"),
     }
-    assert sources.card(site).news == 2
+    assert sources.card(site).news == 3
+    assert {row.key: row.news for row in sources.tree(site, "e.example/")}["e.example/blog/"] == 3
     news = sources.pages(site, PageFilter(is_news=True)).items
-    assert [one.url for one in news] == [f"{SITE}/blog/2", f"{SITE}/blog/2027/1"]
+    assert [one.url for one in news] == [f"{SITE}/blog/{one}" for one in ("1", "2", "2027/1")]
     # A tick in the tree decides about the folder, as always.
     sources.decide_node(site, "e.example/blog/", "", take=False)
     assert rules(database, site)[("e.example/blog/", "")] is False
@@ -221,7 +225,7 @@ def test_such_a_rule_also_holds_for_the_hits_of_a_search_that_takes_all(
         sources.add_hits(session, source_id, hits, 9)
     assert decisions(database, source_id) == {
         "1": ("selected", "user"),
-        "2": ("open", None),
+        "2": ("open", "rule"),
         "3": ("selected", "user"),
     }
 
@@ -254,6 +258,10 @@ def test_the_mark(sources: SourceService, site: int, database: Database, clock: 
         lambda: sources.decide_node(site, "e.example/nowhere-else/", "", take=False),
         lambda: apply(sources, site, [Choice("e.example/nowhere-else/", "", None)]),
         one_goes_and_one_comes,
+        # The same decision, but now that of a user.
+        lambda: sources.decide_pages(site, [known["b/1"].id], take=False),
+        # A page moves to another line of the tree and of a card.
+        lambda: add(sources, site, "/a/1", origin="sitemap:a.xml"),
     ]
     marks = [sources.selection_mark(site)]
     for step in steps:
@@ -268,6 +276,8 @@ def test_the_mark(sources: SourceService, site: int, database: Database, clock: 
     assert len(set(marks)) == len(marks) == len(steps)
     # What does not concern the selection.
     sources.update(site, SourceDraft("website", "Other", start_url=SITE), BEN)
+    assert sources.selection_mark(site) == marks[-1]
+    add(sources, site, "/a/1", "/a/2")  # they are found once more
     assert sources.selection_mark(site) == marks[-1]
     with pytest.raises(SourceNotFoundError):
         sources.selection_mark(99)
@@ -293,6 +303,17 @@ def test_refusals_change_nothing(
         sources.apply_selection(99, everything, {}, BEN, seen="")
     assert decisions(database, site) == before
     assert sources.get(site).wish is None
+
+
+def test_as_many_choices_as_a_card_may_have(
+    sources: SourceService, site: int, database: Database
+) -> None:
+    """Side by side, which is the hardest for the database."""
+    add(sources, site, *(f"/{n}/1" for n in range(MAX_CHOICES)))
+    choices = [Choice(f"e.example/{n}/", "", take=True) for n in range(MAX_CHOICES)]
+    assert apply(sources, site, choices).selected == MAX_CHOICES
+    with pytest.raises(ValueError, match="too many"):
+        apply(sources, site, [*choices, Choice("e.example/x/", "", take=True)])
 
 
 def test_random_selections_agree_with_the_rules(
@@ -327,7 +348,8 @@ def test_random_selections_agree_with_the_rules(
         assert after == {k: v for k, v in before.items() if not covered[k]} | named
         for page in pages(database, site).values():
             assert page.decision == decide(after, page.node, page.origin), page.url
-            assert page.decided_by == (None if page.decision == "open" else "rule")
+            is_ruled = rule_for(after, page.node, page.origin) is not None
+            assert page.decided_by == ("rule" if is_ruled else None)
         assert done.kept == 0
 
 

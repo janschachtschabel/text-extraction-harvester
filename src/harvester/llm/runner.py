@@ -40,7 +40,7 @@ from sqlalchemy.orm import Session
 
 from harvester.db import Database, utcnow
 from harvester.llm.answer import read, repair_message
-from harvester.llm.client import Completion, LlmClient, Profile, Usage, cost
+from harvester.llm.client import Completion, LlmClient, Profile, Usage, cost, paid_for
 from harvester.llm.errors import LlmError, LlmInputError, PauseReason, ProfileNotFoundError
 from harvester.llm.jobs import Only, close, drop_unfilled
 from harvester.llm.metrics import count_call
@@ -782,7 +782,10 @@ class LlmRunner:
             if not is_over:  # broken off
                 self._busy.discard(call.record_id)
         now = self._now()
-        usage = completion.usage if completion else error.usage if error else None
+        done = completion or error
+        usage = (
+            paid_for(done, call.messages, call.ask.known.question.schema, most) if done else None
+        )
         price = None if usage is None else cost(usage, profile)
         if usage is not None:
             job.calls += 1

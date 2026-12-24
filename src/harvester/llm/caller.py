@@ -14,11 +14,11 @@ One instance serves one event loop. The other methods block.
 """
 
 import asyncio
-import json
+import contextlib
 import threading
 import time
 from collections import defaultdict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -38,7 +38,9 @@ from harvester.llm.client import (
     Profile,
     ToolUse,
     Usage,
+    about_tokens,
     cost,
+    paid_for,
 )
 from harvester.llm.errors import AskError, AskReason, ChatProblem, LlmError
 from harvester.llm.metrics import count_call
@@ -51,7 +53,6 @@ from harvester.sources.models import Source
 type Purpose = Literal["chat", "selection"]
 
 AT_ONCE: Final = 4  # calls with one profile
-PER_TOKEN: Final = 3.5  # characters, as in `text.fit`
 _AGAIN_AFTER: Final = 2.0  # seconds, once, after an error of the endpoint
 _PASSES: Final = frozenset({"server", "timeout", "unreachable"})
 _RESTS: Final = 2  # after a 429
@@ -106,10 +107,18 @@ class _Call:
     cost: Decimal
     is_over: bool = False
 
-    @property
-    def scope(self) -> tuple[int | None, int | None]:
-        """Whose cap counts: that of the judgement, else that of the chat."""
-        return (None, self.judgement_id) if self.judgement_id is not None else (self.chat_id, None)
+    def used(self, session: Session) -> Used:
+        """By the one whose cap counts: the judgement, else the chat."""
+        if self.judgement_id is not None:
+            return _used(session, None, self.judgement_id)
+        return _used(session, self.chat_id, None)
+
+    def counts(self, other: "_Call") -> bool:
+        """Whether an open call counts for the same cap. For that of a chat these are also the
+        calls of its judgements, as in ``used``."""
+        if self.judgement_id is not None:
+            return other.judgement_id == self.judgement_id
+        return other.chat_id == self.chat_id
 
 
 class Caller:
@@ -149,7 +158,7 @@ class Caller:
             profile_id=found.id,
             has_prices=_has_prices(found),
             mode=found.mode,
-            tools=self._tools.get(_key(found), found.tools),
+            tools=found.tools or self._tools.get(_key(found)),
         )
 
     def used(self, *, chat_id: int | None = None, judgement_id: int | None = None) -> Used:
@@ -191,12 +200,12 @@ class Caller:
         cap: Cap,
     ) -> Completion:
         """An answer, or `AskError`. The ``cap`` is that of the judgement, if there is one, else
-        that of the chat. ``source_id`` is only for the statistics."""
+        that of the chat; so a judgement can carry its chat past the cap of this one.
+        ``source_id`` is only for the statistics."""
         if chat_id is None and judgement_id is None:
             raise ValueError("somebody has to have the cap: a chat or a judgement")
-        profile = await asyncio.to_thread(self._profile)
-        async with self._lanes[profile.id]:
-            size = _tokens(messages, schema, tools)
+        async with self._place() as profile:
+            size = about_tokens(messages, schema, tools)
             # What is written to the cache costs more than what is only read.
             most = Usage(input=size, written=size, output=max_tokens)
             call = _Call(
@@ -209,6 +218,19 @@ class Caller:
                 return await self._ask(call, messages, schema, max_tokens, tools)
             finally:
                 call.is_over = True
+
+    @contextlib.asynccontextmanager
+    async def _place(self) -> AsyncIterator[Profile]:
+        """One of the places of the profile that is chosen once it is free: meanwhile an admin may
+        have switched off the one of before, or chosen another one."""
+        profile = await asyncio.to_thread(self._profile)
+        while True:
+            async with self._lanes[profile.id]:
+                chosen = await asyncio.to_thread(self._profile)
+                if chosen.id == profile.id:
+                    yield chosen
+                    return
+            profile = chosen
 
     async def _ask(
         self,
@@ -230,7 +252,9 @@ class Caller:
                     )
                 except LlmError as raised:
                     error = raised
-                usage = answer.usage if answer else error.usage if error else None
+                done = answer or error
+                assert done is not None  # noqa: S101 - one of the two is there
+                usage = paid_for(done, messages, schema, max_tokens, tools)
                 price = None if usage is None else cost(usage, call.profile)
                 count_call(error.kind if error else "done", usage, price)
                 _log.info(
@@ -248,7 +272,7 @@ class Caller:
                     )
                 if answer is not None:
                     return answer
-                assert error is not None  # noqa: S101 - one of the two is there
+                assert error is not None  # noqa: S101 - as above
                 if error.kind in _PASSES and not failures:
                     failures += 1
                     await self._sleep(_AGAIN_AFTER)
@@ -261,6 +285,10 @@ class Caller:
                 else:
                     reason: AskReason = "too_large" if error.too_large else error.kind
                     raise AskError(reason, error.about)
+                # The texts must not go to a host that is not the chosen one any more.
+                chosen = await asyncio.to_thread(self._profile)
+                if (_key(chosen), chosen.key) != (_key(call.profile), call.profile.key):
+                    raise AskError(error.kind)
 
     def _profile(self) -> Profile:
         with self._database.read() as session:
@@ -272,9 +300,9 @@ class Caller:
     def _reserve(self, call: _Call, cap: Cap) -> None:
         with self._booking:
             with self._database.read() as session:
-                used = _used(session, *call.scope)
+                used = call.used(session)
             self._open = [one for one in self._open if not one.is_over]
-            others = [one for one in self._open if one.scope == call.scope]
+            others = [one for one in self._open if call.counts(one)]
             if cap.calls is not None and used.calls + len(others) >= cap.calls:
                 raise AskError("cap")
             if _has_prices(call.profile):
@@ -323,12 +351,6 @@ def _has_prices(profile: Profile) -> bool:
 
 def _key(profile: Profile) -> tuple[int, str, str]:
     return profile.id, profile.base_url, profile.model
-
-
-def _tokens(*parts: object) -> int:
-    """How many tokens a request may have at most, about."""
-    text = json.dumps(parts, ensure_ascii=False)
-    return int(len(text) / PER_TOKEN) + 1
 
 
 def _used(session: Session, chat_id: int | None, judgement_id: int | None) -> Used:

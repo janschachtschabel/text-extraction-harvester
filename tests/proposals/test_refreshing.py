@@ -5,6 +5,7 @@ from typing import Any
 
 from harvester.proposals.kinds import Selection, SinglePage
 from harvester.proposals.refreshing import MOST_NEW, KnownPage, Place, laid_over
+from harvester.sources.service import MAX_CHOICES
 from proposals.conftest import line
 
 THEN = datetime(2026, 12, 1, tzinfo=UTC)
@@ -70,6 +71,16 @@ def test_too_many_new_folders() -> None:
     found = shown(lay(lines, places))
     assert len(found) == MOST_NEW + 2
     assert found["/"] == ("ask", 4, None)  # its verdict cannot stand for the three others
+
+
+def test_new_folders_only_as_far_as_there_is_room() -> None:
+    lines = [line(1, "/", "take")]
+    lines += [line(n, f"/a{n}/", "take") for n in range(2, MAX_CHOICES - 2)]
+    places = [place("/"), *(place(f"/a{n}/") for n in range(2, MAX_CHOICES - 2))]
+    places += [place(f"/{number}/", 1, LATER) for number in range(10)]
+    found = lay(lines, places)
+    assert len(found.lines) == MAX_CHOICES
+    assert shown(found)["/"] == ("ask", 8, None)
 
 
 def test_lines_without_pages() -> None:

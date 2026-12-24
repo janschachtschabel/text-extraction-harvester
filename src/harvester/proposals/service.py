@@ -15,7 +15,7 @@ from typing import Any, Final, NoReturn, assert_never, cast
 
 import structlog
 from pydantic import BaseModel
-from sqlalchemy import exists, func, or_, select, update
+from sqlalchemy import ColumnElement, exists, false, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from harvester.accounts.models import User
@@ -69,6 +69,7 @@ from harvester.sources.errors import (
 )
 from harvester.sources.models import Page, SelectionRule, Source
 from harvester.sources.service import (
+    MAX_CHOICES,
     Choice,
     SourceLlm,
     SourceMetadata,
@@ -247,21 +248,8 @@ class ProposalService:
         return payload
 
     def _replace_others(self, session: Session, row: Proposal) -> None:
-        if row.source_id is None and row.chat_id is None:
-            return
-        session.execute(
-            update(Proposal)
-            .where(
-                *(
-                    Proposal.kind == row.kind,
-                    Proposal.state == "open",
-                    Proposal.id != (row.id or 0),
-                ),
-                Proposal.source_id.is_not_distinct_from(row.source_id),
-                Proposal.chat_id.is_not_distinct_from(row.chat_id),
-            )
-            .values(state="replaced", decided_at=self._now())
-        )
+        values = {"state": "replaced", "decided_at": self._now()}
+        session.execute(update(Proposal).where(*_rivals(row)).values(values))
 
     # Looking at them
 
@@ -367,7 +355,7 @@ class ProposalService:
         changed: Callable[[Line], Line],
     ) -> None:
         with self._database.write() as session:
-            row = _row(session, proposal_id, by)
+            row = _row_to_decide(session, proposal_id, by)
             state, problem = self._state(row)
             if row.kind != "selection":
                 raise ProposalNotFoundError
@@ -384,12 +372,14 @@ class ProposalService:
         see `laid_over`. The model is not asked."""
         for _ in range(_REFRESHES):
             with self._database.read() as session:
-                row = _row(session, proposal_id, by)
+                row = _row_to_decide(session, proposal_id, by)
                 source_id, before = self._refreshable(row), row.payload
                 mark = selection_mark(session, source_id)
                 selection, now = Selection.model_validate(before), self._now()
                 parts = _present(session, source_id, selection)
             fresh = laid_over(selection, *parts, selection.judged_at or row.created_at, now)
+            if len(fresh.lines) > MAX_CHOICES:
+                raise ProposalOverError("expired", "changed")  # only a new judgement helps
             with self._database.write() as session:
                 row = _row(session, proposal_id, by)
                 self._refreshable(row)
@@ -416,10 +406,10 @@ class ProposalService:
 
     def decline(self, proposal_id: int, by: int) -> None:
         with self._database.write() as session:
-            row = _row(session, proposal_id, by)
+            row = _row_to_decide(session, proposal_id, by)
             if row.state in ("declined", "replaced"):
                 return
-            if row.state not in ("open", "expired"):
+            if row.state not in ("open", "expired", "unclear"):
                 raise ProposalOverError(*self._state(row))
             row.state, row.decided_by, row.decided_at = "declined", by, self._now()
             row.result = None
@@ -434,10 +424,7 @@ class ProposalService:
         changed what it was made from. `UserInactiveError`. A refusal of the service that makes the
         change is raised as it is, and the proposal stays open with its ``problem``."""
         with self._database.write() as session:
-            row = _row(session, proposal_id, by)
-            user = session.get(User, by)
-            if user is None or not user.active:
-                raise UserInactiveError
+            row = _row_to_decide(session, proposal_id, by)
             if row.state in ("working", "accepted"):
                 result = row.result or {}
                 figures = result.get("figures", {})
@@ -461,16 +448,22 @@ class ProposalService:
         try:
             outcome = self._carry_out(payload, source_id, by, mark)
         except SourceChangedError:
-            self._give_up(proposal_id, by, "changed")
+            self._give_up(proposal_id, "changed")
         except SourceNotFoundError:
-            self._give_up(proposal_id, by, "source_gone")
+            self._give_up(proposal_id, "source_gone")
         except Exception as error:
             self._reopen(proposal_id, _problem_of(error))
             raise
         with self._database.write() as session:
-            row = _row(session, proposal_id, by)
+            # Meanwhile it may have gone with its chat, or its source may have. The change is made.
+            stored = session.get(Proposal, proposal_id)
+            if stored is None:
+                _log.info("proposal_gone", proposal_id=proposal_id, kind=kind)
+                return outcome
+            row = stored
             row.state, row.decided_by, row.decided_at = "accepted", by, self._now()
-            row.source_id = outcome.source_id
+            source = None if outcome.source_id is None else session.get(Source, outcome.source_id)
+            row.source_id = None if source is None else source.id
             row.result = {
                 "words": outcome.words,
                 "link": outcome.link,
@@ -485,10 +478,12 @@ class ProposalService:
         self._tell(view)
         return outcome
 
-    def _give_up(self, proposal_id: int, by: int, problem: ProposalProblem) -> NoReturn:
+    def _give_up(self, proposal_id: int, problem: ProposalProblem) -> NoReturn:
         with self._database.write() as session:
-            view = self._expired(_row(session, proposal_id, by), problem)
-        self._tell(view)
+            row = session.get(Proposal, proposal_id)
+            view = None if row is None else self._expired(row, problem)
+        if view is not None:
+            self._tell(view)
         raise ProposalOverError("expired", problem)
 
     def _expired(self, row: Proposal, problem: ProposalProblem) -> ProposalView:
@@ -500,7 +495,10 @@ class ProposalService:
         with self._database.write() as session:
             row = session.get(Proposal, proposal_id)
             if row is not None:
-                row.state, row.result = "open", {"problem": problem}
+                is_newer = exists().where(*_rivals(row), Proposal.id > row.id)
+                is_replaced = session.scalar(select(is_newer))
+                row.state = "replaced" if is_replaced else "open"
+                row.result = {"problem": problem}
         _log.info("proposal_refused", proposal_id=proposal_id, problem=problem)
 
     def _tell(self, view: ProposalView) -> None:
@@ -611,6 +609,26 @@ def _row(session: Session, proposal_id: int, user_id: int) -> Proposal:
     if row is None:
         raise ProposalNotFoundError
     return row
+
+
+def _row_to_decide(session: Session, proposal_id: int, user_id: int) -> Proposal:
+    """`UserInactiveError` for one who was switched off: a page may still be open."""
+    row = _row(session, proposal_id, user_id)
+    user = session.get(User, user_id)
+    if user is None or not user.active:
+        raise UserInactiveError
+    return row
+
+
+def _rivals(row: Proposal) -> list[ColumnElement[bool]]:
+    """The other open ones of the same kind for the same source and chat."""
+    if row.source_id is None and row.chat_id is None:
+        return [false()]  # loose ones stand beside each other
+    return [
+        *(Proposal.kind == row.kind, Proposal.state == "open", Proposal.id != (row.id or 0)),
+        Proposal.source_id.is_not_distinct_from(row.source_id),
+        Proposal.chat_id.is_not_distinct_from(row.chat_id),
+    ]
 
 
 def _mark(session: Session, kind: Kind, source_id: int | None) -> str | None:
