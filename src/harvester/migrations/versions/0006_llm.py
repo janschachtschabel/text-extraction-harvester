@@ -107,7 +107,7 @@ def upgrade() -> None:
         sa.Column("created_by", sa.Integer(), nullable=True),
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.Column("finished_at", sa.DateTime(), nullable=True),
-        sa.CheckConstraint("kind IN ('run', 'recompute')", name=op.f("ck_llm_jobs_kind")),
+        sa.CheckConstraint("kind IN ('run', 'recompute', 'record')", name=op.f("ck_llm_jobs_kind")),
         sa.CheckConstraint("only IN ('missing', 'all')", name=op.f("ck_llm_jobs_only")),
         sa.CheckConstraint(
             "state IN ('active', 'paused', 'stopped', 'done')", name=op.f("ck_llm_jobs_state")

@@ -9,6 +9,7 @@ in a note, in German like the pages.
 import html
 import json
 import re
+import unicodedata
 from bisect import bisect_right
 from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
@@ -35,6 +36,7 @@ from harvester.metadata.vocabulary import fold
 
 _QUOTE: Final = range(3, 301)  # characters
 _MAX_SHOWN: Final = 100
+_MAX_NUMBER: Final = 10**15
 _MAX_PLACES: Final = 50  # of the same quote in a page
 _MAX_LICENSES: Final = 300  # that a page names, the same one counted each time
 # What some models write instead of null. An entry of a list may have such a name.
@@ -64,11 +66,14 @@ _NAME_PART: Final = re.compile(r"\w+|[,;:/|&]")
 # A sentence about rights has one of these.
 _RIGHTS: Final = re.compile(
     r"©|\(c\)|copyright|\b\w*rechte?[ns]?\b|\w*lizenz|\w*nutz(?:en|ung|bar)|"
-    r"\b(?:gemein)?freie?[nrs]?\b|nachdruck|\w*vervielfältig|verwend(?:en|ung|bar)|kopier(?:en|t)|"
+    r"\bgemeinfreie?[nrs]?\b|\bfreie?[nrs]? (?:zugäng|verfüg)|nachdruck|\w*vervielfältig|"
+    r"verwend(?:en|ung|bar)|kopier(?:en|t)|"
     r"weiter(?:gabe|geben|verbreit)|\brights?\b|licen[cs]|\bterms\b|permi(?:t|ssion)|public domain|"
-    r"\bcc\b|creative commons|\breus(?:e|able)\b|\bfree(?:ly)?\b|https?://|www\."
+    r"\bcc\b|creative commons|\breus(?:e|able)\b|"
+    r"\bfree(?:ly)? (?:to (?:use|share|copy|adapt)|available)|https?://|www\."
 )
 _TOKEN: Final = re.compile(r"\w+|[^\w\s]")
+_WORD: Final = re.compile(r"\w+")
 _ADDRESS: Final = re.compile(r"(?:https?://|www\.)[^\s<>\"'|\\^`{}\[\]]+", re.IGNORECASE)
 _TARGET: Final = re.compile(r"\]\(([^()\s]{1,2000})")
 _SCHEME: Final = re.compile(r"https?://", re.IGNORECASE)
@@ -168,11 +173,25 @@ class PageText:
                 continue
             first, text, keys = self._text_at(start)
             begin, stop = (start - first + one for one in place)
-            found = notice.doubt(text, begin, stop, whose, license_, keys)
+            found = notice.doubt(text, begin, stop, whose, license_, keys, self._names)
             if found is None:
                 return None
             doubts.append(found)
         return doubts[0] if doubts else "unclear"
+
+    @cached_property
+    def is_reserved(self) -> bool:
+        return notice.is_reserved(self._words)
+
+    @cached_property
+    def _names(self) -> frozenset[str]:
+        """The words that only have a capital letter, folded: names, or nouns of a German page."""
+        small: set[str] = set()
+        large: set[str] = set()
+        for text in self._strings:
+            for word in _WORD.findall(unicodedata.normalize("NFC", text)):
+                (small if word[0].islower() else large).add(word)
+        return frozenset(one.casefold() for one in large) - {one.casefold() for one in small}
 
     @cached_property
     def _own_licenses(self) -> list[License]:
@@ -185,8 +204,7 @@ class PageText:
             if (
                 license_
                 and license_ not in found
-                and notice.is_for_page(text, begin, stop)
-                and notice.doubt(text, begin, stop, "page", license_, keys) is None
+                and notice.doubt(text, begin, stop, "page", license_, keys, self._names) is None
             ):
                 found[license_] = None
         return list(found)
@@ -312,7 +330,9 @@ def _cleaned(
         }
         return {key: one for key, one in inner.items() if one is not None} or None
     if not isinstance(raw, str):
-        return raw if isinstance(raw, bool | int | float) else None
+        # 1e999 is infinite in Python, and a number of a page is never as large as this.
+        is_number = isinstance(raw, int | float) and abs(raw) <= _MAX_NUMBER
+        return raw if is_number else None
     text = _clean(raw)
     if field.vocabulary:
         return question.renamed.get(field.vocabulary, {}).get(text, text) if text.strip() else None
@@ -341,7 +361,9 @@ def _proven(
         # The page's own words: a sentence about rights is not to be told in other ones.
         has_other = any(role_of(one) == "license" for one in question.fields)
         is_other = not (license_in(quote) and has_other) or notice.denies(_same_marks(quote))
-        if is_statement(quote) and _RIGHTS.search(_same_marks(quote)) and is_other:
+        words = _same_marks(quote)
+        of_image = notice.is_credit_of_image(words) and not license_in(quote)
+        if is_statement(quote) and _RIGHTS.search(words) and is_other and not of_image:
             return quote
         notes.append(f"Dieses Zitat nennt keine andere Lizenz: {_shown(quote)}")
         return None
@@ -393,6 +415,9 @@ def _proven_license(
     if found:
         notes.append(f"{_DOUBTS[found]}: {_shown(quote)}")
         return None
+    if whose == "page" and page.is_reserved:
+        notes.append(f"{_DOUBTS['reserved']}: {_shown(quote)}")
+        return None
     if named and whose == "page" and (other := page.other_license(named)):
         notes.append(f"Die Seite nennt verschiedene Lizenzen: {named.name}, {other.name}")
         return None
@@ -409,6 +434,7 @@ _DOUBTS: Final[Mapping[notice.Doubt, str]] = {
     "other_part": "Diese Lizenz gilt vielleicht nur für ein Bild oder einen anderen Teil",
     "no_image": "An dieser Stelle steht nichts von einem Bild",
     "alone": "Es ist nicht klar, wofür diese Lizenz gilt",
+    "reserved": "Die Seite behält sich an anderer Stelle alle Rechte vor",
 }
 
 

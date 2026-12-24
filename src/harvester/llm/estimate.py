@@ -138,7 +138,7 @@ def _sample(session: Session, source_id: int) -> Sequence[int]:
         Record.source_id == source_id
     )
     rows = numbered.subquery()
-    step = max(total // _SAMPLE, 1)
+    step = max(-(-total // _SAMPLE), 1)
     some = select(rows.c.id).where(rows.c.number % step == 0).limit(_SAMPLE)
     return session.scalars(some).all()
 

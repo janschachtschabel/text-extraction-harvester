@@ -19,6 +19,13 @@ type LlmErrorKind = Literal[
     "refused",  # the model or a filter does not want to answer
     "cut_off",  # the answer is longer than allowed
 ]
+# Why a record has no answer, or not the second part of it.
+type RecordError = Literal[
+    LlmErrorKind,
+    "too_large",  # its text is too long for the model or for the limits of the account
+    "no_json",  # also the second answer was not in the form that was asked for
+    "internal_error",
+]
 # Why a job is paused, and with what a user can do about it.
 type PauseReason = Literal[
     "user",
@@ -39,6 +46,8 @@ type PauseReason = Literal[
     "server",
     "timeout",
     "unreachable",
+    "useless",  # many answers in a row, and none in the form that was asked for
+    "internal_error",  # the source or the profile cannot be read; the log says why
 ]
 type CheckProblem = Literal[
     LlmErrorKind,

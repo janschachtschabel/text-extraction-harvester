@@ -13,7 +13,7 @@ from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Re
 
 from fakes.llm import FakeLlm, Reply, failure
 from harvester.llm import client as client_module
-from harvester.llm.client import Completion, LlmClient, Profile, ToolCall, Usage, cost
+from harvester.llm.client import MOST_TOKENS, Completion, LlmClient, Profile, ToolCall, Usage, cost
 from harvester.llm.errors import LlmError, LlmErrorKind
 
 SCHEMA = {
@@ -313,3 +313,17 @@ def test_cost() -> None:
     assert cost(Usage(input=1), replace(luna, price_input=None)) is None
     free = replace(luna, price_input=Decimal(0), price_cached=None, price_output=Decimal(0))
     assert cost(Usage(input=1), free) == 0
+
+
+def test_what_no_database_could_store_is_cleaned(llm: FakeLlm) -> None:
+    choices = [{"message": {"content": "a\ud800b"}, "finish_reason": "stop"}]
+    usage = {
+        "prompt_tokens": 10**20,
+        "completion_tokens": 10**20,
+        "prompt_tokens_details": {"cached_tokens": 10**19},
+    }
+    body = {"choices": choices, "model": "x\ud800" + "y" * 1000, "usage": usage}
+    llm.failures = [Response(json.dumps(body), media_type="application/json")]
+    done = ask(profile(llm))
+    assert (done.text, done.model[:4], len(done.model)) == ("a?b", "x?yy", 200)
+    assert done.usage == Usage(input=MOST_TOKENS, cached=MOST_TOKENS, output=MOST_TOKENS)

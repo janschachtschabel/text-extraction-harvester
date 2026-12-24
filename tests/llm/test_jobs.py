@@ -127,6 +127,27 @@ def test_recompute(setting: LlmSetting, monkeypatch: pytest.MonkeyPatch) -> None
         setting.job(99)
 
 
+def test_the_whole_source_takes_over_the_job_of_a_record(setting: LlmSetting) -> None:
+    source_id, other = setting.add(3), setting.add(1, name="M")
+    one = recompute(setting, source_id, record_id=1)
+    elsewhere = recompute(setting, other, record_id=4)
+    assert setting.job(one).kind == "record"
+    setting.jobs.pause(one)
+    again = recompute(setting, source_id, record_id=2)
+    assert setting.job(one).state == "paused"  # it is about another record
+    same = recompute(setting, source_id, record_id=1)
+    assert setting.job(one).state == "stopped"
+
+    whole = recompute(setting, source_id)
+    assert [setting.job(it).state for it in (again, same, elsewhere)] == [
+        *("stopped", "stopped", "active")
+    ]
+    assert (setting.job(whole).kind, setting.job(whole).waiting) == ("recompute", 3)
+    assert total(setting, source_id, "waiting") == 3
+    with pytest.raises(JobOpenError):
+        recompute(setting, source_id)
+
+
 def test_an_empty_source_is_done_at_once(setting: LlmSetting) -> None:
     source_id = setting.add(0)
     job = setting.job(recompute(setting, source_id))
@@ -175,6 +196,19 @@ def test_pause_go_on_and_stop(setting: LlmSetting) -> None:
     with setting.database.read() as session:
         tasks = session.scalars(select(LlmTask)).all()
         assert {(one.attempts, one.limited, one.next_attempt) for one in tasks} == {(0, 0, None)}
+
+    # A page that was refused stays behind the others.
+    setting.jobs.pause(1)
+    with setting.database.write() as session:
+        refused = {"attempts": 2, "error": "bad_request", "next_attempt": setting.time()}
+        session.execute(update(LlmTask).where(LlmTask.record_id == 1).values(**refused))
+    setting.jobs.resume(1)
+    with setting.database.read() as session:
+        first, second = session.scalars(select(LlmTask).order_by(LlmTask.record_id))
+        assert (first.attempts, first.error, first.next_attempt) == (
+            *(0, "bad_request", setting.time()),
+        )
+        assert second.next_attempt is None
 
     setting.jobs.resume(1, Decimal(3))  # while it works, only the cap changes
     assert (setting.job().state, setting.job().cap) == ("active", Decimal(3))

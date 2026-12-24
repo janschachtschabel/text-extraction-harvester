@@ -36,15 +36,15 @@ _ADDRESS: Final = re.compile(
 _OTHER_ADDRESS: Final = re.compile(r"(?:(?:https?:)?//|www\.)[^\s<>()\[\]\"|]+")
 _CC_ADDRESS: Final = re.compile(r"creativecommons\.org/(?:licen[sc]es|publicdomain)/")
 _LONG: Final = re.compile(
-    rf"(?P<commons>(?<!\w)creative commons {_SEP})?(?<!\w)(?:attribution|namensnennung)"
+    rf"(?P<commons>(?<!\w)creative[ -]commons {_SEP})?(?<!\w)(?:attribution|namensnennung)"
     rf"(?P<more>(?:{_SEP}(?:{_NC}|{_SA}|{_ND}))*)(?!\w){_VERSION}(?: {_PORT})?"
 )
 _SHORT: Final = re.compile(
-    rf"(?<![\w-])(?:cc|creative commons){_SEP}by(?P<more>(?:{_SEP}(?:nc|sa|nd))*)"
+    rf"(?<![\w-])(?:cc|creative[ -]commons){_SEP}by(?P<more>(?:{_SEP}(?:nc|sa|nd))*)"
     rf"(?![^\W_]){_VERSION}(?:[ -]{_PORT})?"
 )
 _ZERO: Final = re.compile(
-    r"(?<![\w-])(?:cc[ _-]?(?P<zero>0|zero)|creative commons zero)(?!\w)"
+    r"(?<![\w-])(?:cc[ _-]?(?P<zero>0|zero)|creative[ -]commons zero)(?!\w)"
     rf"{_VERSION}"
 )
 # After the licences are taken out: one of them goes on, or has a limit.
@@ -129,7 +129,9 @@ def _one(found: list[License | None]) -> License | None:
 def _taken_out(rest: str, *, strict: bool) -> tuple[list[License | None], str]:
     """The licences of a folded text, and the text with spaces in their place."""
     licenses: list[License | None] = []
-    named = "creative commons" in rest or (not strict and bool(_SHORT.search(rest)))
+    named = bool(re.search("creative[ -]commons", rest)) or (
+        not strict and bool(_SHORT.search(rest))
+    )
 
     for pattern in (_ADDRESS, _LONG, _ZERO, _SHORT):
 

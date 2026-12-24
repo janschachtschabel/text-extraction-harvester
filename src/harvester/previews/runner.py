@@ -13,7 +13,9 @@ attempt; the others go on. All database and file work runs in one thread of its 
 
 **Trouble.** Only a failure of the page costs an attempt. After one of the worker that worker rests,
 longer each time until it brings a picture again. When nobody says whose fault it was, as after a
-timeout, it is that of the page if the worker passes its next check.
+timeout, it is that of the page if the worker passes its next check. A 502, 503 or 504 may come
+from a proxy that ends slow pages: a page that gets it again and again, while the worker answers for
+others, has failed. Pages that had one come after all others.
 """
 
 import asyncio
@@ -22,6 +24,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Collection
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from functools import partial
 from typing import Final
@@ -53,9 +56,21 @@ _LOOK_AGAIN: Final = timedelta(seconds=5)  # for a worker
 _TRY_AGAIN: Final = timedelta(seconds=60)  # after an error, such as a full disk
 _FIRST_REST: Final = 15.0  # seconds, for a worker in trouble; doubled each time
 _LONGEST_REST: Final = 300.0
+_STRIKES: Final = 3  # answers of a proxy, until it is the page
+_LAST_STRIKES: Final = 5  # and where all pages that are left have had some,
+_LONG_ENOUGH: Final = timedelta(minutes=30)  # after this time
+_LONGEST_WAIT: Final = timedelta(hours=1)  # for a page that nobody can judge
 _WINDOW: Final = 40  # pages of a source to choose from
 
 _log = structlog.get_logger(__name__)
+
+
+@dataclass
+class _Strikes:
+    """Of a page, by 502, 503 or 504."""
+
+    first: datetime
+    count: int = 0
 
 
 class PreviewRunner:
@@ -85,6 +100,9 @@ class PreviewRunner:
         self._busy: dict[int, datetime] = {}  # workers whose requests others need
         # Workers in trouble: until when they rest, and how often in a row they did.
         self._rests: dict[int, tuple[datetime, int]] = {}
+        self._strikes: dict[int, _Strikes] = {}  # by record
+        self._only_struck = False  # all pages that wait have had such an answer
+        self._good_at: dict[int, datetime] = {}  # workers, and when they last answered for a page
         self._sweep_at = datetime.min.replace(tzinfo=now().tzinfo)
         self._sweep_asked = False
         self._rests_until = self._sweep_at  # nothing begins before
@@ -178,7 +196,8 @@ class PreviewRunner:
             shot.source_id: shot.record_id for shot in shots if looked[shot.source_id] == _WINDOW
         }
         before = self._after
-        for shot in shots:
+        self._only_struck = all(shot.record_id in self._strikes for shot in shots)
+        for shot in sorted(shots, key=lambda shot: shot.record_id in self._strikes):
             if shot.record_id in self._tasks or shot.record_id in self._ended:  # `shots` is older
                 after[shot.source_id] = before.get(shot.source_id, 0)
                 continue
@@ -265,6 +284,7 @@ class PreviewRunner:
         except WorkerError as error:
             await self._worker_failed(shot, view, error)
             return
+        self._good_at[view.id] = self._now()
         # Another one there may begin now, if only their number held it back.
         self._sites.pop((shot.host, view.id), None)
         await self._in_thread(self._previews.note_visit, shot, sent_at, result)
@@ -276,6 +296,7 @@ class PreviewRunner:
         content = await self._fetch(shot, view, file)
         if content is not None:
             self._rests.pop(view.id, None)
+            self._strikes.pop(shot.record_id, None)
             await self._in_thread(self._previews.keep, shot, content)
             _log.info(
                 "preview_taken",
@@ -309,6 +330,8 @@ class PreviewRunner:
         if error.kind in ("refused", "gone"):  # it is well, and this is about the page alone
             await self._fail(shot, code, again=error.kind == "gone")
             return
+        if error.status in (502, 503, 504) and await self._has_struck_out(shot, view, code):
+            return
         rest = self._rest(view.id)
         _log.warning(
             "preview_worker_rests",
@@ -316,9 +339,32 @@ class PreviewRunner:
             **{"status": error.status, "seconds": rest.total_seconds()},
         )
         # Behind the others, which may show that the worker is well.
-        self._records[shot.record_id] = self._now() + rest + _TRY_AGAIN
+        strikes = self._strikes.get(shot.record_id)
+        wait = _TRY_AGAIN * 2 ** min(strikes.count - 1, 10) if strikes else _TRY_AGAIN
+        self._records[shot.record_id] = self._now() + rest + min(wait, _LONGEST_WAIT)
         if _may_be_the_page(error) and await self._dispatcher.passes_check(view.id):
             await self._fail(shot, code, again=True)
+
+    async def _has_struck_out(self, shot: Shot, view: WorkerView, code: str) -> bool:
+        """Count the answer of a proxy. True: this is about the page and the worker needs no rest,
+        since it has answered for another page after the first one. When no other page is left that
+        could show it, more of them over some time are enough, if the worker was well before."""
+        now = self._now()
+        strikes = self._strikes.setdefault(shot.record_id, _Strikes(now))
+        strikes.count += 1
+        good_at = self._good_at.get(view.id)
+        if good_at is None:
+            return False
+        is_last = self._only_struck and strikes.count >= _LAST_STRIKES
+        is_last = is_last and now >= strikes.first + _LONG_ENOUGH
+        if good_at <= strikes.first and not is_last:
+            return False
+        self._rests.pop(view.id, None)
+        if strikes.count >= _STRIKES:
+            await self._fail(shot, code, again=False)
+        else:
+            self._records[shot.record_id] = now + _TRY_AGAIN
+        return True
 
     def _rest(self, worker_id: int) -> timedelta:
         """Let the worker rest; returns for how long from now."""
@@ -336,6 +382,7 @@ class PreviewRunner:
         await self._fail(shot, code, again=again)
 
     async def _fail(self, shot: Shot, code: str, *, again: bool) -> None:
+        self._strikes.pop(shot.record_id, None)
         _log.info("preview_not_taken", record_id=shot.record_id, code=code)
         await self._in_thread(self._previews.fail, shot, code, again=again)
 

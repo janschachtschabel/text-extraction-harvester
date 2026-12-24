@@ -15,7 +15,7 @@ from decimal import Decimal
 from typing import Any, Final, Literal, cast
 
 import structlog
-from sqlalchemy import ColumnElement, and_, delete, func, insert, or_, select, update
+from sqlalchemy import ColumnElement, and_, case, delete, func, insert, or_, select, update
 from sqlalchemy.orm import Session
 
 from harvester.db import Database
@@ -32,7 +32,7 @@ from harvester.records.models import Record
 from harvester.sources.errors import SourceNotFoundError
 from harvester.sources.models import Source
 
-type JobKind = Literal["run", "recompute"]
+type JobKind = Literal["run", "recompute", "record"]  # the last one: for a single record
 type JobState = Literal["active", "paused", "stopped", "done"]
 # Of the records that have an answer to an older question: only those with an empty field, or all.
 type Only = Literal["missing", "all"]
@@ -60,7 +60,7 @@ class JobView:
     done: int  # with an answer of this job
     skipped: int  # they needed no call
     failed: int
-    error: str | None  # why, mostly
+    error: str | None  # why, mostly; a `RecordError`
     calls: int
     tokens_input: int  # with the cached ones
     tokens_cached: int
@@ -188,7 +188,8 @@ class JobService:
         """A job for all records of the source, or for one. Those that need no call, since they
         have their answer to the present question or nothing is empty, are passed over by the
         runner. `LlmOffError`, `NoProfileError`, and `JobOpenError` while another one of the whole
-        source is not over."""
+        source is not over. An open job for a single record makes way: its record is in this one.
+        """
         with self._database.write() as session:
             source = session.get(Source, source_id)
             if source is None or source.removing_at is not None:
@@ -202,7 +203,9 @@ class JobService:
                 same = same.where(LlmJob.kind == "recompute", LlmJob.state.in_(OPEN))
                 if (known := session.scalar(same.limit(1))) is not None:
                     raise JobOpenError(known)
-            values = {"kind": "recompute", "cap": cap, "only": only, "created_by": by}
+            _take_over(session, source_id, record_id, self._now())
+            kind = "recompute" if record_id is None else "record"
+            values = {"kind": kind, "cap": cap, "only": only, "created_by": by}
             job = _new_job(session, source, self._now(), **values)
             job.state, job.reason = "paused", "filling"
         _log.info("llm_job_created", job_id=job.id, source_id=source_id, only=only)
@@ -243,7 +246,8 @@ class JobService:
         self._on_change()
 
     def resume(self, job_id: int, cap: Decimal | None = None) -> None:
-        """Go on, with all attempts for what is still waiting; a ``cap`` takes the place of the
+        """Go on, with all attempts for what is still waiting, and what the endpoint has refused
+        behind the others; a ``cap`` takes the place of the
         one before, also while the job works. `CapTooLowError` if it has cost that much already,
         and `NoProfileError` if there still is none. A job that has made no call yet uses the
         profile that the source has now."""
@@ -262,7 +266,7 @@ class JobService:
                 session.execute(
                     update(LlmTask)
                     .where(LlmTask.job_id == job_id, LlmTask.state == "waiting", _was_tried())
-                    .values(attempts=0, limited=0, next_attempt=None)
+                    .values(attempts=0, limited=0, next_attempt=_KEPT_BEHIND)
                 )
                 job.state, job.reason = "active", None
                 _log.info("llm_job_resumed", job_id=job_id)
@@ -309,6 +313,23 @@ _ERROR: Final = (
 _VIEW: Final = select(LlmJob, LlmProfile.name, _ERROR).outerjoin(
     LlmProfile, LlmProfile.id == LlmJob.profile_id
 )
+
+
+# The time of a refused one says which was refused first.
+_KEPT_BEHIND: Final = case((LlmTask.error.is_(None), None), else_=LlmTask.next_attempt)
+
+
+def _take_over(session: Session, source_id: int, record_id: int | None, now: datetime) -> None:
+    """End the open jobs for single records of the source, or those for this one. Calls that are
+    open still count, and their answers are kept."""
+    singles = select(LlmJob).where(LlmJob.source_id == source_id, LlmJob.kind == "record")
+    if record_id is not None:
+        singles = singles.where(LlmJob.id.in_(_JOBS_OF.where(LlmTask.record_id == record_id)))
+    for job in session.scalars(singles.where(LlmJob.state.in_(OPEN))).all():
+        close(session, job, "stopped", now)
+
+
+_JOBS_OF: Final = select(LlmTask.job_id)
 
 
 def _was_tried() -> ColumnElement[bool]:

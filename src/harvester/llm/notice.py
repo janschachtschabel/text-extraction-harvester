@@ -1,13 +1,16 @@
 """Whether the words around a licence on a page make it the licence of the page, or that of an
-image. They are looked at with lists of words, so a good notice may be refused, too: a licence that
-is missing does less harm than a wrong one.
+image. The page has it only if the sentence says so, see `statement`, or the line is nothing but a
+notice. A good notice may be refused, too: a licence that is missing does less harm than a wrong
+one.
 
 All texts are folded, see `fold`, and have the signs below in the place of one space each.
 """
 
 import re
+from collections.abc import Collection
 from typing import Final, Literal
 
+from harvester.llm import statement
 from harvester.metadata.licenses import License, license_in, without_licenses
 
 LINE: Final = "\x01"  # a new line
@@ -18,7 +21,7 @@ _TO_SPACES: Final = str.maketrans(dict.fromkeys(LINE + PARAGRAPH + IMAGE, " "))
 
 # Whose licence is looked for; "any": the field does not say.
 type Whose = Literal["page", "image", "any"]
-type Doubt = Literal["half", "unclear", "denied", "other_part", "no_image", "alone"]
+type Doubt = Literal["half", "unclear", "denied", "other_part", "no_image", "alone", "reserved"]
 
 _WINDOW: Final = 600  # characters, on each side
 _MAX_CAPTION: Final = 120
@@ -42,8 +45,12 @@ _UNLESS: Final = re.compile(
 )
 _DENIAL: Final = re.compile(
     r"\b(?:nicht|nichts|kein\w*|nie|niemals|ohne|ausser|ausgenommen|ausnahme\w*|ausschliesslich|nur|"
-    r"bis|früher\w*|ehemal\w*|seither|bisher\w*|vorher|zuvor|statt|war|waren|galt|galten|"
-    r"wie(?! folgt)|wenn|falls|ob|lizenzen|beispiel\w*|empfehl\w*|empfiehl\w*|sollt?en?|dein\w*|"
+    r"bis|früher\w*|künftig\w*|zukünftig\w*|bald|demnächst|sobald|geplant\w*|plan(?:en|t|ned|ning)|will|"
+    r"hochlad\w*|hochgeladen\w*|einreich\w*|zustimm\w*|stimmst|einverstanden|upload\w*|submit\w*|"
+    r"agree\w*|bedeutet|ehemal\w*|seither|bisher\w*|vorher|zuvor|statt|war|waren|galt|galten|"
+    r"wie(?! folgt)|wenn|falls|ob|lizenzen|"
+    r"(?:zum|als|ein|das|dies\w*|wie) beispiel\w*|beispiel(?:e|en|haft\w*|sweise)|"
+    r"empfehl\w*|empfiehl\w*|sollt?en?|dein\w*|"
     r"ihr\w{0,2}|"
     r"not|no|never|without|except\w*|exclud\w*|only|until|former\w*|previous\w*|was|were|if|"
     r"whether|such as|like|example\w*|licen[cs]es such|creative commons licen[cs]es|should|"
@@ -74,6 +81,22 @@ _BACK: Final = re.compile(
     r"\b"
 )
 _HEADING: Final = re.compile(rf"(?:^|[{LINE}{PARAGRAPH}])#{{1,6}} ([^{LINE}{PARAGRAPH}]{{0,200}})")
+# A notice, not a statement: below these words it is that of something in a list, and these words in
+# it say what has it.
+_LISTS: Final = re.compile(
+    r"\b(?:links?|\w*linktipps?|\w*tipps?|literatur\w*|leselisten?|empfehlung\w*|weiterführend\w*|"
+    r"materialien von|musik|sounds?|credits?|references|resources)\b"
+)
+_WORKS: Final = re.compile(
+    r"\b(?:\w*musik|music|songs?|\w*lied(?:er)?|sounds?|audios?|podcasts?|\w*karten?|maps?|"
+    r"\w*daten(?:satz|sätze)?|data(?:sets?)?|\w*buch|\w*bücher|books?|apps?|spiele?)\b"
+)
+_RESERVED: Final = re.compile(
+    r"\ball(?:e|er)? rechte (?:sind |bleiben )?(?:vorbehalten|liegen)|"
+    r"\ball rights (?:are )?reserved"
+)
+_CELL: Final = re.compile("[|\u00b7\u2022]")
+_LINES_ABOVE: Final = 6
 _LICENSE_IMAGE: Final = re.compile(
     rf"{IMAGE}(?=[^{LINE}{PARAGRAPH}\]]{{0,200}}(?:\bcc\b|creative commons|lizenz|licen[cs]e))"
 )
@@ -94,10 +117,14 @@ def names_image(text: str) -> bool:
     return bool(_IMAGES.search(text))
 
 
-def is_for_page(text: str, start: int, end: int) -> bool:
-    """Whether the sentence around the place says that its licence is for the page."""
-    first, last = _sentence(text, start, end)
-    return bool(_PAGE.search(without_licenses(plain(text[first:last]))))
+def is_credit_of_image(text: str) -> bool:
+    """Whether a folded text is about the rights of an image and not of the page."""
+    return names_image(text) and not _PAGE.search(text)
+
+
+def is_reserved(text: str) -> bool:
+    """Whether the page keeps all rights somewhere, whatever else it says."""
+    return bool(_RESERVED.search(plain(text)))
 
 
 def sentence_license(text: str, start: int, end: int) -> License | None:
@@ -112,10 +139,11 @@ def doubt(
     whose: Whose,
     license_: License | None = None,
     data_key: str | None = None,
+    names: Collection[str] = (),
 ) -> Doubt | None:
     """What speaks against the licence at this place; None if nothing does. ``license_``: the
     Creative Commons one that is there by the quote. ``data_key``: the keys above the text, if it is
-    one of the page data."""
+    one of the page data. ``names``: see `statement.letters`."""
     first, last = _sentence(text, start, end)
     before = _before(text, first)
     if license_:
@@ -127,7 +155,10 @@ def doubt(
     if whose == "image" and (label := _last(_TEXT_LABEL, text, first, start)):
         first, before = label, ""
     own = f"{text[first:start]} {text[end:last]}"
-    has_subject = bool(_PAGE.search(without_licenses(plain(own))))
+    if whose == "page":
+        has_subject = _is_statement(text, first, start, end, last, names)
+    else:
+        has_subject = bool(_PAGE.search(without_licenses(plain(own))))
     caption = "" if has_subject else before
     if caption and text[first - 1] == LINE and caption[-1] not in ".!?:;|":
         own = f"{caption} {own}"  # a sentence that goes on in the next line
@@ -151,7 +182,92 @@ def doubt(
             return "other_part"
         if data_key is not None and not has_subject:
             return "alone"  # it may be that of anything in the page
+        if not has_subject and not _is_notice(text, first, start, end, last, names):
+            return "alone"
     return None
+
+
+# Statements and notices
+
+
+def _letters(text: str, names: Collection[str]) -> str:
+    rest = _UNLESS.sub(" ", _TARGET.sub("] ", without_licenses(plain(text))))
+    return statement.letters(rest, names)
+
+
+def _is_statement(
+    text: str, first: int, start: int, end: int, last: int, names: Collection[str]
+) -> bool:
+    """Whether the sentence says that the page has the licence."""
+    if "?" in text[end : last + 1]:
+        return False
+    before, after = _letters(text[first:start], names), _letters(text[end:last], names)
+    above = _before(text, first)
+    if above.rstrip().endswith(":") and set(_letters(above, names)) & {"X", "N"}:
+        return False  # such as "This is what a good notice looks like:"
+    if statement.is_about_page(before, after):
+        return True
+    goes_on = first > 0 and text[first - 1] == LINE and above and above[-1] not in ".!?:;|"
+    return bool(goes_on and statement.is_about_page(_letters(above, names) + before, after))
+
+
+def _is_notice(
+    text: str, first: int, start: int, end: int, last: int, names: Collection[str]
+) -> bool:
+    """Whether the line is nothing but a notice, and nothing near it says of what other work."""
+    before, after = _letters(text[first:start], names), _letters(text[end:last], names)
+    if not statement.is_notice(before, after):
+        return False
+    if _WORKS.search(plain(text[first:last])) or _LISTS.search(_above(text, first)):
+        return False
+    has_label = "Z" in before
+    begin = max(text.rfind(LINE, 0, first), text.rfind(PARAGRAPH, 0, first)) + 1
+    stop = min((at for one in (LINE, PARAGRAPH) if (at := text.find(one, last)) >= 0), default=None)
+    beside, behind = text[begin:first], text[last:stop][:_WINDOW]
+    if _CELL.search(beside) or _CELL.match(behind.lstrip()):
+        if not _is_cell_of_page(beside[-_WINDOW:], behind, has_label, names):
+            return False
+    elif beside.strip(" -"):
+        said = _letters(_before(text, first), names)
+        if not statement.is_plain_context(said):
+            return False
+        if not (has_label or "C" in said or ":" in said or not set(said) & {"X", "N"}):
+            return False
+    return _is_plain_above(text, begin, names)
+
+
+def _is_cell_of_page(beside: str, behind: str, has_label: bool, names: Collection[str]) -> bool:
+    """Whether the other cells of the line are those of a footer, or the label of this one."""
+    left, right = (
+        [_letters(one, names) for one in _CELL.split(part) if one.strip()]
+        for part in (beside, behind)
+    )
+    if beside.lstrip(" -").startswith("|"):
+        return not right and ([one.strip(":") for one in left] == ["Z"] or (has_label and not left))
+    return (has_label and not left) or any(set(one) & {"K", "C"} for one in left + right)
+
+
+def _is_plain_above(text: str, begin: int, names: Collection[str]) -> bool:
+    """The lines right above, up to an empty one, and the paragraph before that."""
+    low = max(begin - _WINDOW, 0)
+    lines = re.split(f"([{LINE}{PARAGRAPH}])", text[low:begin])
+    # The text of a line, and the sign behind it.
+    pairs = list(zip(lines[::2], lines[1::2], strict=False))[::-1][:_LINES_ABOVE]
+    for number, (line, sign) in enumerate(pairs):
+        if line.lstrip().startswith("#"):
+            return True
+        said = _letters(line, names)
+        if sign == PARAGRAPH:
+            is_credit = len(line) <= _MAX_CAPTION and line.rstrip()[-1:] not in tuple(".!?")
+            is_question = line.rstrip().endswith("?")
+            return number > 0 or not (
+                is_question or (is_credit and statement.has_other_label(said))
+            )
+        if statement.has_other_label(said) or (
+            number == 0 and not statement.is_plain_context(said)
+        ):
+            return False
+    return True
 
 
 # Sentences

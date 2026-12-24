@@ -82,7 +82,7 @@ class LlmJob(Base):
 
     __tablename__ = "llm_jobs"
     __table_args__ = (
-        CheckConstraint("kind IN ('run', 'recompute')", name="kind"),
+        CheckConstraint("kind IN ('run', 'recompute', 'record')", name="kind"),
         CheckConstraint("only IN ('missing', 'all')", name="only"),
         CheckConstraint("state IN ('active', 'paused', 'stopped', 'done')", name="state"),
         # As for the profiles.
@@ -137,5 +137,6 @@ class LlmTask(Base):
     attempts: Mapped[int] = mapped_column(default=0)  # that an error of the endpoint has ended
     limited: Mapped[int] = mapped_column(default=0)  # and those that a 429 has
     next_attempt: Mapped[datetime | None] = mapped_column(UtcDateTime)
-    # An `LlmErrorKind`, "no_json" or "internal_error".
+    # A `RecordError`. While it is waiting: the endpoint has refused it, so it stands behind the
+    # others. With "done": only the second question got no answer.
     error: Mapped[str | None] = mapped_column(String)

@@ -4,6 +4,7 @@ import asyncio
 import json
 import os
 import signal
+import threading
 import time
 from collections import Counter
 from collections.abc import Callable, Coroutine, Iterator
@@ -14,10 +15,12 @@ from typing import Any
 import pytest
 from prometheus_client import REGISTRY
 from sqlalchemy import select
+from starlette.responses import Response
 from structlog.testing import capture_logs
 
 from fakes.llm import FakeLlm, Reply, failure
 from harvester.db import Database
+from harvester.llm import plan
 from harvester.llm import runner as module
 from harvester.llm.models import LlmAnswer, LlmProfile, LlmTask
 from harvester.llm.plan import Planner
@@ -57,6 +60,14 @@ def order(setting: LlmSetting, source_id: int, **changes: Any) -> int:
 
 def run(test: Callable[[], Coroutine[Any, Any, None]], seconds: float = 25) -> None:
     asyncio.run(asyncio.wait_for(test(), seconds))
+
+
+def refuse(llm: FakeLlm, pages: set[str], code: str | None = None) -> None:
+    """Have the endpoint refuse these pages with a 400."""
+    usual = llm._answer
+    llm._answer = lambda request, body: (  # type: ignore[method-assign]
+        failure(400, code) if page_of(body) in pages else usual(request, body)
+    )
 
 
 # An answer
@@ -410,7 +421,142 @@ def test_a_page_that_the_endpoint_does_not_take(setting: LlmSetting, llm: FakeLl
     )
     setting.work()
     assert (setting.job().state, setting.counts()) == ("done", (4, 0, 2, 0))
-    assert setting.tasks()[0] == ("failed", "bad_request")
+    assert setting.tasks()[0] == ("failed", "too_large")
+
+
+def test_only_the_record_that_is_too_large_fails(setting: LlmSetting, llm: FakeLlm) -> None:
+    refuse(llm, {"0", "1"}, "context_length_exceeded")
+    order(setting, setting.add(10))
+    setting.work()
+    assert (setting.job().state, setting.counts()) == ("done", (8, 0, 2, 0))
+    assert setting.tasks()[0] == ("failed", "too_large")
+    assert Counter(setting.asked())["0"] == 1
+    # Also when there is no other one.
+    refuse(llm, {"0"}, "context_length_exceeded")
+    order(setting, setting.add(1, name="M"))
+    setting.work(2)
+    assert (setting.job(2).state, setting.job(2).error) == ("done", "too_large")
+
+
+@pytest.mark.parametrize("bad", [{"0", "1"}, {"3"}, {"8", "9"}, {"0", "2", "4", "6", "8"}])
+def test_pages_that_are_refused_do_not_hold_up_the_others(
+    setting: LlmSetting, llm: FakeLlm, bad: set[str]
+) -> None:
+    refuse(llm, bad)
+    order(setting, setting.add(10))
+    llm.latency = 0.005
+    setting.work()
+    assert (setting.job().state, setting.counts()) == ("done", (10 - len(bad), 0, len(bad), 0))
+    assert setting.job().error == "bad_request"
+    assert max(Counter(setting.asked()).values()) <= 2
+
+
+def test_three_refusals_pause_and_then_the_others_come_first(
+    setting: LlmSetting, llm: FakeLlm
+) -> None:
+    refuse(llm, {"0", "1", "2"})
+    order(setting, setting.add(10))
+    setting.work()
+    assert (setting.job().state, setting.job().reason) == ("paused", "bad_request")
+    assert (setting.counts(), setting.asked()) == ((0, 0, 0, 10), ["0", "1", "2"])
+    setting.jobs.resume(1)
+    setting.work()
+    assert (setting.job().state, setting.counts()) == ("done", (7, 0, 3, 0))
+    assert set(setting.asked()[3:10]) == {str(one) for one in range(3, 10)}
+
+
+@pytest.mark.parametrize("pages", [1, 2])
+def test_a_small_job_whose_pages_are_all_refused(
+    setting: LlmSetting, llm: FakeLlm, pages: int
+) -> None:
+    refuse(llm, {"0", "1"})
+    order(setting, setting.add(pages))
+    setting.work()
+    assert (setting.job().state, setting.job().reason) == ("paused", "bad_request")
+    assert setting.counts() == (0, 0, 0, pages)
+    llm._answer = type(llm)._answer.__get__(llm)  # type: ignore[method-assign]
+    setting.jobs.resume(1)
+    setting.work()
+    assert setting.counts() == (pages, 0, 0, 0)
+
+
+@pytest.mark.parametrize("problem", ["bad_request", "too_large", "cut_off"])
+def test_a_second_question_that_is_refused(
+    database: Database, secrets: SecretBox, llm: FakeLlm, problem: str
+) -> None:
+    """The record has its first part, and the others go on."""
+    setting = LlmSetting(database, secrets, llm, SimulatedTime(), WITH_TYPES)
+    usual = llm._answer
+
+    def answer(request: Any, body: dict[str, Any]) -> Any:
+        if "Tagung" in str(body):
+            llm.reply = answered(f1="Tagung" if page_of(body) < "4" else "Ort")
+        elif problem == "cut_off":
+            llm.reply = lambda _: Reply("{", finish_reason="length")
+        else:
+            return failure(400, "context_length_exceeded" if problem == "too_large" else None)
+        return usual(request, body)
+
+    llm._answer = answer  # type: ignore[method-assign]
+    order(setting, setting.add(10))
+    setting.work()
+    assert (setting.job().state, setting.counts()) == ("done", (10, 0, 0, 0))
+    assert setting.tasks()[0] == ("done", problem)
+    assert setting.tasks()[9] == ("done", None)
+    assert setting.values(1) == {"t": "Titel", "kind": "e"}
+
+
+@pytest.mark.parametrize(
+    "reply", [Reply("{", finish_reason="length"), Reply("Nein."), Reply(refusal="No.")]
+)
+def test_answers_that_are_all_no_use_pause_the_job(
+    setting: LlmSetting, llm: FakeLlm, reply: Reply
+) -> None:
+    source_id = setting.add(100)
+    llm.reply = lambda _: reply
+    order(setting, source_id)
+    setting.work()
+    job = setting.job()
+    assert (job.state, job.reason) == ("paused", "useless")
+    assert module.USELESS <= job.calls <= module.USELESS + 2 * 8
+    assert job.calls == len(llm.bodies)
+    llm.reply = answered(f1="Kurz")
+    setting.jobs.resume(1)
+    setting.work()
+    assert setting.job().state == "done"
+    assert setting.job().done + setting.job().failed == 100
+
+
+def test_some_answers_that_are_no_use_pause_nothing(setting: LlmSetting, llm: FakeLlm) -> None:
+    llm.reply = lambda body: Reply(
+        '{"f1": "Kurz"}', finish_reason="stop" if int(page_of(body)) % 10 == 0 else "length"
+    )
+    order(setting, setting.add(100))
+    setting.work()
+    assert (setting.job().state, setting.counts()) == ("done", (10, 0, 90, 0))
+
+
+def test_an_unreadable_answer_is_not_paid_twice_after_a_pause(
+    setting: LlmSetting, llm: FakeLlm
+) -> None:
+    order(setting, setting.add(1))
+    llm.reply = lambda body: Reply("Nein." if len(body["messages"]) == 2 else '{"f1": "Kurz"}')
+
+    async def test() -> None:
+        async with setting.running():
+            usual = llm._answer
+            llm._answer = lambda request, body: (  # type: ignore[method-assign]
+                usual(request, body) if len(body["messages"]) == 2 else failure(401)
+            )
+            await setting.over()
+            assert setting.job().reason == "auth"
+            llm._answer = usual  # type: ignore[method-assign]
+            setting.jobs.resume(1)
+            setting.runner.wake()
+            await setting.over()
+
+    run(test)
+    assert (setting.counts(), setting.job().calls) == ((1, 0, 0, 0), 2)
 
 
 def test_answers_that_are_no_use_are_paid(setting: LlmSetting, llm: FakeLlm) -> None:
@@ -688,16 +834,135 @@ def test_a_record_that_breaks_the_question(
     setting: LlmSetting, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     order(setting, setting.add(3))
-    plan = Planner.plan
+    usual = Planner.plan
 
     def broken(self: Any, reading: Any, *given: Any) -> Any:
         if reading.record_id == 2:
             raise RuntimeError("no")
-        return plan(self, reading, *given)
+        return usual(self, reading, *given)
 
     monkeypatch.setattr(Planner, "plan", broken)
     setting.work()
     assert setting.tasks() == [("done", None), ("failed", "internal_error"), ("done", None)]
+
+
+def test_an_answer_that_cannot_be_stored(
+    setting: LlmSetting, llm: FakeLlm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It is paid, its record fails, and all others go on."""
+    order(setting, setting.add(12))
+    keep = module.LlmRunner._keep
+
+    def broken(self: Any, session: Any, one: Any, call: Any) -> bool:
+        if call.record_id == 2:
+            raise OverflowError("too large")
+        return keep(self, session, one, call)
+
+    monkeypatch.setattr(module.LlmRunner, "_keep", broken)
+    setting.work()
+    assert (setting.job().state, setting.counts()) == ("done", (11, 0, 1, 0))
+    assert setting.tasks()[1] == ("failed", "internal_error")
+    assert (setting.job().calls, len(llm.bodies)) == (12, 12)
+
+
+def test_a_record_that_cannot_even_fail_is_asked_once(
+    setting: LlmSetting, llm: FakeLlm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    order(setting, setting.add(5))
+    store = module.LlmRunner._store
+
+    def broken(self: Any, session: Any, one: Any) -> Any:
+        if one.result.call and one.result.call.record_id == 2:
+            raise ValueError("no")
+        return store(self, session, one)
+
+    monkeypatch.setattr(module.LlmRunner, "_store", broken)
+
+    async def test() -> None:
+        async with setting.running():
+            await setting.over()
+
+    run(test)
+    assert (setting.job().reason, setting.counts()) == ("internal_error", (4, 0, 0, 1))
+    assert Counter(setting.asked())["2"] == Counter(setting.asked())["1"] == 1
+
+
+def test_a_profile_without_a_client(
+    setting: LlmSetting, llm: FakeLlm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source_id, other = setting.add(2), setting.add(2, name="M")
+    wrong = setting.profiles.create(ProfileData("Two", base_url=llm.url), llm.key).id
+    setting.set_source(source_id, llm_profile_id=wrong)
+    order(setting, source_id)
+    order(setting, other)
+    new_runner = setting.new_runner
+
+    def with_broken_client() -> module.LlmRunner:
+        runner = new_runner()
+        factory = runner._client_factory
+
+        def broken(profile: Any) -> Any:
+            if profile.id == wrong:
+                raise ValueError("no")
+            return factory(profile)
+
+        runner._client_factory = broken
+        return runner
+
+    monkeypatch.setattr(setting, "new_runner", with_broken_client)
+    setting.work(1, 2)
+    assert (setting.job(1).reason, setting.job(2).state) == ("internal_error", "done")
+
+
+def test_a_strange_endpoint_stops_nobody(setting: LlmSetting, llm: FakeLlm) -> None:
+    body = {
+        "choices": [{"message": {"content": '{"f1": "K\\ud800"}'}, "finish_reason": "stop"}],
+        "model": "x\ud800",
+        "usage": {"prompt_tokens": 10**20, "completion_tokens": 1},
+    }
+    llm._answer = lambda *_: Response(  # type: ignore[method-assign]
+        json.dumps(body), media_type="application/json"
+    )
+    order(setting, setting.add(3))
+    setting.work()
+    assert (setting.job().state, setting.counts(), len(llm.bodies)) == ("done", (3, 0, 0, 0), 3)
+
+
+@pytest.mark.parametrize("where", ["recipe", "read_records"])
+def test_a_source_or_record_that_cannot_be_read(
+    setting: LlmSetting, llm: FakeLlm, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    first, second = setting.add(3), setting.add(3, name="M")
+    order(setting, first)
+    order(setting, second)
+    if where == "recipe":
+        recipe = type(setting.metadata).recipe
+
+        def broken_recipe(self: Any, session: Any, source: Source) -> Any:
+            if source.id == first and not isinstance(session, str) and "llm" in _thread():
+                raise ValueError("no")
+            return recipe(self, session, source)
+
+        monkeypatch.setattr(type(setting.metadata), "recipe", broken_recipe)
+    else:
+        read_records = plan.read_records
+
+        def broken_records(session: Any, recipe: Any, ids: Any) -> Any:
+            if 2 in ids:
+                raise ValueError("no")
+            return read_records(session, recipe, ids)
+
+        monkeypatch.setattr(module, "read_records", broken_records)
+    setting.work(1, 2)
+    assert (setting.job(2).state, setting.counts(2)) == ("done", (3, 0, 0, 0))
+    if where == "recipe":
+        assert (setting.job(1).state, setting.job(1).reason) == ("paused", "internal_error")
+    else:
+        assert (setting.job(1).state, setting.counts(1)) == ("done", (2, 0, 1, 0))
+
+
+def _thread() -> str:
+    return threading.current_thread().name
 
 
 # Several jobs
@@ -793,6 +1058,46 @@ def test_healthy(setting: LlmSetting) -> None:
         assert not setting.runner.healthy
 
     run(test)
+
+
+def answer_all(setting: LlmSetting, source_id: int) -> None:
+    """Store the answers without the calls."""
+    planner, profile = Planner(), setting.profiles.get(setting.profile_id)
+    values = {"question_hash": "q", "answer": {}, "model": "m", "set_id": 1, "set_version": 1}
+    values |= dict.fromkeys(("tokens_input", "tokens_cached", "tokens_output"), 1)
+    with setting.database.write() as session:
+        recipe = setting.metadata.recipe(session, session.get_one(Source, source_id))
+        for one in plan.read_records(session, recipe, setting.record_ids(source_id)):
+            ask = planner.plan(one, recipe, profile)
+            assert isinstance(ask, plan.Ask)
+            known = {"request_hash": ask.request_hash, "content_hash": one.content_hash}
+            row = {"record_id": one.record_id, "stage": "base", "at": setting.time()}
+            session.add(LlmAnswer(**row, **known, **values))
+
+
+@pytest.mark.xdist_group("measured")
+def test_records_that_need_no_call_go_fast(
+    database: Database, secrets: SecretBox, llm: FakeLlm
+) -> None:
+    """All have their answer already, as with a second "Neu berechnen"."""
+    setting = LlmSetting(database, secrets, llm, FastTime(1), calls_at_once=1)
+    source_id = setting.add(4000, content="Wort " * 300)
+    answer_all(setting, source_id)
+    setting.compute()
+    took: list[float] = []
+
+    async def test() -> None:
+        async with setting.running():
+            await asyncio.to_thread(order, setting, source_id)
+            began = time.monotonic()
+            await setting.over(seconds=60)
+            took.append(time.monotonic() - began)
+
+    run(test, 90)
+    print(f"{4000 / took[0]:.0f} records a second")
+    assert setting.counts() == (0, 4000, 0, 0)
+    assert llm.bodies == []
+    assert took[0] < 4
 
 
 @pytest.mark.xdist_group("measured")

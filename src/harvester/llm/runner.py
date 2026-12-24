@@ -13,6 +13,12 @@ transaction. Both do that work in one thread of their own, so a call never waits
 Nothing about a call is stored before it is over, so there is nothing to clean up after a crash:
 only the calls that were open are made again. What was paid is booked in any case; an answer
 counts only for the text that the model has read.
+
+**Trouble.** A request that is too large fails its record alone. After another refusal the record
+stands behind the others: when the endpoint takes them, it was the fault of this one, and after
+three different ones in a row the job pauses. It also pauses after many answers in a row that
+nobody can use, since these are paid. Nothing that one record, source or endpoint brings is tried
+without an end, or stops the jobs of the others.
 """
 
 import asyncio
@@ -29,6 +35,7 @@ from typing import Any, Final, cast
 import structlog
 from sqlalchemy import exists, or_, select, update
 from sqlalchemy.dialects.sqlite import insert
+from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from harvester.db import Database, utcnow
@@ -38,7 +45,7 @@ from harvester.llm.errors import LlmError, LlmInputError, PauseReason, ProfileNo
 from harvester.llm.jobs import Only, close, drop_unfilled
 from harvester.llm.metrics import count_call
 from harvester.llm.models import LlmAnswer, LlmJob, LlmProfile, LlmTask
-from harvester.llm.plan import Ask, Planner, Settled, read_records
+from harvester.llm.plan import Ask, Planner, Reading, Settled, read_records
 from harvester.llm.profiles import ProfileService
 from harvester.metadata.models import RecordMetadata, mark_due
 from harvester.metadata.runner import MetadataRunner
@@ -50,6 +57,8 @@ from harvester.secrets import SecretUnreadableError
 from harvester.sources.models import Source
 
 ATTEMPTS: Final = 3  # after errors of the endpoint
+REFUSALS: Final = 3  # of different records in a row, until the job pauses
+USELESS: Final = 20  # answers in a row
 LIMITED_ATTEMPTS: Final = 6  # after a 429, which may also say that this one request is too large
 _WAITS: Final = (10, 60)  # seconds after the first and the second attempt
 _FIRST_REST: Final = 5  # seconds after a 429 without a time; it doubles
@@ -59,13 +68,19 @@ _LET_OTHERS_GO: Final = timedelta(seconds=10)  # before the same record is tried
 _LOOK_EVERY: Final = timedelta(seconds=1)  # runs make jobs without a word to this service
 _TRY_AGAIN: Final = timedelta(seconds=5)  # after an error, such as a locked database
 _CACHED_FOR: Final = timedelta(minutes=5)  # that an endpoint knows a question again
-_FRESH: Final = timedelta(seconds=30)  # after that a call is planned again before it begins
+_FRESH: Final = timedelta(seconds=10)  # after that a call is planned again before it begins
+_PORTION: Final = 250  # records at once, where they need no call
+_KEPT_REPAIRS: Final = 1000
 _GATHER_SECONDS: Final = 0.05  # between two transactions, so that each stores several answers
 _STOP_SECONDS: Final = 3.0  # for what is being stored
 _ANSWER_TOKENS: Final = 4000  # some six times what the largest set needs
 _THINKING_TOKENS: Final = 16_000  # with what the model thinks, which counts as well
 
 _log = structlog.get_logger(__name__)
+
+
+_USELESS: Final = ("cut_off", "no_json", "refused")  # answers that are paid for nothing
+_REFUSED: Final = ("bad_request", "too_large")
 
 
 # What is known while it runs
@@ -140,7 +155,6 @@ class _Topic:
 
     open: int = 0
     good_at: datetime | None = None
-    refused: set[int] = field(default_factory=set)  # records whose request was no good
 
 
 @dataclass(frozen=True)
@@ -155,6 +169,7 @@ class _Call:
     planned_at: datetime
     attempts: int
     limited: int
+    was_refused: bool = False  # before, by the endpoint
     # What the model has answered to it, if nobody could read that.
     repairs: tuple[str, tuple[str, ...]] | None = None
 
@@ -183,12 +198,23 @@ class _Job:
     reserved: dict[int, Decimal] = field(default_factory=dict)  # by the record of an open call
     unsettled: int = 0  # calls that are over, but not stored
     looks_at: datetime | None = None  # nothing was left to plan; try again then
+    portion: int = 0  # records to look at with the next plan, if that is more than there is room
+    has_good: bool = False  # the endpoint has taken a request of this job
+    refused: set[int] = field(default_factory=set)  # records in a row that it did not take
+    useless: int = 0  # answers in a row
+    is_proven: bool = False  # the last answer was of use
+    is_stuck: bool = False  # it has a record about which nothing can be stored
 
     def expects(self, call: _Call, profile: Profile) -> Decimal:
         """What the call will cost."""
         if self.cost and self.calls:
             return self.cost / self.calls
         return cost(call.ask.expected, profile) or Decimal(0)
+
+    def may_be_useless(self, at_once: int) -> bool:
+        """Whether so many answers may be of no use that another call has to wait for them."""
+        coming = len(self.reserved) + self.unsettled
+        return not self.is_proven and self.useless + coming >= USELESS + at_once
 
     def would_pass_the_cap(self, expected: Decimal) -> bool:
         """With one more call. Without prices nobody can tell, and the cap counts nothing."""
@@ -212,6 +238,7 @@ class _Result:
     attempts: int = 0
     limited: int = 0
     pause: PauseReason | None = None
+    is_refused: bool = False  # the record goes behind the others, if there are any
     # With ``pause``: only if other records wait, too, since then it is not the fault of this one.
     unless_alone: bool = False
     cap: Decimal | None = None  # with the pause for it: the one that was reached
@@ -266,6 +293,10 @@ class LlmRunner:
         self._topics: dict[tuple[int, str], _Topic] = {}
         self._busy: set[int] = set()  # records with a call that is planned, open or not stored
         self._trouble: dict[int, datetime] = {}  # records, and when their first attempt failed
+        # Records with an answer that nobody could read, by the hash of the request: it is paid, so
+        # after a pause only the repair is asked for.
+        self._repairs: dict[int, tuple[str, tuple[str, tuple[str, ...]]]] = {}
+        self._stuck: set[int] = set()  # records about which nothing can be stored
         self._unsettled: list[_Result] = []
         self._settling: list[_Result] = []
         self._come = asyncio.Event()  # something is unsettled
@@ -359,11 +390,14 @@ class LlmRunner:
         if self._is_asked or self._looked_at is None or now >= self._looked_at + _LOOK_EVERY:
             self._is_asked, self._looked_at = False, now
             self._take_over(await self._in_thread(self._look))
+        goes_on = False
         for job in list(self._jobs.values()):
             if (room := self._room(job)) and self._can_store:
-                await self._plan_more(job, room)
+                goes_on |= await self._plan_more(job, room)
         self._begin_some()
         now = self._now()
+        if goes_on:
+            return now
         moments = [self._looked_at + _LOOK_EVERY]
         for lane in self._lanes.values():
             free_at = lane.free_at(now)
@@ -443,6 +477,11 @@ class LlmRunner:
             return "key_unreadable"
         except ProfileNotFoundError:  # it has just been removed
             return "no_profile"
+        except OperationalError:
+            raise
+        except Exception:
+            _log.exception("llm_profile_failed", profile_id=profile_id)
+            return "internal_error"
 
     def _take_over(self, seen: _Seen) -> None:
         """Bring what is known here in line with the database."""
@@ -460,14 +499,18 @@ class LlmRunner:
                         self._drop(job)  # the calls are planned for the old one
                 self._topics = {one: is_ for one, is_ in self._topics.items() if one[0] != key}
             if line is None:
-                self._lines[key] = _Line(profile, self._client_factory(profile))
+                try:
+                    self._lines[key] = _Line(profile, self._client_factory(profile))
+                except Exception:  # its jobs pause, see `_plan_more`
+                    _log.exception("llm_client_failed", profile_id=key)
+                    self._lines.pop(key, None)
         active = set()
         for row in seen.jobs:
             assert row.profile_id is not None  # noqa: S101 - `_look` has paused the others
             active.add(row.id)
             if row.id not in self._jobs:
                 values = (row.profile_id, cast(Only, row.only), row.cap, row.cost, row.calls)
-                self._jobs[row.id] = _Job(row.id, row.source_id, *values)
+                self._jobs[row.id] = _Job(row.id, row.source_id, *values, has_good=row.done > 0)
             job = self._jobs[row.id]
             if not job.is_active and not job.unsettled and not job.reserved:
                 job.cost, job.calls = row.cost, row.calls  # as it has them after a pause
@@ -508,50 +551,82 @@ class LlmRunner:
 
     # Planning
 
-    async def _plan_more(self, job: _Job, room: int) -> None:
-        profile = self._lines[job.profile_id].profile
-        calls, is_all = await self._in_thread(self._plan, job, profile, room, set(self._busy))
+    async def _plan_more(self, job: _Job, room: int) -> bool:
+        """Whether to go on at once, since records were done without a call."""
+        if (line := self._lines.get(job.profile_id)) is None:
+            self._pause_soon(_Result(job.id, pause="internal_error"))
+            return False
+        profile = line.profile
+        busy = self._busy | self._stuck
+        try:
+            planned = await self._in_thread(self._plan, job, profile, room, busy)
+        except OperationalError:
+            raise
+        except Exception:  # it must not hold up the others
+            _log.exception("llm_plan_failed", job_id=job.id, source_id=job.source_id)
+            if self._jobs.get(job.id) is job and job.is_active:
+                self._pause_soon(_Result(job.id, pause="internal_error"))
+            return False
+        calls, settled, is_all = planned
         if is_all:
             job.looks_at = self._now() + _LOOK_EVERY
+        is_full = len(calls) >= room
+        job.portion = 0 if is_full else min(max(job.portion, room) * 4, _PORTION)
         if self._jobs.get(job.id) is not job or not job.is_active:
-            return
+            return False
+        if job.is_stuck and is_all and not (calls or job.ready or job.reserved or job.unsettled):
+            self._pause_soon(_Result(job.id, pause="internal_error"))
+            return False
         for call in calls:
             if call.record_id not in self._busy:
                 self._busy.add(call.record_id)
+                hash_, repairs = self._repairs.get(call.record_id, ("", None))
+                if hash_ == call.ask.request_hash:
+                    call = replace(call, repairs=repairs)
                 job.ready.append(call)
+        return settled > 0 and not is_all and not is_full
 
     def _plan(
         self, job: _Job, profile: Profile, room: int, busy: set[int]
-    ) -> tuple[list[_Call], bool]:
-        """The next calls of a job, and whether nothing else can be planned for now. Records that
-        need none are done with this."""
+    ) -> tuple[list[_Call], int, bool]:
+        """The next calls of a job, how many records were done since they need none, and whether
+        nothing else can be planned for now."""
         now = self._now()
+        most = max(job.portion, room)
         with self._database.read() as session:
             source = session.get(Source, job.source_id)
             if source is None:
-                return [], True
+                return [], 0, True
             recipe = self._computing.metadata.recipe(session, source)
-            tasks = {
-                one.record_id: one
-                for one in session.scalars(
-                    select(LlmTask)
-                    .join(RecordMetadata, RecordMetadata.record_id == LlmTask.record_id)
-                    .where(LlmTask.job_id == job.id, LlmTask.state == "waiting")
-                    .where(LlmTask.record_id.not_in(busy))
-                    .where(or_(LlmTask.next_attempt.is_(None), LlmTask.next_attempt <= now))
-                    # What the page itself says comes first, and what an answer has changed.
-                    .where(RecordMetadata.state == "done")
-                    .order_by(LlmTask.record_id)
-                    .limit(room)
-                )
-            }
+            due_ones = (
+                select(LlmTask)
+                .join(RecordMetadata, RecordMetadata.record_id == LlmTask.record_id)
+                .where(LlmTask.job_id == job.id, LlmTask.state == "waiting")
+                .where(LlmTask.record_id.not_in(busy))
+                .where(or_(LlmTask.next_attempt.is_(None), LlmTask.next_attempt <= now))
+                # What the page itself says comes first, and what an answer has changed.
+                .where(RecordMetadata.state == "done")
+            )
+            fresh = due_ones.where(LlmTask.error.is_(None)).order_by(LlmTask.record_id)
+            tasks = {one.record_id: one for one in session.scalars(fresh.limit(most))}
+            if len(tasks) < most:
+                refused = due_ones.where(LlmTask.error.is_not(None))
+                refused = refused.order_by(LlmTask.next_attempt, LlmTask.record_id)
+                rest = session.scalars(refused.limit(most - len(tasks)))
+                tasks |= {one.record_id: one for one in rest}
             created_at = session.scalar(select(LlmJob.created_at).where(LlmJob.id == job.id))
-            readings = read_records(session, recipe, tasks)
+            readings, broken = _read_all(session, recipe, list(tasks))
+        readings.sort(key=lambda one: (tasks[one.record_id].error is not None, one.record_id))
+        is_all = len(tasks) < most
         calls: list[_Call] = []
         settled: list[tuple[int, str, str | None]] = []
+        settled += [(one, "failed", "internal_error") for one in broken]
         renewed: list[tuple[int, str, str]] = []
         due: list[int] = []
         for reading in readings:
+            if len(calls) >= room:
+                is_all = False
+                break
             record_id = reading.record_id
             try:
                 step = self._planner.plan(reading, recipe, profile, job.only)
@@ -570,7 +645,7 @@ class LlmRunner:
             calls.append(
                 _Call(
                     *(job.id, record_id, reading.content_hash, recipe, step, now),
-                    *(task.attempts, task.limited),
+                    *(task.attempts, task.limited, task.error is not None),
                 )
             )
         if settled:
@@ -578,7 +653,7 @@ class LlmRunner:
                 self._settle_without_call(session, job.id, settled, renewed, due)
             if due:
                 self._computing.wake()
-        return calls, len(tasks) < room
+        return calls, len(settled), is_all
 
     def _settle_without_call(
         self,
@@ -595,8 +670,11 @@ class LlmRunner:
                 .where(_still(record_id, content_hash))
                 .values(content_hash=content_hash)
             )
+        groups: dict[tuple[str, str | None], list[int]] = {}
         for record_id, state, error in settled:
-            _finish(session, job_id, record_id, state, error)
+            groups.setdefault((state, error), []).append(record_id)
+        for (state, error), record_ids in groups.items():
+            _finish(session, job_id, record_ids, state, error)
         if due:
             mark_due(session, select(Record.id).where(Record.id.in_(due)))
 
@@ -614,10 +692,13 @@ class LlmRunner:
                     break
 
     def _begin_one(self, key: int, lane: Lane, now: datetime) -> bool:
-        line = self._lines[key]
+        line = self._lines.get(key)
+        if line is None:
+            return False
         for job_id in list(lane.turn):
             job = self._jobs[job_id]
-            call = self._next_call(job, now) if job.is_active else None
+            waits = not job.is_active or job.may_be_useless(lane.limit)
+            call = None if waits else self._next_call(job, now)
             if call is None:
                 continue
             expected = job.expects(call, line.profile)
@@ -712,10 +793,11 @@ class LlmRunner:
         if error is None:
             lane.went_well(generation, now)
             topic.good_at = now
-            topic.refused.clear()
             self._trouble.pop(call.record_id, None)
+            job.has_good = True
+            job.refused.clear()
         else:
-            given = self._after_error(given, call, lane, topic, error, generation, began)
+            given = self._after_error(given, job, call, lane, topic, error, generation, began)
             _log.info(
                 "llm_call_not_answered",
                 **{"job_id": job.id, "record_id": call.record_id, "kind": error.kind},
@@ -733,6 +815,7 @@ class LlmRunner:
     def _after_error(
         self,
         given: _Result,
+        job: _Job,
         call: _Call,
         lane: Lane,
         topic: _Topic,
@@ -745,18 +828,24 @@ class LlmRunner:
         if kind in ("refused", "cut_off"):  # by an answer
             lane.went_well(generation, now)
             topic.good_at = now
+            job.has_good = True
+            job.refused.clear()
             return replace(given, fails=kind)
         if kind in ("auth", "quota", "not_found"):
             return replace(given, pause=kind)
         if kind == "bad_request":
-            # The endpoint has taken this question for other pages, so it is this page.
-            if topic.good_at is not None:
+            if error.too_large:
+                return replace(given, fails="too_large")
+            # The first question went well, or the endpoint has taken it for other pages since
+            # this one was refused: it is this page.
+            if call.ask.stage == "extension" or (call.was_refused and job.has_good):
                 return replace(given, fails=kind)
-            if topic.refused:
-                topic.refused.clear()
-                return replace(given, pause=kind)
-            topic.refused.add(call.record_id)
-            return replace(given, again_at=now + _LET_OTHERS_GO)
+            job.refused.add(call.record_id)
+            given = replace(given, is_refused=True, again_at=now + _LET_OTHERS_GO)
+            if len(job.refused) < REFUSALS:
+                return given
+            job.refused.clear()
+            return replace(given, pause=kind)
         first = self._trouble.setdefault(call.record_id, began)
         if kind == "rate_limit":
             lane.slow_down(generation, error.retry_after, now)
@@ -787,17 +876,16 @@ class LlmRunner:
             self._settling, self._unsettled = self._unsettled, []
             if not self._settling:
                 continue
-            while True:
-                try:
-                    checked = await self._in_thread(self._settle, self._settling)
-                    break
-                except Exception:  # a locked database or a full disk; they are paid, so they stay
-                    _log.exception("llm_answers_wait", again_in_seconds=_TRY_AGAIN.total_seconds())
-                    self._can_store = False
-                    await self._sleep(_TRY_AGAIN.total_seconds())
-            self._can_store = True
+            try:
+                checked = await self._stored(self._settling)
+            except Exception:  # one of them cannot be stored at all
+                _log.exception("llm_answers_not_stored_together", answers=len(self._settling))
+                checked = [await self._stored_alone(one) for one in self._settling]
             for one in checked:
-                self._after_storing(one)
+                try:
+                    self._after_storing(one)
+                except Exception:  # without this task nothing would go on
+                    _log.exception("llm_answer_failed", job_id=one.result.job_id)
                 if one.result.pause is not None:
                     self._is_asked = True
             self._settling = []
@@ -807,6 +895,31 @@ class LlmRunner:
             self._look_when_empty()
             self._alarm.ring()
             await self._sleep(_GATHER_SECONDS)
+
+    async def _stored(self, results: Sequence[_Result]) -> list[_Checked]:
+        """Store them; a locked database or a full disk is waited for, since they are paid."""
+        while True:
+            try:
+                checked = await self._in_thread(self._settle, results)
+                self._can_store = True
+                return checked
+            except OperationalError:
+                _log.exception("llm_answers_wait", again_in_seconds=_TRY_AGAIN.total_seconds())
+                self._can_store = False
+                await self._sleep(_TRY_AGAIN.total_seconds())
+
+    async def _stored_alone(self, result: _Result) -> _Checked:
+        """If that does not go, the record fails; if not even that goes, it is not asked about
+        again while this process runs."""
+        failed = replace(result, completion=None, fails="internal_error", pause=None)
+        for one in (result, failed, replace(failed, usage=None)):
+            try:
+                return (await self._stored([one]))[0]
+            except Exception:
+                _log.exception("llm_answer_not_stored", job_id=result.job_id)
+        if result.call is not None:
+            self._stuck.add(result.call.record_id)
+        return _Checked(result, fails="internal_error")
 
     def _look_when_empty(self) -> None:
         """A job that seems to be done is closed now and not only in a second. While it goes on,
@@ -822,10 +935,25 @@ class LlmRunner:
         call = one.result.call
         if call is None:
             return
-        if one.repairs is not None and job.is_active:
+        if one.repairs is not None or one.fails in _USELESS:
+            job.useless, job.is_proven = job.useless + 1, False
+        elif one.fields is not None:
+            job.useless, job.is_proven = 0, True
+        if one.repairs is not None:
+            while len(self._repairs) >= _KEPT_REPAIRS:
+                del self._repairs[next(iter(self._repairs))]
+            self._repairs[call.record_id] = call.ask.request_hash, one.repairs
+        elif one.fields is not None or one.fails is not None:
+            self._repairs.pop(call.record_id, None)
+        job.is_stuck |= call.record_id in self._stuck
+        is_too_much = job.useless >= USELESS and job.is_active
+        if one.repairs is not None and job.is_active and not is_too_much:
             job.ready.appendleft(replace(call, repairs=one.repairs, planned_at=self._now()))
             return
         self._busy.discard(call.record_id)
+        if is_too_much:
+            job.useless = 0
+            self._pause_soon(_Result(job.id, pause="useless"))
         # It may need the second question, or the first one for a newer text.
         job.looks_at = None
 
@@ -843,28 +971,45 @@ class LlmRunner:
         if result.usage is not None:
             _book(session, result.job_id, result.usage, result.cost)
         if call is None:
-            if result.pause is not None:
+            # Without a record that waits the job is over.
+            if result.pause and session.scalar(select(_waits_in(result.job_id))):
                 _pause(session, result.job_id, result.pause, cap=result.cap)
             return
         if one.fields is not None and self._keep(session, one, call):
             yield call.record_id
             if not _may_ask_more(call):
-                _finish(session, call.job_id, call.record_id, "done", None)
+                _finish(session, call.job_id, [call.record_id], "done", None)
             return
         if one.fails is not None:
-            _finish(session, call.job_id, call.record_id, "failed", one.fails)
+            # The answer to the first question is there all the same.
+            is_second = call.ask.stage == "extension" and one.fails in (*_USELESS, *_REFUSED)
+            state = "done" if is_second else "failed"
+            _finish(session, call.job_id, [call.record_id], state, one.fails)
             return
+        if result.is_refused and result.pause is None:
+            others = _waits_in(call.job_id, but=call.record_id).where(LlmTask.error.is_(None))
+            if not session.scalar(select(others)):
+                job = session.get(LlmJob, call.job_id)
+                if job is not None and job.done:
+                    _finish(session, call.job_id, [call.record_id], "failed", "bad_request")
+                    return
+                _pause(session, call.job_id, "bad_request")  # all of them were refused
         if result.pause is not None:
             others = _waits_in(call.job_id, but=call.record_id)
             if result.unless_alone and not session.scalar(select(others)):
-                _finish(session, call.job_id, call.record_id, "failed", result.pause)
+                _finish(session, call.job_id, [call.record_id], "failed", result.pause)
                 return
             _pause(session, call.job_id, result.pause)
         session.execute(
             update(LlmTask)
             .where(LlmTask.job_id == call.job_id, LlmTask.record_id == call.record_id)
             .where(LlmTask.state == "waiting")
-            .values(attempts=result.attempts, limited=result.limited, next_attempt=result.again_at)
+            .values(
+                attempts=result.attempts,
+                limited=result.limited,
+                next_attempt=result.again_at,
+                error="bad_request" if result.is_refused else None,
+            )
         )
 
     def _keep(self, session: Session, one: _Checked, call: _Call) -> bool:
@@ -920,6 +1065,24 @@ def _check(result: _Result) -> _Checked:
 # Rows
 
 
+def _read_all(
+    session: Session, recipe: Recipe, record_ids: Sequence[int]
+) -> tuple[list[Reading], list[int]]:
+    """The records, and those of them that cannot be read."""
+    try:
+        return read_records(session, recipe, record_ids), []
+    except OperationalError:
+        raise
+    except Exception:
+        if len(record_ids) == 1:
+            _log.exception("llm_record_unreadable", record_id=record_ids[0])
+            return [], list(record_ids)
+    middle = len(record_ids) // 2
+    halves = record_ids[:middle], record_ids[middle:]
+    (first, bad), (second, more) = (_read_all(session, recipe, one) for one in halves)
+    return first + second, bad + more
+
+
 def _waits_in(job_id: int, but: int | None = None) -> Any:
     waits = exists().where(LlmTask.job_id == job_id, LlmTask.state == "waiting")
     return waits if but is None else waits.where(LlmTask.record_id != but)
@@ -965,10 +1128,17 @@ def _book(session: Session, job_id: int, usage: Usage, price: Decimal | None) ->
         job.cost = (job.cost or Decimal(0)) + price
 
 
-def _finish(session: Session, job_id: int, record_id: int, state: str, error: str | None) -> None:
-    task = session.get(LlmTask, (job_id, record_id))
-    if task is None or task.state != "waiting":
-        return
-    task.state, task.error, task.next_attempt = state, error, None
-    job = session.get_one(LlmJob, job_id)
-    setattr(job, state, getattr(job, state) + 1)
+def _finish(
+    session: Session, job_id: int, record_ids: Sequence[int], state: str, error: str | None
+) -> None:
+    """Those of the records that still wait."""
+    ended = session.execute(
+        update(LlmTask)
+        .where(LlmTask.job_id == job_id, LlmTask.record_id.in_(record_ids))
+        .where(LlmTask.state == "waiting")
+        .values(state=state, error=error, next_attempt=None)
+        .returning(LlmTask.record_id)
+    )
+    if number := len(ended.all()):
+        job = session.get_one(LlmJob, job_id)
+        setattr(job, state, getattr(job, state) + number)

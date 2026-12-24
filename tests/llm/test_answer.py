@@ -12,6 +12,7 @@ from harvester.llm.question import Question, build
 from harvester.metadata.engine import compute
 from harvester.metadata.page_values import Facts
 from harvester.metadata.vocabulary import Matcher, parse_vocabulary
+from llm import licence_notices as notices
 from llm.tools import LABEL, MATCHERS, as_text, definition, field, page, template
 
 BASE = build(template("wlo_base"), "base", None, MATCHERS, 8000)
@@ -202,7 +203,6 @@ NOTICES = [
      "nicht anders angegeben - lizenziert unter CC BY 4.0.", "CC_BY"),
     ("Lizenzhinweis: CC BY-SA 4.0", "CC_BY_SA"),
     ("Veröffentlicht unter CC BY 4.0", "CC_BY"),
-    ("Bildungsmaterial zur Fotosynthese, CC BY 4.0", "CC_BY"),
     ("Dieses Werk ist lizenziert unter [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).",
      "CC_BY"),
 ]  # fmt: skip
@@ -333,6 +333,11 @@ def test_another_licence_is_kept_word_by_word() -> None:
         ("CC BY 4.0 mit Ausnahme der Fotos", True),
         ("https://b.example/nutzungsbedingungen", True),
         ("All rights reserved", True),
+        ("Der Eintritt ist frei.", False),
+        ("Admission is free.", False),
+        ("Frei zugängliches Material", True),
+        ("Foto: © dpa", False),
+        ("Texte und Fotos: © Verlag Nord", True),
     ],
 )
 def test_a_sentence_about_rights_is_one(quote: str, is_kept: bool) -> None:
@@ -565,3 +570,38 @@ def test_two_million_characters() -> None:
 def test_a_json_that_is_no_text() -> None:
     found = read(BASE, json.dumps({"f1": "\ud800 x"}), page("article"))
     assert found.fields[TITLE]["value"] == "? x"
+
+
+# Which licences are those of the page: notices as pages have them
+
+
+def licence_by_quotes(notice: str) -> set[Any]:
+    """What becomes of a notice, with the licence alone and with its whole line as the quote."""
+    before, rest = notice.split("<<")
+    named, after = rest.split(">>")
+    text = f"# Der Regen\n\nEs regnet oft im Herbst.\n\n{before}{named}{after}"
+    line = f"{before.rpartition(chr(10))[2]}{named}{after.partition(chr(10))[0]}"
+    quotes = [named, line] if len(line) <= 300 else [named]
+    return {license_of(text, quote)[0] for quote in quotes}
+
+
+@pytest.mark.parametrize("notice", [*notices.FIRST_BAD, *notices.MORE_BAD])
+def test_no_licence_of_something_else(notice: str) -> None:
+    assert licence_by_quotes(notice) == {None}
+
+
+@pytest.mark.parametrize("good", [notices.FIRST_GOOD, notices.MORE_GOOD])
+def test_most_notices_of_pages_are_read(good: tuple[tuple[str, str], ...]) -> None:
+    """The others stay empty, but none gives another licence."""
+    found = {notice: licence_by_quotes(notice) for notice, _ in good}
+    lost = [notice for notice, key in good if found[notice] != {key}]
+    print("\n".join(lost))
+    assert all(found[notice] <= {key, None} for notice, key in good)
+    assert len(lost) <= len(good) * 0.2
+
+
+@pytest.mark.parametrize("number", ["1e999", "-1e999", "1" + "0" * 400, "NaN"])
+def test_a_number_that_is_none(number: str) -> None:
+    question = build(definition(field("n", "number")), "base", None, {}, 8000)
+    of = PageText("Text.", {}, "https://a.example/")
+    assert read(question, f'{{"f1": {number}}}', of).fields == {}

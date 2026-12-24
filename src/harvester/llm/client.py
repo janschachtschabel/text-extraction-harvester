@@ -36,6 +36,8 @@ type ChatMessage = Mapping[str, Any]
 
 TOTAL_SECONDS: float = 120
 _CONNECT_SECONDS: Final = 10
+MOST_TOKENS: Final = 100_000_000  # of one call that are believed; more is a broken endpoint
+_MAX_MODEL: Final = 200  # characters of its name
 _MAX_RETRY_AFTER: Final = 3600.0
 _MILLION: Final = 1_000_000
 # OpenAI's price of a token that is written to the cache, in prices of one that is read.
@@ -207,10 +209,20 @@ class _Usage(BaseModel):
 
     def read(self) -> Usage:
         details = self.prompt_tokens_details or _PromptDetails()
-        whole = max(self.prompt_tokens or 0, 0)
-        cached = min(max(details.cached_tokens or 0, 0), whole)
-        written = min(max(details.cache_write_tokens or 0, 0), whole - cached)
-        return Usage(whole, cached, max(self.completion_tokens or 0, 0), written)
+        whole = _count(self.prompt_tokens, MOST_TOKENS)
+        cached = _count(details.cached_tokens, whole)
+        written = _count(details.cache_write_tokens, whole - cached)
+        return Usage(whole, cached, _count(self.completion_tokens, MOST_TOKENS), written)
+
+
+def _count(said: int | None, most: int) -> int:
+    return min(max(said or 0, 0), most)
+
+
+def _clean(text: str) -> str:
+    """Without half characters, which JSON can carry and neither the database nor another request
+    can."""
+    return text.encode("utf-8", "replace").decode()
 
 
 class _Body(BaseModel):
@@ -239,9 +251,8 @@ def _read(answer: object, profile: Profile) -> Completion:
         ToolCall(one.id, one.function.name, one.function.arguments)
         for one in message.tool_calls or ()
     )
-    return Completion(
-        message.content or "", calls, usage, body.model or profile.model, choice.finish_reason
-    )
+    model = _clean(body.model or profile.model)[:_MAX_MODEL]
+    return Completion(_clean(message.content or ""), calls, usage, model, choice.finish_reason)
 
 
 def _retry_after(header: str | None) -> float | None:

@@ -143,14 +143,14 @@ def test_a_worker_that_takes_no_screenshots(previews: Previews, status: int) -> 
 
 
 def break_at(
-    monkeypatch: pytest.MonkeyPatch, url: str, error: WorkerError, calls: list[str]
+    monkeypatch: pytest.MonkeyPatch, urls: set[str], error: WorkerError, calls: list[str]
 ) -> None:
     screenshot = WorkerClient.screenshot
 
     async def breaks(
         self: WorkerClient, page: str, *, contract: bool = False, enforce: bool = False
     ) -> ScreenshotResult:
-        if page == url:
+        if page in urls:
             calls.append(page)
             raise error
         return await screenshot(self, page, contract=contract, enforce=enforce)
@@ -165,7 +165,7 @@ def test_a_page_that_the_worker_cannot_stand(
     """There is no answer in time, but the worker passes its next check: the page is to blame, and
     does not hold up the others."""
     calls: list[str] = []
-    break_at(monkeypatch, f"{SITE}0", WorkerError(error[0], status=error[1]), calls)  # type: ignore[arg-type]
+    break_at(monkeypatch, {f"{SITE}0"}, WorkerError(error[0], status=error[1]), calls)  # type: ignore[arg-type]
 
     async def test() -> None:
         with previews.fake() as fake:
@@ -181,6 +181,34 @@ def test_a_page_that_the_worker_cannot_stand(
     run(test)
 
 
+@pytest.mark.parametrize("status", [502, 503, 504])
+@pytest.mark.parametrize("bad", [range(6), range(57, 60), range(0, 60, 5)])
+def test_pages_that_a_proxy_always_ends(
+    previews: Previews, monkeypatch: pytest.MonkeyPatch, status: int, bad: range
+) -> None:
+    """The others get their pictures in time, and these fail after a few tries."""
+    calls: list[str] = []
+    broken = {f"{SITE}{number}" for number in bad}
+    break_at(monkeypatch, broken, WorkerError("overloaded", status=status), calls)
+
+    async def test() -> None:
+        with previews.fake() as fake:
+            view = previews.register(fake)
+            previews.setting.add(60, pages_per_minute=600, pages_at_once=20)
+            async with previews.running():
+                await previews.simulate_until(
+                    lambda: previews.setting.states().count("done") == 60 - len(bad), 1200
+                )
+                await previews.all_done(4 * 3600)
+                assert not previews.runner.in_trouble([view])
+            rows = previews.setting.rows()
+            assert {one.state for number, one in enumerate(rows) if number in bad} == {"failed"}
+            assert len(calls) <= 9 * len(bad)
+            assert previews.runner._strikes == {}
+
+    run(test)
+
+
 def test_no_answer_from_a_worker_that_is_down(
     previews: Previews, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -190,7 +218,7 @@ def test_no_answer_from_a_worker_that_is_down(
         with previews.fake() as fake:
             previews.register(fake)
             previews.setting.add(1)
-            break_at(monkeypatch, f"{SITE}0", WorkerError("unreachable"), calls)
+            break_at(monkeypatch, {f"{SITE}0"}, WorkerError("unreachable"), calls)
             fake.answers["GET", "/v1/info"] = Answer(503, b"{}")
             async with previews.running():
                 fake.answers.clear()
