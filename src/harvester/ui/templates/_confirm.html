@@ -1,0 +1,10 @@
+{#- The second step before something that cannot be undone. ui.js fills and opens it for a form with
+    data-confirm-title. Without a script a form with the field "sure" leads to confirm.html. -#}
+<dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text">
+  <h2 id="confirm-title"></h2>
+  <p id="confirm-text"></p>
+  <form class="row" method="dialog">
+    <button class="danger" id="confirm-yes" value="yes"></button>
+    <button class="secondary" value="no" autofocus>{{ t("confirm.no") }}</button>
+  </form>
+</dialog>

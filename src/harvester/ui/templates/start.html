@@ -3,12 +3,38 @@
 {% block heading %}{{ t("greeting.hello", name=user.name) }}{% endblock %}
 {% block content %}
 <p class="lead">{{ t("start.intro") }}</p>
+{% if not has_worker %}
+<section class="card first-step" aria-labelledby="first-step-title">
+  <h2 id="first-step-title">{{ t("start.first_title") if user.role == "admin" else t("start.wait_title") }}</h2>
+  <p>{{ t("start.first_text") if user.role == "admin" else t("start.wait_text") }}</p>
+  {% if user.role == "admin" %}
+  <p class="card-action"><a class="button" href="/workers/new">{{ t("workers.add") }}</a></p>
+  {% endif %}
+</section>
+{% endif %}
 <div class="tiles">
+  <section class="card">
+    <h2>{{ t("nav.queue") }}</h2>
+    <p>{{ tn("start.runs", running) if running else t("start.runs_none") }}</p>
+    {% if failed %}<p><a href="/queue?state=failed">{{ tn("start.failed", failed) }}</a></p>{% endif %}
+    <p class="card-action"><a class="button" href="/queue">{{ t("start.queue_link") }}</a></p>
+  </section>
+  {% if workers %}
+  <section class="card">
+    <h2>{{ t("nav.workers") }}</h2>
+    <ul class="plain-list">
+      {% for state, count in workers %}
+      <li>{{ num(count) }} {{ t("start.worker_state." ~ state) }}</li>
+      {% endfor %}
+    </ul>
+    <p class="card-action"><a class="button secondary" href="/workers">{{ t("start.workers_link") }}</a></p>
+  </section>
+  {% endif %}
   {% if user.role == "admin" %}
   <section class="card">
     <h2>{{ t("start.users_title") }}</h2>
     <p>{{ tn("start.users", user_count) }}</p>
-    <p class="card-action"><a class="button" href="/users">{{ t("start.users_link") }}</a></p>
+    <p class="card-action"><a class="button secondary" href="/users">{{ t("start.users_link") }}</a></p>
   </section>
   {% endif %}
   <section class="card">

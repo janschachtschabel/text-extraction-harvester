@@ -10,6 +10,7 @@ from typing import Annotated, Final
 from urllib.parse import parse_qsl
 
 from fastapi import Depends
+from starlette.exceptions import HTTPException
 from starlette.requests import Request
 
 from harvester.accounts import passwords
@@ -54,6 +55,23 @@ async def _read_form(request: Request) -> Form:
 
 
 type SentForm = Annotated[Form, Depends(_read_form)]
+
+
+def whole_number(text: str) -> int | None:
+    """The number that ``text`` is, if it is a plain one that fits into the database."""
+    return int(text) if text.isascii() and text.isdigit() and len(text) <= 15 else None
+
+
+def _row_id(request: Request) -> int:
+    """Dependency: the one id in the path; one that cannot exist is a 404, as an unknown one."""
+    (text,) = request.path_params.values()
+    number = whole_number(text)
+    if number is None:
+        raise HTTPException(404)
+    return number
+
+
+type RowId = Annotated[int, Depends(_row_id)]
 
 
 @dataclass(frozen=True)

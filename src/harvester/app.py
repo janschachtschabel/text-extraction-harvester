@@ -13,6 +13,7 @@ from harvester.secrets import SecretBox
 from harvester.settings import Settings
 from harvester.tracing import TraceMiddleware
 from harvester.ui import add_ui
+from harvester.ui.kept_keys import KeptKeys
 from harvester.workers.service import WorkerService
 
 
@@ -43,6 +44,8 @@ def create_public_app(
     queue = app.state.queue = QueueStore(database, now)
     # The server starts and stops it. Where it does not run, runs only wait.
     app.state.dispatcher = Dispatcher(database, workers, queue, now=now)
+
+    app.state.kept_keys = KeptKeys(now)
 
     add_ui(app)
     # Added last, so it is the outermost middleware and sees every request.

@@ -7,3 +7,7 @@ under the Apache License, Version 2.0 (see LICENSE).
 Portions adapted from text-extraction, Copyright Jan Schachtschabel, Apache-2.0:
 src/harvester/{logging,tracing,server,internal}.py and
 scripts/{check_licenses,release_notes}.py.
+
+The web interface includes htmx 2.0.11 (bigskysoftware/htmx, Zero-Clause BSD licence), as
+src/harvester/ui/static/htmx-2.0.11.min.js, unchanged from the npm package htmx.org 2.0.11
+(package/dist/htmx.min.js).

@@ -38,7 +38,14 @@ def translate(language: Language, key: str, /, **params: object) -> str:
 
 def translate_count(language: Language, key: str, count: int, /) -> str:
     """The text ``<key>.one`` for 1, ``<key>.other`` for any other number."""
-    return translate(language, f"{key}.one" if count == 1 else f"{key}.other", count=count)
+    number = format_number(language, count)
+    return translate(language, f"{key}.one" if count == 1 else f"{key}.other", count=number)
+
+
+def format_number(language: Language, value: float, digits: int = 0) -> str:
+    """``value`` as it is written in the language: 1,234.5 or 1.234,5."""
+    text = f"{value:,.{digits}f}"
+    return text.translate(str.maketrans(",.", ".,")) if language == "de" else text
 
 
 def _quality(parameters: list[str]) -> float:

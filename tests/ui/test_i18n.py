@@ -9,7 +9,14 @@ from fastapi import FastAPI
 from starlette.testclient import TestClient
 
 from harvester.accounts.service import AccountService, Language
-from harvester.ui.i18n import CATALOGUES, LANGUAGES, negotiate, translate
+from harvester.ui.i18n import (
+    CATALOGUES,
+    LANGUAGES,
+    format_number,
+    negotiate,
+    translate,
+    translate_count,
+)
 from ui.conftest import MakeApp, browse, set_cookie
 
 UI = Path(__file__).parents[2] / "src" / "harvester" / "ui"
@@ -143,3 +150,9 @@ def test_the_language_switch_leads_nowhere_else(anna: TestClient) -> None:
     for path in ("/language", "/account/language"):
         answer = anna.post(path, data={"language": "en", "next": "//evil.example"})
         assert answer.headers["location"] == "/"
+
+
+def test_numbers() -> None:
+    assert format_number("de", 12345.67, 1) == "12.345,7"
+    assert format_number("en", 12345.67, 1) == "12,345.7"
+    assert translate_count("de", "queue.found", 20000) == "20.000 Seiten"

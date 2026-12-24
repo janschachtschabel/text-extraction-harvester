@@ -1,0 +1,93 @@
+{#- The live part of queue.html with the runs. Every control has an id, by which the focus and the
+    open details survive. ``data-finished`` is what ui.js announces when it is new. -#}
+{% macro run_card(run) %}
+{% set name = "run-" ~ run.id %}
+{% set named %}<span class="visually-hidden"> {{ run.title }}</span>{% endset %}
+{% set retryable = run.counts["failed"] - run.errors.get(final_error, 0) %}
+{% set waits = run.state == "active" and run.counts["queued"] and not run.counts["sent"] %}
+<article class="card run" id="{{ name }}" aria-labelledby="{{ name }}-title"{% if run.state == "finished" %} data-finished="{{ t('queue.finished_news', title=run.title) }}"{% endif %}>
+  <div class="card-head">
+    <h3 id="{{ name }}-title">{{ run.title }}</h3>
+    <p class="state">
+      <span class="pill {{ 'pill-warn' if waits or run.state == 'paused' else 'pill-good' if run.state in ('active', 'finished') else '' }}">{{ t("queue.waits") if waits else t("run_state." ~ run.state) }}</span>
+      {% if run.contract %}<span class="pill">{{ t("feature.unblock") }}</span> {% endif %}
+      {% if run.finished_at %}{{ when(run.finished_at) }}{% else %}{{ t("queue.created") }} {{ when(run.created_at) }}{% endif %}
+
+    </p>
+  </div>
+  <progress aria-labelledby="{{ name }}-title" max="{{ run.total }}" value="{{ run.total - run.open }}"></progress>
+  <p class="progress-text"><strong>{{ t("queue.progress", done=num(run.total - run.open), total=num(run.total)) }}</strong></p>
+  <ul class="counts">
+    {% for state in states if run.counts[state] %}
+    <li class="count-{{ state }}">{{ t("queue.count." ~ state, count=num(run.counts[state])) }}</li>
+    {% endfor %}
+  </ul>
+  {% if run.state == "paused" %}
+  <p class="notice notice-warn">{{ t("queue.paused") }}{% if run.counts["sent"] %} {{ t("queue.paused_rest") }}{% endif %}</p>
+  {% elif waits %}
+  <p class="notice notice-warn">{{ t("wait." ~ (run.waits or "soon")) }}
+    {% if run.waits in ("no_worker", "no_contract_worker", "no_browser_worker", "no_ready_worker") %}
+    {% if user.role == "admin" %}<a id="{{ name }}-workers" href="/workers">{{ t("queue.to_workers") }}</a>{% else %}{{ t("queue.tell_admin") }}{% endif %}
+    {% endif %}
+  </p>
+  {% endif %}
+  {% if run.errors %}
+  <details id="{{ name }}-errors">
+    <summary id="{{ name }}-errors-summary">{{ t("queue.why_failed") }}{{ named }}</summary>
+    <ul class="errors">
+      {% for code, count in run.errors.items() %}
+      <li>
+        <p><strong>{{ error(code, "what") }}</strong> {{ error(code, "do") }}</p>
+        <div class="row">
+          <a class="button secondary small" id="{{ name }}-{{ code }}-show" href="/queue?run={{ run.id }}&amp;state=failed&amp;error={{ code | urlencode }}#pages">{{ tn("queue.show_pages", count) }}</a>
+          {% if code != final_error and run.state != "cancelled" %}
+          <form method="post" action="/queue/runs/{{ run.id }}/retry">
+            <input type="hidden" name="next" value="{{ return_to }}">
+            <input type="hidden" name="error" value="{{ code }}">
+            <button class="secondary small" id="{{ name }}-{{ code }}-retry">{{ t("queue.retry") }}</button>
+          </form>
+          {% endif %}
+        </div>
+      </li>
+      {% endfor %}
+    </ul>
+  </details>
+  {% endif %}
+  {% if run.state in ("active", "paused") or (retryable > 0 and run.state != "cancelled") %}
+  <div class="row card-action">
+    {% if run.state in ("active", "paused") %}
+    <form method="post" action="/queue/runs/{{ run.id }}/{{ 'pause' if run.state == 'active' else 'resume' }}">
+      <input type="hidden" name="next" value="{{ return_to }}">
+      <button class="secondary" id="{{ name }}-pause">{{ t("queue.pause") if run.state == "active" else t("queue.resume") }}{{ named }}</button>
+    </form>
+    {% endif %}
+    {% if retryable > 0 and run.state != "cancelled" %}
+    <form method="post" action="/queue/runs/{{ run.id }}/retry">
+      <input type="hidden" name="next" value="{{ return_to }}">
+      <button class="secondary" id="{{ name }}-retry">{{ tn("queue.retry_all", retryable) }}{{ named }}</button>
+    </form>
+    {% endif %}
+    {% if run.state in ("active", "paused") %}
+    <form method="post" action="/queue/runs/{{ run.id }}/cancel" data-confirm-title="{{ t('queue.cancel_title', title=run.title) }}" data-confirm-text="{{ t('queue.cancel_text') }}" data-confirm-yes="{{ t('queue.cancel_yes') }}">
+      <input type="hidden" name="next" value="{{ return_to }}">
+      <input type="hidden" name="sure" value="">
+      <button class="secondary" id="{{ name }}-cancel">{{ t("queue.cancel") }}{{ named }}</button>
+    </form>
+    {% endif %}
+  </div>
+  {% endif %}
+</article>
+{% endmacro %}
+{% for run in open_runs + ended_runs %}
+{{ run_card(run) }}
+{% else %}
+<section class="card"><p>{{ t("queue.empty") }}</p></section>
+{% endfor %}
+{% if older_runs %}
+<details class="older" id="older-runs">
+  <summary id="older-runs-summary">{{ tn("queue.older", older_runs | length) }}</summary>
+  {% for run in older_runs %}
+  {{ run_card(run) }}
+  {% endfor %}
+</details>
+{% endif %}

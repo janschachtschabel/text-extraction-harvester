@@ -1,5 +1,6 @@
 """The pages before the login, the start page and the logout."""
 
+from typing import Final
 from urllib.parse import quote
 
 from fastapi import APIRouter
@@ -9,8 +10,10 @@ from starlette.responses import Response
 
 from harvester.accounts import passwords
 from harvester.accounts.errors import AccountError, SetupClosedError
+from harvester.queue.store import RunState
 from harvester.ui.forms import Form, Problem, SentForm, explain, missing, not_repeated
 from harvester.ui.i18n import known_language, translate
+from harvester.ui.routes_workers import queue_of, worker_summary
 from harvester.ui.security import local_or_start
 from harvester.ui.session import (
     SESSION_COOKIE,
@@ -29,11 +32,23 @@ from harvester.ui.templating import render
 
 router = APIRouter()
 
+_RUNNING: Final[tuple[RunState, ...]] = ("active",)
+
 
 @router.get("/")
 def start(request: Request, user: CurrentUser) -> Response:
-    count = len(accounts_of(request).list_users()) if user.role == "admin" else 0
-    return render(request, "start.html", user_count=count)
+    is_admin = user.role == "admin"
+    summary = worker_summary(request)
+    running = queue_of(request).runs(states=_RUNNING, limit=1000)
+    return render(
+        request,
+        "start.html",
+        user_count=len(accounts_of(request).list_users()) if is_admin else 0,
+        has_worker=bool(summary),
+        workers=summary if is_admin else [],
+        running=len(running),
+        failed=queue_of(request).counts()["failed"],
+    )
 
 
 def _setup_page(request: Request, form: Form, problem: Problem | None = None) -> Response:

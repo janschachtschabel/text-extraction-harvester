@@ -159,10 +159,12 @@ def test_the_last_login_in_words(
 
     page = seen()
     assert "never" in page
-    assert "less than an hour ago" in page
-    assert "1 hour ago" in seen(minutes=61)
+    assert "just now" in page
+    assert "1 minute ago" in seen(seconds=61)
+    assert "59 minutes ago" in seen(minutes=58)
+    assert "1 hour ago" in seen(minutes=1)
     assert "5 hours ago" in seen(hours=4)
-    assert "1 day ago" in seen(hours=24)
+    assert "1 day ago" in seen(hours=19)
     assert "10 days ago" in seen(days=9)
     anna = browse(app, token=accounts.log_in("Anna", PASSWORD, "a"))
-    assert "less than an hour ago" in seen()
+    assert "just now" in seen()

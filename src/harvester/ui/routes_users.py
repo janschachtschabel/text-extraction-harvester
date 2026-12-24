@@ -1,15 +1,14 @@
 """The management of users, for admins only."""
 
-from typing import Annotated, Final
+from typing import Final
 
-from fastapi import APIRouter, Depends
-from starlette.exceptions import HTTPException
+from fastapi import APIRouter
 from starlette.requests import Request
 from starlette.responses import Response
 
 from harvester.accounts.errors import AccountError, LastAdminError
 from harvester.accounts.service import Role, UserView
-from harvester.ui.forms import Form, Problem, SentForm, explain, incomplete, missing
+from harvester.ui.forms import Form, Problem, RowId, SentForm, explain, incomplete, missing
 from harvester.ui.i18n import translate
 from harvester.ui.session import AdminUser, accounts_of, language_of, see_other
 from harvester.ui.templating import render
@@ -19,16 +18,6 @@ router = APIRouter()
 _ROLES: Final[dict[str, Role]] = {"admin": "admin", "user": "user"}
 _ACTIVE: Final = {"true": True, "false": False}
 _SAVED: Final = "/users?saved=1"
-
-
-def _user_id(user_id: str) -> int:
-    """Dependency: the id in the path; one that cannot exist is a 404, as an unknown one."""
-    if not user_id.isascii() or not user_id.isdigit() or len(user_id) > 15:
-        raise HTTPException(404)
-    return int(user_id)
-
-
-type UserId = Annotated[int, Depends(_user_id)]
 
 
 def _users_page(request: Request, form: Form, problem: Problem | None = None) -> Response:
@@ -78,7 +67,7 @@ def create_user(request: Request, _admin: AdminUser, form: SentForm) -> Response
 
 
 @router.post("/users/{user_id}/reset-password")
-def reset_password(request: Request, _admin: AdminUser, user_id: UserId) -> Response:
+def reset_password(request: Request, _admin: AdminUser, user_id: RowId) -> Response:
     accounts = accounts_of(request)
     start_password = accounts.reset_password(user_id)
     user = next(user for user in accounts.list_users() if user.id == user_id)
@@ -86,7 +75,7 @@ def reset_password(request: Request, _admin: AdminUser, user_id: UserId) -> Resp
 
 
 @router.post("/users/{user_id}/role")
-def set_role(request: Request, admin: AdminUser, user_id: UserId, form: SentForm) -> Response:
+def set_role(request: Request, admin: AdminUser, user_id: RowId, form: SentForm) -> Response:
     role = _ROLES.get(form["role"])
     if role is None:
         return _users_page(request, Form(), incomplete(request))
@@ -99,7 +88,7 @@ def set_role(request: Request, admin: AdminUser, user_id: UserId, form: SentForm
 
 
 @router.post("/users/{user_id}/active")
-def set_active(request: Request, admin: AdminUser, user_id: UserId, form: SentForm) -> Response:
+def set_active(request: Request, admin: AdminUser, user_id: RowId, form: SentForm) -> Response:
     active = _ACTIVE.get(form["active"])
     if active is None:
         return _users_page(request, Form(), incomplete(request))

@@ -1,8 +1,9 @@
 """The Jinja templates and what each of them can use.
 
-Every template gets ``t`` and ``tn`` (texts), ``ago``, ``lang``, ``user`` (None before the
-login), ``navigation``, ``here`` (the page to come back to) and ``problem`` (what is wrong with
-the form that was sent, or None).
+Every template gets ``t`` and ``tn`` (texts), ``when`` (a moment), ``num``, ``error`` (what a page
+failed with), ``lang``, ``user`` (None before the login), ``navigation``, ``here`` (the page to
+come back to) and ``problem`` (what is wrong with the form that was sent, or None). A page may set
+``return_to`` when ``here`` is not enough, since it lacks the query.
 """
 
 from collections.abc import Mapping
@@ -10,15 +11,16 @@ from dataclasses import dataclass
 from datetime import datetime
 from functools import partial
 from pathlib import Path
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
+from markupsafe import Markup
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 
 from harvester.accounts.service import Language, UserView
 from harvester.ui.forms import Problem
-from harvester.ui.i18n import LANGUAGES, translate, translate_count
+from harvester.ui.i18n import CATALOGUES, LANGUAGES, format_number, translate, translate_count
 from harvester.ui.session import language_of, page_path, visitor
 
 
@@ -33,6 +35,8 @@ class NavigationItem:
 
 NAVIGATION: Final = (
     NavigationItem("start", "/"),
+    NavigationItem("queue", "/queue"),
+    NavigationItem("workers", "/workers", admin_only=True),
     NavigationItem("users", "/users", admin_only=True),
 )
 
@@ -53,14 +57,50 @@ def _navigation(user: UserView | None) -> list[NavigationItem]:
     return [item for item in NAVIGATION if user.role == "admin" or not item.admin_only]
 
 
-def time_ago(language: Language, moment: datetime, now: datetime) -> str:
-    """How long ago ``moment`` was. A clock time would need the visitor's time zone."""
-    hours = int((now - moment).total_seconds() // 3600)
-    if hours < 1:
-        return translate(language, "time.recently")
-    if hours < 24:
-        return translate_count(language, "time.hours_ago", hours)
-    return translate_count(language, "time.days_ago", hours // 24)
+type Relation = Literal["ago", "ahead", "since"]
+
+
+def time_words(language: Language, relation: Relation, seconds: float) -> str:
+    """A span in the reader's words: "2 minutes ago", "in 2 minutes" or "for 2 minutes"."""
+    minutes = int(seconds // 60)
+    if minutes < 1:
+        return translate(language, f"time.{relation}.now")
+    if minutes < 60:
+        return translate_count(language, f"time.{relation}.minutes", minutes)
+    if minutes < 24 * 60:
+        return translate_count(language, f"time.{relation}.hours", minutes // 60)
+    return translate_count(language, f"time.{relation}.days", minutes // (24 * 60))
+
+
+def moment_element(
+    language: Language, now: datetime, moment: datetime, *, since: bool = False
+) -> Markup:
+    """``moment`` in words, with the exact time behind it. That is in UTC, since the server does
+    not know the reader's time zone; `ui.js` does."""
+    seconds = (now - moment).total_seconds()
+    if since:
+        words = time_words(language, "since", seconds)
+    elif seconds < 0:
+        words = time_words(language, "ahead", -seconds)
+    else:
+        words = time_words(language, "ago", seconds)
+    exact = translate(
+        language,
+        "time.exact",
+        day=f"{moment:%d}",
+        month=f"{moment:%m}",
+        year=moment.year,
+        time=f"{moment:%H:%M}",
+    )
+    element = Markup('<time datetime="{}" title="{}">{}</time>')
+    return element.format(moment.isoformat(timespec="seconds"), exact, words)
+
+
+def error_text(language: Language, code: str, part: Literal["what", "do"]) -> str:
+    """What happened to a page, or what to do about it. A newer worker may send a ``code`` that
+    has no text yet."""
+    key = f"error.{code}.{part}"
+    return translate(language, key if key in CATALOGUES[language] else f"error.unknown.{part}")
 
 
 def render(
@@ -83,7 +123,9 @@ def render(
     values = {
         "t": partial(translate, language),
         "tn": partial(translate_count, language),
-        "ago": lambda moment: time_ago(language, moment, now),
+        "when": partial(moment_element, language, now),
+        "num": partial(format_number, language),
+        "error": partial(error_text, language),
         "lang": language,
         "languages": LANGUAGES,
         "user": user,

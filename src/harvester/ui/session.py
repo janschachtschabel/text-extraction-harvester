@@ -6,7 +6,7 @@ page before the route runs.
 
 from ipaddress import ip_address
 from typing import Annotated, Final
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from fastapi import Depends
 from starlette.exceptions import HTTPException
@@ -16,6 +16,7 @@ from starlette.responses import RedirectResponse, Response
 from harvester.accounts.service import AccountService, Language, UserView
 from harvester.settings import Settings
 from harvester.ui.i18n import known_language, negotiate
+from harvester.ui.security import local_or_start
 
 SESSION_COOKIE: Final = "harvester_session"
 LANGUAGE_COOKIE: Final = "harvester_language"
@@ -39,11 +40,20 @@ def see_other(path: str) -> Response:
     return RedirectResponse(path, status_code=303)
 
 
-class _GoTo(HTTPException):
-    """Ends a dependency with a redirect."""
+def for_live_part(request: Request) -> bool:
+    """Whether htmx asks, for a part of a page that is open already."""
+    return request.headers.get("hx-request") == "true"
 
-    def __init__(self, path: str) -> None:
-        super().__init__(303, headers={"location": path})
+
+class _GoTo(HTTPException):
+    """Ends a dependency with a redirect. For a live part the whole page goes there: a plain
+    redirect would put the other page into the middle of this one."""
+
+    def __init__(self, request: Request, path: str) -> None:
+        if for_live_part(request):
+            super().__init__(204, headers={"hx-redirect": path})
+        else:
+            super().__init__(303, headers={"location": path})
 
 
 def page_path(request: Request) -> str:
@@ -55,6 +65,17 @@ def page_path(request: Request) -> str:
     if request.method != "GET":
         path = "/" + path.split("/")[1]
     return quote(path)
+
+
+def _open_page(request: Request) -> str:
+    """The page to come back to after the login, for a live part the one that it belongs to."""
+    if not for_live_part(request):
+        return page_path(request)
+    try:
+        parts = urlsplit(request.headers.get("hx-current-url", ""))
+    except ValueError:
+        return "/"
+    return local_or_start(parts.path + (f"?{parts.query}" if parts.query else ""))
 
 
 def visitor(request: Request) -> UserView | None:
@@ -72,20 +93,21 @@ def current_user(request: Request) -> UserView:
     user = visitor(request)
     if user is None:
         if accounts_of(request).setup_state() == "open":
-            raise _GoTo("/setup")
-        raise _GoTo(f"/login?next={quote(page_path(request), safe='')}")
+            raise _GoTo(request, "/setup")
+        raise _GoTo(request, f"/login?next={quote(_open_page(request), safe='')}")
     if user.must_change_password and request.scope["path"] not in _BEFORE_OWN_PASSWORD:
-        raise _GoTo("/account")
+        raise _GoTo(request, "/account")
     return user
 
 
 type CurrentUser = Annotated[UserView, Depends(current_user)]
 
 
-def admin_user(user: CurrentUser) -> UserView:
-    """Dependency: the user who is logged in, when it is an admin; else 403."""
+def admin_user(request: Request, user: CurrentUser) -> UserView:
+    """Dependency: the user who is logged in, when it is an admin; else 403. A page whose live
+    part is refused is loaded again, and then says so itself."""
     if user.role != "admin":
-        raise HTTPException(403)
+        raise HTTPException(403, headers={"hx-refresh": "true"} if for_live_part(request) else None)
     return user
 
 

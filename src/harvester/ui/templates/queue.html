@@ -1,0 +1,77 @@
+{% extends "frame.html" %}
+{% from "fields.html" import form_problem %}
+{% block title %}{{ t("nav.queue") }}{% endblock %}
+{% block heading %}{{ t("nav.queue") }}{% endblock %}
+{% block content %}
+{{ form_problem(problem) }}
+<p class="notice notice-warn" data-stale hidden>{{ t("live.stale") }}</p>
+<p class="visually-hidden" role="status" id="live-status"></p>
+{% if not all_runs %}
+{# No filter without a page. The live part brings the first runs, a new visit the rest. #}
+<div class="live" id="live-runs" tabindex="-1" data-live hx-get="{{ runs_part }}" hx-trigger="every 5s, refresh" hx-swap="innerHTML">
+{% include "_queue_runs.html" %}
+</div>
+{% else %}
+<section aria-labelledby="runs-title">
+  <h2 id="runs-title">{{ t("queue.runs_title") }}</h2>
+  <div class="live" id="live-runs" tabindex="-1" data-live hx-get="{{ runs_part }}" hx-trigger="every 5s, refresh" hx-swap="innerHTML">
+  {% include "_queue_runs.html" %}
+  </div>
+</section>
+<section class="card" id="pages" aria-labelledby="pages-title">
+  <h2 id="pages-title">{{ t("queue.pages_title") }}</h2>
+  <form class="filters" method="get" action="/queue#pages">
+    <div class="field">
+      <label for="filter-run">{{ t("queue.run") }}</label>
+      <select id="filter-run" name="run">
+        <option value="">{{ t("queue.all") }}</option>
+        {% for run in all_runs %}
+        <option value="{{ run.id }}"{% if run.id == query.filter.run_id %} selected{% endif %}>{{ run.title }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% if user.role == "admin" %}
+    <div class="field">
+      <label for="filter-worker">{{ t("queue.worker") }}</label>
+      <select id="filter-worker" name="worker">
+        <option value="">{{ t("queue.all") }}</option>
+        {% for id, name in worker_names.items() %}
+        <option value="{{ id }}"{% if id == query.filter.worker_id %} selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% endif %}
+    <div class="field">
+      <label for="filter-state">{{ t("users.state") }}</label>
+      <select id="filter-state" name="state">
+        <option value="">{{ t("queue.all") }}</option>
+        {% for state in states %}
+        <option value="{{ state }}"{% if state == query.filter.state %} selected{% endif %}>{{ t("task_state." ~ state) }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="filter-error">{{ t("queue.error") }}</label>
+      <select id="filter-error" name="error">
+        <option value="">{{ t("queue.all") }}</option>
+        {% for text, code in codes %}
+        <option value="{{ code }}"{% if code == query.filter.error_code %} selected{% endif %}>{{ text }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="filter-text">{{ t("queue.text") }}</label>
+      <input id="filter-text" name="text" type="search" value="{{ query.filter.text or '' }}" autocomplete="off" autocapitalize="none" spellcheck="false">
+    </div>
+    <div class="row filter-actions">
+      <button>{{ t("queue.show") }}</button>
+      {% if return_to != "/queue" %}<a class="button secondary" href="/queue#pages">{{ t("queue.show_all") }}</a>{% endif %}
+    </div>
+  </form>
+  <div class="live" id="live-tasks" tabindex="-1" data-live hx-get="{{ tasks_part }}" hx-trigger="every 5s, refresh" hx-swap="innerHTML">
+  {% include "_queue_tasks.html" %}
+  </div>
+</section>
+{% endif %}
+{% include "_confirm.html" %}
+{% endblock %}

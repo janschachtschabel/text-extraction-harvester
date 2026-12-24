@@ -71,13 +71,13 @@ def test_every_answer_carries_the_headers(
 
 
 def test_no_page_has_inline_code(anna: TestClient) -> None:
-    for path in ("/", "/users", "/account", "/nowhere"):
+    for path in ("/", "/users", "/workers", "/workers/new", "/queue", "/account", "/nowhere"):
         page = anna.get(path).text
         assert not re.search(r"<style|\sstyle=|\son\w+=|<script(?![^>]*\ssrc=)", page), path
 
 
 def test_static_files(visitor: TestClient) -> None:
-    for name in ("ui.css", "ui.js", "icon.svg"):
+    for name in ("ui.css", "ui.js", "htmx-2.0.11.min.js", "icon.svg"):
         answer = visitor.get(f"/static/{name}")
         assert answer.status_code == 200
         assert answer.headers["content-security-policy"] == CSP

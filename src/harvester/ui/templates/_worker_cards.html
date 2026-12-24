@@ -1,0 +1,60 @@
+{#- The live part of workers.html. Every control has an id, by which the focus survives. -#}
+{% from "worker_facts.html" import feature_list, limits_of_key %}
+{% set pills = {"ready": "pill-good", "busy": "pill-good", "limited": "pill-warn", "faulty": "pill-off", "unreachable": "pill-off"} %}
+{% for card in cards %}
+{% set worker = card.worker %}
+{% set stats = card.stats %}
+{% set name = "worker-" ~ worker.id %}
+{% set named %}<span class="visually-hidden"> {{ worker.name }}</span>{% endset %}
+<article class="card" id="{{ name }}" aria-labelledby="{{ name }}-title">
+  <div class="card-head">
+    <h2 id="{{ name }}-title">{{ worker.name }}</h2>
+    <p class="state"><span class="pill {{ pills[card.state] | default('') }}">{{ t("worker_state." ~ card.state) }}</span> {{ when(worker.state_since, since=true) }}</p>
+  </div>
+  <p class="muted">{{ worker.base_url }}</p>
+  {% if card.problem %}
+  <p class="notice {{ 'notice-warn' if card.state == 'limited' else 'notice-error' }}"><strong>{{ t("worker_problem." ~ card.problem ~ ".what") }}</strong> {{ t("worker_problem." ~ card.problem ~ ".do") }}</p>
+  {% endif %}
+  <dl class="figures">
+    <div><dt>{{ t("workers.in_work") }}</dt><dd>{{ t("workers.in_work_value", count=num(stats.in_work), max=num(worker.max_pages)) }}</dd></div>
+    <div><dt>{{ t("workers.today") }}</dt><dd>{{ num(stats.finished_today) }}</dd></div>
+    <div><dt>{{ t("workers.per_minute") }}</dt><dd>{{ num(stats.pages_per_minute, 1) }}</dd></div>
+    <div><dt>{{ t("workers.average") }}</dt><dd>{% if stats.average_seconds is none %}{{ t("workers.nothing") }}{% else %}{{ t("workers.seconds", count=num(stats.average_seconds, 1 if stats.average_seconds < 4.95 else 0)) }}{% endif %}</dd></div>
+    <div><dt>{{ t("workers.error_share") }}</dt><dd>{% if stats.error_share is none %}{{ t("workers.nothing") }}{% else %}{{ t("workers.percent", count=num(stats.error_share * 100)) }}{% endif %}</dd></div>
+  </dl>
+  {% if card.abilities %}
+  {{ limits_of_key(t, card.abilities) }}
+  {% endif %}
+  <dl class="facts">
+    {% if stats.last_error %}
+    <div><dt>{{ t("workers.last_page_error") }}</dt><dd>{{ error(stats.last_error, "what") }} <span class="muted">({{ when(stats.last_error_at) }})</span></dd></div>
+    {% endif %}
+    {% if worker.last_error and not card.problem and card.state != "checking" %}
+    <div><dt>{{ t("workers.last_problem") }}</dt><dd>{{ t("worker_problem." ~ worker.last_error ~ ".what") }} <span class="muted">({{ when(worker.last_error_at) }})</span></dd></div>
+    {% endif %}
+    {% if card.abilities %}
+    <div><dt>{{ t("workers.features") }}</dt><dd>{{ feature_list(t, card.abilities) }}</dd></div>
+    <div><dt>{{ t("workers.version") }}</dt><dd>{{ worker.version }}</dd></div>
+    {% endif %}
+    <div><dt>{{ t("workers.group") }}</dt><dd>{{ worker.ip_group or worker.address or t("workers.group_unknown") }}
+      {% if card.partners %}<span class="aside-line">{{ t("workers.one_address", names=card.partners | join(", ")) }}</span>{% endif %}</dd></div>
+  </dl>
+  <div class="row card-action">
+    <form method="post" action="/workers/{{ worker.id }}/check"><button class="secondary" id="{{ name }}-check">{{ t("workers.check_now") }}{{ named }}</button></form>
+    <a class="button secondary" id="{{ name }}-edit" href="/workers/{{ worker.id }}/edit">{{ t("workers.edit") }}{{ named }}</a>
+    <form method="post" action="/workers/{{ worker.id }}/enabled">
+      <input type="hidden" name="enabled" value="{{ 'false' if worker.enabled else 'true' }}">
+      <button class="secondary" id="{{ name }}-enabled">{{ t("workers.switch_off") if worker.enabled else t("workers.switch_on") }}{{ named }}</button>
+    </form>
+    <form method="post" action="/workers/{{ worker.id }}/remove" data-confirm-title="{{ t('workers.remove_title', name=worker.name) }}" data-confirm-text="{{ t('workers.remove_text') }}" data-confirm-yes="{{ t('workers.remove_yes') }}">
+      <input type="hidden" name="sure" value="">
+      <button class="secondary" id="{{ name }}-remove">{{ t("workers.remove") }}{{ named }}</button>
+    </form>
+  </div>
+</article>
+{% else %}
+<section class="card">
+  <h2>{{ t("workers.none_title") }}</h2>
+  <p>{{ t("workers.none_text") }}</p>
+</section>
+{% endfor %}

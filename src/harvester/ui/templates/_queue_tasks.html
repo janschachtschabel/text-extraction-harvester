@@ -1,0 +1,77 @@
+{#- The live part of queue.html with one page of tasks. Every control has an id, by which the focus
+    and the open details survive. -#}
+{% set pills = {"sent": "pill-good", "done": "pill-good", "partial": "pill-warn", "failed": "pill-off"} %}
+{% if tasks.items %}
+<p class="muted">{{ tn("queue.found", tasks.total) }}</p>
+{# The roles are explicit, as in users.html. #}
+<table class="users tasks" role="table" aria-labelledby="pages-title">
+  <thead role="rowgroup">
+    <tr role="row">
+      <th role="columnheader" scope="col">{{ t("queue.page") }}</th>
+      <th role="columnheader" scope="col">{{ t("users.state") }}</th>
+      <th role="columnheader" scope="col">{{ t("queue.hint") }}</th>
+      {% if user.role == "admin" %}<th role="columnheader" scope="col">{{ t("queue.worker") }}</th>{% endif %}
+    </tr>
+  </thead>
+  <tbody role="rowgroup">
+    {% for task in tasks.items %}
+    {% set name = "task-" ~ task.id %}
+    {% set shown = address(task.url) %}
+    <tr role="row">
+      <th role="rowheader" scope="row">
+        {% if shown.link %}<a id="{{ name }}-link" href="{{ shown.link }}" target="_blank" rel="noopener noreferrer">{{ shown.text }}</a>{% else %}{{ shown.text }}{% endif %}
+        {% if query.filter.run_id is none %}<span class="aside-line">{{ task.run_title }}</span>{% endif %}
+      </th>
+      <td role="cell" data-label="{{ t('users.state') }}">
+        <span>
+          <span class="pill {{ pills[task.state] | default('') }}">{{ t("task_state." ~ task.state) }}</span>
+          <span class="aside-line">
+            {% if task.finished_at %}{{ when(task.finished_at) }}
+            {% elif task.state == "sent" and task.sent_at %}{{ when(task.sent_at, since=true) }}
+            {% elif task.not_before %}{{ t("queue.next_try") }} {{ when(task.not_before) }}
+            {% endif %}
+          </span>
+        </span>
+      </td>
+      <td role="cell"{% if task.error_code or shown.shortened %} data-label="{{ t('queue.hint') }}"{% endif %}>
+        <div>
+          {% if task.error_code %}
+          <p>{{ error(task.error_code, "what") }}{% if task.state != "queued" %} <span class="muted">{{ error(task.error_code, "do") }}</span>{% endif %}</p>
+          {% endif %}
+          {% if task.error_code or shown.shortened %}
+          <div class="row task-extras">
+            {% if task.state == "failed" and task.host %}
+            <form method="post" action="/queue/runs/{{ task.run_id }}/retry">
+              <input type="hidden" name="next" value="{{ return_to }}">
+              <input type="hidden" name="task" value="{{ task.id }}">
+              <button class="link" id="{{ name }}-retry">{{ t("queue.retry") }}<span class="visually-hidden"> {{ shown.text }}</span></button>
+            </form>
+            {% endif %}
+            <details id="{{ name }}-more">
+              <summary id="{{ name }}-summary">{{ t("queue.details") }}<span class="visually-hidden"> {{ shown.text }}</span></summary>
+              <ul class="plain-list">
+                {% if shown.shortened %}<li>{{ t("queue.whole_address") }} {{ task.url }}</li>{% endif %}
+                {% if task.attempts %}<li>{{ tn("queue.attempts", task.attempts) }}</li>{% endif %}
+                {% if task.upstream_status %}<li>{{ t("queue.upstream", status=task.upstream_status) }}</li>{% endif %}
+                {% if task.error_code %}<li>{{ t("queue.technical") }} {{ task.error_code }}{% if task.error_message %}: {{ task.error_message }}{% endif %}</li>{% endif %}
+              </ul>
+            </details>
+          </div>
+          {% endif %}
+        </div>
+      </td>
+      {% if user.role == "admin" %}<td role="cell"{% if task.worker_id in worker_names %} data-label="{{ t('queue.worker') }}"{% endif %}>{{ worker_names.get(task.worker_id, "") }}</td>{% endif %}
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% if tasks.pages > 1 %}
+<nav class="pager row" aria-label="{{ t('queue.pager') }}">
+  {% if tasks.page > 1 %}<a class="button secondary" id="pager-previous" href="{{ query.path(page=tasks.page - 1) }}#pages">{{ t("queue.previous") }}</a>{% endif %}
+  <span>{{ t("queue.page_of", page=num(tasks.page), pages=num(tasks.pages)) }}</span>
+  {% if tasks.page < tasks.pages %}<a class="button secondary" id="pager-next" href="{{ query.path(page=tasks.page + 1) }}#pages">{{ t("queue.next") }}</a>{% endif %}
+</nav>
+{% endif %}
+{% else %}
+<p>{{ t("queue.none_found") }}</p>
+{% endif %}
