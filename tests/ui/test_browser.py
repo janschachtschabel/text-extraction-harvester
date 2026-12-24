@@ -40,6 +40,7 @@ from harvester.llm.models import LlmJob
 from harvester.llm.profiles import ProfileData
 from harvester.llm.runner import LlmRunner
 from harvester.metadata.definition import SetDefinition
+from harvester.metadata.models import RecordMetadata
 from harvester.previews.models import Preview
 from harvester.queue.dispatcher import Dispatcher
 from harvester.queue.models import Run, Task
@@ -604,6 +605,13 @@ def test_the_pages_with_a_lot_in_them(
         page.locator("#run-3-errors-summary").click()
         page.locator("#task-19-summary").click()
         look(page, "queue-errors")
+        long = "Unterrichtsmaterialien für die Sekundarstufe eins: Mathematik, Biologie, " * 2
+        source_id = add_list(app, ["https://a.example/1"], name=long.strip())
+        page.goto(f"{origin}/queue?source={source_id}")
+        if width < 720:
+            page.locator("#filter-fold-summary").click()
+        expect(page.locator("#filter-source")).to_have_value(str(source_id))
+        look(page, "queue-source")
         page.goto(f"{origin}/queue?text=nirgends")
         look(page, "queue-nothing-found")
 
@@ -1237,7 +1245,24 @@ def test_the_numbers(
 ) -> None:
     app, origin, source_id = large
     now = utcnow()
+    lists = {
+        one.vocabulary.key: [entry.value for entry in one.vocabulary.entries]
+        for one in app.state.metadata.list_vocabularies()
+    }
+    view = app.state.metadata.get_set(sources_of(app).get(source_id).metadata_set_id)
+    with_list = [one for one in view.definition.fields if one.active and one.vocabulary]
+    assert len(with_list) > 6
     with database.write() as session:
+        for row in session.scalars(select(RecordMetadata)):
+            values = dict(row.values)
+            for place, one in enumerate(with_list):
+                words = lists[one.vocabulary]
+                n = row.record_id * row.record_id // (place + 2)
+                if n % 5:  # the others have none
+                    some = [words[(n % 17) % len(words)], words[(n % 7) % len(words)]]
+                    value = list(dict.fromkeys(some)) if one.multiple else some[0]
+                    values[one.key] = {"value": value, "origin": "llm"}
+            row.values = values
         session.execute(update(Run).values(source_id=source_id))
         ids = list(session.scalars(select(Task.id).order_by(Task.id)))[:900]
         for day in range(30):
@@ -1264,9 +1289,15 @@ def test_the_numbers(
             expect(page.locator("#chart-days")).to_be_visible()
             expect(page.locator("#chart-months tbody tr")).to_have_count(3)
             look(page, f"statistics-{name}")
+            # A line for each of some fields; one click brings all the values.
+            expect(page.locator("#chart-spread .chart").locator("visible=true")).to_have_count(0)
             screens = page.evaluate("document.documentElement.scrollHeight / innerHeight")
             if width != 320:
                 assert screens <= (2 if width == 1440 else 4), (name, screens)
+            page.locator("#values-1-summary").click()
+            expect(page.locator("#values-1 tbody tr").first).to_be_visible()
+            look(page, f"statistics-{name}-values")
+            page.locator("#values-1-summary").click()
             for summary in page.locator(".charts summary").all():
                 summary.click()
             look(page, f"statistics-{name}-open")
@@ -1896,6 +1927,29 @@ def test_the_set_for_new_sources(
         page.get_by_label("Veranstaltungskalender").check()
         page.locator("#metadata-save").click()
         expect(page.locator("#start-submit")).to_be_visible()
+
+
+@pytest.mark.parametrize("width", [1440, 390, 320])
+def test_a_page_that_is_gone_and_a_set_that_stays(
+    chromium: Browser, school: tuple[FastAPI, str, int], database: Database, width: int
+) -> None:
+    """What a user reads who is no admin."""
+    app, origin, source_id = school
+    with database.write() as session:
+        gone = {"gone_at": utcnow() - timedelta(days=3), "gone_by": "answer"}
+        session.execute(update(PageRow).where(PageRow.url == article(1).url).values(**gone))
+    compute(app)
+    mine = app.state.metadata.copy(2, "Rezepte für die Schulküche", 1)
+    app.state.metadata.make_default(mine)
+    with browsing(chromium, "de", width) as page:
+        enter(page, app, origin, "user")
+        page.goto(f"{origin}/sources/{source_id}/results/1")
+        expect(page.locator(".notice-warn").first).to_contain_text("Die Daten bleiben.")
+        look(page, "result-gone")
+        page.goto(f"{origin}/metadata/sets/{mine}/settings")
+        expect(page.locator("main")).to_contain_text("Nur Admins können es löschen.")
+        expect(page.locator("#remove")).to_have_count(0)
+        look(page, "set-default-user")
 
 
 # Language models

@@ -693,3 +693,18 @@ def test_the_removal_of_the_default_says_what_takes_its_place(
     answer = anna.post(path, data=form_in(answer.text, "/remove"))
     assert answer.headers["location"] == "/metadata?note=removed"
     assert service_of(app).get_set(None).is_default
+
+
+def test_only_admins_delete_the_default(app: FastAPI, anna: TestClient, ben: TestClient) -> None:
+    """Else anybody could change what all new sources get."""
+    mine = add_set(app, text("a"))
+    path = f"/metadata/sets/{mine}/remove"
+    before = form_in(ben.get(f"/metadata/sets/{mine}/settings").text, "/remove")
+    service_of(app).make_default(mine)
+    page = ben.get(f"/metadata/sets/{mine}/settings").text
+    assert "New sources get this set. Only admins can delete it." in text_of(page)
+    assert "/remove" not in page
+    for form in (before, before | YES, before | YES | {"default": "yes"}):
+        assert ben.post(path, data=form).status_code == 403
+    assert service_of(app).get_set(mine).is_default
+    assert "/remove" in anna.get(f"/metadata/sets/{mine}/settings").text

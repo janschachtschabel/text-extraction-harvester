@@ -14,7 +14,7 @@ from harvester.accounts.service import Language
 from harvester.db import Database
 from harvester.metadata.definition import Label
 from harvester.sources.models import Page
-from harvester.statistics import FieldFigure, Figures, MonthFigure, WorkerFigure
+from harvester.statistics import FieldFigure, Figures, MonthFigure, Spread, WorkerFigure
 from harvester.ui.i18n import CATALOGUES
 from ui.conftest import browse, text_of
 from ui.source_data import HTMX, SITE, add_records, add_website, compute
@@ -38,6 +38,21 @@ FIGURES: Final[dict[str, Any]] = {
         FieldFigure("t", Label(de="Titel", en="Title"), 1199, 1200, {"page": 1190, "llm": 9}),
         FieldFigure("p", Label(de="Ort"), 1, 300, {"manual": 1}),
         FieldFigure("n", Label(de="Nichts"), 0, 1200, {}),
+    ],
+    "spread": [
+        Spread(
+            "taste",
+            Label(de="Geschmack", en="Taste"),
+            values=[(Label(de="Süß", en="Sweet"), 700), ("own word", 90), (Label(de="Salz"), 1)],
+            others=9,
+            empty=500,
+            of=1200,
+        ),
+        *(
+            Spread(f"f{n}", Label(de=f"Feld {n}", en=f"Field {n}"), [("x", 1200)], 0, 0, 1200)
+            for n in range(6)
+        ),
+        Spread("never", Label(de="Nie", en="Never"), [], 0, 1200, 1200),
     ],
     "months": [MonthFigure(date(2026, 12, 1), 40, Decimal("1.5"), True)],
     "workers": [WorkerFigure("Alpha", 1200, 3), WorkerFigure(None, 1, 0)],
@@ -86,6 +101,25 @@ def test_every_chart(
     assert texts["statistics.removed_worker"] in text
     assert text.count(texts["statistics.more.other"].format(count=13)) == 1  # days in a fold
     assert "style=" not in page
+
+
+def test_the_spread_of_the_values(app: FastAPI, ben: TestClient, clock: Clock, school: int) -> None:
+    """Some fields have a line about their values, which opens, and the rest is in one fold."""
+    app.state.statistics = Stub(clock)
+    page = ben.get(f"/sources/{school}/statistics").text
+    card = page.partition('id="chart-spread"')[2].partition("</section>")[0]
+    text = text_of(card)
+    assert "Taste Sweet 58%, own word 8%, Salz 1%" in text
+    assert "Sweet 700" in text
+    assert "Other values 9" in text
+    assert "No value 500" in text
+    assert card.count("<details") == 4 + 3 + 1
+    assert " open" not in card
+    assert "3 more fields" in text
+    assert "Never" not in text  # how often fields are filled has a card of its own
+
+    app.state.statistics = Stub(clock, spread=FIGURES["spread"][-1:])
+    assert 'id="chart-spread"' not in ben.get("/statistics").text
 
 
 def test_since_when_they_count(app: FastAPI, anna: TestClient, clock: Clock, school: int) -> None:

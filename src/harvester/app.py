@@ -35,6 +35,7 @@ from harvester.tracing import TraceMiddleware
 from harvester.ui import add_ui
 from harvester.ui.kept_keys import KeptKeys
 from harvester.ui.routes_llm import LlmCheck
+from harvester.ui.sent_forms import SentForms
 from harvester.ui.uploads import Uploads
 from harvester.updates.service import UpdateService
 from harvester.workers.service import CheckResult as WorkerCheck
@@ -136,6 +137,7 @@ def create_public_app(
     proposals.on_decided = chats.note
     app.state.kept_keys = KeptKeys[WorkerCheck](now)
     app.state.kept_llm_keys = KeptKeys[LlmCheck](now)
+    app.state.sent_forms = SentForms()
     app.state.uploads = Uploads(settings.data_dir)
 
     add_ui(app)

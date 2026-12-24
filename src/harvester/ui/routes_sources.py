@@ -1,6 +1,7 @@
 """The sources: their list, the way to a new one, the start of the reading, runs and settings."""
 
 import dataclasses
+import secrets
 from dataclasses import dataclass, replace
 from pathlib import PurePath
 from typing import Any, Final, cast, get_args
@@ -21,6 +22,7 @@ from harvester.sources.errors import (
     NothingToReadError,
     SourceBusyError,
     SourceInputError,
+    SourceNotFoundError,
 )
 from harvester.sources.files import found_pages, read_pasted, read_table
 from harvester.sources.search import (
@@ -60,6 +62,7 @@ from harvester.ui.removals import begin_removal
 from harvester.ui.routes_queue import run_cards, runs_of
 from harvester.ui.routes_selection import pages_page
 from harvester.ui.routes_workers import wake_dispatcher
+from harvester.ui.sent_forms import SentForms
 from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other
 from harvester.ui.source_list import GROUPS, ListedSource, listed_sources
 from harvester.ui.source_page import (
@@ -238,6 +241,7 @@ def _new_page(
         search_missing=able_workers(request, search=True)[1],
         judge=caller_of(request).state(),
         judge_calls=CAP.calls,
+        mark=secrets.token_urlsafe(16),
     )
 
 
@@ -247,16 +251,35 @@ def new_source(request: Request, _user: CurrentUser) -> Response:
     return _new_page(request, Form(start_url=request.query_params.get("start_url", "")))
 
 
+def _create_once(
+    request: Request, user: UserView, form: Form, draft: SourceDraft, wish: str | None = None
+) -> Response:
+    """The new source, for whose pages the search begins at once; the second one of two clicks
+    goes where the first one goes. `SourceInputError`."""
+    service, sent = sources_of(request), cast(SentForms, request.app.state.sent_forms)
+
+    def make() -> int:
+        source_id = service.create(draft, user.id, wish=wish)
+        discoveries_of(request).begin(source_id, user.id)
+        return source_id
+
+    def is_there(source_id: int) -> bool:
+        try:
+            return service.get(source_id).removing_at is None
+        except SourceNotFoundError:
+            return False
+
+    return see_other(f"/sources/{sent.once(user.id, form, make, is_there)}")
+
+
 @router.post("/sources")
 def add_website(request: Request, user: CurrentUser, form: SentForm) -> Response:
     """Step 1 with an address: the search for its pages begins at once."""
     draft = SourceDraft("website", start_url=form["start_url"])
     try:
-        source_id = sources_of(request).create(draft, user.id)
+        return _create_once(request, user, form, draft)
     except SourceInputError as error:
         return _new_page(request, form, _input_problem(request, error))
-    discoveries_of(request).begin(source_id, user.id)
-    return see_other(f"/sources/{source_id}")
 
 
 def _search_form(order: SearchOrder) -> dict[str, str]:
@@ -292,13 +315,10 @@ def _wish_of(form: Form) -> str:
 def add_search(request: Request, user: CurrentUser, form: SentForm) -> Response:
     """Step 1 with search terms: the search begins at once."""
     try:
-        source_id = sources_of(request).create(
-            SourceDraft("search", search=_order_of(form)), user.id, wish=_wish_of(form)
-        )
+        draft = SourceDraft("search", search=_order_of(form))
+        return _create_once(request, user, form, draft, _wish_of(form))
     except SourceInputError as error:
         return _new_page(request, form, _input_problem(request, error), search_sent=True)
-    discoveries_of(request).begin(source_id, user.id)
-    return see_other(f"/sources/{source_id}")
 
 
 def _keep_list(

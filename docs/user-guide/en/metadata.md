@@ -102,8 +102,8 @@ Sets belong to everybody: whoever is logged in can use and change them.
 On the page "Metadata" admins have two more buttons:
 
 - **Use as the default for new sources:** every new source gets this set. Sources that are already there keep
-  theirs. The AI stays switched off, so this costs nothing. If the default set is deleted, "Page data
-  only" takes its place.
+  theirs. The AI stays switched off, so this costs nothing. Only admins can delete the default
+  set; "Page data only" takes its place then.
 - **Hide:** nobody can choose this template for a source any more, not even in the chat. Sources that use it
   keep it. "Show again" brings it back. The default cannot be hidden.
 

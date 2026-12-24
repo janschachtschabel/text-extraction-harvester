@@ -20,6 +20,7 @@ from harvester.workers.service import CheckResult
 from queue_tools import OPTIONS, ready_worker, urls
 from ui.conftest import browse, set_cookie, sheet_of, text_of
 from ui.queue_data import LONG_URL, fill, queue_of, set_task, workers_of
+from ui.source_data import add_list
 
 HTMX = {"hx-request": "true"}
 
@@ -231,6 +232,26 @@ def test_filters_in_the_address(full: None, anna: TestClient) -> None:
     assert re.search(r'<option value="3" selected', page)
     assert 'value="a&#34;b"' in page
     assert "No page fits" in text_of(page)
+
+
+def test_the_pages_of_a_source(app: FastAPI, ben: TestClient, queue: QueueStore) -> None:
+    first, second = (add_list(app, urls(1), name=name) for name in ("Recipes", "<b>Maps</b>"))
+    queue.create_run("Recipes 1", urls(3), OPTIONS, source_id=first)
+    queue.create_run("Maps 1", urls(2, "maps.example"), OPTIONS, source_id=second)
+    for number in range(21):  # so many that the first run is none of the last ones
+        queue.cancel(queue.create_run(f"Other {number}", urls(1), OPTIONS))
+    queue.cancel(1)
+    page = ben.get(f"/queue?source={first}").text
+    assert len(rows(page)) == 3
+    assert f'<option value="{first}" selected>Recipes</option>' in page
+    assert "&lt;b&gt;Maps&lt;/b&gt;" in page
+    choice = page.partition('id="filter-run"')[2].partition("</select>")[0]
+    assert "Recipes 1" in choice  # only the runs of this source
+    assert "Maps 1" not in choice
+    assert f'hx-get="/queue/tasks?source={first}"' in page
+    assert page.index('id="filter-source"') < page.index('id="filter-run"')
+    assert len(rows(ben.get(f"/queue?source={second}&state=queued").text)) == 2
+    assert rows(ben.get("/queue?source=x").text) == rows(ben.get("/queue").text)
 
 
 def test_an_old_run_can_be_chosen(ben: TestClient, queue: QueueStore) -> None:

@@ -9,7 +9,8 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from harvester.accounts.service import Language
-from harvester.statistics import Figures, MonthFigure, Statistics
+from harvester.metadata.definition import Label
+from harvester.statistics import Figures, MonthFigure, Spread, Statistics
 from harvester.ui.forms import RowId
 from harvester.ui.i18n import format_number, translate, translate_count
 from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other
@@ -19,6 +20,9 @@ from harvester.ui.templating import day_text, error_text, render, usd_text
 router = APIRouter()
 
 _FIRST: Final = 7  # rows of a table; the others are folded away
+_FIRST_FIELDS: Final = 4  # with a line about their values; the others are folded away
+_IN_SHORT: Final = 3  # values of a field in one line
+_MAX_VALUE: Final = 80  # letters of a value that is in no list
 
 
 @dataclass(frozen=True)
@@ -33,12 +37,30 @@ class Bar:
 
 
 @dataclass(frozen=True)
+class FieldValues:
+    """A field with its values: in a line, and as a table."""
+
+    name: str
+    short: str
+    rows: Sequence[Bar]
+
+
+@dataclass(frozen=True)
 class Chart:
-    """A table with bars; its texts are ``statistics.<key>...``."""
+    """A table with bars, or one for each field; its texts are ``statistics.<key>...``."""
 
     key: str
-    rows: Sequence[Bar]
+    rows: Sequence[Bar] = ()
     since: str | None = None  # the day from which on it counts, if that needs a word
+    fields: Sequence[FieldValues] = ()
+
+    @property
+    def first_fields(self) -> Sequence[FieldValues]:
+        return self.fields if len(self.fields) <= _FIRST_FIELDS + 1 else self.fields[:_FIRST_FIELDS]
+
+    @property
+    def other_fields(self) -> Sequence[FieldValues]:
+        return self.fields[len(self.first_fields) :]
 
     @property
     def first(self) -> Sequence[Bar]:
@@ -57,7 +79,7 @@ def _live_values(request: Request, source_id: int | None) -> dict[str, Any]:
     charts = _charts(request, figures) if figures is not None else []
     return {
         "figures": figures,
-        "charts": [chart for chart in charts if chart.rows],
+        "charts": [chart for chart in charts if chart.rows or chart.fields],
         "live_path": f"{path}/live",
     }
 
@@ -79,9 +101,10 @@ def _charts(request: Request, figures: Figures) -> list[Chart]:
     since = None if figures.since is None else day_text(request, figures.since)
     charts = [
         Chart("pages", bars(pages)),
-        Chart("days", bars(days), since),
-        Chart("errors", bars(errors)),
+        Chart("spread", fields=[_values(language, one) for one in figures.spread if one.values]),
         Chart("fields", _fields(language, figures)),
+        Chart("errors", bars(errors)),
+        Chart("days", bars(days), since),
         Chart("months", _months(language, figures.months)),
     ]
     if user.role == "admin":
@@ -104,6 +127,27 @@ def _fields(language: Language, figures: Figures) -> list[Bar]:
         percent = _percent(language, one.filled, one.of)
         rows.append(Bar(name, percent, one.filled, one.of, origins))
     return rows
+
+
+def _values(language: Language, one: Spread) -> FieldValues:
+    """The values with their bars, whose whole is all pages that can have one."""
+
+    def name_of(value: Label | str) -> str:
+        if isinstance(value, Label):
+            return value.get(language)
+        return value if len(value) <= _MAX_VALUE else f"{value[:_MAX_VALUE]}…"
+
+    named = [(name_of(value), number) for value, number in one.values]
+    rows = [Bar(name, format_number(language, number), number, one.of) for name, number in named]
+    for key, number in (("statistics.others", one.others), ("statistics.empty", one.empty)):
+        if number:
+            rows.append(Bar(translate(language, key), format_number(language, number), 0, 0))
+    short = []
+    for name, number in named:
+        percent = _percent(language, min(number, one.of), one.of)
+        # The sign stays on the line of its number.
+        short.append(f"{name} {percent.replace(' ', '\N{NO-BREAK SPACE}')}")
+    return FieldValues(one.label.get(language) or one.key, ", ".join(short[:_IN_SHORT]), rows)
 
 
 def _percent(language: Language, part: int, whole: int) -> str:

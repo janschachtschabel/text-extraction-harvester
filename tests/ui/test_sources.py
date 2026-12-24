@@ -75,6 +75,41 @@ def test_the_list(app: FastAPI, ben: TestClient, database: Database) -> None:
 # A website
 
 
+def mark_in(page: str) -> str:
+    """The mark of the forms for a new source."""
+    (mark,) = set(re.findall(r'name="mark" value="([^"]+)"', page))
+    return str(mark)
+
+
+def test_two_clicks_make_one_source(app: FastAPI, anna: TestClient, ben: TestClient) -> None:
+    mark = mark_in(ben.get("/sources/new").text)
+    assert mark != mark_in(ben.get("/sources/new").text)
+    sent = {"start_url": "school.example", "mark": mark}
+    answers: list[Any] = in_parallel([lambda: ben.post("/sources", data=sent)] * 2)
+    assert [one.headers["location"] for one in answers] == ["/sources/1"] * 2
+    assert len(sources_of(app).list_sources()) == 1
+
+    # Another address, another form and another user are not the second click.
+    other = ben.post("/sources", data=sent | {"start_url": "b.example"})
+    assert other.headers["location"] == "/sources/2"
+    again = sent | {"mark": mark_in(ben.get("/sources/new").text)}
+    assert ben.post("/sources", data=again).headers["location"] == "/sources/3"
+    assert anna.post("/sources", data=sent).headers["location"] == "/sources/4"
+    # Nor is the same form once the source is gone.
+    app.state.discoveries.cancel(1)
+    sources_of(app).remove(1, 1)
+    assert ben.post("/sources", data=sent).headers["location"] == "/sources/5"
+
+
+def test_a_refused_form_is_not_remembered(app: FastAPI, ben: TestClient) -> None:
+    sent = {"start_url": "http://", "mark": mark_in(ben.get("/sources/new").text)}
+    for _ in range(2):
+        answer = ben.post("/sources", data=sent)
+        assert answer.status_code == 422
+        assert mark_in(answer.text)
+    assert sources_of(app).list_sources() == []
+
+
 def test_a_website_is_searched_at_once(app: FastAPI, ben: TestClient) -> None:
     form = ben.get("/sources/new").text
     assert 'aria-current="step"' in form

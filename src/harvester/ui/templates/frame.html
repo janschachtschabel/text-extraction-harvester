@@ -37,4 +37,7 @@
   <h1>{% block heading %}{% endblock %}</h1>
   {% block content %}{% endblock %}
 </main>
+{% if user %}
+<footer class="footer">Harvester {{ version }}</footer>
+{% endif %}
 {% endblock %}

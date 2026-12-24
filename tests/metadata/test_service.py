@@ -38,12 +38,13 @@ from harvester.metadata.service import (
 )
 from harvester.metadata.vocabulary import Entry
 from harvester.records.models import Record
+from harvester.sources.errors import AdminNeededError
 from harvester.sources.models import Page, Source
 from harvester.sources.service import SourceDraft, SourceMetadata, SourceService
 from harvester.workers.client import Selector
 from sourcing import add_users
 
-ANNA = 1
+ANNA, BEN = 1, 2
 LABEL = {"de": "Feld"}
 TEXT = {"key": "a", "label": LABEL, "type": "text"}
 CHOICE = {"key": "c", "label": LABEL, "type": "vocabulary", "vocabulary": "farben"}
@@ -317,11 +318,11 @@ def test_a_used_set_stays(metadata: MetadataService, database: Database, clock: 
     with database.write() as session:
         session.execute(update(Source).values(metadata_set_id=set_id))
     with pytest.raises(InUseError) as caught:
-        metadata.remove(set_id)
+        metadata.remove(set_id, ANNA)
     assert caught.value.names == ["Quelle"] == list(metadata.get_set(set_id).used_by)
     with database.write() as session:
         session.execute(update(Source).values(metadata_set_id=None))
-    metadata.remove(set_id)
+    metadata.remove(set_id, ANNA)
     assert count(database, MetadataSet) == count(database, MetadataSetVersion) == 0
     assert sources.get(source_id).metadata_set_id is None
 
@@ -339,7 +340,7 @@ def test_a_set_is_chosen_and_removed_at_the_same_moment(
         chosen, removed = in_parallel(
             [
                 functools.partial(sources.change_metadata, source_id, choice, ANNA),
-                functools.partial(metadata.remove, set_id),
+                functools.partial(metadata.remove, set_id, ANNA),
             ]
         )
         left = sources.get(source_id).metadata_set_id
@@ -355,7 +356,7 @@ def test_what_is_not_there_is_said(metadata: MetadataService) -> None:
         lambda: metadata.get_set(9),
         lambda: metadata.save(9, fields(), "S", "", expected_edits=1),
         lambda: metadata.copy(9, "S", ANNA),
-        lambda: metadata.remove(9),
+        lambda: metadata.remove(9, ANNA),
         lambda: metadata.export_file(9),
     ]
     for call in of_sets:
@@ -391,7 +392,7 @@ def test_a_set_brings_its_vocabularies_along(
 ) -> None:
     set_id = metadata.create(fields(CHOICE), "S", "D", ANNA)
     content = metadata.export_file(set_id)
-    metadata.remove(set_id)
+    metadata.remove(set_id, ANNA)
     metadata.remove_vocabulary(colours)
     copy = metadata.get_set(metadata.import_file(content, ANNA))
     assert (copy.name, copy.description, copy.definition) == ("S", "D", fields(CHOICE))
@@ -560,7 +561,7 @@ def test_a_used_vocabulary_stays(metadata: MetadataService, colours: int) -> Non
     with pytest.raises(InUseError) as caught:
         metadata.remove_vocabulary(colours)
     assert caught.value.names == ["S"]
-    metadata.remove(set_id)
+    metadata.remove(set_id, ANNA)
     metadata.remove_vocabulary(colours)
     assert metadata.list_vocabularies() == []
 
@@ -642,7 +643,7 @@ def test_the_templates_are_there_and_read_only(metadata: MetadataService) -> Non
     with pytest.raises(BuiltinError):
         metadata.save(template.id, fields(), "S", "", expected_edits=1)
     with pytest.raises(BuiltinError):
-        metadata.remove(template.id)
+        metadata.remove(template.id, ANNA)
     listed = metadata.list_vocabularies()[0]
     assert listed.builtin
     with pytest.raises(BuiltinError):
@@ -740,7 +741,7 @@ def test_no_log_line_has_a_name(
 ) -> None:
     set_id = metadata.create(fields(TEXT), "Geheim", "", ANNA)
     metadata.save(set_id, fields(), "Geheim", "", expected_edits=1)
-    metadata.remove(set_id)
+    metadata.remove(set_id, ANNA)
     metadata.remove_vocabulary(metadata.create_vocabulary(Label(de="Geheim")))
     printed = capsys.readouterr().out
     assert "metadata_set_created" in printed
@@ -790,10 +791,22 @@ def test_the_page_data_take_the_place_of_a_removed_default(metadata: MetadataSer
     metadata.hide(named(metadata, "page_data"), True)
     mine = metadata.create(fields(TEXT), "Meins", "", ANNA)
     metadata.make_default(mine)
-    metadata.remove(mine)
+    metadata.remove(mine, ANNA)
     assert default_of(metadata) == "page_data"
     assert not metadata.get_set(None).hidden  # nobody could choose it otherwise
     metadata.sync_builtin()
+    assert default_of(metadata) == "page_data"
+
+
+def test_only_an_admin_removes_the_default(metadata: MetadataService) -> None:
+    metadata.sync_builtin()
+    mine, other = (metadata.create(fields(TEXT), name, "", BEN) for name in ("Meins", "Zwei"))
+    metadata.make_default(mine)
+    metadata.remove(other, BEN)
+    with pytest.raises(AdminNeededError):
+        metadata.remove(mine, BEN)
+    assert default_of(metadata) == "Meins"
+    metadata.remove(mine, ANNA)
     assert default_of(metadata) == "page_data"
 
 

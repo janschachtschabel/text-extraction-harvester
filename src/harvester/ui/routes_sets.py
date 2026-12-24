@@ -51,6 +51,7 @@ from harvester.metadata.errors import (
     Problem as Mistake,
 )
 from harvester.metadata.service import SetView, VocabularyView
+from harvester.sources.errors import AdminNeededError
 from harvester.ui.forms import (
     Form,
     Problem,
@@ -536,8 +537,10 @@ def change_settings(
 
 
 @router.post("/metadata/sets/{set_id}/remove")
-def remove_set(request: Request, _user: CurrentUser, set_id: RowId, form: SentForm) -> Response:
+def remove_set(request: Request, user: CurrentUser, set_id: RowId, form: SentForm) -> Response:
     view, language = _own_set(request, set_id), language_of(request)
+    if view.is_default and user.role != "admin":
+        raise AdminNeededError
     became_default = view.is_default and not form["default"]  # since the question was asked
     if form["sure"] != "yes" or became_default:
         return ask(
@@ -551,7 +554,7 @@ def remove_set(request: Request, _user: CurrentUser, set_id: RowId, form: SentFo
             return_to=f"/metadata/sets/{set_id}/settings",
         )
     try:
-        metadata_of(request).remove(set_id)
+        metadata_of(request).remove(set_id, user.id)
     except InUseError as error:
         return _settings_page(request, view, problem=in_use(request, error, "sets.in_use"))
     return see_other("/metadata?note=removed")

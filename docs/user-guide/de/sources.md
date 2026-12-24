@@ -155,7 +155,9 @@ Für alle, die das Programm schreiben:
 ## Zahlen einer Quelle
 
 Der Tab „Statistik“ einer Quelle zeigt, wie viele Seiten gelesen wurden und warum manche nicht, wie oft
-jedes Feld gefüllt ist und von wem, und was die KI gekostet hat. Dasselbe für alles findest du unter
+jedes Feld gefüllt ist und von wem, und was die KI gekostet hat. Unter „Was in den Feldern steht“ siehst
+du die häufigsten Werte jedes Felds mit einer Werteliste, etwa der Fächer. Ein Klick auf ein Feld klappt
+sie auf. Dasselbe für alles findest du unter
 „Quellen“, „Statistik aller Quellen“. Bei sehr vielen Seiten dauert das Zählen einen Moment. Solche Zahlen
 bleiben 10 Minuten stehen, und darunter steht, wann gezählt wurde. Die Seiten pro Tag und pro Worker sind
 die der letzten 30 Tage. Löscht dein Harvester die Listen alter Läufe früher (`KEEP_TASKS_DAYS`), steht

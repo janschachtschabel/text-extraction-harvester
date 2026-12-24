@@ -30,7 +30,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   after an admin has pressed "Use for chat and selection", and "Do not use for chat and selection" ends it.
 - An admin chooses the metadata set that new sources get, on the page "Metadata"; at first it is the template
   WLO Basic, and not page data only as before. Sources that are already there keep theirs, and the AI stays
-  off until somebody switches it on. If the default is deleted, page data only takes its place.
+  off until somebody switches it on. If the default is deleted, which only an admin can do, page data only takes its
+  place.
+- The statistics show the most frequent values of every field with a list, such as the subjects.
+- The queue can be filtered by source, and the page of a result says since when its page is gone. The start
+  page no longer counts such pages among those that could not be read.
+- The version of the harvester stands at the end of every page for everybody who is logged in.
+- Two clicks on the form for a new website or search make one source, also without a script.
 - An admin can hide a template, so that nobody is offered it any more. In the choice of a source your own sets
   come first, the default is marked, and of more than six sets the rest is folded.
 - A licence that a page names is also found in a list of your own that has it as people write it, such as

@@ -252,7 +252,7 @@ def test_a_set_that_asks_nothing(
 
     # Without such a set there is nothing to name.
     sets.make_default(empty)
-    sets.remove(mine)
+    sets.remove(mine, 1)
     for view in sets.list_sets():
         if view.builtin_key:
             sets.hide(view.id, True)

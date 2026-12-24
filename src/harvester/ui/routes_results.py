@@ -399,6 +399,15 @@ def _record(request: Request, source_id: int, record_id: int) -> RecordView:
     return record
 
 
+def _gone_text(request: Request, record: RecordView) -> str:
+    """That the page is gone, and since when; empty: it is not."""
+    if record.gone_at is None:
+        return ""
+    day = day_text(request, record.gone_at.astimezone(settings_of(request).zone))
+    # Those that were gone before version 0.3 have no reason.
+    return translate(language_of(request), f"record_gone.{record.gone_by or 'answer'}", day=day)
+
+
 def _record_page(
     request: Request,
     record: RecordView,
@@ -411,6 +420,7 @@ def _record_page(
     note = request.query_params.get("note")
     values: dict[str, Any] = {
         "record": record,
+        "gone": _gone_text(request, record),
         "source": source,
         "shown": shown_metadata(request, record, edit, raw, evidence.places),
         "ai": record_ai(request, record, source),

@@ -24,7 +24,7 @@ from harvester.records.models import Record
 from harvester.sources.errors import SourceNotFoundError
 from harvester.sources.models import Page
 from harvester.sources.service import SourceDraft, SourceMetadata, SourceService
-from harvester.statistics import Figures, MonthFigure, Statistics, WorkerFigure
+from harvester.statistics import Figures, MonthFigure, Spread, Statistics, WorkerFigure
 from harvester.workers.models import Worker
 from sourcing import add_users, insert_records
 from speed import WAIT, cost_of
@@ -169,6 +169,97 @@ def test_the_fields(database: Database, clock: Clock, sources: tuple[int, int]) 
     everything = figures(database, clock)
     assert everything.records == 5
     assert {one.key: (one.filled, one.of) for one in everything.fields}["title"] == (3, 4)
+
+
+def test_the_spread_of_the_values(
+    database: Database, clock: Clock, sources: tuple[int, int]
+) -> None:
+    """Of every field with a list, whatever the set is about; counted by hand."""
+    first, second = sources
+    metadata, service = MetadataService(database, clock), SourceService(database, clock)
+    tastes = [Entry(value=f"t{n}", label=Label(de=f"T{n}", en=f"Taste {n}")) for n in range(14)]
+    metadata.create_vocabulary(Label(de="Geschmack"), tastes, key="tastes")
+    choice = {"type": "vocabulary", "vocabulary": "tastes"}
+    recipes = {
+        "fields": [
+            field("title"),
+            field("same", **choice),
+            field("taste", **choice, multiple=True),
+            field("off", **choice, active=False),
+            field("never", **choice),
+        ]
+    }
+    set_id = metadata.create(parse_definition(recipes), "Recipes", "", 1)
+    service.change_metadata(first, SourceMetadata(set_id), 1)
+    with database.write() as session:
+        for n in range(1, 13):
+            some = [f"t{one}" for one in range(n)]  # t0 is in all 12 of them, t11 in one
+            add_record(
+                *(session, first, n),
+                title=("A", "page"),
+                same=("t1", "fixed"),
+                taste=(some, "llm"),
+                off=("t1", "page"),
+            )
+        add_record(session, first, 13, taste=(["t0", "own word"], "manual"), same=(None, "manual"))
+        add_record(session, second, 1, title=("A", "page"))
+
+    def names(spread: Spread) -> list[tuple[str, int]]:
+        return [
+            (one if isinstance(one, str) else one.get("en"), number)
+            for one, number in spread.values
+        ]
+
+    spread = figures(database, clock, first).spread
+    # What tells the most comes first.
+    assert [one.key for one in spread] == ["taste", "same", "never"]
+    taste, same, never = spread
+    assert taste.label.get("de") == "TASTE"
+    counted = [("Taste 0", 13), *((f"Taste {n}", 12 - n) for n in range(1, 10))]
+    assert names(taste) == counted
+    assert (taste.others, taste.empty) == (2 + 1 + 1, 0)  # t10, t11 and the word of its own
+    assert (names(same), same.others, same.empty) == ([("Taste 1", 12)], 0, 1)
+    assert (never.values, never.others, never.empty) == ([], 0, 13)
+    assert [one.key for one in figures(database, clock, second).spread] != []  # the template
+    everything = figures(database, clock).spread
+    assert everything[0] == taste
+
+
+def test_the_spread_of_a_type_of_content(
+    database: Database, clock: Clock, sources: tuple[int, int]
+) -> None:
+    """A field of an extension is empty only where it could be filled. Two lists under one key are
+    two fields, and a word of no list stands for itself."""
+    first, second = sources
+    metadata, service = MetadataService(database, clock), SourceService(database, clock)
+    entries = [Entry(value="1", label=Label(de="Eins"))]
+    metadata.create_vocabulary(Label(de="Zahlen"), entries, key="numbers")
+    metadata.create_vocabulary(
+        Label(de="Noten"), [Entry(value="1", label=Label(de="Sehr gut"))], key="marks"
+    )
+    place = field("place", type="vocabulary", vocabulary="numbers")
+    extension = {"key": "e", "label": {"de": "E"}, "type_value": "event", "fields": [place]}
+    kind = field("kind", type="vocabulary", vocabulary="kinds")
+    one = {"fields": [kind], "type_field": "kind", "extensions": [extension]}
+    two = {"fields": [field("place", type="vocabulary", vocabulary="marks")]}
+    for source_id, name, definition in ((first, "One", one), (second, "Two", two)):
+        set_id = metadata.create(parse_definition(definition), name, "", 1)
+        service.change_metadata(source_id, SourceMetadata(set_id), 1)
+    with database.write() as session:
+        add_record(session, first, 1, kind=("event", "page"), place=("1", "llm"))
+        add_record(session, first, 2, kind=("event", "page"), place=("2", "llm"))
+        add_record(session, first, 3, kind=("event", "page"))
+        add_record(session, first, 4, kind=("person", "page"))
+        add_record(session, second, 1, place=("1", "llm"))
+    found = figures(database, clock).spread
+    assert {(one.key, len(one.values), one.empty) for one in found} == {
+        ("kind", 2, 0),
+        ("place", 2, 1),
+        ("place", 1, 0),
+    }
+    values = [dict(one.values) for one in found if one.key == "place"]
+    assert {Label(de="Eins"): 1, "2": 1} in values
+    assert {Label(de="Sehr gut"): 1} in values
 
 
 def test_the_days_and_the_workers(
@@ -371,6 +462,10 @@ def test_200_000_records(
 ) -> None:
     """A page gets an answer in a second, and the numbers soon after."""
     first, _ = sources
+    kinds = [field(f"k{n}", type="vocabulary", vocabulary="kinds", multiple=True) for n in range(8)]
+    definition = parse_definition({"fields": [field("title"), *kinds]})
+    set_id = MetadataService(database, clock).create(definition, "Large", "", 1)
+    SourceService(database, clock).change_metadata(first, SourceMetadata(set_id), 1)
     with database.write() as session:
         session.execute(
             text(
@@ -391,7 +486,9 @@ def test_200_000_records(
             )
         )
         value = '{"value": "some words of a value", "origin": "llm", "detail": "gpt"}'
-        values = ", ".join(f'"field{n}": {value}' for n in range(18))
+        values = ", ".join(f'"field{n}": {value}' for n in range(10))
+        listed = '{"value": ["event", "person"], "origin": "llm", "detail": "gpt"}'
+        values = ", ".join((values, *(f'"k{n}": {listed}' for n in range(8))))
         kind = '"title": {"value": "T", "origin": "page"}'
         session.execute(
             text(
@@ -410,5 +507,6 @@ def test_200_000_records(
     assert found is not None
     assert (found.records, found.pages["success"]) == (200_000, 200_000)
     assert (found.fields[0].key, found.fields[0].filled) == ("title", 200_000)
+    assert [one.values[0][1] for one in found.spread] == [200_000] * 8
     assert statistics.figures(first) is found
     assert cost_of(lambda: statistics.figures(first), 0.1) < 0.1

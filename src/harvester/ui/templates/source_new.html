@@ -11,6 +11,7 @@
   <h2 id="website-title">{{ t("source_new.website_title") }}</h2>
   <p>{{ t("source_new.website_text") }}</p>
   <form method="post" action="/sources">
+    <input type="hidden" name="mark" value="{{ mark }}">
     {{ field("start_url", t("source_new.address"), problem, value=form["start_url"], hint=t("source_new.address_hint"), required=false) }}
     <button>{{ t("source.search") }}</button>
   </form>
@@ -35,6 +36,7 @@
     {% endif %}
     {% if search_sent or not search_missing %}
     <form method="post" action="/sources/search">
+      <input type="hidden" name="mark" value="{{ mark }}">
       {% include "_search_fields.html" %}
       <button class="secondary">{{ t("source_new.search_submit") }}</button>
     </form>

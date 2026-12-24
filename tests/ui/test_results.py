@@ -1,10 +1,11 @@
 """What was read: the list, its filters and a page with its text and data."""
 
+from datetime import UTC, datetime
 from typing import Any
 
 import pytest
 from fastapi import FastAPI
-from sqlalchemy import update
+from sqlalchemy import select, update
 from starlette.testclient import TestClient
 
 from conftest import Clock
@@ -35,6 +36,12 @@ def school(app: FastAPI, database: Database, clock: Clock) -> int:
     sources_of(app).decide_node(source_id, "school.example/", "", True)
     add_records(database, clock, source_id, URLS)
     return source_id
+
+
+def database_id(database: Database, page_id: int) -> int:
+    """The id of the record of a page."""
+    with database.read() as session:
+        return session.scalars(select(Record.id).where(Record.page_id == page_id)).one()
 
 
 def test_nothing_read_yet(app: FastAPI, ben: TestClient, database: Database) -> None:
@@ -137,6 +144,35 @@ def test_a_page_with_its_text(
     assert client.get(f"/sources/{school}/results/999").status_code == 404
     other = add_list(app, ["https://a.example/1"])
     assert client.get(f"/sources/{other}/results/1").status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("by", "said"),
+    [
+        ("answer", "This page has been gone since 2026-12-23. Its data stay."),
+        ("missing", "This page has not been found on the website since 2026-12-23."),
+        ("list", "This page has not been in the list since 2026-12-23."),
+    ],
+)
+def test_a_page_that_is_gone(
+    app: FastAPI, ben: TestClient, database: Database, school: int, by: str, said: str
+) -> None:
+    ids = page_ids(database, school)
+    failed = {"read_state": "failed", "error_code": "target_http_error"}
+    gone = {"gone_at": datetime(2026, 12, 23, 12, tzinfo=UTC), "gone_by": by}
+    with database.write() as session:
+        session.execute(update(Page).where(Page.id == ids[URLS[0]]).values(**failed, **gone))
+    record_id = database_id(database, ids[URLS[0]])
+    page = text_of(ben.get(f"/sources/{school}/results/{record_id}").text)
+    assert said in page
+    assert "Its data stay." in page
+    assert "The last reading did not work" not in page  # one reason is enough
+    german = browse(app, language="de", token=ben.cookies["harvester_session"])
+    page = text_of(german.get(f"/sources/{school}/results/{record_id}").text)
+    assert "23.12.2026" in page
+    assert "Die Daten bleiben." in page
+    other = database_id(database, ids[URLS[1]])
+    assert "Its data stay." not in ben.get(f"/sources/{school}/results/{other}").text
 
 
 def test_the_columns_of_the_own_list(

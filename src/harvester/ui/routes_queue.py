@@ -2,6 +2,7 @@
 
 import dataclasses
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Final
 from urllib.parse import urlencode
@@ -52,6 +53,7 @@ class Query:
         """An address with these filters, by default with this page number."""
         page = self.place.page if page is None else page
         values = {
+            "source": self.filter.source_id,
             "run": self.filter.run_id,
             "worker": self.filter.worker_id,
             "state": self.filter.state,
@@ -69,6 +71,7 @@ def _query(request: Request, user: UserView) -> Query:
     code = values.get("error", "")
     return Query(
         TaskFilter(
+            source_id=whole_number(values.get("source", "")),
             run_id=whole_number(values.get("run", "")),
             # Only admins see the workers.
             worker_id=whole_number(values.get("worker", "")) if user.role == "admin" else None,
@@ -126,10 +129,21 @@ def _task_values(request: Request, user: UserView, query: Query) -> dict[str, An
     }
 
 
-def _page_values(request: Request, user: UserView, query: Query) -> dict[str, Any]:
+def _names(request: Request) -> dict[int, str]:
+    """Those of the sources, by their ids."""
+    return {one.source.id: one.source.name for one in sources_of(request).list_sources()}
+
+
+def _page_values(
+    request: Request, user: UserView, query: Query, names: Mapping[int, str]
+) -> dict[str, Any]:
     language = language_of(request)
     open_runs, ended = runs_of(request)
+    any_run = bool(open_runs or ended)
     all_runs = [*open_runs, *ended]
+    if query.filter.source_id is not None:  # also its older ones
+        mine, over = runs_of(request, source_id=query.filter.source_id)
+        all_runs = [*mine, *over]
     chosen = query.filter.run_id
     if chosen is not None and all(run.id != chosen for run in all_runs):
         all_runs += queue_of(request).runs(run_id=chosen)  # an older one
@@ -137,7 +151,9 @@ def _page_values(request: Request, user: UserView, query: Query) -> dict[str, An
     if query.filter.error_code is not None:
         codes.add(query.filter.error_code)
     return {
-        "all_runs": all_runs,
+        "any_run": any_run,
+        "all_runs": all_runs,  # to choose from
+        "source_names": list(names.items()),
         "filters_set": sum(value is not None for value in dataclasses.astuple(query.filter)),
         "codes": sorted((error_text(language, code, "what"), code) for code in codes),
         **_run_values(query, open_runs, ended),
@@ -147,7 +163,7 @@ def _page_values(request: Request, user: UserView, query: Query) -> dict[str, An
 
 def _queue_page(request: Request, user: UserView, problem: Problem | None = None) -> Response:
     query = _query(request, user)
-    names = {one.source.id: one.source.name for one in sources_of(request).list_sources()}
+    names = _names(request)
     return render(
         request,
         "queue.html",
@@ -155,7 +171,7 @@ def _queue_page(request: Request, user: UserView, problem: Problem | None = None
         open_jobs=open_jobs(request, names),
         nothing_retried=request.query_params.get("note") == _NO_RETRY,
         first_part=query.path("/queue/first"),
-        **_page_values(request, user, query),
+        **_page_values(request, user, query, names),
     )
 
 
@@ -173,8 +189,8 @@ def queue_first(request: Request, user: CurrentUser) -> Response:
     query = _query(request, user)
     if not for_live_part(request):
         return see_other(query.path())
-    values = _page_values(request, user, query)
-    if not values["all_runs"]:
+    values = _page_values(request, user, query, _names(request))
+    if not values["any_run"]:
         return render(request, "_queue_runs.html", **values)
     return render(request, "_queue_content.html", status_code=_STOP_POLLING, **values)
 

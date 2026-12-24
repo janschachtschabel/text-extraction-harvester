@@ -5,7 +5,8 @@ Every template gets ``t`` and ``tn`` (texts), ``when`` (a moment), ``num``, ``si
 ``usd`` (an amount of money), ``about`` (an estimated one),
 ``error`` (what a page failed with), ``warning`` (of a worker), ``address`` (a foreign address as it
 can be shown), ``is_picture`` (whether a text is the address of a screenshot here), ``lang``,
-``user`` (None before the login), ``navigation`` (a function, since only whole pages need it),
+``user`` (None before the login), ``version`` (of this service),
+``navigation`` (a function, since only whole pages need it),
 ``here`` (the page to come back to) and ``problem`` (what is wrong with the form that was sent, or
 None). A page may set ``return_to`` when ``here`` is not enough, since it lacks the query.
 """
@@ -15,6 +16,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from functools import partial
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any, Final, Literal
 from urllib.parse import urlsplit
@@ -55,6 +57,7 @@ NAVIGATION: Final = (
     NavigationItem("users", "/users", admin_only=True),
 )
 
+_VERSION: Final = version("text-extraction-harvester")
 _LONGEST_SHOWN: Final = 90  # letters of an address
 
 # StrictUndefined: a misspelt name in a template is an error, not an empty text.
@@ -295,6 +298,7 @@ def render(
         "now": now,
         "lang": language,
         "languages": LANGUAGES,
+        "version": _VERSION,
         "user": user,
         "navigation": partial(_navigation, request, user),
         "here": page_path(request),

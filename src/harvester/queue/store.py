@@ -19,7 +19,7 @@ from harvester.db import Database, contains
 from harvester.disk import HasRoom
 from harvester.queue.models import Run, SitePause, Task
 from harvester.sources.errors import SourceBusyError, SourceNotFoundError
-from harvester.sources.models import Source
+from harvester.sources.models import Page, Source
 from harvester.workers.client import MAX_URL_LENGTH, ExtractOptions, PageResult
 from harvester.workers.models import Worker
 
@@ -123,6 +123,7 @@ class _Wait:
 class TaskFilter:
     """Which tasks to list; None: any."""
 
+    source_id: int | None = None
     run_id: int | None = None
     worker_id: int | None = None
     state: TaskState | None = None
@@ -552,12 +553,13 @@ class QueueStore:
 
     def failed_pages(self) -> int:
         """The failed pages that somebody can still do something about: those of a cancelled run
-        stay as they are."""
+        stay as they are, and those that are gone cannot be read any more."""
         query = (
             select(func.count())
             .select_from(Task)
             .join(Run, Run.id == Task.run_id)
-            .where(Task.state == "failed", Run.state != "cancelled")
+            .outerjoin(Page, Page.id == Task.page_id)
+            .where(Task.state == "failed", Run.state != "cancelled", Page.gone_at.is_(None))
         )
         with self._database.read() as session:
             return session.scalar(query) or 0
@@ -612,6 +614,10 @@ def _figures(
 
 
 def _filtered[*T](query: Select[*T], filter: TaskFilter) -> Select[*T]:
+    if filter.source_id is not None:
+        query = query.where(
+            Task.run_id.in_(select(Run.id).where(Run.source_id == filter.source_id))
+        )
     if filter.run_id is not None:
         query = query.where(Task.run_id == filter.run_id)
     if filter.worker_id is not None:

@@ -1,5 +1,6 @@
 """Logins, sessions and who may see what."""
 
+from importlib.metadata import version
 from urllib.parse import quote
 
 import pytest
@@ -234,3 +235,10 @@ def test_a_new_user_must_choose_a_password_first(app: FastAPI, accounts: Account
     answer = client.post("/account/password", data=own)
     assert answer.headers["location"] == "/"
     assert client.get("/users").status_code == 200
+
+
+def test_the_version_is_for_those_who_are_logged_in(ben: TestClient, app: FastAPI) -> None:
+    said = f"Harvester {version('text-extraction-harvester')}"
+    for path in ("/", "/sources", "/nowhere"):
+        assert said in text_of(ben.get(path).text), path
+    assert version("text-extraction-harvester") not in browse(app).get("/login").text

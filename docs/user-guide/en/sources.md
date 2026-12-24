@@ -152,7 +152,8 @@ For those who write the program:
 ## Numbers of a source
 
 The tab "Statistics" of a source shows how many pages were read and why some were not, how often every
-field is filled and by whom, and what the AI has cost. You find the same for everything under "Sources",
+field is filled and by whom, and what the AI has cost. "What the fields say" has the most frequent values
+of every field with a list of values, such as the subjects. A click on a field opens them. You find the same for everything under "Sources",
 "Statistics of all sources". With very many pages counting takes a moment. Such numbers are kept for 10
 minutes, and below them you see when they were counted. The pages per day and per worker are those of the
 last 30 days. If your harvester removes the lists of old runs sooner (`KEEP_TASKS_DAYS`), it says from

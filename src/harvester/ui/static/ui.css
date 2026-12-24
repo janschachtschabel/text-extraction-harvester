@@ -199,6 +199,16 @@ button.plain[aria-current] {
   padding: 32px var(--gutter) 64px;
 }
 
+/* In the free space below the column. */
+.footer {
+  max-width: 1120px;
+  margin: -44px auto 0;
+  padding: 0 var(--gutter) 20px;
+  font-size: 14px;
+  text-align: right;
+  color: var(--muted);
+}
+
 .medium {
   max-width: 720px;
 }
@@ -2447,6 +2457,33 @@ form:has(#take-all:checked) .only-fitting {
   font-variant-numeric: tabular-nums;
 }
 
+.field-values {
+  border-top: 1px solid var(--line);
+}
+
+.field-values > summary {
+  display: flex;
+  padding: 6px 0;
+  text-decoration: none;
+}
+
+.field-values > summary > span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.field-values > summary strong {
+  text-decoration: underline;
+}
+
+.field-values[open] > summary .aside-line {
+  display: none; /* the table says it */
+}
+
+.field-values > .chart {
+  margin: 0 0 12px;
+}
+
 /* As above: without :has() the day is there all the time. */
 .order:has(#changes option:checked:not([value="day"])) .only-day {
   display: none;
@@ -2639,12 +2676,22 @@ form:has(#take-all:checked) .only-fitting {
   }
 
   .task-filters {
-    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: 12px;
+  }
+
+  .task-filters .field {
+    flex: 1 1 130px;
+  }
+
+  .task-filters .filter-actions {
+    flex: 0 0 100%;
   }
 
   .task-filters .filter-actions:has(> :only-child) {
-    grid-column: auto;
-    align-self: end;
+    flex: none;
   }
 }
 

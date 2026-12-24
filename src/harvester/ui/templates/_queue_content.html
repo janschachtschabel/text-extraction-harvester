@@ -10,6 +10,17 @@
   <h2 id="pages-title">{{ t("queue.pages_title") }}</h2>
   {% call filter_fold(t, tn, filters_set) %}
   <form class="filters task-filters" method="get" action="/queue#pages">
+    {% if source_names %}
+    <div class="field">
+      <label for="filter-source">{{ t("sources.source") }}</label>
+      <select id="filter-source" name="source">
+        <option value="">{{ t("queue.all") }}</option>
+        {% for id, name in source_names %}
+        <option value="{{ id }}"{% if id == query.filter.source_id %} selected{% endif %}>{{ name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% endif %}
     <div class="field">
       <label for="filter-run">{{ t("queue.run") }}</label>
       <select id="filter-run" name="run">
