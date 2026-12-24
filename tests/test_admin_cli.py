@@ -10,6 +10,7 @@ import stat
 import subprocess
 import sys
 import tarfile
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -17,6 +18,7 @@ from cryptography.fernet import Fernet
 from sqlalchemy import Engine
 
 from conftest import Clock
+from harvester import admin_cli
 from harvester.accounts.errors import LoginFailedError
 from harvester.accounts.service import AccountService
 from harvester.admin_cli import main
@@ -431,6 +433,24 @@ def test_a_restore_that_fails_leaves_an_empty_folder_empty(
         main(["restore", str(archive)])
 
     assert snapshot(folder) == {}
+
+
+def test_two_restores_in_the_same_second(
+    archive: Path, engine: Engine, data_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    engine.dispose()
+    monkeypatch.setattr(admin_cli, "utcnow", lambda: datetime(2026, 12, 24, 10, 30, tzinfo=UTC))
+
+    for _ in range(3):
+        assert main(["restore", str(archive)]) == 0
+
+    kept = sorted(path.name for path in data_dir.glob("*.before-restore-*"))
+    stamp = "before-restore-20261224T103000Z"
+    assert kept == [
+        f"{name}.{stamp}{number}"
+        for name in ("harvester.db", "secret.key")
+        for number in ("", "-2", "-3")
+    ]
 
 
 def test_after_a_killed_restore_nothing_starts(

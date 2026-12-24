@@ -5,8 +5,8 @@ the key the stored keys of the workers cannot be read.
 """
 
 import contextlib
-import errno
 import gzip
+import itertools
 import os
 import sqlite3
 import tarfile
@@ -163,14 +163,15 @@ def _replace(data_dir: Path, folder: Path, suffix: str) -> list[Path]:
     """Set the present files aside, if any, and move those in ``folder`` into their place: all of
     them or none. After a crash the -wal file holds the last changes; it keeps to its database, so
     that SQLite finds it there. The -shm file is only an index of it."""
-    aside = {
-        data_dir / f"{_DATABASE}-wal": data_dir / f"{_DATABASE}{suffix}-wal",
-        data_dir / _DATABASE: data_dir / f"{_DATABASE}{suffix}",
-        data_dir / KEY_FILE: data_dir / f"{KEY_FILE}{suffix}",
-    }
-    for kept in aside.values():
-        if kept.exists():  # a second restore in the same second
-            raise FileExistsError(errno.EEXIST, "the file exists already, try again", str(kept))
+    for number in itertools.count(1):
+        name = suffix if number == 1 else f"{suffix}-{number}"  # another one in the same second
+        aside = {
+            data_dir / f"{_DATABASE}-wal": data_dir / f"{_DATABASE}{name}-wal",
+            data_dir / _DATABASE: data_dir / f"{_DATABASE}{name}",
+            data_dir / KEY_FILE: data_dir / f"{KEY_FILE}{name}",
+        }
+        if not any(kept.exists() for kept in aside.values()):
+            break
     present = [(old, kept) for old, kept in aside.items() if old.exists()]
     moves = present + [(folder / member, data_dir / member) for member in _MEMBERS]
     marker = data_dir / _MARKER
