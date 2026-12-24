@@ -14,7 +14,7 @@ from typing import Any, Final, Literal
 from sqlalchemy import ColumnElement, func, insert, or_, select, update
 from sqlalchemy.orm import Session
 
-from harvester.db import Database
+from harvester.db import Database, contains
 from harvester.queue.models import Run, Task
 from harvester.records.models import Record
 from harvester.sources.models import Page
@@ -46,16 +46,26 @@ class RecordNotFoundError(Exception):
 
 def store_result(session: Session, task: Task, result: PageResult) -> None:
     """The ``ResultHandler`` of the queue. A failure leaves the record as it is; that it is old
-    then follows from the ``read_state`` of its page."""
+    then follows from the ``read_state`` of its page. A partial reading that has lost most of the
+    text counts as a failure: it is rather a login page or an empty frame than a new text."""
     page = None if task.page_id is None else session.get(Page, task.page_id)
     if page is None:
         return
     now = task.finished_at
     assert now is not None  # noqa: S101 - the queue has just finished it
-    if result.status != "failed":
+    code = None if result.error is None else result.error.code
+    state: str = result.status
+    if state == "partial" and _has_lost_most(session, page, result):
+        state, code = "failed", code or "content_too_short"
+    if state != "failed":
         _store(session, page, task.run_id, result, now)
-    page.read_at, page.read_state = now, result.status
-    page.error_code = None if result.error is None else result.error.code
+    page.read_at, page.read_state, page.error_code = now, state, code
+
+
+def _has_lost_most(session: Session, page: Page, result: PageResult) -> bool:
+    """Whether the result has fewer than half the words of the record."""
+    known = session.scalar(select(Record.word_count).where(Record.page_id == page.id))
+    return known is not None and result.data is not None and 2 * result.data.word_count < known
 
 
 def _store(session: Session, page: Page, run_id: int, result: PageResult, now: datetime) -> None:
@@ -70,9 +80,11 @@ def _store(session: Session, page: Page, run_id: int, result: PageResult, now: d
     ).one_or_none()
     # What may differ without a change that counts is stored fresh each time.
     values: dict[str, Any] = {
+        "run_id": run_id,
         "state": result.status,
         "final_url": data.final_url,
         "title": data.title,
+        "mode_used": data.mode_used,
         "warnings": list(data.warnings),
         "page_data": page_data,
         "last_checked_at": now,
@@ -82,13 +94,11 @@ def _store(session: Session, page: Page, run_id: int, result: PageResult, now: d
     else:
         options = session.scalars(select(Run.options).where(Run.id == run_id)).one()
         values |= {
-            "run_id": run_id,
             "status": "new" if known is None else "changed",
             "language": data.language,
             "word_count": data.word_count,
             "format": options["format"],
             "content_type": data.content_type,
-            "mode_used": data.mode_used,
             "content_hash": content_hash,
             "last_changed_at": now,
             "content": content,
@@ -249,12 +259,7 @@ class RecordService:
 def _matching(source_id: int, filter: RecordFilter) -> list[ColumnElement[bool]]:
     wanted = [Record.source_id == source_id]
     if filter.text:
-        wanted.append(
-            or_(
-                Page.url.icontains(filter.text, autoescape=True),
-                TITLE.icontains(filter.text, autoescape=True),
-            )
-        )
+        wanted.append(or_(contains(Page.url, filter.text), contains(TITLE, filter.text)))
     if filter.status is not None:
         wanted.append(Record.status == filter.status)
     if filter.state is not None:

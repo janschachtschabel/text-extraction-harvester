@@ -24,7 +24,7 @@ class FakePage:
     title: str | None = None
     links: Sequence[tuple[str, str]] = ()  # absolute address and text
     error: str | None = None  # the page fails with this code
-    final_url: str | None = None  # after a redirect
+    final_url: str | None = None  # after a redirect, also when the page there fails
 
 
 @dataclass(frozen=True)
@@ -139,7 +139,7 @@ class _Crawl:
             "apis": None,
         }
         data = {
-            "final_url": None if error else final_url or one.url,
+            "final_url": final_url if error else final_url or one.url,
             "title": title,
             "word_count": 0,
             "format": "text",
@@ -159,7 +159,7 @@ class _Crawl:
             if self.body["apis"] and not page.error:
                 apis = self._append_apis(origin)
         if page.error:
-            return self._item(one, error=page.error, apis=apis)
+            return self._item(one, error=page.error, final_url=page.final_url, apis=apis)
         links = [self._link(url, text, index, one.depth + 1) for url, text in page.links]
         reached = any(link["crawl"] == "max_pages" for link in links)
         return self._item(
@@ -224,7 +224,8 @@ class _Crawl:
         return "queued", self._append(_Todo(url, "page", parent, depth))[0]
 
     def _has_sitemap(self) -> bool:
-        origin = _origin(self.body["url"])
+        start = self.body["url"]
+        origin = _origin(self._page(start).final_url or start)
         tried = self.site.listed[:1] or [origin + path for path in _GUESSES]
         return any(url in self.site.sitemaps or url in self.site.indexes for url in tried)
 

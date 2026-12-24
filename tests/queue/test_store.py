@@ -377,7 +377,7 @@ def test_the_list_of_tasks(store: QueueStore, database: Database, workers: Worke
     assert found(error_code="timeout") == failed
     assert found(worker_id=worker.id) == failed
     assert found(text="ORG/119") == [tasks[119].id]
-    assert found(text="%25_a") == [tasks[120].id]  # no pattern
+    assert found(text="%25_A") == [tasks[120].id]  # no pattern
     assert found(text="%", run_id=first) == []
     empty = store.tasks(TaskFilter(state="done"))
     assert (empty.total, empty.page, empty.pages, list(empty.items)) == (0, 1, 1, [])

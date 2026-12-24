@@ -23,7 +23,7 @@ from harvester.secrets import SecretBox
 from harvester.settings import Settings
 from harvester.sources.models import Page
 from harvester.sources.service import FoundPage, SourceDraft, SourceService
-from harvester.workers.client import PageResult
+from harvester.workers.client import PageError, PageResult
 from queue_tools import Harness, bad, good, page_data
 from sourcing import add_users
 
@@ -115,14 +115,17 @@ def test_the_same_page_only_moves_the_check(
     began = clock()
     clock.advance(days=1)
     second = {"license": license | {"source": "json-ld"}, "modified": "2026-12-24"}
-    again = read(content=" One\ntwo", metadata=second, final_url=SITE + "x", warnings=("w",))
+    again = read(
+        **{"content": " One\ntwo", "metadata": second, "final_url": SITE + "x"},
+        **{"warnings": ("w",), "mode_used": "browser"},
+    )
     store(database, clock, again)
 
     one = record(database)
-    assert (one.status, one.content, one.run_id) == ("unchanged", "One  two\n", 1)
+    assert (one.status, one.content, one.run_id) == ("unchanged", "One  two\n", 2)
     # What does not count as a change is fresh all the same.
     assert (one.page_data, one.final_url, one.warnings) == (second, SITE + "x", ["w"])
-    assert one.state == "success"
+    assert (one.state, one.mode_used) == ("success", "browser")
     assert (one.first_read_at, one.last_changed_at) == (began, began)
     assert one.last_checked_at == clock()
 
@@ -186,6 +189,50 @@ def test_a_failure_keeps_the_record_and_marks_it_as_old(
     assert (records.get(1).outdated, records.get(1).error_code) == (False, None)
 
 
+def short(words: int, code: str | None = "content_too_short") -> PageResult:
+    result = read(status="partial", content="Please log in", word_count=words, title="Login")
+    error = None if code is None else PageError(code=code, message="Short.")
+    return result.model_copy(update={"error": error})
+
+
+@pytest.mark.parametrize("state", ["success", "partial"])
+def test_a_much_shorter_partial_reading_counts_as_a_failure(
+    database: Database, clock: Clock, source_id: int, records: RecordService, state: str
+) -> None:
+    """Such as a login page in place of the text."""
+    store(database, clock, read(word_count=7, status=state))
+    before = records.get(1)
+    clock.advance(days=1)
+    store(database, clock, short(3))
+
+    after = records.get(1)
+    assert (after.content, after.title, after.run_id) == ("Text", "Title", before.run_id)
+    assert after.last_checked_at == before.last_checked_at
+    assert (after.outdated, after.error_code) == (True, "content_too_short")
+    assert page(database).read_state == "failed"
+
+    store(database, clock, short(3, code=None))
+    assert (records.get(1).outdated, records.get(1).error_code) == (True, "content_too_short")
+
+
+@pytest.mark.parametrize(("before", "words"), [(6, 3), (0, 0)])
+def test_a_partial_reading_of_half_the_words_replaces_the_record(
+    database: Database, clock: Clock, source_id: int, before: int, words: int
+) -> None:
+    store(database, clock, read(word_count=before))
+    store(database, clock, short(words))
+
+    assert (record(database).title, record(database).state) == ("Login", "partial")
+    assert page(database).read_state == "partial"
+
+
+def test_a_success_may_be_much_shorter(database: Database, clock: Clock, source_id: int) -> None:
+    store(database, clock, read(word_count=100))
+    store(database, clock, read(word_count=1, content="Moved."))
+
+    assert record(database).content == "Moved."
+
+
 def test_a_failure_without_a_record(database: Database, clock: Clock, source_id: int) -> None:
     store(database, clock, bad())
 
@@ -245,7 +292,7 @@ def test_the_app_stores_results(database: Database, secrets: SecretBox) -> None:
 def test_the_list_and_its_filters(
     database: Database, clock: Clock, source_id: int, records: RecordService
 ) -> None:
-    store(database, clock, read(title="Brüche 100%"), 1)
+    store(database, clock, read(title="Übung ÄPFEL 100%"), 1)
     store(database, clock, read(title=None, status="partial"), 2)
     store(database, clock, read(), 3)
     store(database, clock, read(content="New"), 3)
@@ -255,6 +302,7 @@ def test_the_list_and_its_filters(
 
     assert found() == [1, 2, 3]
     assert found(text="100%") == [1]
+    assert found(text="übung äpfel") == found(text="ÜBUNG") == [1]
     assert found(text="listed B") == [2]  # the title from the list, where the page has none
     assert found(text="example.org/c") == [3]
     assert found(text="_") == []

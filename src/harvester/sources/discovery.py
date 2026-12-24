@@ -35,7 +35,7 @@ from harvester.queue.store import WaitReason
 from harvester.queue.timing import Alarm, Clock, Sleep
 from harvester.sources.errors import SourceBusyError, SourceNotFoundError
 from harvester.sources.models import Discovery, Page, Source
-from harvester.sources.service import FoundPage, SourceService
+from harvester.sources.service import FoundPage, SourceService, prepare
 from harvester.sources.site import Collector, crawl_start
 from harvester.workers.client import (
     ExtractOptions,
@@ -64,7 +64,10 @@ _REFUSED_ORDERS: Final = 10  # until no worker is asked any more
 _LOOK_AGAIN: Final = 5.0  # seconds, after a failure or without a worker
 _CRASHES: Final = 3  # of one discovery in a row
 _SENDING: Final = 2.0  # seconds that the order for a job gets to be answered when it all ends
-_CHUNK: Final = 5000  # pages in one transaction
+_CHUNK: Final = 1000  # pages in one transaction
+# Seconds after each. SQLite has no queue for writers: one that waits looks again only every
+# 0.1 s, and would never find the moment between two transactions without a gap.
+_PAUSE: Final = 0.1
 _OPEN: Final = ("waiting", "running")
 
 _log = structlog.get_logger(__name__)
@@ -364,6 +367,8 @@ class DiscoveryService:
                 attempt += 1
                 worker_id, job_id = await self._order_job(order, attempt, avoid=worker_id)
             collector = await self._follow(order, worker_id, job_id)
+            # A job that is over has no slot any more, so the next discovery may have the worker.
+            self._workers.pop(order.id, None)
             if collector is None:
                 with contextlib.suppress(NoWorkerError, WorkerError):  # if it is there after all
                     await self._delete(worker_id, job_id)
@@ -378,8 +383,8 @@ class DiscoveryService:
         self, order: _Order, needs: Needs, *, alone: bool = False, avoid: int | None = None
     ) -> WorkerView:
         """A worker that is ready, once there is one; why the discovery waits until then is
-        stored. ``alone``: one without another discovery, and ``avoid`` only when there is no
-        other."""
+        stored. ``alone``: one without another discovery, which the order then has for itself,
+        and ``avoid`` only when there is no other."""
         told: DiscoveryWait | None = None
         while True:
             taken: set[int] = set()
@@ -390,6 +395,8 @@ class DiscoveryService:
                 view, reason = self._pick(needs, taken)
             if view is None and taken and self._pick(needs, set())[0] is not None:
                 reason = "other_discovery"
+            if alone and view is not None:
+                self._workers[order.id] = view.id  # at once: the others may wake just now
             if reason != told:
                 await self._in_thread(self._tell, order, reason)
                 told = reason
@@ -412,7 +419,9 @@ class DiscoveryService:
     ) -> tuple[int, str]:
         """Let a worker begin, and store the id of its job."""
         needs = Needs(contract=order.contract)
-        depth, pages = order.depth, order.max_pages
+        # Of a sitemap as the start only the entries count, so no link has to be followed.
+        wanted = (0 if order.is_sitemap else order.depth, order.max_pages)
+        depth, pages = wanted
         refused = 0
         while True:
             self._workers.pop(order.id, None)
@@ -424,8 +433,7 @@ class DiscoveryService:
                 scope="host" if order.is_sitemap else order.scope,
                 contract=order.contract,
             )
-            lowered = (options.depth, options.max_pages) != (order.depth, order.max_pages)
-            self._workers[order.id] = view.id
+            lowered = not order.is_sitemap and (options.depth, options.max_pages) != wanted
             sending = asyncio.ensure_future(
                 self._send_order(order, view, options, attempt, lowered)
             )
@@ -471,14 +479,15 @@ class DiscoveryService:
         """Take over the items as they get done. None: the job is lost."""
         collector = Collector(order.start_url, order.scope)
         offset = 0
+        is_missing = False  # the item at `offset`, though later ones may be there
         gone_since: datetime | None = None
         progress, progress_at = (-1, -1), self._now()
         while True:
-            page = await self._poll(worker_id, job_id, offset)
+            page = await self._poll(worker_id, job_id, offset, 1 if is_missing else None)
             now = self._now()
             if page is None:
                 gone_since = gone_since or now
-                if now - gone_since >= GONE:
+                if now - gone_since >= GONE or await self._in_thread(self._is_removed, order):
                     return None
                 await self._sleep(_LOOK_AGAIN)
                 continue
@@ -488,13 +497,16 @@ class DiscoveryService:
             gone_since = None
             # In their order, since an item may need the one that found it.
             items = [one for one in page.items if one.index >= offset]
+            is_missing = False
             if page.state != "completed":
-                items = list(takewhile(lambda one: one.state == "done", items))
+                ready = list(takewhile(lambda one: one.state == "done", items))
+                is_missing = len(ready) < len(items)
+                items = ready
             reached = (page.progress.done, page.progress.total)
             if items or reached != progress:
                 progress, progress_at = reached, now
                 pages = await self._in_thread(collector.take, items)
-                await self._in_thread(self._store, order, collector, pages, "site", *reached)
+                await self._keep(order, collector, pages, "site", *reached)
             elif page.state == "running" and now - progress_at >= STALLED:
                 return None
             if items:
@@ -506,13 +518,13 @@ class DiscoveryService:
             await self._sleep(self._dispatcher.poll_seconds(worker_id))
 
     async def _poll(
-        self, worker_id: int, job_id: str, offset: int
+        self, worker_id: int, job_id: str, offset: int, limit: int | None
     ) -> JobPage | Literal["gone"] | None:
         """None: it could not be read now."""
         while True:
             try:
                 return await self._dispatcher.call(
-                    lambda client: client.job(job_id, offset), worker_id=worker_id
+                    lambda client: client.job(job_id, offset, limit=limit), worker_id=worker_id
                 )
             except NoWorkerError:
                 return None
@@ -549,7 +561,7 @@ class DiscoveryService:
                 break
             await self._sleep(_LOOK_AGAIN)
         total = len(order.overview_urls)
-        await self._in_thread(self._store, order, collector, pages, "overview", index + 1, total)
+        await self._keep(order, collector, pages, "overview", index + 1, total)
 
     async def _extract(
         self, url: str, options: ExtractOptions, view: WorkerView
@@ -576,6 +588,12 @@ class DiscoveryService:
             raise _OverError
         return row
 
+    def _is_removed(self, order: _Order) -> bool:
+        """Whether the worker of the job has been removed, so that it cannot come back."""
+        with self._database.read() as session:
+            row = session.get(Discovery, order.id)
+            return row is not None and row.worker_id is None
+
     def _tell(self, order: _Order, reason: DiscoveryWait | None) -> None:
         """Why the discovery waits; None: it goes on."""
         with self._database.write() as session:
@@ -598,7 +616,7 @@ class DiscoveryService:
                 if lowered:
                     row.warnings = _merged(row.warnings, ["limits_lowered"])
 
-    def _store(
+    async def _keep(
         self,
         order: _Order,
         collector: Collector,
@@ -607,24 +625,38 @@ class DiscoveryService:
         done: int,
         total: int,
     ) -> None:
-        """Pages and progress, in portions; the last one says that the step is done."""
+        """Store pages and progress, in portions between which others can write. The last one
+        says that the step is done."""
+        progress = {"name": stage, "done": done, "total": total}
         for start in range(0, max(len(pages), 1), _CHUNK):
-            with self._database.write() as session:
-                row = self._row(session, order)
-                chunk = pages[start : start + _CHUNK]
-                result = self._sources.add_found(session, order.source_id, chunk)
-                row.added += result.added
-                warnings = list(collector.warnings)
-                if result.over_limit:
-                    warnings.append(PAGE_LIMIT)
-                row.warnings = _merged(row.warnings, warnings)
-                if start + _CHUNK < len(pages):
-                    continue
+            is_last = start + _CHUNK >= len(pages)
+            chunk = pages[start : start + _CHUNK]
+            await self._in_thread(self._store, order, collector, chunk, progress if is_last else {})
+            if chunk:
+                await self._sleep(_PAUSE)
+
+    def _store(
+        self,
+        order: _Order,
+        collector: Collector,
+        pages: Sequence[FoundPage],
+        progress: dict[str, Any],
+    ) -> None:
+        """One portion; ``progress`` comes with the last one."""
+        ready = prepare(pages)
+        with self._database.write() as session:
+            row = self._row(session, order)
+            result = self._sources.add_found(session, order.source_id, ready)
+            row.added += result.added
+            warnings = collector.warnings + ([PAGE_LIMIT] if result.over_limit else [])
+            row.warnings = _merged(row.warnings, warnings)
+            row.state = "running"  # after a restart it may still say that it waits
+            row.stage = row.stage | {"waits": None} | progress
+            if progress:
                 # After a restart the counting begins again.
                 row.found = max(row.found, collector.found)
                 row.outside = max(row.outside, collector.outside)
                 row.blocked = max(row.blocked, collector.blocked)
-                row.stage = row.stage | {"name": stage, "done": done, "total": total}
 
     def _end(self, order: _Order, state: DiscoveryState, code: str | None) -> None:
         with self._database.write() as session:

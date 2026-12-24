@@ -135,6 +135,18 @@ def on_every_piece(monkeypatch: pytest.MonkeyPatch, action: Callable[[], object]
     monkeypatch.setattr(shutil, "disk_usage", usage)
 
 
+def test_the_disk_is_looked_at_before_every_record(
+    source_id: int, exports: ExportService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A text can have some megabytes."""
+    free = iter([10**12, 10**12, 10**6])
+    monkeypatch.setattr(shutil, "disk_usage", lambda _: _Usage(next(free)))
+
+    view = finished(exports, exports.begin(source_id, "json", ExportOptions(), 1))
+    assert (view.state, view.error_code) == ("failed", "disk_full")
+    assert next(free, None) is None
+
+
 def test_an_export(
     database: Database, clock: Clock, source_id: int, exports: ExportService
 ) -> None:

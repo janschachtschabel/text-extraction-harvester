@@ -48,7 +48,7 @@ type ExportProblem = Literal["disk_full", "internal_error"]
 TIDY_EVERY: Final = 3600.0  # seconds
 TRY_AGAIN: Final = 60.0  # seconds after an error outside of an export, such as a locked database
 _KEEP_FREE: Final = 100_000_000  # bytes on the disk, for the database
-_CHUNK: Final = 200  # records; between two of them it looks at the disk and for a stop
+_CHUNK: Final = 200  # records in one query; between two of these it looks for a stop
 _WRITERS: Final = {
     "json": write_json,
     "jsonl": write_jsonl,
@@ -287,8 +287,6 @@ class ExportService:
         for start in range(0, len(page_ids), _CHUNK):
             if self._stopping.is_set():
                 raise _StoppedError
-            if shutil.disk_usage(self._folder).free < _KEEP_FREE:
-                raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
             query = (
                 select(Record, TITLE, Page.url, Page.first_seen_at, Page.extra)
                 .join_from(Record, Page)
@@ -297,6 +295,8 @@ class ExportService:
                 .execution_options(yield_per=20)  # a text can be large
             )
             for record, title, url, first_seen_at, extra in session.execute(query):
+                if shutil.disk_usage(self._folder).free < _KEEP_FREE:  # a text can be large
+                    raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
                 yield ExportRecord(
                     url=url,
                     final_url=record.final_url,

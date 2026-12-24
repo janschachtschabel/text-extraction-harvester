@@ -227,11 +227,18 @@ class SitemapEntry(_Answer):
     title: str | None = None
 
 
+class SitemapChild(_Answer):
+    """A sitemap that an index names, or the next list of an API."""
+
+    target: int | None = None  # the index of its item, if it has one
+
+
 class SitemapPart(_Answer):
     """A sitemap, a feed or a list of the website's API, or a further part of one."""
 
     source: str | None = None  # "robots", "guess", "feed", "wordpress" or "drupal"
     entries: tuple[SitemapEntry, ...] = ()
+    children: tuple[SitemapChild, ...] = ()
 
 
 class SitePart(_Answer):
@@ -378,10 +385,10 @@ class WorkerClient:
         # The answer is the result itself, since its status and error count.
         return await self._send("POST", "/v1/extract", PageResult, body=body, slow=True)
 
-    async def job(self, job_id: str, offset: int = 0) -> JobPage:
-        return await self._call(
-            "GET", f"/v1/jobs/{job_id}", JobPage, params={"offset": offset}, job=True
-        )
+    async def job(self, job_id: str, offset: int = 0, *, limit: int | None = None) -> JobPage:
+        """The job with its items from ``offset`` on, at most ``limit`` of them."""
+        params = {"offset": offset} | ({} if limit is None else {"limit": limit})
+        return await self._call("GET", f"/v1/jobs/{job_id}", JobPage, params=params, job=True)
 
     async def delete_job(self, job_id: str) -> None:
         """Cancel and delete the job. One that the worker no longer has is no error."""

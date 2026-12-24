@@ -111,6 +111,14 @@ def test_jsonl() -> None:
     assert written(write_jsonl, []) == b""
 
 
+def test_a_line_of_jsonl_is_one_for_every_reader() -> None:
+    """Some also cut at characters that JSON allows within a text."""
+    text = "a\u2028b\u2029c\x85d"
+    (line,) = written(write_jsonl, [replace(RECORD, content=text)]).decode().splitlines()
+
+    assert json.loads(line)["content"] == text
+
+
 @pytest.mark.parametrize("write", [write_json, write_jsonl])
 def test_json_without_the_text(write: Writer) -> None:
     content = written(write, [RECORD], content=False)

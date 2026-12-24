@@ -15,7 +15,7 @@ import structlog
 from sqlalchemy import Select, case, exists, func, insert, select, update
 from sqlalchemy.orm import Session
 
-from harvester.db import Database
+from harvester.db import Database, contains
 from harvester.queue.models import Run, SitePause, Task
 from harvester.sources.errors import SourceBusyError, SourceNotFoundError
 from harvester.sources.models import Source
@@ -561,7 +561,7 @@ def _filtered[*T](query: Select[*T], filter: TaskFilter) -> Select[*T]:
     if filter.error_code is not None:
         query = query.where(Task.error_code == filter.error_code)
     if filter.text:
-        query = query.where(Task.url.icontains(filter.text, autoescape=True))
+        query = query.where(contains(Task.url, filter.text))
     return query
 
 

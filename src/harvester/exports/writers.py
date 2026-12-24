@@ -19,6 +19,8 @@ from harvester.records.service import PAGE_FIELDS, PageFields
 
 _BETWEEN: Final = " | "  # the entries of a list in one cell
 _FORMULA: Final = ("=", "+", "-", "@", "\t", "\r")  # a spreadsheet may run such a cell
+# JSON allows them within a text, but some programs end a line there.
+_LINE_ENDS: Final = {"\x85": "\\u0085", "\u2028": "\\u2028", "\u2029": "\\u2029"}
 _MAX_SLUG: Final = 60
 _LETTERS: Final = str.maketrans({"ä": "ae", "ö": "oe", "ü": "ue", "ß": "ss"})
 
@@ -75,7 +77,10 @@ def _as_dict(record: ExportRecord, fields: Iterable[str]) -> dict[str, Any]:
 
 
 def _json(value: object) -> bytes:
-    return json.dumps(value, ensure_ascii=False).encode("utf-8", "replace")
+    text = json.dumps(value, ensure_ascii=False)
+    for sign, escape in _LINE_ENDS.items():
+        text = text.replace(sign, escape)
+    return text.encode("utf-8", "replace")
 
 
 def _write_document(

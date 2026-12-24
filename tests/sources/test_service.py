@@ -739,6 +739,10 @@ def test_the_filter(sources: SourceService, database: Database, site: int, clock
     assert listed(text="TITEL") == ["/a/1", "/a/b/1"]
     assert listed(text="0%25_") == ["/a/100%25_x"]
     assert listed(text="1_") == []  # not a wildcard
+    add(sources, database, site, found("/u", title="Übung: ÄPFEL auf der Straße"))
+    for text in ("übung: äpfel", "ÜBUNG", "strasse", "STRASSE", "Straße"):
+        assert listed(text=text) == ["/u"], text
+    change_page(database, stored(database, site)["/u"].id, gone_at=clock(), title="U")
     assert len(listed(node="")) == 3  # the row "and n more" of the hosts
 
     sources.decide_filtered(site, PageFilter(text="titel", gone=None), False)
@@ -747,6 +751,7 @@ def test_the_filter(sources: SourceService, database: Database, site: int, clock
         "/a/b/1": ("rejected", "user"),
         "/ab/1": ("rejected", "user"),
         "/a/100%25_x": ("open", None),
+        "/u": ("open", None),
     }
 
 

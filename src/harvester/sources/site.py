@@ -5,6 +5,7 @@ feed. A page is handed on when it is new, and again when a later item knows more
 """
 
 import re
+from collections import defaultdict
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from functools import lru_cache
@@ -17,8 +18,6 @@ from harvester.workers.client import JobItem, PageData, Scope, SitemapPart
 
 # What the worker did with a link that leads to a page of the website.
 _PAGE_LINKS: Final = frozenset({"queued", "seen", "depth", "max_pages", "sitemap_first", "file"})
-# With one of these at the start page the other pages cannot be read either.
-_REFUSALS: Final = frozenset({"bot_protection", "blocked_by_robots", "tdm_reserved"})
 _ROBOTS: Final = frozenset({"blocked_by_robots", "tdm_reserved"})
 # The warnings of the worker that tell a user why pages may be missing.
 _WARNINGS: Final = frozenset(
@@ -76,6 +75,15 @@ class _Known:
     worth: tuple[int, int]  # of its title
 
 
+@dataclass(frozen=True)
+class _Sitemap:
+    """What an item says about a sitemap, a list or a part of one."""
+
+    url: str
+    part: SitemapPart | None
+    error: str | None
+
+
 class Collector:
     """Takes the items of one job, each once and in their order. ``start_url`` has been cleaned
     and may be the address of a sitemap: then only the entries of this one and its children
@@ -89,10 +97,13 @@ class Collector:
         self._fresh: dict[str, FoundPage] = {}  # what the present call hands on
         self._outside: set[int] = set()  # hashes of keys: a site can link to very many others
         self._blocked: set[int] = set()
-        self._sitemap_items: set[int] = set()  # those that belong to the start sitemap
+        # For the address of a sitemap as the start: the items that belong to it, though they may
+        # not have come yet, and those of which this is not known, also by their parent.
+        self._sitemap_items: set[int] = set()
+        self._waiting: dict[int, _Sitemap] = {}
+        self._waiting_below: defaultdict[int | None, list[int]] = defaultdict(list)
         self._start_error: str | None = None
         self._sitemap_error: str | None = None  # of the start sitemap
-        self._overview_read = False
         self._warnings: dict[str, None] = {}
 
     def _start_at(self, url: str) -> None:
@@ -114,7 +125,7 @@ class Collector:
     @property
     def blocked(self) -> int:
         """The addresses that were left out because of robots.txt or a reservation of rights."""
-        return len(self._blocked - {hash(key) for key in self._known})
+        return len(self._blocked)
 
     @property
     def problem(self) -> str | None:
@@ -122,8 +133,6 @@ class Collector:
         ``sitemap_not_listed`` or ``nothing_found``."""
         if self._sitemap_key is not None and not self._sitemap_items:
             return self._start_error or "sitemap_not_listed"
-        if self._sitemap_key is None and self._start_error in _REFUSALS and not self._overview_read:
-            return self._start_error
         if not self._known:
             return self._sitemap_error or self._start_error or "nothing_found"
         return None
@@ -169,7 +178,6 @@ class Collector:
             if isinstance(url, str):
                 title = text if isinstance(text, str) else None
                 self._add(FoundPage(url, "overview", title), _FROM_LINK)
-        self._overview_read = self._overview_read or bool(self._fresh)
         return list(self._fresh.values())
 
     def _start_failed(self, code: str) -> None:
@@ -181,10 +189,11 @@ class Collector:
         if item.index == 0:
             if error is not None:
                 self._start_failed(error)
-            elif data.final_url and self._sitemap_key is None:
-                self._start_at(data.final_url)  # as the worker does it
+            final_url = clean_url(data.final_url or "")
+            if final_url is not None and self._sitemap_key is None:
+                self._start_at(final_url)  # as the worker does it, also after an error
                 if not self._is_inside(url):
-                    url = data.final_url
+                    url = final_url
         if self._sitemap_key is not None:
             return
         if error is None:
@@ -203,21 +212,41 @@ class Collector:
     def _take_sitemap(
         self, item: JobItem, parent: int | None, part: SitemapPart | None, error: str | None
     ) -> None:
-        url = item.url or ""
-        if self._sitemap_key is not None:
-            address = _address(url)
-            is_start = address is not None and address.key == self._sitemap_key
-            if not is_start and parent not in self._sitemap_items:
-                return
-            self._sitemap_items.add(item.index)
-            if is_start:
-                self._sitemap_error = error
-        if error is not None:
-            self.warn("sitemap_unread")
-        if part is None:
+        sitemap = _Sitemap(item.url or "", part, error)
+        if self._sitemap_key is None:
+            self._take_entries(sitemap)
             return
-        origin = _origin_of(url, part.source)
-        for entry in part.entries:
+        address = _address(sitemap.url)
+        if address is not None and address.key == self._sitemap_key:
+            self._sitemap_error = error
+        elif item.index not in self._sitemap_items and parent not in self._sitemap_items:
+            self._waiting[item.index] = sitemap
+            self._waiting_below[parent].append(item.index)
+            return
+        self._take_with_children(item.index, sitemap)
+
+    def _take_with_children(self, index: int, sitemap: _Sitemap) -> None:
+        """Take in a sitemap that belongs to the start, and what waits below it. The parent of a
+        child is what found it first, which may be robots.txt, so an index names them, too."""
+        todo = [(index, sitemap)]
+        while todo:
+            index, sitemap = todo.pop()
+            self._sitemap_items.add(index)
+            self._take_entries(sitemap)
+            children = () if sitemap.part is None else sitemap.part.children
+            targets = [child.target for child in children if child.target is not None]
+            self._sitemap_items.update(targets)
+            for one in (*targets, *self._waiting_below.pop(index, ())):
+                if one in self._waiting:
+                    todo.append((one, self._waiting.pop(one)))
+
+    def _take_entries(self, sitemap: _Sitemap) -> None:
+        if sitemap.error is not None:
+            self.warn("sitemap_unread")
+        if sitemap.part is None:
+            return
+        origin = _origin_of(sitemap.url, sitemap.part.source)
+        for entry in sitemap.part.entries:
             page = FoundPage(entry.loc, origin, entry.title, entry.type_guess, entry.lastmod)
             self._add(page, _FROM_LIST)
 
@@ -234,7 +263,7 @@ class Collector:
 
     def _leave_out(self, raw: str, where: set[int]) -> None:
         address = _address(raw)
-        if address is not None:
+        if address is not None and address.key not in self._known:
             where.add(hash(address.key))
 
     def _add(self, page: FoundPage, source: int) -> None:
@@ -251,6 +280,7 @@ class Collector:
         if known is None:
             page = replace(page, url=address.url, title=title or None)
             self._known[address.key] = _Known(page, worth)
+            self._blocked.discard(hash(address.key))
             self._fresh[address.key] = page
             return
         before = known.page
@@ -261,8 +291,9 @@ class Collector:
             type_guess=before.type_guess or page.type_guess,
             lastmod=before.lastmod or page.lastmod,
         )
+        # Also when only the worth is new: a link may have had the same text as the page's title.
+        self._known[address.key] = _Known(after, max(worth, known.worth))
         if after != before:
-            self._known[address.key] = _Known(after, max(worth, known.worth))
             self._fresh[address.key] = after
 
 

@@ -2,7 +2,8 @@
 
 import asyncio
 import contextlib
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable
+from itertools import pairwise
 from typing import Any
 
 import pytest
@@ -16,8 +17,14 @@ from harvester.sources import discovery as discovery_module
 from harvester.sources.discovery import DiscoveryService, DiscoveryView
 from harvester.sources.errors import SourceBusyError, SourceNotFoundError
 from harvester.sources.models import Discovery, Source
-from harvester.sources.service import FoundPage, PageFilter, SourceDraft, SourceService
-from queue_tools import OPTIONS, Harness, urls
+from harvester.sources.service import (
+    FoundPage,
+    PageFilter,
+    PreparedPages,
+    SourceDraft,
+    SourceService,
+)
+from queue_tools import OPTIONS, FastTime, Harness, urls
 from sourcing import add_users
 
 HOME = "https://example.org/"
@@ -172,11 +179,17 @@ def test_many_pages_go_into_the_database_in_portions(
     portions: list[int] = []
     add_found = SourceService.add_found
 
-    def watched(self: Any, session: Any, source_id: int, pages: Sequence[FoundPage]) -> Any:
-        portions.append(len(pages))
+    def watched(self: Any, session: Any, source_id: int, pages: PreparedPages) -> Any:
+        portions.append(len(pages.rows))
         return add_found(self, session, source_id, pages)
 
+    async def sleep(self: FastTime, seconds: float) -> None:
+        if seconds == discovery_module._PAUSE:
+            portions.append(0)
+        await asyncio.sleep(seconds / self.scale)
+
     monkeypatch.setattr(SourceService, "add_found", watched)
+    monkeypatch.setattr(FastTime, "sleep", sleep)
     entries: list[Entry] = [f"{HOME}{n}" for n in range(11_000)]
 
     async def test() -> None:
@@ -186,7 +199,9 @@ def test_many_pages_go_into_the_database_in_portions(
             async with tools.running():
                 view = await tools.discover(source_id)
             assert (view.found, view.added) == (11_001, 11_001)
-            assert max(portions) == 5000
+            assert max(portions) == 1000
+            # Others get their turn after every one.
+            assert all(one == 0 for before, one in pairwise(portions) if before)
 
     run(test)
 
@@ -294,6 +309,52 @@ def test_a_worker_has_one_discovery_at_a_time(tools: Tools) -> None:
     run(test)
 
 
+def test_discoveries_that_wake_together(tools: Tools, monkeypatch: pytest.MonkeyPatch) -> None:
+    """None picks the worker of another one while that one writes down that it goes on."""
+    most = 0
+    accept_site = FakeWorker._accept_site
+
+    def watched(self: Any, raw: bytes) -> Any:
+        nonlocal most
+        answer = accept_site(self, raw)
+        most = max(most, sum(job.finished_at is None for job in self._jobs.values()))
+        return answer
+
+    monkeypatch.setattr(FakeWorker, "_accept_site", watched)
+
+    async def test() -> None:
+        with one_site(tools, latency=2) as fake:
+            tools.register(fake)
+            for _ in range(5):
+                ids = [tools.website() for _ in range(4)]
+                for source_id in ids:
+                    tools.discoveries.begin(source_id, 1)
+                async with tools.running():
+                    await tools.until(lambda ids=ids: all(tools.over(one) for one in ids))  # type: ignore[misc]
+                assert {tools.latest(one).state for one in ids} == {"finished"}
+
+    run(test)
+    assert most == 1
+
+
+def test_overview_pages_do_not_keep_the_worker(tools: Tools) -> None:
+    """The first discovery waits for a browser, but its job is over."""
+
+    async def test() -> None:
+        with one_site(tools) as fake:
+            fake.features["browser"] = False
+            tools.register(fake)
+            first = tools.website(mode="browser", overview_urls=[f"{HOME}list"])
+            async with tools.running():
+                tools.discoveries.begin(first, 1)
+                await tools.until(lambda: tools.latest(first).waits == "no_browser_worker")
+                view = await tools.discover(tools.website("https://example.net/"))
+            assert view.state == "finished"
+            assert tools.latest(first).waits == "no_browser_worker"
+
+    run(test)
+
+
 def test_a_worker_that_may_not_be_asked_for_robots(tools: Tools) -> None:
     async def test() -> None:
         with one_site(tools) as fake:
@@ -324,6 +385,80 @@ def test_a_restart_goes_on_with_the_job(tools: Tools) -> None:
                 await tools.until(lambda: not fake.job_ids)
             assert (tools.latest(source_id).state, tools.latest(source_id).found) == ("finished", 4)
             assert len(fake.structures) == 1
+
+    run(test)
+
+
+def test_a_restart_during_a_wait(tools: Tools) -> None:
+    """While the job is read again the discovery does not wait."""
+    seen: list[tuple[str, str | None, str]] = []
+    store = DiscoveryService._store
+
+    def watched(self: Any, order: Any, *given: Any) -> None:
+        store(self, order, *given)
+        view = tools.latest(order.source_id)
+        seen.append((view.state, view.waits, view.stage))
+
+    async def test() -> None:
+        with one_site(tools) as fake:
+            fake.features["browser"] = False
+            tools.register(fake)
+            source_id = tools.website(mode="browser", overview_urls=[f"{HOME}list"])
+
+            def waits() -> bool:
+                return tools.latest(source_id).waits == "no_browser_worker"
+
+            async with tools.running():
+                tools.discoveries.begin(source_id, 1)
+                await tools.until(waits)
+            with pytest.MonkeyPatch.context() as patch:
+                patch.setattr(DiscoveryService, "_store", watched)
+                async with tools.running():
+                    await tools.until(lambda: seen and waits())
+            assert set(seen) == {("running", None, "site")}
+
+    run(test)
+
+
+def test_a_slow_item_does_not_bring_the_others_again(tools: Tools) -> None:
+    """Only the first one that is missing is asked for, until it is there."""
+    slow = f"{HOME}slow.xml"
+    maps: dict[str, list[Entry]] = {f"{HOME}{n}.xml": [f"{HOME}{n}"] for n in range(5)}
+
+    async def test() -> None:
+        site = FakeSite({HOME: FakePage("H")}, listed=[slow, *maps], sitemaps={slow: [], **maps})
+        with one_site(tools, site) as fake:
+            fake.delays[slow] = 60
+            fake.page_items = 3
+            tools.register(fake)
+            async with tools.running():
+                view = await tools.discover(tools.website())
+            assert (view.state, view.found) == ("finished", 6)
+            queries = [call.query for call in fake.calls if call.method == "GET" and call.query]
+            assert queries.count("offset=2") <= 1
+            assert queries.count("offset=2&limit=1") > 5
+            assert queries[-1] == "offset=6"
+
+    run(test)
+
+
+def test_a_removed_worker_is_not_waited_for(tools: Tools) -> None:
+    async def test() -> None:
+        with one_site(tools, latency=20) as first, one_site(tools) as second:
+            first_id = tools.register(first, "First")
+            source_id = tools.website()
+            async with tools.running():
+                tools.discoveries.begin(source_id, 1)
+                await tools.until(lambda: tools.latest(source_id).found)
+                tools.register(second, "Second")
+                tools.dispatcher.wake()
+                await tools.until(lambda: tools.state("Second") == "ready")
+                began = tools.time()
+                tools.workers.remove(first_id)
+                tools.dispatcher.wake()
+                await tools.until(lambda: tools.over(source_id))
+            assert tools.latest(source_id).state == "finished"
+            assert (tools.time() - began).total_seconds() < 90
 
     run(test)
 
@@ -562,6 +697,20 @@ def test_a_start_page_that_refuses(tools: Tools, code: str) -> None:
     run(test)
 
 
+def test_a_start_page_that_refuses_but_has_a_sitemap(tools: Tools) -> None:
+    site = FakeSite({HOME: FakePage(error="bot_protection")}, sitemaps={SITEMAP: [f"{HOME}1"]})
+
+    async def test() -> None:
+        with one_site(tools, site) as fake:
+            tools.register(fake)
+            async with tools.running():
+                view = await tools.discover(tools.website())
+            assert (view.state, view.error_code, view.found) == ("finished", None, 1)
+            assert "bot_protection" in view.warnings
+
+    run(test)
+
+
 @pytest.mark.parametrize("listed", [True, False])
 def test_the_address_of_a_sitemap(tools: Tools, listed: bool) -> None:
     start = f"{HOME}maps/a.xml"
@@ -578,7 +727,8 @@ def test_the_address_of_a_sitemap(tools: Tools, listed: bool) -> None:
             async with tools.running():
                 view = await tools.discover(source_id)
             (body,) = fake.structures
-            assert (body["url"], body["scope"]) == (HOME, "host")
+            assert (body["url"], body["scope"], body["depth"]) == (HOME, "host", 0)
+            assert view.warnings == []  # the limits are about links, and none is followed
             if listed:
                 assert view.state == "finished"
                 assert set(tools.pages(source_id)) == {f"{HOME}1", f"{HOME}2"}

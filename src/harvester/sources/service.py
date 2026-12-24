@@ -34,7 +34,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
 
 from harvester.accounts.models import User
-from harvester.db import Database
+from harvester.db import Database, contains
 from harvester.queue.models import Run
 from harvester.queue.store import QueueStore, RunState
 from harvester.records.models import Record
@@ -302,8 +302,16 @@ def _text(value: str | None) -> str | None:
     return text.encode("utf-8", "replace").decode() or None
 
 
-def _prepare(pages: Iterable[FoundPage]) -> tuple[dict[str, dict[str, Any]], Added]:
-    """The values of the pages by their key, and how many are left out."""
+@dataclass(frozen=True)
+class PreparedPages:
+    """Pages that are cleaned and ready to be stored, each address once."""
+
+    rows: Sequence[dict[str, Any]]
+    left_out: Added
+
+
+def prepare(pages: Iterable[FoundPage]) -> PreparedPages:
+    """What ``add_found`` needs of the pages. It takes its time, so do it before a transaction."""
     rows: dict[str, dict[str, Any]] = {}
     known = invalid = 0
     for page in pages:
@@ -331,7 +339,7 @@ def _prepare(pages: Iterable[FoundPage]) -> tuple[dict[str, dict[str, Any]], Add
                 before["origin"] = row["origin"]
             for name in ("type_guess", "lastmod", "extra"):
                 before[name] = row[name] or before[name]
-    return rows, Added(known=known, invalid=invalid)
+    return PreparedPages(list(rows.values()), Added(known=known, invalid=invalid))
 
 
 def _is_better_title(row: Mapping[str, Any], origin: str, title: str | None) -> bool:
@@ -488,17 +496,18 @@ class SourceService:
         self,
         session: Session,
         source_id: int,
-        pages: Iterable[FoundPage],
+        pages: Iterable[FoundPage] | PreparedPages,
         *,
         decision: Decision | None = None,
     ) -> Added:
-        """Store found pages in the transaction of the caller, at most some thousand at once. A
-        new page follows the rules, or gets the ``decision`` of a user, as does a known one
-        then. What was found last replaces older titles and dates, but never with nothing, and
-        the text of a link only that of another link."""
+        """Store found pages in the transaction of the caller, at most some thousand at once;
+        ``prepare`` many of them before it. A new page follows the rules, or gets the
+        ``decision`` of a user, as does a known one then. What was found last replaces older
+        titles and dates, but never with nothing, and the text of a link only that of another
+        link."""
         self.refuse_changing(session, source_id)
-        rows, left_out = _prepare(pages)
-        return left_out + self._store(session, source_id, list(rows.values()), decision=decision)
+        ready = pages if isinstance(pages, PreparedPages) else prepare(pages)
+        return ready.left_out + self._store(session, source_id, ready.rows, decision=decision)
 
     def replace_list(self, source_id: int, pages: Iterable[FoundPage]) -> Added:
         """Make ``pages`` the pages of a list. Those that are missing now are marked as gone and
@@ -509,10 +518,10 @@ class SourceService:
 
         It goes in portions and stores the new pages first. When it is broken off, old and new
         pages are there together, and nothing says so; the same upload once more repairs it."""
-        rows, result = _prepare(pages)
-        if not rows:
+        ready = prepare(pages)
+        values, result = ready.rows, ready.left_out
+        if not values:
             return result
-        values = list(rows.values())
         kept, left = values[:MAX_PAGES], len(values[MAX_PAGES:])
         result += Added(over_limit=left)
         keys = [row["url_key"] for row in kept]
@@ -774,12 +783,7 @@ def _matching(source_id: int, filter: PageFilter) -> list[ColumnElement[bool]]:
     elif filter.read_state is not None:
         wanted.append(Page.read_state == filter.read_state)
     if filter.text:
-        wanted.append(
-            or_(
-                Page.url.icontains(filter.text, autoescape=True),
-                Page.title.icontains(filter.text, autoescape=True),
-            )
-        )
+        wanted.append(or_(contains(Page.url, filter.text), contains(Page.title, filter.text)))
     if filter.gone is not None:
         wanted.append(Page.gone_at.is_not(None) if filter.gone else Page.gone_at.is_(None))
     return wanted

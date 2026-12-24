@@ -23,6 +23,8 @@ jobs, 404 for an unknown job.
   found it is done;
 - ``sites``: the websites by host, each a `FakeSite`; one without an entry has only its start
   page. ``site_max_depth`` and ``site_max_pages``: over them the service answers 422;
+- ``delays``: seconds by address that an item of a site structure takes longer, while the later ones
+  go on. Only for one that finds nothing: the service adds what an item finds at the end;
 - ``page_items``: a page of a job ends after so many items, as in the service when they are large;
 - ``answer``: an `Answer` that replaces every answer of the service (HTML, a 503, a redirect), and
   ``answers``: the same for one route, by method and path: ``("GET", "/v1/jobs/{id}")``;
@@ -237,6 +239,7 @@ class FakeWorker:
         self.site_max_depth = 5
         self.site_max_pages = 1000
         self.page_items: int | None = None
+        self.delays: dict[str, float] = {}
         self.answer: Answer | None = None
         self.answers: dict[tuple[str, str], Answer] = {}
         self.drop_after_accept = False
@@ -484,7 +487,7 @@ class FakeWorker:
         pages: list[_Page] = []
         for item in crawl(self.sites.get(urlsplit(start).hostname or "", alone), body):
             outcome = done(**item.data) if item.error is None else failed(item.error)
-            ready_at = now + self.latency * (len(pages) + 1)
+            ready_at = now + self.latency * (len(pages) + 1) + self.delays.get(item.url, 0)
             data = outcome.data | item.data
             pages.append(
                 _Page(
