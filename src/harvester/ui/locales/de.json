@@ -283,6 +283,7 @@
   "wait.no_worker": "Es ist kein Worker da, der die Seiten lesen könnte.",
   "wait.no_contract_worker": "Kein Worker kann die volle Erschließung, die dieser Vorgang braucht.",
   "wait.no_browser_worker": "Kein Worker kann Seiten im Browser öffnen, und dieser Vorgang braucht das.",
+  "wait.no_search_worker": "Kein Worker kann im Web suchen, und dieser Vorgang braucht das.",
   "wait.no_ready_worker": "Kein Worker ist bereit. Sobald einer wieder antwortet, geht es von allein weiter.",
   "wait.sites_paused": "Die Website {host} hat um eine Pause gebeten.",
   "wait.retry_wait": "Einige Seiten haben nicht geklappt und werden noch einmal versucht.",

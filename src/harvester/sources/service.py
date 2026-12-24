@@ -47,10 +47,9 @@ from harvester.sources.errors import (
 from harvester.sources.models import Discovery, Page, SelectionRule, Source
 from harvester.sources.tree import Decision, TreeNode, below, children, covered, decide
 from harvester.sources.urls import clean_url, node_of, url_key
-from harvester.workers.client import ExtractOptions, Format, Mode
+from harvester.workers.client import ExtractOptions, Format, Mode, Scope
 
 type SourceKind = Literal["website", "list", "search"]
-type Scope = Literal["host", "path"]
 type ReadState = Literal["success", "partial", "failed"]
 
 MAX_PAGES: Final = 200_000  # of a source

@@ -4,6 +4,11 @@ Batches go out at once, each in a task of its own, since they are already counte
 rates of the websites. Everything else follows one after the other. All of it keeps to the
 requests that the worker allows.
 
+**Single calls** of other parts of the application (`call`) run beside that, in the task of the
+caller. When requests are scarce, a call now and then goes before everything else
+(``RequestBudget.call_seconds``); between two of these it takes only what is free beside one
+request for the others. So neither side waits for the other without an end.
+
 **Trouble.** When a worker has been down for a minute (`Health`), the pages of its jobs go back to
 the queue without an attempt, because the worker is to blame. A job that cannot be read while the
 worker is fine is given up alone (`JobBook`). When that happens to one job after the other, the
@@ -11,10 +16,11 @@ worker counts as faulty and is tried with single pages (`Health.distrusted`).
 """
 
 import asyncio
-from collections.abc import Callable
+import math
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from datetime import datetime, timedelta
-from typing import Final
+from typing import Any, Final, Literal
 
 import structlog
 
@@ -37,8 +43,13 @@ from harvester.workers.service import (
 
 _ERROR_PAUSE: Final = timedelta(seconds=5)
 _FAREWELL_SECONDS: Final = 30
+_LOOK_AGAIN: Final = 2.0  # seconds, for a call that waits for the end of a pause
 
 _log = structlog.get_logger(__name__)
+
+
+class CannotCallError(Exception):
+    """The worker takes no call now. Nothing has been sent."""
 
 
 class WorkerLoop:
@@ -79,7 +90,19 @@ class WorkerLoop:
         self._put_off = False  # the planner waits until more urgent requests are through
         self._batches: set[asyncio.Task[None]] = set()
 
+        self._closed = False
+        self._turn = asyncio.Lock()  # of the calls: one after the other gets a request
+        self._call_waits = False
+        self._call_first_at = now()  # from then on a call goes before everything else
+        self._call_alarm = Alarm(now, sleep)
+        self._calls: set[asyncio.Future[Any]] = set()
+
     # For the dispatcher
+
+    @property
+    def view(self) -> WorkerView:
+        """The worker as it was read last."""
+        return self._view
 
     @property
     def batches(self) -> set[asyncio.Task[None]]:
@@ -106,7 +129,14 @@ class WorkerLoop:
         """The free requests that a batch may use: what holds a slot at the worker is deleted
         first, and polls that are due have waited long enough."""
         free = self._budget.free(now)
-        return None if free is None else max(free - self._book.closing - self._book.due(now), 0)
+        if free is None:
+            return None
+        return max(free - self._book.closing - self._book.due(now) - self._for_call(now), 0)
+
+    def _for_call(self, now: datetime) -> int:
+        """The requests that are kept for a call whose turn it is."""
+        is_first = self._call_waits and now >= self._call_first_at
+        return int(is_first and self.takes_calls(now))
 
     def offer(self, now: datetime) -> Offer:
         """What the planner may use. The requests are kept for it until ``settle``."""
@@ -119,6 +149,7 @@ class WorkerLoop:
         self._budget.kept = 0
         if self._budget.per_minute is not None:
             self._alarm.ring()
+            self._call_alarm.ring()
 
     def update(self, view: WorkerView, *, check: bool) -> None:
         """Take in what is stored of the worker now. After a change by an admin it is checked at
@@ -128,6 +159,7 @@ class WorkerLoop:
         if self._health.distrusted and view.state == "ready" and self._state != "ready":
             self._health.try_now(self._now())  # an admin has checked it, perhaps after a repair
         self._state = view.state
+        self._call_alarm.ring()
         if view.enabled and (changed or (check and view.state != "ready")):
             self._health.check_at = self._now()
             self._alarm.ring()
@@ -166,9 +198,100 @@ class WorkerLoop:
                 self._log.exception("worker_loop_failed")
                 await self._sleep(_ERROR_PAUSE.total_seconds())
 
+    # Single calls
+
+    @property
+    def call_seconds(self) -> float:
+        """See ``RequestBudget``."""
+        return self._budget.call_seconds()
+
+    def takes_calls(self, now: datetime) -> bool:
+        """Whether the worker is ready for a call, though it may have to wait for a request."""
+        return self._can_call() and self._state == "ready" and not self._health.held(now)
+
+    def _can_call(self) -> bool:
+        return (
+            self._checked and self._view.enabled and not self._closed and self._client is not None
+        )
+
+    def call_order(self, now: datetime) -> tuple[float, int]:
+        """The larger, the better is the worker for a call: its free requests, then its idleness."""
+        free = self._budget.free(now)
+        return math.inf if free is None else free, -len(self._calls)
+
+    async def call[T](
+        self, function: Callable[[WorkerClient], Awaitable[T]], *, patient: bool
+    ) -> T:
+        """Run ``function``, which sends one request, as soon as the budget has one. While the
+        worker has asked for a pause, only a ``patient`` call waits. Raises ``CannotCallError``
+        when the worker cannot take it, and ``WorkerError`` as ``function`` does."""
+        while True:
+            try:
+                sent = await self._send_in_turn(function)
+                break
+            except CannotCallError:
+                if not (patient and self._can_call() and self._state == "limited"):
+                    raise
+            await self._sleep(_LOOK_AGAIN)
+        self._calls.add(sent)
+        sent.add_done_callback(self._calls.discard)
+        try:
+            result = await sent
+        except WorkerError as error:
+            if error.kind == "limited":
+                await self._hold(error)
+            elif error.kind != "gone":  # which is about the job alone
+                self._health.doubt(self._now(), error.kind)
+            self._alarm.ring()
+            raise
+        except asyncio.CancelledError:
+            if self._closed and sent.cancelled() and not _is_cancelled():
+                raise WorkerError("unreachable") from None  # the worker has been removed
+            raise
+        await self._succeeded()
+        return result
+
+    async def _send_in_turn[T](
+        self, function: Callable[[WorkerClient], Awaitable[T]]
+    ) -> asyncio.Future[T]:
+        """Wait for a request, and begin with it."""
+        async with self._turn:
+            self._call_waits = True
+            try:
+                while (at := self._call_at(self._now())) != "now":
+                    await self._call_alarm.wait_until(at)
+                assert self._client is not None  # noqa: S101 - `_call_at` has looked
+                now = self._now()
+                self._budget.take(now)
+                self._call_first_at = now + timedelta(seconds=self._budget.call_seconds())
+                return asyncio.ensure_future(function(self._client))
+            finally:
+                self._call_waits = False
+                self._alarm.ring()  # what was kept for it is free again
+
+    def _call_at(self, now: datetime) -> datetime | Literal["now"] | None:
+        """When to look again whether a call may go out; None: when something changes."""
+        if not self.takes_calls(now):
+            raise CannotCallError
+        if self._for_call(now):
+            free_at = self._budget.free_at(now)
+            if free_at > now:
+                return free_at
+            # Else the free requests are kept for a round, and its end rings.
+            return "now" if self._budget.may_take(now) else None
+        free = self._budget.free(now)
+        if free is None or free > self._budget.kept + 1:
+            return "now"
+        both_at = self._budget.free_at(now, 2)
+        return min(self._call_first_at, both_at) if both_at > now else self._call_first_at
+
     async def close(self, *, removed: bool = False) -> None:
         """Cancel what is on its way. For a removed worker its jobs are deleted, if it answers;
         a batch on its way is one of them once its answer is here."""
+        self._closed = True
+        self._call_alarm.ring()
+        for call in self._calls:
+            call.cancel()
         if removed and self._batches:
             await asyncio.wait(self._batches, timeout=_FAREWELL_SECONDS)
         for task in self._batches:
@@ -205,9 +328,10 @@ class WorkerLoop:
 
         if health.held_until and health.held(now):
             return min([health.held_until, *limits])
-        if not self._budget.may_take(now):
+        free = self._budget.free(now)
+        if free is not None and free <= self._budget.kept + self._for_call(now):
             free_at = self._budget.free_at(now)
-            # Else the free requests are kept for a round, and its end rings.
+            # Else the free requests are kept for a round or a call, and its end rings.
             return min([free_at, *limits] if free_at > now else limits, default=None)
         deletion = book.next_deletion if health.fine else None
         if deletion is not None and deletion.open:
@@ -498,8 +622,15 @@ class WorkerLoop:
             self._health.check_at = self._now()
             return
         self._state = state
+        self._call_alarm.ring()
         if state != before or result.info is not None:
             self._changed()
+
+
+def _is_cancelled() -> bool:
+    """Whether the present task itself is to end."""
+    task = asyncio.current_task()
+    return task is not None and task.cancelling() > 0
 
 
 def _result_of(error: WorkerError) -> CheckResult:
