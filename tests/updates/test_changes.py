@@ -161,6 +161,62 @@ def test_only_changed_pages_are_described_again(
     run(test)
 
 
+def test_the_first_answer_is_no_change_of_the_page(
+    tools: Updates, fake: FakeWorker, llm: FakeLlm
+) -> None:
+    async def test() -> None:
+        set_text(fake, "a", "Text", "a")
+        source_id = with_llm(tools, "a")
+        tools.set_source(source_id, llm_enabled=False)
+        answers(llm)
+        async with tools.running():
+            await tools.update(source_id)
+            await tools.passes(5)
+            tools.compute()
+            tools.set_source(source_id, llm_enabled=True)
+            set_text(fake, "a", "Ein anderer Text", "a")
+            await tools.update(source_id)
+            await tools.passes(5)
+            tools.compute()
+            assert tools.records.get(1).metadata.fields[1].value  # the model has said something
+            assert [key for _, key, *_ in tools.changes()] == ["content"]
+
+            # Nothing in the second answer, then something in the third one: that is a change.
+            llm.reply = lambda _: Reply(json.dumps({"f1": None}))
+            set_text(fake, "a", "Noch ein Text", "a")
+            await tools.update(source_id)
+            await tools.passes(5)
+            tools.compute()
+            answers(llm, "Neu")
+            set_text(fake, "a", "Und noch einer", "a")
+            await tools.update(source_id)
+            await tools.passes(5)
+            tools.compute()
+        sides = [one[2:] for one in tools.changes() if one[1] == "s"]
+        assert sides == [("Kurz a", None), (None, "Neu a")]
+
+    run(test)
+
+
+def test_the_text_of_an_error_costs_little(tools: Updates, fake: FakeWorker, llm: FakeLlm) -> None:
+    async def test() -> None:
+        paths = [f"p{n}" for n in range(8)]
+        for path in paths:
+            set_text(fake, path, f"Text {path}", path)
+        answers(llm)
+        source_id = with_llm(tools, *paths)
+        async with tools.running():
+            await tools.update(source_id)
+            assert len(llm.bodies) == 8
+            for path in paths:
+                set_text(fake, path, "Wir sind bald zurück", "Wartung")
+            view = await tools.update(source_id)
+            assert tools.figures(view.id) == {"changed": 3, "failed": 5}
+            assert len(llm.bodies) == 8 + 3
+
+    run(test)
+
+
 def test_what_is_the_same_in_the_end_is_no_change(tools: Updates, database: Database) -> None:
     """Between the reading and the answer of the model a value may be missing for a moment."""
     source_id = tools.list_of("a")

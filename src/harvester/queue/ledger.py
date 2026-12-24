@@ -232,6 +232,8 @@ class Ledger:
             _log.exception("result_not_stored", task_id=task.id, run_id=task.run_id)
             failed = PageResult(status="failed", data=result.data, error=_NOT_STORED)
             return self._fail(session, task, failed, now, handle=False)
+        if task.state == "failed":  # as the handler has decided
+            return "failed"
         return "done" if result.status == "success" else "partial"
 
     def _fail(

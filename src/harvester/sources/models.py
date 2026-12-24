@@ -118,6 +118,9 @@ class Page(Base):
     # it, or a new list does not.
     gone_by: Mapped[str | None] = mapped_column(String)
     snippet: Mapped[str | None] = mapped_column(String)  # what a search engine says about it
+    # When it last joined or left the pages that others get: it was selected or left out, or came
+    # back after it was gone. ``gone_at`` says when it went. For whoever asks what has changed.
+    moved_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
 
 
 class SelectionRule(Base):

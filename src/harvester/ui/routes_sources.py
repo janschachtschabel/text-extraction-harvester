@@ -67,6 +67,7 @@ from harvester.ui.source_page import (
     discoveries_of,
     estimate,
     head_values,
+    links_to_stop,
     may_change,
     source_page,
     sources_of,
@@ -569,6 +570,7 @@ def _start_page(
         "form": form,
         "choices": _CHOICES,
         "limits": _LIMITS,
+        "links": links_to_stop(request, card.source),
         "estimate": estimate(
             request,
             card,
@@ -673,6 +675,7 @@ def _settings_page(
         "form": form or _form_of(values["source"]),
         "choices": _CHOICES,
         "limits": _LIMITS,
+        "links": links_to_stop(request, values["source"]),
         "hit_languages": _LANGUAGES,
         "saved": request.query_params.get("saved") == "1",
     }

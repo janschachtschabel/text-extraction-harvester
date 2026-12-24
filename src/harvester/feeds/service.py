@@ -4,7 +4,8 @@ An address leads to a file. A thread looks at each link every ten minutes and bu
 the data are others than before, so a request costs next to nothing, however often it comes. It
 gets the old file until the new one is whole. Beside each file lies another one that says where
 each record stands and when it was changed; so ``changes`` finds the few that are asked for without
-the database.
+the database. A third one has the pages that the first one leaves out, with nothing but their
+address and what has become of them: who fetches only changes has to learn that they are gone.
 
     feeds.start()     # after the migration
     feeds.stop()
@@ -20,9 +21,9 @@ import re
 import secrets
 import time
 from array import array
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass, replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, timedelta, tzinfo
 from email.utils import parsedate_to_datetime
 from pathlib import Path
 from threading import Event, Lock, Thread
@@ -36,7 +37,14 @@ from sqlalchemy.orm import Session
 from harvester.accounts.limits import AttemptLimiter
 from harvester.accounts.models import User
 from harvester.db import Database
-from harvester.exports.service import ExportProblem, RecordFiles, StoppedError, is_disk_full
+from harvester.exports.service import (
+    SETTLED,
+    ExportProblem,
+    OnRecord,
+    RecordFiles,
+    StoppedError,
+    is_disk_full,
+)
 from harvester.exports.writers import (
     DOCUMENT_END,
     STATUS_CELL,
@@ -57,13 +65,10 @@ type FeedFormat = Literal["json", "jsonl", "csv"]
 MAX_FEEDS: Final = 10  # of a source, since each one has a file of its own
 PER_MINUTE: Final = 60  # requests for one link
 BUILD_EVERY: Final = timedelta(minutes=10)
-# What was read just before a file was made may have been stored only after it: a writer waits up
-# to 15 s for its turn. So a file promises to be complete only up to so long before.
-SETTLED: Final = timedelta(minutes=2)
 FIRST_WAIT: Final = 10  # seconds, for who comes before there is a file
 LOOK_EVERY: Final = 30.0  # seconds
 _KEEP_OLD: Final = 60.0  # seconds, for a request that has just learnt the name of the file
-_SHAPE: Final = 1  # rises when the files have to be built again after an update
+_SHAPE: Final = 2  # rises when the files have to be built again after an update
 _TOKEN: Final = re.compile(r"[A-Za-z0-9_-]{43}")
 _LONGEST_MOMENT: Final = 40
 _STATUS: Final = b'"status": "'  # not in a value, where the quotes would be escaped
@@ -105,6 +110,12 @@ class FeedView:
     size: int | None
     rows: int | None
     error_code: ExportProblem | None
+    stopped_at: datetime | None  # when the source got contract mode
+
+    @property
+    def is_stopped(self) -> bool:
+        """Whether it waits for an admin to switch it on again, see `FeedService.resume`."""
+        return self.stopped_at is not None
 
 
 @dataclass(frozen=True)
@@ -113,6 +124,7 @@ class Served:
 
     path: Path
     index: Path
+    removed: Path  # the pages that were read but are not in the file
     format: FeedFormat
     separator: str
     file_name: str
@@ -186,7 +198,7 @@ class FeedService:
         return self._view(feed), token
 
     def list(self, source_id: int) -> list[FeedView]:
-        """The links that work, the oldest first."""
+        """The links that work or are stopped, the oldest first."""
         query = select(Feed).where(Feed.source_id == source_id, Feed.revoked_at.is_(None))
         with self._database.read() as session:
             return [self._view(feed) for feed in session.scalars(query.order_by(Feed.id))]
@@ -204,11 +216,24 @@ class FeedService:
                 path.unlink(missing_ok=True)
         _log.info("feed_revoked", feed_id=feed_id, source_id=source_id)
 
+    def resume(self, source_id: int, feed_id: int, by: int) -> None:
+        """Switch a link on again that has stopped with the contract mode of its source."""
+        with self._database.write() as session:
+            _changeable(session, source_id, by)
+            feed = session.get(Feed, feed_id)
+            if feed is None or feed.source_id != source_id or feed.revoked_at is not None:
+                raise FeedNotFoundError
+            feed.stopped_at, feed.error_code = None, None
+        _log.info("feed_resumed", feed_id=feed_id, source_id=source_id)
+        self.wake()
+
     def _view(self, feed: Feed) -> FeedView:
         values = {name: getattr(feed, name) for name in FeedView.__dataclass_fields__}
         with self._lock:
             more, last = self._uses.get(feed.id, (0, None))
         values |= {"options": ExportOptions(**feed.options), "uses": feed.uses + more}
+        if feed.stopped_at is not None:
+            values |= {"size": None, "rows": None, "error_code": None}
         return FeedView(**values | {"last_used_at": last or feed.last_used_at})
 
     # For the other programs
@@ -222,7 +247,7 @@ class FeedService:
             select(Feed, Source.name)
             .join(Source, Source.id == Feed.source_id)
             .where(Feed.token_hash == _hash(token))
-            .where(Feed.revoked_at.is_(None), Source.removing_at.is_(None))
+            .where(*_WORKS, Source.removing_at.is_(None))
         )
         with self._database.read() as session:
             found = session.execute(query).one_or_none()
@@ -230,7 +255,7 @@ class FeedService:
             raise FeedNotFoundError
         feed, source_name = found
         self._limit.check(feed.id)
-        path, index = self._paths(feed.id, feed.version, feed.format)
+        path, index, removed = self._paths(feed.id, feed.version, feed.format)
         if feed.as_of is None or not path.is_file():
             waits = int(BUILD_EVERY.total_seconds()) if feed.error_code else FIRST_WAIT
             raise FeedNotReadyError(waits)
@@ -240,6 +265,7 @@ class FeedService:
         return Served(
             path,
             index,
+            removed,
             cast(FeedFormat, feed.format),
             ExportOptions(**feed.options).separator,
             f"{slug(source_name) or 'export'}.{feed.format}",
@@ -247,9 +273,9 @@ class FeedService:
             f"{feed.id}-{feed.version}-{int(feed.as_of.timestamp())}",
         )
 
-    def _paths(self, feed_id: int, version: int, format: str) -> tuple[Path, Path]:
+    def _paths(self, feed_id: int, version: int, format: str) -> tuple[Path, Path, Path]:
         path = self._folder / f"{feed_id}-{version}.{format}"
-        return path, path.with_suffix(".index")
+        return path, path.with_suffix(".index"), path.with_suffix(".removed")
 
     # The thread
 
@@ -288,7 +314,7 @@ class FeedService:
         them."""
         self._folder.mkdir(mode=0o700, exist_ok=True)
         with self._database.read() as session:
-            query = select(Feed).where(Feed.revoked_at.is_(None))
+            query = select(Feed).where(*_WORKS)
             feeds = session.scalars(query).all()
         wanted: set[Path] = set()
         there = {feed.id for feed in feeds}
@@ -314,16 +340,18 @@ class FeedService:
     def _next(self) -> int | None:
         """The link whose turn it is: a new one, or the one that has waited the longest."""
         query = (
-            select(Feed.id, Feed.as_of)
+            select(Feed.id, Feed.as_of, Feed.error_code)
             .join(Source, Source.id == Feed.source_id)
-            .where(Feed.revoked_at.is_(None), Source.removing_at.is_(None))
+            .where(*_WORKS, Source.removing_at.is_(None))
             .order_by(Feed.id)
         )
         with self._database.read() as session:
             rows = session.execute(query).all()
         due = []
-        for feed_id, as_of in rows:
+        for feed_id, as_of, error_code in rows:
             last = self._looked_at.get(feed_id)
+            if as_of is None and error_code is None:  # new, or just switched on again
+                last = None
             if last is None and as_of is not None:  # after a restart
                 last = as_of + SETTLED
             if last is None or last + BUILD_EVERY <= self._now():
@@ -341,18 +369,18 @@ class FeedService:
         if fingerprint is None or (feed.fingerprint == fingerprint and feed.error_code is None):
             return
         version = feed.version + 1
-        paths = path, index = self._paths(feed_id, version, feed.format)
+        paths = path, index, removed = self._paths(feed_id, version, feed.format)
         part = path.with_suffix(".part")
         try:
             with part.open("wb") as target:
-                rows = self._write(feed, target, index, now - SETTLED)
+                rows = self._write(feed, target, index, removed, now - SETTLED)
                 target.flush()
                 os.fsync(target.fileno())
             part.rename(path)
             values: dict[str, Any] = {"version": version, "as_of": now - SETTLED, "rows": rows}
             values |= {"fingerprint": fingerprint, "size": path.stat().st_size, "error_code": None}
         except (StoppedError, SourceNotFoundError):
-            _unlink(part, index)
+            _unlink(part, *paths)
             return
         except Exception as error:
             _unlink(part, *paths)  # first, since the database may need the space
@@ -367,37 +395,53 @@ class FeedService:
             self._old[old] = time.monotonic() + _KEEP_OLD
         _log.info("feed_built", feed_id=feed_id, rows=rows, size=values["size"])
 
-    def _write(self, feed: Feed, target: BinaryIO, index: Path, as_of: datetime) -> int:
-        """Both files. The one with the places has three numbers for each record: when it was
+    def _write(
+        self, feed: Feed, target: BinaryIO, index: Path, removed: Path, as_of: datetime
+    ) -> int:
+        """All three files. The one with the places has three numbers for each record: when it was
         changed and when it was first read, both in microseconds since 1970, and where it begins;
-        at the end once more, where the last one ends."""
+        at the end once more, where the last one ends. First those of the file itself, then those
+        of the removed pages, and before all this the length of the first part."""
         options = ExportOptions(**feed.options)
         if self._domain:
             options = replace(options, base_url=f"https://{self._domain}")
-        places = array("q")
 
-        def note(record: ExportRecord | None) -> None:
-            if record is None:
-                places.extend((0, 0, target.tell()))
-            else:
-                assert record.changed_at  # noqa: S101 - always set, as the next one
-                assert record.first_read_at  # noqa: S101
-                moments = _number(record.changed_at), _number(record.first_read_at)
-                places.extend((*moments, target.tell()))
+        def noting(places: array[int], file: BinaryIO) -> OnRecord:
+            def note(record: ExportRecord | None) -> None:
+                if record is None:
+                    places.extend((0, 0, file.tell()))
+                else:
+                    assert record.changed_at  # noqa: S101 - always set, as the next one
+                    assert record.first_read_at  # noqa: S101
+                    moments = _number(record.changed_at), _number(record.first_read_at)
+                    places.extend((*moments, file.tell()))
 
-        written = self._files.write(feed.source_id, feed.format, options, target, as_of, note)
+            return note
+
+        here, away = array("q"), array("q")
+        with removed.open("wb") as others:
+            written = self._files.write(
+                *(feed.source_id, feed.format, options, target, as_of, noting(here, target)),
+                removed=(others, noting(away, others)),
+            )
+            others.flush()
+            os.fsync(others.fileno())
         with index.open("wb") as places_file:
-            places.tofile(places_file)
+            for places in (array("q", [len(here)]), here, away):
+                places.tofile(places_file)
             places_file.flush()
             os.fsync(places_file.fileno())
         return written.rows
 
     def _update(self, feed_id: int, **values: Any) -> bool:
         """Whether the link still works."""
-        here = (Feed.id == feed_id, Feed.revoked_at.is_(None))
+        here = (Feed.id == feed_id, *_WORKS)
         with self._database.write() as session:
             query = update(Feed).where(*here).values(values).returning(Feed.id)
             return session.scalar(query) is not None
+
+
+_WORKS: Final = (Feed.revoked_at.is_(None), Feed.stopped_at.is_(None))
 
 
 def _changeable(session: Session, source_id: int, by: int) -> None:
@@ -432,6 +476,7 @@ def _fingerprint(session: Session, source_id: int, domain: str) -> str | None:
             # Another choice with as many pages has another sum, or nearly always.
             *(func.sum(case((is_selected, Page.id), else_=0)), func.count(Page.gone_at)),
             *(func.sum(case((is_there, Page.id), else_=0)), func.max(Page.gone_at)),
+            func.max(Page.moved_at),
             func.max(Page.last_seen_at),  # another list may have brought other columns
         )
         .select_from(Record)
@@ -447,9 +492,10 @@ def _fingerprint(session: Session, source_id: int, domain: str) -> str | None:
 # Only what has changed
 
 
-def read_since(text: str) -> datetime | None:
-    """The moment that a day or a moment in ISO 8601 means, in UTC unless it says something else, or
-    one as in ``Last-Modified``, so that a program can send that back; None if it is neither."""
+def read_since(text: str, zone: tzinfo = UTC) -> datetime | None:
+    """The moment that a day or a moment in ISO 8601 means, in the ``zone`` unless it says something
+    else, or one as in ``Last-Modified``, so that a program can send that back; None if it is
+    neither."""
     if len(text) > _LONGEST_MOMENT:
         return None
     # A plus sign that was not encoded arrives as a blank.
@@ -459,29 +505,65 @@ def read_since(text: str) -> datetime | None:
             moment = parsedate_to_datetime(text)
         else:
             moment = datetime.fromisoformat(text)
-        return (moment if moment.tzinfo else moment.replace(tzinfo=UTC)).astimezone(UTC)
+        moment = moment if moment.tzinfo else moment.replace(tzinfo=zone)
+        moment.astimezone(UTC)  # which the first and the last days may not have
+        return moment.astimezone(zone)
     except (ValueError, OverflowError):
         return None
 
 
 def changes(served: Served, since: datetime) -> Iterator[bytes]:
-    """The file with only those records that are new, were changed or have gone since then. Their
-    status says which of these. The rest of them is as in the whole file."""
+    """The file with only those records that are new, were changed or have come back since then, and
+    then the pages that have gone or were left out. Their status says which of these. The rest of
+    them is as in the whole file. `FeedNotFoundError` if the link was switched off just now; after
+    that the files are open, so nothing can happen to them."""
     places = array("q")
-    places.frombytes(served.index.read_bytes())
-    moment, last = _number(since), len(places) - 3
-    some = [at for at in range(0, last, 3) if places[at] >= moment]
-    with served.path.open("rb") as file:
-        yield _start(file.read(places[2]), served.format, since, len(some))
-        for number, at in enumerate(some):
-            begin, end = places[at + 2], places[at + 5]
-            file.seek(begin)
-            status = b"new" if places[at + 1] >= moment else b"changed"
-            record = file.read(end - begin)
-            if served.format == "csv":
-                yield _with_cell(record, served.separator.encode(), status)
-            else:
-                between = b",\n" if number else b"\n"
+    with contextlib.ExitStack() as opened:
+        try:
+            places.frombytes(served.index.read_bytes())
+            files = [
+                opened.enter_context(path.open("rb")) for path in (served.path, served.removed)
+            ]
+        except FileNotFoundError:
+            raise FeedNotFoundError from None
+        length = places[0]
+        parts = [
+            (file, some, _changed_places(some, since))
+            for file, some in zip(
+                files, (places[1 : 1 + length], places[1 + length :]), strict=True
+            )
+        ]
+        return _changes(served, since, parts, opened.pop_all())
+
+
+def _changed_places(places: "array[int]", since: datetime) -> list[int]:
+    moment = _number(since)
+    return [at for at in range(0, len(places) - 3, 3) if places[at] >= moment]
+
+
+def _changes(
+    served: Served,
+    since: datetime,
+    parts: "Sequence[tuple[BinaryIO, array[int], Sequence[int]]]",
+    opened: contextlib.ExitStack,
+) -> Iterator[bytes]:
+    moment = _number(since)
+    with opened:
+        file, places, _ = parts[0]
+        is_first = True
+        count = sum(len(some) for *_, some in parts)
+        yield _start(file.read(places[2]), served.format, since, count)
+        for file, places, some in parts:
+            for at in some:
+                begin, end = places[at + 2], places[at + 5]
+                file.seek(begin)
+                status = b"new" if places[at + 1] >= moment else b"changed"
+                record = file.read(end - begin)
+                if served.format == "csv":
+                    yield _with_cell(record, served.separator.encode(), status)
+                    continue
+                between = b"\n" if is_first else b",\n"
+                is_first = False
                 record = record[record.index(b"{") :]
                 yield (between if served.format == "json" else b"") + _with_status(record, status)
         if served.format == "json":
@@ -515,7 +597,7 @@ def _with_cell(row: bytes, separator: bytes, status: bytes) -> bytes:
 
 
 def _replaced(record: bytes, begin: int, end: int, status: bytes) -> bytes:
-    if record[begin:end] == b"gone":
+    if record[begin:end] in (b"gone", b"deselected"):
         return record
     return record[:begin] + status + record[end:]
 

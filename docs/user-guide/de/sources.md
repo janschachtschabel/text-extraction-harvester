@@ -94,10 +94,12 @@ hast. Nur damit ist sicher, dass Excel nichts aus fremden Seiten als Formel ausf
 Hast du schon eine Datei, brauchst du oft nur das Neue. Öffne „Weitere Einstellungen“ und wähle bei
 „Alle Seiten oder nur Änderungen?“ entweder „Geändert seit der letzten Datei“ oder „Geändert seit einem
 bestimmten Tag“. In der Datei stehen dann die Seiten, die seitdem neu oder geändert sind oder deren
-Metadaten sich geändert haben. Tage beginnen um Mitternacht UTC.
+Metadaten sich geändert haben. Der Tag beginnt um Mitternacht in der Zeitzone des Harvesters
+(`TIME_ZONE`, ohne Einstellung die von Berlin).
 
 Setze den Haken bei „Mit Seiten, die es nicht mehr gibt“, wenn ein anderes Programm auch diese löschen
-soll. Sie haben in der Datei den Status `gone`.
+soll. Sie haben in der Datei den Status `gone`. In einer Datei mit Änderungen stehen dann auch die
+Seiten, die du abgewählt hast, mit dem Status `deselected` und ohne ihren Text.
 
 ### Feste Links für andere Programme
 
@@ -109,7 +111,9 @@ Eine Suche oder eine andere Website kann sich die Daten selbst holen, immer unte
 
 Wer die Adresse hat, kann die Daten ohne Anmeldung lesen. Behandle sie darum wie ein Passwort. Ist sie in
 falsche Hände geraten, drücke beim Link „Abschalten“: Ab dann geht die Adresse nicht mehr. Wird eine
-Quelle mit einer Vereinbarung gelesen, erstellen nur Admins ihre Links und schalten sie ab.
+Quelle mit einer Vereinbarung gelesen, erstellen nur Admins ihre Links und schalten sie ab. Links von
+vorher gehen nicht mehr, sobald die Vereinbarung eingetragen ist. Ein Admin schaltet sie unter „Feste
+Links“ wieder ein, wenn der Empfänger die Texte haben darf.
 
 Steht vor dem Harvester ein Server wie Traefik, schreibt er die aufgerufenen Adressen vielleicht in sein
 eigenes Protokoll. Im Protokoll des Harvesters stehen sie nicht.
@@ -121,8 +125,10 @@ Für alle, die das Programm schreiben:
 - Nur Änderungen: Hänge `?since=2026-12-01` an die Adresse an, oder einen Zeitpunkt wie
   `?since=2026-12-01T08:00:00Z`. Nimm für das nächste Mal den Zeitpunkt aus dem Header `Last-Modified`
   dieser Antwort, nicht deine eigene Uhr.
-- Seiten, die du abgewählt hast oder die unverändert wiederkommen, stehen nicht in den Änderungen. Hole
-  darum ab und zu alles.
+- In den Änderungen sagt `status`, was zu tun ist. `gone` (die Seite gibt es nicht mehr) und `deselected`
+  (sie wurde abgewählt): Lösche sie. `new` und `changed`: Speichere sie. Auch eine Seite, die wieder da
+  ist oder wieder ausgewählt wurde, ist `changed`. So stimmen deine Daten, ohne dass du alles neu holst.
+- Ein Tag in `since` beginnt um Mitternacht UTC.
 - Schicke `If-None-Match` oder `If-Modified-Since` mit, dann kommen unveränderte Daten nicht noch einmal
   (304). Erlaubt sind 60 Abrufe pro Minute und Link.
 
@@ -131,7 +137,9 @@ Für alle, die das Programm schreiben:
 Der Tab „Statistik“ einer Quelle zeigt, wie viele Seiten gelesen wurden und warum manche nicht, wie oft
 jedes Feld gefüllt ist und von wem, und was die KI gekostet hat. Dasselbe für alles findest du unter
 „Quellen“, „Statistik aller Quellen“. Bei sehr vielen Seiten dauert das Zählen einen Moment. Solche Zahlen
-bleiben 10 Minuten stehen, und darunter steht, wann gezählt wurde.
+bleiben 10 Minuten stehen, und darunter steht, wann gezählt wurde. Die Seiten pro Tag und pro Worker sind
+die der letzten 30 Tage. Löscht dein Harvester die Listen alter Läufe früher (`KEEP_TASKS_DAYS`), steht
+dort, ab welchem Tag er zählt.
 
 ## Vorschaubilder
 

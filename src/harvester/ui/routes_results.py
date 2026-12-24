@@ -42,7 +42,14 @@ from harvester.ui.llm_words import line_values
 from harvester.ui.metadata_words import metadata_of
 from harvester.ui.record_metadata import evidence_in, record_ai, shown_metadata, value_texts
 from harvester.ui.routes_previews import preview_values, previews_of
-from harvester.ui.session import CurrentUser, base_url, for_live_part, language_of, see_other
+from harvester.ui.session import (
+    CurrentUser,
+    base_url,
+    for_live_part,
+    language_of,
+    see_other,
+    settings_of,
+)
 from harvester.ui.source_page import (
     head_values,
     metadata_news,
@@ -466,7 +473,7 @@ def _since(request: Request, source_id: int, form: Form) -> str | Problem | None
         if moment is None:  # it was deleted since the page was opened
             return Problem(422, translate(language, "files.no_last"))
     elif form["changes"] == "day":
-        moment = read_since(form["since"])
+        moment = read_since(form["since"], settings_of(request).zone)
         if moment is None:
             return Problem(422, translate(language, "files.no_day"))
     return moment.isoformat() if moment else None

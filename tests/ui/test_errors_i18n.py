@@ -11,7 +11,7 @@ from harvester.metadata import definition
 from harvester.metadata import errors as metadata_errors
 from harvester.queue import ledger, store
 from harvester.queue.store import TASK_STATES, RunState, WaitReason
-from harvester.records.service import PAGE_FIELDS
+from harvester.records.service import PAGE_FIELDS, SAME_TEXT
 from harvester.sources import discovery, site
 from harvester.sources import errors as source_errors
 from harvester.sources.search import Period
@@ -28,6 +28,7 @@ OWN_CODES = {one.code for one in vars(ledger).values() if isinstance(one, PageEr
     store.INVALID_URL,
     "target_busy",
     "target_failed",
+    SAME_TEXT,
 }
 
 
@@ -73,6 +74,7 @@ def test_every_word_of_the_sources_has_a_text(language: Language) -> None:
     keys |= {f"license_place.{one.replace('-', '_')}" for one in places}
     # These two have a place of their own.
     notes = site._WARNINGS | {discovery.PAGE_LIMIT, "sitemap_unread", "overview_unread"}
+    notes |= {site.PAGE_UNREAD, discovery.FEW_FOUND}
     notes |= {discovery.TERM_FAILED, discovery.ENGINES_FAILED, discovery.MORE_HITS}
     keys |= {f"search_note.{one}" for one in notes - {"max_pages_reached", "limits_lowered"}}
     assert keys - texts.keys() == set()

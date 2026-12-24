@@ -87,7 +87,12 @@ def create_public_app(
     llm_jobs = app.state.llm_jobs = JobService(database, now, on_change=llm_runner.wake)
     app.state.llm_estimates = Estimator(database, metadata, profiles)
     app.state.llm_figures = LlmFigures(database, metadata, profiles)
-    app.state.statistics = Statistics(database, now, zone=settings.zone)
+    app.state.statistics = Statistics(
+        database,
+        now,
+        zone=settings.zone,
+        keep=timedelta(days=settings.keep_tasks_days) or None,
+    )
     discoveries = DiscoveryService(database, sources, dispatcher, now=now)
     app.state.discoveries = discoveries
     app.state.updates = UpdateService(

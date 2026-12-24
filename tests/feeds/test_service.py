@@ -9,9 +9,12 @@ import shutil
 import threading
 import time
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any, Final, NamedTuple
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import select, update
@@ -21,7 +24,6 @@ from harvester.accounts.errors import TooManyAttemptsError
 from harvester.db import Database
 from harvester.exports import service as exports_module
 from harvester.exports.writers import ExportOptions
-from harvester.feeds import service as module
 from harvester.feeds.models import Feed
 from harvester.feeds.service import (
     MAX_FEEDS,
@@ -35,8 +37,10 @@ from harvester.feeds.service import (
     read_since,
 )
 from harvester.metadata.models import RecordMetadata
+from harvester.metadata.runner import MetadataRunner
 from harvester.metadata.service import MetadataService
 from harvester.records.models import Record, RecordText
+from harvester.records.service import RecordService
 from harvester.sources.errors import AdminNeededError, SourceNotFoundError
 from harvester.sources.models import Page, Source
 from harvester.sources.service import FoundPage, SourceDraft, SourceService
@@ -106,7 +110,7 @@ def until(condition: Callable[[], object], seconds: float = 10) -> None:
     deadline = time.monotonic() + seconds
     while not condition():
         assert time.monotonic() < deadline
-        time.sleep(0.005)
+        time.sleep(0.05)  # a link may be opened 60 times a minute, by the clock that stands still
 
 
 def served(feeds: FeedService, token: str) -> Served:
@@ -154,7 +158,7 @@ def test_a_link(
     assert "content" not in document["records"][0]
     assert found.file_name == "schoene-liste.json"
     # Whoever goes on from there loses nothing that was being stored just then.
-    assert found.as_of == clock() - module.SETTLED
+    assert found.as_of == clock() - exports_module.SETTLED
     assert document["exported_at"] == f"{found.as_of:%Y-%m-%dT%H:%M:%SZ}"
     (view,) = feeds.list(source_id)
     assert (view.uses, view.last_used_at) == (1, clock())
@@ -166,7 +170,7 @@ def test_unknown_and_revoked_links(
 ) -> None:
     view, token = feeds.create(source_id, "A", "csv", ExportOptions(), BEN)
     served(feeds, token)
-    assert len(files(tmp_path)) == 2  # with the places of the records in it
+    assert len(files(tmp_path)) == 3  # with the places of the records in it
 
     feeds.revoke(source_id, view.id, BEN)
 
@@ -272,6 +276,7 @@ def test_it_is_built_again_at_most_every_ten_minutes_and_only_for_news(
         update(RecordMetadata).values(computed_at=datetime(2027, 1, 1, tzinfo=UTC)),
         update(Page).where(Page.id == 2).values(decision="rejected"),
         update(Page).where(Page.id == 2).values(gone_at=datetime(2027, 1, 1, tzinfo=UTC)),
+        update(Page).where(Page.id == 2).values(moved_at=datetime(2027, 1, 1, tzinfo=UTC)),
         update(Source).values(name="Other"),
     ],
 )
@@ -339,7 +344,7 @@ def test_a_full_disk_leaves_the_old_file(
     feeds.wake()
     until(lambda: feeds.list(source_id)[0].error_code == "disk_full")
     assert feeds.open(token).etag == first.etag
-    assert len(files(tmp_path)) == 2
+    assert len(files(tmp_path)) == 3
     monkeypatch.undo()
     clock.advance(minutes=10)
     feeds.wake()
@@ -361,7 +366,7 @@ def test_after_a_restart_and_after_a_restore(
     again = make_feeds()
     assert again.list(source_id)[0].uses == 1  # `stop` has stored it
     again.start()
-    until(lambda: len(files(tmp_path)) == 2)
+    until(lambda: len(files(tmp_path)) == 3)
     assert again.open(token).etag == first.etag
     again.stop()
 
@@ -430,6 +435,14 @@ def test_the_moments_in_an_address(text: str, moment: datetime | None) -> None:
     assert read_since(text) == moment
 
 
+def test_a_day_of_a_time_zone() -> None:
+    berlin = ZoneInfo("Europe/Berlin")
+    day = read_since("2026-12-24", berlin)
+    assert day == datetime(2026, 12, 23, 23, tzinfo=UTC)
+    assert f"{day:%Y-%m-%d}" == "2026-12-24"
+    assert read_since("2026-07-01", berlin) == datetime(2026, 6, 30, 22, tzinfo=UTC)
+
+
 @pytest.fixture
 def changed(database: Database, clock: Clock, source_id: int) -> datetime:
     """Since this moment page 2 has changed, 3 is gone, 5 is new, and of 4 the metadata."""
@@ -489,7 +502,155 @@ def test_changes_say_since_when(feeds: FeedService, source_id: int, changed: dat
     found = served(feeds, token)
     document = json.loads(b"".join(changes(found, changed)))
     assert document["since"] == "2026-12-24T10:30:00Z"
-    assert urls(b"".join(changes(found, changed))) == ["2", "4", "5"]  # the gone ones: if asked
+    assert urls(b"".join(changes(found, changed))) == ["2", "4", "5", "3"]
+
+
+type Look = Callable[[], tuple[dict[str, str], dict[str, str]]]
+
+
+@pytest.fixture
+def look(clock: Clock, feeds: FeedService, source_id: int) -> Look:
+    """What a program gets that has fetched everything once and then only changes: the status of
+    each page in these, and in the whole file."""
+    _, token = feeds.create(source_id, "A", "json", ExportOptions(), ANNA)
+    seen = [served(feeds, token)]
+
+    def statuses(content: bytes) -> dict[str, str]:
+        records = json.loads(content)["records"]
+        return {one["url"].removeprefix(SITE): one["status"] for one in records}
+
+    def look() -> tuple[dict[str, str], dict[str, str]]:
+        clock.advance(minutes=10)
+        feeds.wake()
+        until(lambda: feeds.open(token).etag != seen[-1].etag)
+        seen.append(feeds.open(token))
+        clock.advance(minutes=10)
+        some = b"".join(changes(seen[-1], seen[-2].as_of))
+        return statuses(some), statuses(seen[-1].path.read_bytes())
+
+    return look
+
+
+def test_the_changes_have_every_page_that_comes_or_goes(
+    database: Database, sources: SourceService, source_id: int, look: Look
+) -> None:
+    def everything(*pages: int) -> dict[str, str]:
+        return {str(one): "unchanged" for one in pages}
+
+    sources.decide_pages(source_id, [2], take=False)
+    assert look() == ({"2": "deselected"}, everything(1, 3, 4))
+    sources.decide_pages(source_id, [2], take=True)
+    assert look() == ({"2": "changed"}, everything(1, 2, 3, 4))
+    sources.decide_node(source_id, "example.org/", "", take=False)
+    assert look() == (dict.fromkeys("1234", "deselected"), {})
+    sources.decide_node(source_id, "example.org/", "", take=True)
+    assert look() == (dict.fromkeys("1234", "changed"), everything(1, 2, 3, 4))
+
+    def upload(*numbers: int) -> None:
+        pages = [FoundPage(f"{SITE}{n}", "file") for n in numbers]
+        sources.replace_list(source_id, pages, ANNA)
+
+    upload(1, 2, 3)
+    assert look() == ({"4": "gone"}, everything(1, 2, 3))
+    upload(1, 2, 3, 4)
+    assert look() == ({"4": "changed"}, everything(1, 2, 3, 4))
+
+
+@pytest.mark.parametrize("format", ["json", "jsonl", "csv"])
+def test_a_page_that_was_left_out_says_only_its_address(
+    feeds: FeedService, sources: SourceService, source_id: int, clock: Clock, format: Any
+) -> None:
+    """It may have been left out for its rights."""
+    since = clock()
+    sources.decide_pages(source_id, [2], take=False)
+    _, token = feeds.create(source_id, "A", format, ExportOptions(gone=True), ANNA)
+    found = served(feeds, token)
+    assert b"Text 2" not in found.path.read_bytes()
+    some = b"".join(changes(found, since))
+    assert f"{SITE}2".encode() in some
+    assert b"deselected" in some
+    assert b"Text" not in some
+    assert b"Title" not in some
+    if format == "csv":
+        rows = list(csv.reader(io.StringIO(some.decode("utf-8-sig"), newline=""), delimiter=";"))
+        assert len({len(row) for row in rows}) == 1
+
+
+@pytest.mark.parametrize("format", ["json", "jsonl", "csv"])
+def test_a_correction_by_hand_is_a_change(
+    database: Database, clock: Clock, feeds: FeedService, source_id: int, format: Any
+) -> None:
+    metadata = MetadataService(database, clock)
+    MetadataRunner(database, metadata, clock)._compute_some()
+    records = RecordService(database, metadata, clock)
+    key = records.get(1).metadata.fields[0].field.key
+    _, token = feeds.create(source_id, "A", format, ExportOptions(), ANNA)
+    clock.advance(minutes=5)
+    seen = served(feeds, token)
+    for by_hand in (True, False):
+        clock.advance(minutes=10)
+        if by_hand:
+            records.set_manual(1, key, "Von Hand", BEN)
+        else:
+            records.clear_manual(1, key)
+        feeds.wake()
+        until(partial(lambda etag: feeds.open(token).etag != etag, seen.etag))
+        as_of, seen = seen.as_of, feeds.open(token)
+        some = b"".join(changes(seen, as_of + exports_module.SETTLED))
+        assert some.count(b"example.org/1") == some.count(b"example.org/") > 0
+        assert (b"Von Hand" in some) == by_hand
+    clock.advance(minutes=10)
+    records.clear_manual(1, key)  # nothing is there any more
+    feeds.wake()
+    time.sleep(0.1)
+    assert feeds.open(token).etag == seen.etag
+
+
+def test_a_contract_stops_the_links_until_an_admin_switches_them_on(
+    feeds: FeedService, sources: SourceService, source_id: int, tmp_path: Path
+) -> None:
+    _, token = feeds.create(source_id, "A", "json", ExportOptions(), BEN)
+    served(feeds, token)
+    draft = SourceDraft("list", name="Schöne Liste")
+    sources.update(source_id, draft, BEN)
+    feeds.open(token)
+    contract = replace(draft, contract=True, contract_note="Mail")
+    sources.update(source_id, contract, ANNA)
+    with pytest.raises(FeedNotFoundError):
+        feeds.open(token)
+    (view,) = feeds.list(source_id)
+    assert (view.is_stopped, view.as_of, view.size) == (True, None, None)
+    feeds.wake()
+    until(lambda: files(tmp_path) == [])
+
+    with pytest.raises(AdminNeededError):
+        feeds.resume(source_id, view.id, BEN)
+    with pytest.raises(FeedNotFoundError):
+        feeds.resume(source_id, 99, ANNA)
+    feeds.resume(source_id, view.id, ANNA)
+    until(lambda: feeds.list(source_id)[0].as_of)
+    assert urls(served(feeds, token).path.read_bytes()) == ["1", "2", "3", "4"]
+    # Another change of the source leaves alone what an admin has decided.
+    sources.update(source_id, replace(contract, name="Other"), ANNA)
+    feeds.open(token)
+    # Without the contract it does not go on by itself, but everybody may switch it on.
+    sources.update(source_id, draft, ANNA)
+    sources.update(source_id, contract, ANNA)
+    sources.update(source_id, draft, ANNA)
+    assert feeds.list(source_id)[0].is_stopped
+    feeds.resume(source_id, view.id, BEN)
+    until(lambda: feeds.list(source_id)[0].as_of)
+    feeds.open(token)
+
+
+def test_a_file_that_goes_before_it_is_read(feeds: FeedService, source_id: int) -> None:
+    view, token = feeds.create(source_id, "A", "json", ExportOptions(), ANNA)
+    found = served(feeds, token)
+    going_on = changes(found, datetime(2026, 1, 1, tzinfo=UTC))  # it has its files already
+    feeds.revoke(source_id, view.id, ANNA)
+    assert len(json.loads(b"".join(going_on))["records"]) == 4
+    with pytest.raises(FeedNotFoundError):
+        changes(found, datetime(2026, 1, 1, tzinfo=UTC))
 
 
 def test_an_empty_source(feeds: FeedService, sources: SourceService, source_id: int) -> None:

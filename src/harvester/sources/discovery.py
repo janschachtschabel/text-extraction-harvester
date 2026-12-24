@@ -67,6 +67,7 @@ LOWERED_DEPTH: Final = 5
 WORKER_LOST: Final = "worker_lost"
 PAGE_LIMIT: Final = "page_limit_reached"  # the source has as many pages as it may have
 LIMITS_LOWERED: Final = "limits_lowered"  # to what the worker allows
+FEW_FOUND: Final = "few_pages_found"  # of those that were known
 TERM_FAILED: Final = "term_failed"  # one term of a search order has brought no answer
 ENGINES_FAILED: Final = "engines_failed"  # some hits may be missing
 MORE_HITS: Final = "most_new_reached"
@@ -672,7 +673,9 @@ class DiscoveryService:
             except NoWorkerError:
                 pass
             except WorkerError as error:
-                if error.kind in ("refused", "forbidden"):
+                # Of a worker that was not checked yet nobody knew whether it can search.
+                is_known = view.version is not None
+                if is_known and error.kind in ("refused", "forbidden"):
                     return "forbidden" if error.kind == "forbidden" else "invalid_request"
                 if error.kind != "limited":
                     refused += 1
@@ -846,6 +849,13 @@ class DiscoveryService:
                 row.outside, row.blocked = collector.outside, collector.blocked
             row.state, row.error_code, row.finished_at = state, code, self._now()
             row.warnings = [one for one in row.warnings if one != code]
+            if (
+                state == "finished"
+                and order.search is None
+                and not order.is_sitemap
+                and self._sources.finds_few(session, order.source_id, row.created_at)
+            ):
+                row.warnings = _merged(row.warnings, [FEW_FOUND])
             if _is_complete(row, order):
                 row.stage = row.stage | {"complete": True}
                 self._sources.note_missing(session, order.source_id, row.created_at)
@@ -856,7 +866,10 @@ class DiscoveryService:
 def _is_complete(row: Discovery, order: _Order) -> bool:
     """Whether a page that it did not find is not there any more. Any other warning than these two
     may be the reason for that: the first is about new pages alone, and with the second a limit
-    that counts has a warning of its own, or it is ``shallow``."""
+    that counts has a warning of its own, or it is ``shallow``. What a search engine does not name
+    says nothing about a page at all."""
+    if order.search is not None:
+        return False
     if row.state != "finished" or order.is_sitemap or row.blocked or row.stage.get("shallow"):
         return False
     return set(row.warnings) <= {PAGE_LIMIT, LIMITS_LOWERED}

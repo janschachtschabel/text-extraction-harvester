@@ -6,6 +6,7 @@ from typing import Final
 from fastapi import APIRouter
 from starlette.requests import Request
 from starlette.responses import FileResponse, PlainTextResponse, Response, StreamingResponse
+from starlette.types import Message, Receive, Scope, Send
 
 from harvester.accounts.errors import TooManyAttemptsError
 from harvester.feeds.service import (
@@ -23,6 +24,7 @@ from harvester.ui.forms import Form, Problem, RowId, SecondId, SentForm, incompl
 from harvester.ui.i18n import translate
 from harvester.ui.metadata_words import ask
 from harvester.ui.routes_results import feeds_of, options_of
+from harvester.ui.security import HEAD_ONLY
 from harvester.ui.session import CurrentUser, base_url, language_of, see_other
 from harvester.ui.source_page import head_values, may_change, source_page, sources_of
 from harvester.ui.templating import render
@@ -116,14 +118,42 @@ def revoke(
     return see_other(f"/sources/{source_id}/feeds")
 
 
+@router.post("/sources/{source_id}/feeds/{feed_id}/resume")
+def resume(request: Request, user: CurrentUser, source_id: RowId, feed_id: SecondId) -> Response:
+    """Switch a link on again that has stopped with the contract mode of its source."""
+    feeds_of(request).resume(source_id, feed_id, user.id)
+    return see_other(f"/sources/{source_id}/feeds")
+
+
 # The address
 
 
 def _refuse(status: int, text: str, retry_after: int | None = None) -> Response:
-    headers = {"x-robots-tag": "noindex"}
-    if retry_after is not None:
-        headers["retry-after"] = str(retry_after)
+    headers = {} if retry_after is None else {"retry-after": str(retry_after)}
     return PlainTextResponse(f"{text}\n", status, headers)
+
+
+def _refuse_unknown() -> Response:
+    return _refuse(404, "There is no such link, or it was switched off.")
+
+
+class _FeedFile(FileResponse):
+    """The file, or the answer to an unknown link if it was switched off just now."""
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        has_begun = False
+
+        async def noting(message: Message) -> None:
+            nonlocal has_begun
+            has_begun = True
+            await send(message)
+
+        try:
+            await super().__call__(scope, receive, noting)
+        except (RuntimeError, FileNotFoundError):  # the first one is what Starlette makes of it
+            if has_begun:
+                raise
+            await _refuse_unknown()(scope, receive, send)
 
 
 @router.get("/feeds/{token}")
@@ -133,7 +163,7 @@ def feed(request: Request, token: str) -> Response:
     try:
         served = feeds_of(request).open(token)
     except FeedNotFoundError:
-        return _refuse(404, "There is no such link, or it was switched off.")
+        return _refuse_unknown()
     except TooManyAttemptsError as error:
         return _refuse(429, "Too many requests for this link.", error.retry_after)
     except FeedNotReadyError as error:
@@ -142,22 +172,30 @@ def feed(request: Request, token: str) -> Response:
     since = None if text is None else read_since(text)
     if text is not None and since is None:
         return _refuse(400, "since: write a day or a moment, 2026-12-01 or 2026-12-01T10:30:00Z.")
-    # `SecurityMiddleware` lets this header through and makes the others.
+    # `SecurityMiddleware` lets the first header through and adds others.
     headers = {
         "cache-control": "private, no-cache",  # it may be kept, but ask each time
         "etag": f'"{served.etag}{f"-{since.timestamp():.6f}" if since else ""}"',
         "last-modified": format_datetime(served.as_of, usegmt=True),
-        "x-robots-tag": "noindex",
     }
     if _is_known(request, headers["etag"], served):
         return Response(status_code=304, headers=headers)
     media_type = _MEDIA[served.format]
+    is_head = request.scope.get(HEAD_ONLY, False)
     if since is not None:
         headers["content-disposition"] = f'attachment; filename="{served.file_name}"'
-        return StreamingResponse(changes(served, since), headers=headers, media_type=media_type)
-    return FileResponse(
+        try:
+            content = iter(()) if is_head else changes(served, since)
+        except FeedNotFoundError:
+            return _refuse_unknown()
+        return StreamingResponse(content, headers=headers, media_type=media_type)
+    answer = _FeedFile(
         served.path, headers=headers, media_type=media_type, filename=served.file_name
     )
+    if is_head and served.path.is_file():
+        headers = dict(answer.headers) | {"content-length": str(served.path.stat().st_size)}
+        return Response(headers=headers)
+    return answer
 
 
 def _is_known(request: Request, etag: str, served: Served) -> bool:
@@ -168,6 +206,7 @@ def _is_known(request: Request, etag: str, served: Served) -> bool:
         return etag in tags or "*" in tags
     try:
         moment = parsedate_to_datetime(request.headers.get("if-modified-since", ""))
-        return moment >= served.as_of.replace(microsecond=0)
+        # Only the date that we have sent: a program's own clock says nothing about our file.
+        return moment == served.as_of.replace(microsecond=0)
     except (ValueError, TypeError):  # none, no date, or one without a time zone
         return False

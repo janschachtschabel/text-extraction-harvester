@@ -54,6 +54,9 @@ TIDY_EVERY: Final = 3600.0  # seconds
 LONGEST_WAIT: Final = timedelta(minutes=10)  # for metadata that are being computed
 LOOK_AGAIN: Final = 1.0  # seconds, while an order waits for them
 TRY_AGAIN: Final = 60.0  # seconds after an error outside of an export, such as a locked database
+# What was read just before a file was made may have been stored only after it: a writer waits up
+# to 15 s for its turn. So a file promises to be complete only up to so long before.
+SETTLED: Final = timedelta(minutes=2)
 _KEEP_FREE: Final = 100_000_000  # bytes on the disk, for the database
 _CHUNK: Final = 200  # records in one query; between two of these it looks for a stop
 _WRITERS: Final = {
@@ -169,13 +172,14 @@ class ExportService:
             return [_view(export, name) for export, name in session.execute(query)]
 
     def last_ready(self, source_id: int) -> datetime | None:
-        """When the newest file that is there was ordered: what has changed since then is not in
-        it, or at least may be missing."""
+        """A moment shortly before the newest file that is there was ordered: what has changed since
+        then may be missing in it."""
         query = select(func.max(Export.created_at)).where(
             Export.source_id == source_id, Export.state == "ready"
         )
         with self._database.read() as session:
-            return session.scalar(query)
+            last = session.scalar(query)
+        return None if last is None else last - SETTLED
 
     def file(self, export_id: int) -> tuple[Path, str]:
         """The file, and the name under which the user gets it."""
@@ -311,6 +315,9 @@ class Written:
     file_name: str  # for the user
 
 
+type OnRecord = Callable[[ExportRecord | None], object]
+
+
 class RecordFiles:
     """Writes the records of a source in one of the formats. ``stopping`` ends a file in work with
     `StoppedError`."""
@@ -327,17 +334,19 @@ class RecordFiles:
         options: ExportOptions,
         target: BinaryIO,
         now: datetime,
-        on_record: Callable[[ExportRecord | None], object] | None = None,
+        on_record: OnRecord | None = None,
+        removed: tuple[BinaryIO, OnRecord] | None = None,
     ) -> Written:
         """Write the file from one state of the database, whatever is stored meanwhile.
-        ``on_record`` hears of each record before it is written, and of None after the last."""
+        ``on_record`` hears of each record before it is written, and of None after the last.
+        ``removed``: a second file, like the first one, with all other pages that were read."""
         since = datetime.fromisoformat(options.since) if options.since else None
-        wanted = [Page.source_id == source_id]
-        if options.only == "selected":
-            wanted.append(Page.decision == "selected")
-            wanted += [] if options.gone else [Page.gone_at.is_(None)]
+        is_there = _is_there(options)
+        everything = [Page.source_id == source_id]
+        wanted = [*everything, is_there]
         if since is not None:
-            wanted.append(_changed_since(since))
+            # Who wants to know what is gone wants to know what was left out, too.
+            wanted = [*everything, _changed_since(since)] + ([] if options.gone else [is_there])
         with self._database.read() as session:
             source = session.get(Source, source_id)
             if source is None:
@@ -363,7 +372,14 @@ class RecordFiles:
             if on_record is not None:
                 records = _told(records, on_record)
             _WRITERS[format](records, head, target, options)
-        days = f"since-{since:%Y-%m-%d}-to-{now:%Y-%m-%d}" if since else f"{now:%Y-%m-%d}"
+            if removed is not None:
+                others = select(Page.id).join(Record).where(*everything, ~is_there)
+                other_ids = session.scalars(others.order_by(Page.id)).all()
+                records = _told(self._records(session, other_ids, options, since), removed[1])
+                _WRITERS[format](records, head, removed[0], options)
+        days = f"{now:%Y-%m-%d}"
+        if since:  # as the day that the user has named
+            days = f"since-{since:%Y-%m-%d}-to-{now.astimezone(since.tzinfo):%Y-%m-%d}"
         name = f"{slug(source.name) or 'export'}-{days}.{format}"
         return Written(len(page_ids), outdated, name)
 
@@ -385,7 +401,7 @@ class RecordFiles:
             query = (
                 select(
                     *(Record, TITLE, Page.url, Page.first_seen_at, Page.gone_at),
-                    *(Page.extra, content, found.changed_at),
+                    *(Page.moved_at, Page.decision, Page.extra, content, found.changed_at),
                     *(found.values, found.set_id, found.set_version, Preview.token),
                 )
                 .join_from(Record, Page)
@@ -399,10 +415,36 @@ class RecordFiles:
                 .execution_options(yield_per=20)  # a text can be large
             )
             for row in session.execute(query):
-                record, title, url, first_seen_at, gone_at, extra, text, changed_at, *rest = row
-                values, set_id, version, token = rest
+                record, title, url, first_seen_at, gone_at, moved_at, decision, *rest = row
+                extra, text, changed_at, values, set_id, version, token = rest
+                moments = (record.last_changed_at, changed_at, gone_at, moved_at)
+                changed_at = max(filter(None, moments))
                 if shutil.disk_usage(self._folder).free < _KEEP_FREE:  # a text can be large
                     raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+                is_left_out = options.only == "selected" and decision != "selected"
+                if is_left_out or (gone_at is not None and not options.gone):
+                    # Perhaps for its rights, so nothing of the page itself.
+                    yield ExportRecord(
+                        url=url,
+                        final_url=None,
+                        title=None,
+                        language=None,
+                        content="",
+                        word_count=0,
+                        metadata_set=None,
+                        metadata={},
+                        imported={},
+                        status="deselected" if gone_at is None else "gone",
+                        state=record.state,
+                        first_seen=_day(first_seen_at),
+                        last_checked=_day(record.last_checked_at),
+                        last_changed=_day(record.last_changed_at),
+                        content_format=record.format,
+                        page=page_fields({}),
+                        first_read_at=record.first_read_at,
+                        changed_at=changed_at,
+                    )
+                    continue
                 yield ExportRecord(
                     url=url,
                     final_url=record.final_url,
@@ -425,13 +467,19 @@ class RecordFiles:
                     imported=extra or {},
                     preview=file_of(self._folder / "previews", token) if token else None,
                     first_read_at=record.first_read_at,
-                    changed_at=max(filter(None, (record.last_changed_at, changed_at, gone_at))),
+                    changed_at=changed_at,
                 )
 
 
-def _told(
-    records: Iterator[ExportRecord], on_record: Callable[[ExportRecord | None], object]
-) -> Iterator[ExportRecord]:
+def _is_there(options: ExportOptions) -> ColumnElement[bool]:
+    """That a page belongs to a file with everything."""
+    wanted: list[ColumnElement[bool]] = [] if options.gone else [Page.gone_at.is_(None)]
+    if options.only == "selected":
+        wanted.append(Page.decision == "selected")
+    return and_(true(), *wanted)
+
+
+def _told(records: Iterator[ExportRecord], on_record: OnRecord) -> Iterator[ExportRecord]:
     for record in records:
         on_record(record)
         yield record
@@ -439,11 +487,13 @@ def _told(
 
 
 def _changed_since(since: datetime) -> ColumnElement[bool]:
-    """That the page is new, was changed or went, or that its metadata were changed."""
+    """That the page is new, was changed, went, came back, was left out or selected again, or that
+    its metadata were changed."""
     computed = aliased(RecordMetadata)  # the query may have the table itself, too
     return or_(
         Record.last_changed_at >= since,
         Page.gone_at >= since,
+        Page.moved_at >= since,
         exists().where(computed.record_id == Record.id, computed.changed_at >= since),
     )
 

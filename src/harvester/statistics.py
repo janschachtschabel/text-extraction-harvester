@@ -39,6 +39,7 @@ PAGE_STATES: Final[tuple[PageState, ...]] = (
 DAYS: Final = 30
 MONTHS: Final = 12
 PATIENCE: Final = 1.0  # seconds that a page waits for the numbers
+_QUARTER: Final = 900  # seconds
 KEEP: Final = timedelta(minutes=10)  # those that took longer than that to count
 
 _log = structlog.get_logger(__name__)
@@ -79,20 +80,32 @@ class Figures:
     made_at: datetime
     pages: Mapping[PageState, int]
     records: int
-    days: Sequence[tuple[date, int]]  # the pages read; the newest first, and only days with some
+    # The pages read, the newest first and only days with some; of the last `DAYS` ones.
+    days: Sequence[tuple[date, int]]
     errors: Sequence[tuple[str, int]]  # by code, of the pages that could not be read
     fields: Sequence[FieldFigure]
     months: Sequence[MonthFigure]  # the newest first
     workers: Sequence[WorkerFigure]
+    # The first day of `days` and `workers`, if the pages of older runs are cleaned up so soon that
+    # it is not the first of the last `DAYS` ones.
+    since: date | None = None
 
 
 class Statistics:
     """Safe to use from several threads."""
 
-    def __init__(self, database: Database, now: Callable[[], datetime], zone: tzinfo = UTC) -> None:
+    def __init__(
+        self,
+        database: Database,
+        now: Callable[[], datetime],
+        zone: tzinfo = UTC,
+        keep: timedelta | None = None,
+    ) -> None:
+        """``keep``: how long the pages of a run that is over stay; None: for ever."""
         self._database = database
         self._now = now
         self._zone = zone  # in which a day begins
+        self._keep = keep
         self._lock = Lock()  # for the next two
         self._kept: dict[int | None, Figures] = {}
         self._running: dict[int | None, Future[Figures]] = {}
@@ -122,7 +135,7 @@ class Statistics:
             started = time.perf_counter()
             try:
                 with self._database.read() as session:
-                    found = count(session, source_id, self._now(), self._zone)
+                    found = count(session, source_id, self._now(), self._zone, self._keep)
             except Exception as error:
                 if not isinstance(error, SourceNotFoundError):
                     _log.exception("statistics_failed", source_id=source_id)
@@ -139,13 +152,22 @@ class Statistics:
             result.set_exception(problem or RuntimeError("nothing was counted"))
 
 
-def count(session: Session, source_id: int | None, now: datetime, zone: tzinfo = UTC) -> Figures:
+def count(
+    session: Session,
+    source_id: int | None,
+    now: datetime,
+    zone: tzinfo = UTC,
+    keep: timedelta | None = None,
+) -> Figures:
     if source_id is not None and session.get(Source, source_id) is None:
         raise SourceNotFoundError
     records = select(func.count()).select_from(Record)
     if source_id is not None:
         records = records.where(Record.source_id == source_id)
-    days, workers = _tasks(session, source_id, now, zone)
+    first = usual = now.astimezone(zone).date() - timedelta(days=DAYS - 1)
+    if keep is not None:  # the first day of which all is there
+        first = max(usual, (now - keep).astimezone(zone).date() + timedelta(days=1))
+    days, workers = _tasks(session, source_id, first, zone)
     return Figures(
         made_at=now,
         pages=_pages(session, source_id),
@@ -155,6 +177,7 @@ def count(session: Session, source_id: int | None, now: datetime, zone: tzinfo =
         fields=_fields(session, source_id),
         months=_months(session, source_id, now),
         workers=workers,
+        since=None if first == usual else first,
     )
 
 
@@ -186,26 +209,26 @@ def _errors(session: Session, source_id: int | None) -> list[tuple[str, int]]:
 
 
 def _tasks(
-    session: Session, source_id: int | None, now: datetime, zone: tzinfo
+    session: Session, source_id: int | None, since: date, zone: tzinfo
 ) -> tuple[list[tuple[date, int]], list[WorkerFigure]]:
-    today = now.astimezone(zone).date()
-    first = datetime.combine(today - timedelta(days=DAYS - 1), datetime.min.time(), zone)
-    hour = func.strftime("%Y-%m-%dT%H", Task.finished_at)
+    first = datetime.combine(since, datetime.min.time(), zone)
+    # No zone begins its days at another moment than a full quarter of an hour in UTC.
+    quarter = cast(ColumnElement[int], func.unixepoch(Task.finished_at) // _QUARTER)
     is_read = case((Task.state == "failed", 0), else_=1)
     query = (
-        select(hour, Task.worker_id, is_read, func.count())
+        select(quarter, Task.worker_id, is_read, func.count())
         .where(Task.finished_at >= first, Task.state.in_(("done", "partial", "failed")))
-        .group_by(hour, Task.worker_id, is_read)
+        .group_by(quarter, Task.worker_id, is_read)
     )
     if source_id is not None:
         query = query.join(Run, Run.id == Task.run_id).where(Run.source_id == source_id)
     days: defaultdict[date, int] = defaultdict(int)
     by_worker: defaultdict[int | None, list[int]] = defaultdict(lambda: [0, 0])
-    for text, worker_id, read, number in session.execute(query):
+    for quarters, worker_id, read, number in session.execute(query):
         by_worker[worker_id][read] += number
         if read:
-            moment = datetime.fromisoformat(f"{text}:00+00:00")
-            days[moment.astimezone(zone).date()] += number
+            moment = datetime.fromtimestamp(quarters * _QUARTER, zone)
+            days[moment.date()] += number
     names = {one: name for one, name in session.execute(select(Worker.id, Worker.name))}
     workers = [
         WorkerFigure(None if one is None else names.get(one), read, failed)

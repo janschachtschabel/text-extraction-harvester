@@ -110,6 +110,14 @@ def test_a_domain_covers_those_below_it() -> None:
     assert not covers((), "example.org")
 
 
+def test_www_can_be_the_name_itself() -> None:
+    order = checked(SearchOrder(("x",), blocked=("https://www.de/1", "www.example.org")))
+    assert order.blocked == ("www.de", "example.org")
+    assert covers(order.blocked, "www.de")
+    assert covers(order.blocked, "a.www.de")
+    assert not covers(order.blocked, "example.de")
+
+
 def test_a_search_order_as_a_source(tools: Tools) -> None:
     source_id = order_for(tools, "climate", "weather", blocked=("shop.example",))
     view = tools.sources.get(source_id)
@@ -162,6 +170,21 @@ def test_addresses_lose_their_tracking() -> None:
     assert found == ["https://a.example/x?id=3", "https://a.example/x?ID=3"]
 
 
+@pytest.mark.parametrize(
+    "host",
+    [
+        *("localhost", "localhost:8080", "127.0.0.1", "169.254.169.254", "192.168.1.1:81"),
+        *("10.0.0.1", "[::1]", "[fd00::1]", "2130706433", "127.1", "0x7f.0.0.1", "nas"),
+        *("printer.local", "wiki.internal", "a.localhost", "nas."),
+    ],
+)
+def test_hits_inside_of_a_network_are_left_out(host: str) -> None:
+    order = SearchOrder(("x",))
+    hits, urls = taken(order, ("x", [hit(f"http://{host}/1"), hit("https://8.8.8.8/")]))
+    assert urls == ["https://8.8.8.8/"]
+    assert hits.found == 1
+
+
 def test_what_does_not_fit_is_counted() -> None:
     order = SearchOrder(("t",), allowed=("a.example",), blocked=("shop.a.example",), period="week")
     old = (START - timedelta(days=20)).isoformat()
@@ -204,6 +227,9 @@ def test_the_words_of_a_hit() -> None:
     )
     assert pages[1].title is None
     assert len(pages[1].snippet or "") <= 500
+    (long,) = hits.take([("t", [hit("https://a.example/3", title="x " * 50_000)])])
+    assert len(long.title or "") <= 300
+    assert (long.title or "").endswith("…")
 
 
 # A search

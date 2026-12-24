@@ -68,6 +68,8 @@ PAGE_FIELDS: Final = (
     *("license", "license_url", "license_source", "image"),
     *("published", "modified", "site_name", "canonical_url"),
 )
+SAME_TEXT: Final = "same_text"  # the error code of a page behind an error page
+_MOST_THE_SAME: Final = 3
 TITLE: Final = func.coalesce(Record.title, Page.title)  # else the one it was found with
 
 
@@ -84,7 +86,9 @@ class RecordNotFoundError(Exception):
 def store_result(session: Session, task: Task, result: PageResult) -> None:
     """The ``ResultHandler`` of the queue. A failure leaves the record as it is; that it is old
     then follows from the ``read_state`` of its page. A partial reading that has lost most of the
-    text counts as a failure: it is rather a login page or an empty frame than a new text."""
+    text counts as a failure: it is rather a login page or an empty frame than a new text. So does
+    a text that some other pages of the run have got instead of their own: it is that of an error
+    page, though the website says that all is well. The task says so then, too."""
     page = None if task.page_id is None else session.get(Page, task.page_id)
     if page is None:
         return
@@ -95,11 +99,18 @@ def store_result(session: Session, task: Task, result: PageResult) -> None:
     if state == "partial" and _has_lost_most(session, page, result):
         state, code = "failed", code or "content_too_short"
     if state != "failed":
-        _comes_back(session, page)
-        _store(session, page, task.run_id, result, now)
+        texts = _texts(session, page, result)
+        if _is_error_page(session, task.run_id, *texts):
+            state = task.state = "failed"
+            code = task.error_code = SAME_TEXT
+    if state != "failed":
+        _comes_back(session, page, now)
+        _store(session, page, task.run_id, result, texts, now)
         # A discovery that has seen the page since may have brought the date of a newer text.
         if task.sent_at is None or page.last_seen_at <= task.sent_at:
-            page.read_lastmod = page.lastmod
+            # What looks like an error page is read again, whatever date the website names.
+            is_shared = _have_got(session, task.run_id, texts[1])
+            page.read_lastmod = None if is_shared else page.lastmod
     elif page.gone_at is None and _says_gone(result):
         page.gone_at, page.gone_by = now, "answer"
     page.read_at, page.read_state, page.error_code = now, state, code
@@ -112,10 +123,61 @@ def _says_gone(result: PageResult) -> bool:
     return result.data is not None and result.data.upstream_status in (404, 410)
 
 
-def _comes_back(session: Session, page: Page) -> None:
+def _texts(session: Session, page: Page, result: PageResult) -> tuple[str | None, str]:
+    """The hashes of the text that the record has, if there is one, and of the new one."""
+    content = "" if result.data is None else result.data.content or ""
+    query = select(Record.id, Record.text_hash).where(Record.page_id == page.id)
+    known = session.execute(query).one_or_none()
+    if known is None:
+        return None, _text_hash(content)
+    before = known.text_hash
+    if before is None:  # it was read before there was this column
+        old = select(RecordText.content).where(RecordText.record_id == known.id)
+        before = _text_hash(session.scalars(old).one())
+    return before, _text_hash(content)
+
+
+def _text_hash(content: str) -> str:
+    return hashlib.sha256(" ".join(content.split()).encode("utf-8", "replace")).hexdigest()
+
+
+def _have_got(session: Session, run_id: int, text: str) -> bool:
+    """Whether the run has put this text in the place of another at `_MOST_THE_SAME` pages."""
+    some = select(Record.id).where(*_got_it(run_id, text)).limit(_MOST_THE_SAME)
+    return len(session.scalars(some).all()) == _MOST_THE_SAME
+
+
+def _got_it(run_id: int, text: str) -> tuple[ColumnElement[bool], ...]:
+    return Record.run_id == run_id, Record.text_hash == text, Record.replaced_hash.is_not(None)
+
+
+def _is_error_page(session: Session, run_id: int, before: str | None, after: str) -> bool:
+    """Whether the run has put this text in the place of `_MOST_THE_SAME` others already, which
+    were not all the same: such as "We will be back soon" at every address. Those that have it are
+    read again by the next update, whatever date the website names."""
+    if before is None or before == after or not _have_got(session, run_id, after):
+        return False
+    # In two halves, for the index: a run may have very many of them.
+    others = (Record.replaced_hash < before, Record.replaced_hash > before)
+    got_it = _got_it(run_id, after)
+    if not any(session.scalar(select(exists().where(*got_it, one))) for one in others):
+        return False
+    # Also those that have had it since an update before.
+    pages = select(Record.page_id).where(Record.run_id == run_id, Record.text_hash == after)
+    session.execute(
+        update(Page)
+        .where(Page.id.in_(pages), Page.read_lastmod.is_not(None))
+        .values(read_lastmod=None),
+        execution_options={"synchronize_session": False},
+    )
+    return True
+
+
+def _comes_back(session: Session, page: Page, now: datetime) -> None:
     """A page that answers is not gone, unless a user has taken it out of the list."""
     if page.gone_at is not None and page.gone_by != "list":
         page.gone_at, page.gone_by, page.missed = None, None, 0
+        page.moved_at = now
         session.flush()
 
 
@@ -125,7 +187,15 @@ def _has_lost_most(session: Session, page: Page, result: PageResult) -> bool:
     return known is not None and result.data is not None and 2 * result.data.word_count < known
 
 
-def _store(session: Session, page: Page, run_id: int, result: PageResult, now: datetime) -> None:
+def _store(
+    session: Session,
+    page: Page,
+    run_id: int,
+    result: PageResult,
+    texts: tuple[str | None, str],
+    now: datetime,
+) -> None:
+    """``texts``: as from `_texts`."""
     data = result.data
     if data is None:
         raise ValueError("a page that was read has no data")
@@ -154,6 +224,8 @@ def _store(session: Session, page: Page, run_id: int, result: PageResult, now: d
         "own_image": own_image(page_data) is not None,
         "selected_values": selected,
         "last_checked_at": now,
+        "text_hash": texts[1],
+        "replaced_hash": None if texts[0] == texts[1] else texts[0],
     }
     is_same = known is not None and known.content_hash == content_hash
     if is_same:
@@ -419,7 +491,7 @@ class RecordService:
                 version = version_in(field, raw)
                 if version or before is None or before.value != value.value:
                     self._set_version(session, made, version, by)
-            made.store(session, key)
+            made.store(session, key, self._now())
 
     def clear_manual(self, record_id: int, key: str) -> None:
         """Back to the computed value; the version of a licence goes with the licence. Without a
@@ -431,7 +503,7 @@ class RecordService:
             made.reset(session, key)
             if is_set and field is not None and role_of(field) == "license":
                 self._set_version(session, made, None, None)
-            made.store(session, key)
+            made.store(session, key, self._now())
 
     def _set_version(
         self, session: Session, made: "_Made", version: str | None, by: int | None
@@ -526,13 +598,16 @@ class _Made:
         if value is not None:
             self.values[key] = value
 
-    def store(self, session: Session, key: str) -> None:
-        """Store the values after that of the ``key`` has changed."""
+    def store(self, session: Session, key: str, now: datetime) -> None:
+        """Store the values after that of the ``key`` has changed. It counts as a change of the
+        record for whoever asks for these."""
         session.flush()
         manual = select(ManualValue.key).where(ManualValue.record_id == self.row.record_id)
         keys = session.scalars(manual).all()
         values = settled(self.fields(), self.values, keys, self.tools.matchers)
-        self.row.values = {name: one.dump() for name, one in values.items()}
+        dumped = {name: one.dump() for name, one in values.items()}
+        if dumped != self.row.values:
+            self.row.values, self.row.changed_at = dumped, now
         self.row.notes = self.notes
         self.row.revision += 1
         if key == self.tools.definition.type_field:

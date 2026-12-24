@@ -42,6 +42,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from harvester.accounts.models import User
 from harvester.db import Database, contains
+from harvester.feeds.models import Feed
 from harvester.llm.errors import ProfileNotFoundError
 from harvester.llm.models import LlmJob, LlmProfile
 from harvester.metadata.definition import SetDefinition
@@ -491,8 +492,11 @@ def _is_one_of(column: ColumnExpressionArgument[Any], values: Collection[str | i
     return cast(Any, column).in_(select(listed.c.value))
 
 
-# A feed names only the last pages, and what a user has added need not be linked anywhere.
-_CAN_BE_MISSED: Final = Page.origin.not_in(("file", "hand", "feed"))
+# A feed names only the last pages, a search engine what it likes, and what a user has added need
+# not be linked anywhere.
+_CAN_BE_MISSED: Final = and_(
+    Page.origin.not_in(("file", "hand", "feed")), Page.origin.not_like("search:%")
+)
 _REFRESH: Final = (
     update(Page)
     .where(Page.id == bindparam("page_id"))
@@ -510,6 +514,16 @@ _REFRESH: Final = (
         missed=0,
         gone_at=case((bindparam("stays_gone"), Page.gone_at)),
         gone_by=case((bindparam("stays_gone"), Page.gone_by)),
+        moved_at=case(
+            (
+                or_(
+                    and_(Page.gone_at.is_not(None), not_(bindparam("stays_gone"))),
+                    (Page.decision == "selected") != (bindparam("new_decision") == "selected"),
+                ),
+                bindparam("seen_at", type_=Page.last_seen_at.type),
+            ),
+            else_=Page.moved_at,
+        ),
     )
 )
 
@@ -547,7 +561,9 @@ class SourceService:
         return source.id
 
     def update(self, source_id: int, draft: SourceDraft, by: int) -> None:
-        """Change everything but the kind. The pages and the rules stay. `SourceBusyError` while
+        """Change everything but the kind. The pages and the rules stay. When contract mode is
+        switched on, the stable links stop until an admin switches them on again: until then
+        anybody may have made them. `SourceBusyError` while
         the source is being removed or gets a new list, which may be one that contract mode, set
         in between, reserves for admins."""
         values = _checked(draft)
@@ -559,11 +575,16 @@ class SourceService:
             if draft.contract or source.contract:
                 _require_admin(session, by)
             before = _blocked(source)
+            stopped = 0
+            if draft.contract and not source.contract:
+                stopped = _stop_feeds(session, source_id, self._now())
             for name, value in values.items():
                 setattr(source, name, value)
-            _leave_domains(session, source_id, set(_blocked(source)) - set(before))
+            _leave_domains(session, source_id, set(_blocked(source)) - set(before), self._now())
             source.updated_at = self._now()
-        _log.info("source_changed", source_id=source_id, contract=draft.contract)
+        _log.info(
+            "source_changed", source_id=source_id, contract=draft.contract, links_stopped=stopped
+        )
 
     def block_domain(self, source_id: int, domain: str) -> None:
         """No hit of this domain any more: the known ones are left out, and new ones do not come
@@ -580,7 +601,7 @@ class SourceService:
             order = SearchOrder.of(source.search)
             order = checked(replace(order, blocked=[*order.blocked, clean]))
             source.search, source.updated_at = order.stored(), self._now()
-            _leave_domains(session, source_id, [clean])
+            _leave_domains(session, source_id, [clean], self._now())
         _log.info("source_domain_blocked", source_id=source_id)
 
     def metadata_mark(self, source_id: int) -> str:
@@ -1008,7 +1029,7 @@ class SourceService:
                 raise NodeNotFoundError
             session.execute(delete(rule).where(rule.source_id == source_id, *rules))
             session.add(rule(source_id=source_id, node=node, origin=origin, take=take))
-            _set_decision(session, pages, take, "rule")
+            _set_decision(session, pages, take, "rule", self._now())
         _log.info("source_node_decided", source_id=source_id, take=take)
 
     def decide_pages(self, source_id: int, page_ids: Collection[int], take: bool) -> None:
@@ -1016,13 +1037,26 @@ class SourceService:
         with self._database.write() as session:
             _source(session, source_id)
             pages = (Page.source_id == source_id, _is_one_of(Page.id, page_ids))
-            _set_decision(session, pages, take, "user")
+            _set_decision(session, pages, take, "user", self._now())
 
     def decide_filtered(self, source_id: int, filter: PageFilter, take: bool) -> None:
         """The same for all pages of a filtered list."""
         with self._database.write() as session:
             _source(session, source_id)
-            _set_decision(session, _matching(source_id, filter), take, "user")
+            _set_decision(session, _matching(source_id, filter), take, "user", self._now())
+
+    def finds_few(self, session: Session, source_id: int, since: datetime) -> bool:
+        """Whether a discovery that began at ``since`` has seen fewer than half of the pages that
+        were known: rather the website is in trouble than that so many are gone at once."""
+        seen = func.count(case((Page.last_seen_at >= since, 1)))
+        query = select(func.count(), seen).where(
+            Page.source_id == source_id,
+            Page.gone_at.is_(None),
+            Page.first_seen_at < since,
+            _CAN_BE_MISSED,
+        )
+        known, found = session.execute(query).one()
+        return bool(2 * found < known)
 
     def note_missing(self, session: Session, source_id: int, since: datetime) -> None:
         """After a complete discovery that began at ``since``, in the transaction of the caller: a
@@ -1197,16 +1231,23 @@ def _blocked(source: Source) -> Sequence[str]:
     return () if source.search is None else SearchOrder.of(source.search).blocked
 
 
-def _leave_domains(session: Session, source_id: int, domains: Collection[str]) -> None:
+def _stop_feeds(session: Session, source_id: int, now: datetime) -> int:
+    works = (Feed.source_id == source_id, Feed.revoked_at.is_(None), Feed.stopped_at.is_(None))
+    stopped = update(Feed).where(*works).values(stopped_at=now, as_of=None, fingerprint=None)
+    return len(session.scalars(stopped.returning(Feed.id)).all())
+
+
+def _leave_domains(
+    session: Session, source_id: int, domains: Collection[str], now: datetime
+) -> None:
     """Leave all pages of these domains out, as a decision of the user: when the domains are
     allowed again, nothing of it holds back new ones."""
     if not domains:
         return
     nodes = session.scalars(select(Page.node).where(Page.source_id == source_id).distinct())
     left = [node for node in nodes if covers(domains, _host(node))]
-    _set_decision(
-        session, [Page.source_id == source_id, _is_one_of(Page.node, left)], False, "user"
-    )
+    pages = [Page.source_id == source_id, _is_one_of(Page.node, left)]
+    _set_decision(session, pages, False, "user", now)
 
 
 def _take_new_hosts(session: Session, source_id: int, rows: Iterable[dict[str, Any]]) -> None:
@@ -1231,11 +1272,13 @@ def _wanted(
     A page that a discovery did not have, though that proves nothing, has no date that counts, so
     it is asked itself. One that has answered 404 is asked again for some time, as long as the
     website or the list still names it."""
-    may_be_same = and_(
+    may_be_same: ColumnElement[bool] = and_(
         Page.read_state.in_(("success", "partial")),
         Page.lastmod.is_not(None),
         Page.lastmod == Page.read_lastmod,
     )
+    if source.kind == "search":  # its date is that of the publication, which never changes
+        may_be_same = false()
     is_named: ColumnElement[bool] = true()
     if since is not None and source.kind == "website":
         is_named = Page.last_seen_at >= since
@@ -1276,10 +1319,14 @@ def _set_decision(
     pages: Iterable[ColumnElement[bool]],
     take: bool,
     by: Literal["rule", "user"],
+    now: datetime,
 ) -> None:
     decision = "selected" if take else "rejected"
+    moves = (Page.decision == "selected") != take
     changes = or_(Page.decision != decision, Page.decided_by.is_distinct_from(by))
     session.execute(
-        update(Page).where(*pages, changes).values(decision=decision, decided_by=by),
+        update(Page)
+        .where(*pages, changes)
+        .values(decision=decision, decided_by=by, moved_at=case((moves, now), else_=Page.moved_at)),
         execution_options={"synchronize_session": False},
     )

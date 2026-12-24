@@ -20,7 +20,7 @@
 <div class="charts">
   {% for chart in charts %}
   <section class="card" id="chart-{{ chart.key }}" aria-labelledby="chart-{{ chart.key }}-title">
-    <h2 id="chart-{{ chart.key }}-title">{{ t("statistics." ~ chart.key) }}</h2>
+    <h2 id="chart-{{ chart.key }}-title">{% if chart.since %}{{ t("statistics." ~ chart.key ~ "_since", day=chart.since) }}{% else %}{{ t("statistics." ~ chart.key) }}{% endif %}</h2>
     <table class="chart" aria-labelledby="chart-{{ chart.key }}-title">
       <tbody>{{ rows(chart.first) }}</tbody>
     </table>

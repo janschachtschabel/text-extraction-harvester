@@ -38,6 +38,7 @@ class Chart:
 
     key: str
     rows: Sequence[Bar]
+    since: str | None = None  # the day from which on it counts, if that needs a word
 
     @property
     def first(self) -> Sequence[Bar]:
@@ -74,15 +75,17 @@ def _charts(request: Request, figures: Figures) -> list[Chart]:
         if number
     ]
     errors = [(error_text(language, code, "what"), number) for code, number in figures.errors]
+    days = [(day_text(request, day), number) for day, number in figures.days]
+    since = None if figures.since is None else day_text(request, figures.since)
     charts = [
         Chart("pages", bars(pages)),
-        Chart("days", bars([(day_text(request, day), number) for day, number in figures.days])),
+        Chart("days", bars(days), since),
         Chart("errors", bars(errors)),
         Chart("fields", _fields(language, figures)),
         Chart("months", _months(language, figures.months)),
     ]
     if user.role == "admin":
-        charts.append(Chart("workers", _workers(language, figures)))
+        charts.append(Chart("workers", _workers(language, figures), since))
     return charts
 
 

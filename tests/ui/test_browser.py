@@ -1404,7 +1404,7 @@ def test_many_hits_stay_short(
         expect(page.locator(".tree .node")).to_have_count(51)
         screens = page.evaluate("document.documentElement.scrollHeight / innerHeight")
         if width != 320:
-            assert screens <= (1.5 if height >= 900 else 1.75 if width >= 720 else 5), screens
+            assert screens <= (1.5 if height >= 900 else 1.75 if width >= 720 else 4.4), screens
         lines = rows.evaluate_all("all => Math.max(...all.map(one => one.clientHeight))")
         assert lines <= 130, lines
 

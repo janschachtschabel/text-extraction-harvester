@@ -31,6 +31,8 @@ _WARNINGS: Final = frozenset(
         "site_api_not_found",
     }
 )
+# A page, or the answer about one, was not there, so the links in it are missing, too.
+PAGE_UNREAD: Final = "page_unread"
 _SITEMAP: Final = re.compile(r"\.xml(\.gz)?$", re.IGNORECASE)
 _DRUPAL_TYPE: Final = re.compile(r"node--([^/?#&=\]]+)|/node/([^/?#]+)")
 # How much a title is worth: that of an API or a feed, the page's own, the text of a link.
@@ -156,6 +158,8 @@ class Collector:
             if result is None or result.data is None or result.data.site is None:
                 if item.index == 0 and result is not None and result.error is not None:
                     self._start_failed(result.error_code or "internal_error")
+                else:
+                    self.warn(PAGE_UNREAD)
                 continue
             data, site = result.data, result.data.site
             for warning in _WARNINGS.intersection(data.warnings):
@@ -204,6 +208,8 @@ class Collector:
             self._add(FoundPage(url, LINK, data.title), _FROM_PAGE)
         elif error in _ROBOTS:
             self._leave_out(url, self._blocked)
+        elif item.index and (data.upstream_status not in (404, 410) or error == "bot_protection"):
+            self.warn(PAGE_UNREAD)
         assert data.site is not None  # noqa: S101 - `take` has looked
         for link in data.site.links or ():
             if link.crawl in _PAGE_LINKS:

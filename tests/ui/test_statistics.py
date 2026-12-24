@@ -88,6 +88,14 @@ def test_every_chart(
     assert "style=" not in page
 
 
+def test_since_when_they_count(app: FastAPI, anna: TestClient, clock: Clock, school: int) -> None:
+    app.state.statistics = Stub(clock, since=date(2026, 12, 18))
+    page = text_of(anna.get("/statistics").text)
+    assert "Read per day since 2026-12-18" in page
+    assert "Read per worker since" in page
+    assert "last 30 days" not in page
+
+
 def test_the_workers_are_for_admins(
     app: FastAPI, ben: TestClient, clock: Clock, school: int
 ) -> None:

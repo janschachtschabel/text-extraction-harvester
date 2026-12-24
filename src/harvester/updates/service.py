@@ -265,11 +265,16 @@ class UpdateService:
                         self._llm_jobs.stop(job_id)
             if before.discovery_id is not None:
                 self._discovery.cancel(before.discovery_id)
+            counts = None
+            if before.state in ("finding", "reading"):  # later it has them already
+                with contextlib.suppress(_OverError):
+                    counts = self._figures(update_id)
             with self._database.write() as session:
                 row = self._row(session, update_id)
                 # It may have gone on to its next step meanwhile.
                 if row.state not in OPEN or _steps(row) == steps:
                     if row.state in OPEN:
+                        row.counts = counts or row.counts
                         _end(session, row, "cancelled", None, self._now())
                     break
         self._wake()

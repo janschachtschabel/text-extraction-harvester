@@ -112,6 +112,9 @@ def _announces_more_than(limit: int, headers: Headers) -> bool:
     return length.isdecimal() and int(length[:20]) > limit
 
 
+HEAD_ONLY: Final = "harvester.head_only"  # in the scope of a request that was HEAD
+
+
 class HeadMiddleware:
     """Pure ASGI middleware that answers HEAD as GET without the body, on every page: uptime
     monitors ask that way, and FastAPI's routes know only the methods they name."""
@@ -129,7 +132,8 @@ class HeadMiddleware:
                 message = {**message, "body": b""}
             await send(message)
 
-        await self.app({**scope, "method": "GET"}, receive, send_without_body)
+        # For routes whose body is a lot of work, which nobody would see.
+        await self.app({**scope, "method": "GET", HEAD_ONLY: True}, receive, send_without_body)
 
 
 type ErrorPage = Callable[[Request, int, str | None], Response]
@@ -163,6 +167,8 @@ class SecurityMiddleware:
                 started = True
                 headers = MutableHeaders(scope=message)
                 headers.update(_HEADERS)
+                if feed:  # also with what the server itself says, such as 416
+                    headers["x-robots-tag"] = "noindex"
                 is_file = message["status"] in (200, 206, 304)
                 if (preview or feed) and is_file:  # its route has said how long it may be kept
                     if headers.get("cache-control", "").startswith("public"):

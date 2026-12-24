@@ -165,7 +165,7 @@ def test_only_what_has_changed(
     exports.start()
     until(lambda: exports.list_exports()[0].state == "ready")
     (file,) = exports.list_exports()
-    assert file.options.since == f"{day}T00:00:00+00:00"
+    assert file.options.since == f"{day}T00:00:00+01:00"
     assert file.options.gone
     page = ben.get(results).text
     assert "only changes since" in text_of(page)

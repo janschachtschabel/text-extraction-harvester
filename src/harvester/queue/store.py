@@ -58,7 +58,8 @@ class ResultHandler(Protocol):
     """Stores what was read. It is called in the transaction that finishes a task (state
     ``done``, ``partial`` or ``failed``), at most once for each finish, and its changes are
     committed with it. When a page was lost for good without an answer, ``result`` is a failure
-    without data. If it raises, its changes are undone and the page counts as failed."""
+    without data. If it raises, its changes are undone and the page counts as failed. It may
+    itself set the task to ``failed``, with a code, when it cannot use what was read."""
 
     def __call__(self, session: Session, task: Task, result: PageResult) -> None: ...
 

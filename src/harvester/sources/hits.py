@@ -2,6 +2,7 @@
 
 from collections.abc import Sequence
 from datetime import UTC, datetime, timedelta
+from ipaddress import ip_address
 from itertools import zip_longest
 from typing import Final
 from urllib.parse import urlsplit
@@ -11,7 +12,8 @@ from harvester.sources.service import FoundPage
 from harvester.sources.urls import clean_url, url_key, without_tracking
 from harvester.workers.client import SearchHit, TimeRange
 
-MAX_SNIPPET: Final = 500  # signs; a library of papers sends whole abstracts
+MAX_TITLE: Final = 300  # signs, as the next one
+MAX_SNIPPET: Final = 500  # a library of papers sends whole abstracts
 # A search engine may ignore the period, and the worker knows no week. One day more than the name
 # says, since many websites name only the day.
 _AGE: Final[dict[Period, timedelta]] = {
@@ -20,6 +22,7 @@ _AGE: Final[dict[Period, timedelta]] = {
     "month": timedelta(days=32),
     "year": timedelta(days=367),
 }
+_INSIDE: Final = frozenset({"localhost", "local", "internal", "intranet", "lan", "home", "corp"})
 _RANGE: Final[dict[Period, TimeRange]] = {
     "day": "day",
     "week": "month",
@@ -42,7 +45,7 @@ class Hits:
         self._since = None if age is None else now - age
         self._seen: set[str] = set()
         self.found = 0  # that fit
-        self.outside = 0  # of another domain, or too old
+        self.outside = 0  # of another domain, too old, or not of the web
         self.first_seen: dict[str, set[str]] = {}  # by term: the keys that ``take`` had not seen
 
     def take(self, answers: Sequence[tuple[str, Sequence[SearchHit]]]) -> list[FoundPage]:
@@ -69,18 +72,17 @@ class Hits:
             return None
         self._seen.add(key)
         self.first_seen[term].add(key)
-        if not self._fits(urlsplit(url).netloc, hit.published):
+        if not is_public(urlsplit(url).hostname or "") or not self._fits(
+            urlsplit(url).netloc, hit.published
+        ):
             self.outside += 1
             return None
-        snippet = " ".join((hit.snippet or "").split())
-        if len(snippet) > MAX_SNIPPET:
-            snippet = snippet[: MAX_SNIPPET - 1].rstrip() + "…"
         return FoundPage(
             url,
             f"search:{term}",
-            None if hit.title.strip() == hit.url.strip() else hit.title,
+            None if hit.title.strip() == hit.url.strip() else _short(hit.title, MAX_TITLE),
             lastmod=hit.published,
-            snippet=snippet or None,
+            snippet=_short(hit.snippet or "", MAX_SNIPPET),
         )
 
     def _fits(self, host: str, published: str | None) -> bool:
@@ -89,6 +91,26 @@ class Hits:
             return False
         moment = _moment(published)
         return self._since is None or moment is None or moment >= self._since
+
+
+def _short(text: str, most: int) -> str | None:
+    """On one line; None if there is nothing."""
+    text = " ".join(text[: 10 * most].split())
+    return (text if len(text) <= most else f"{text[: most - 1].rstrip()}…") or None
+
+
+def is_public(host: str) -> bool:
+    """Whether a host can be one of the web, by its name alone: no search engine should name a
+    printer or a server beside a worker."""
+    host = host.rstrip(".")
+    try:
+        return ip_address(host).is_global
+    except ValueError:
+        pass
+    last = host.rpartition(".")[2]
+    # A last part with a number makes it an address in an old form, such as 127.1.
+    is_number = last.isdigit() or last.startswith("0x")
+    return "." in host and not is_number and last not in _INSIDE
 
 
 def _moment(text: str | None) -> datetime | None:

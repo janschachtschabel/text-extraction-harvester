@@ -77,6 +77,13 @@ def may_change(source: SourceView, user: UserView) -> bool:
     return user.role == "admin" or not source.contract
 
 
+def links_to_stop(request: Request, source: SourceView) -> int:
+    """The stable links that contract mode would stop."""
+    if source.contract:
+        return 0
+    return sum(not one.is_stopped for one in request.app.state.feeds.list(source.id))
+
+
 def is_being_removed(request: Request, source: SourceView) -> bool:
     """Whether a removal is at work, and not one that was broken off."""
     return source.removing_at is not None and source.id in queue_of(request).changing_sources

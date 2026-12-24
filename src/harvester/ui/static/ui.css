@@ -1505,6 +1505,13 @@ div.notice {
   line-clamp: 2;
 }
 
+/* 25 hits are long enough on a phone; the title leads to the page. */
+@media (max-width: 719.98px) {
+  .snippet {
+    display: none;
+  }
+}
+
 .with-text {
   text-decoration: none;
 }

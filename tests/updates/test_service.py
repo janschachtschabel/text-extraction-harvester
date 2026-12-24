@@ -22,6 +22,7 @@ from harvester.sources.errors import (
     SourceNotFoundError,
 )
 from harvester.sources.models import Discovery
+from harvester.sources.search import SearchOrder
 from harvester.sources.service import FoundPage, SourceDraft
 from harvester.updates import service as service_module
 from harvester.updates.models import Change
@@ -334,6 +335,119 @@ def test_missing_twice_in_a_row(tools: Updates, fake: FakeWorker) -> None:
     run(test)
 
 
+def test_a_page_that_fails_in_a_search_proves_nothing(tools: Updates, fake: FakeWorker) -> None:
+    async def test() -> None:
+        articles = [(f"{HOME}{n}", str(n)) for n in range(4)]
+        more = [(f"{HOME}x{n}", str(n)) for n in range(9)]
+        home = FakePage("H", [(f"{HOME}news", "News"), *more])
+        pages = {HOME: home} | _leaves(articles + more)
+        fake.sites[HOST] = FakeSite(pages | {f"{HOME}news": FakePage("News", articles)})
+        source_id = tools.website()
+        async with tools.running():
+            await tools.update(source_id)
+            broken = FakePage(error="target_http_error", status=503)
+            fake.sites[HOST] = FakeSite(pages | {f"{HOME}news": broken})
+            for _ in range(3):
+                view = await tools.update(source_id)
+                assert view.figures.gone == 0
+            latest = tools.discoveries.latest(source_id)
+            assert latest
+            assert (latest.warnings[1:], latest.is_complete) == (["page_unread"], False)
+            assert {one.missed for one in tools.pages().values()} == {0}
+            # One that the website does not have any more is no such failure.
+            fake.sites[HOST] = FakeSite(pages)
+            views = [await tools.update(source_id) for _ in range(2)]
+            assert [one.figures.gone for one in views] == [0, 4]
+
+    run(test)
+
+
+@pytest.mark.parametrize("dated", [True, False])
+def test_the_same_page_instead_of_every_page(tools: Updates, fake: FakeWorker, dated: bool) -> None:
+    """The website says 200 and that it will be back soon, and has no sitemap meanwhile."""
+
+    async def test() -> None:
+        paths = [f"p{n:02}" for n in range(20)]
+        good = site(dict.fromkeys(paths, "2026-01-01" if dated else None))
+        fake.sites[HOST] = good
+
+        def works() -> None:
+            for path in ("", *paths):
+                fake.outcomes[f"{HOME}{path}"] = text(f"Text von {path}", f"Seite {path}")
+
+        works()
+        source_id = tools.website()
+        async with tools.running():
+            await tools.update(source_id)
+            fake.sites[HOST] = FakeSite({HOME: FakePage("Wartung")})
+            for path in ("", *paths):
+                fake.outcomes[f"{HOME}{path}"] = text("Wir sind bald zurück", "Wartung")
+            view = await tools.update(source_id)
+            assert tools.figures(view.id) == {"changed": 3, "failed": 18}
+            latest = tools.discoveries.latest(source_id)
+            assert latest
+            assert (latest.warnings[1:], latest.is_complete) == (["few_pages_found"], False)
+            (reading,) = tools.store.runs(run_id=view.run_id)
+            assert reading.errors == {"same_text": 18}
+            again = await tools.update(source_id)
+            assert again.figures.gone == 0
+
+            # All are read again, also those that have the text of the error now.
+            works()
+            fake.sites[HOST] = good
+            visited(fake)
+            await tools.update(source_id)
+            assert visited(fake) == ["", *paths]
+        found = tools.records.records(source_id, RecordFilter()).items
+        assert {tools.records.get(one.id).content for one in found} == {
+            f"Text von {path}" for path in ("", *paths)
+        }
+        assert {(one.read_state, one.gone_at) for one in tools.pages().values()} == {
+            ("success", None)
+        }
+
+    run(test)
+
+
+def test_a_search_order_is_updated_five_times(tools: Updates, fake: FakeWorker) -> None:
+    """The same hits every day: none of them is missed, and each is read again."""
+
+    async def test() -> None:
+        url = "https://hits.example/{}".format
+        dated = {"url": url("dated"), "published": "2026-12-01"}
+        fake.hits["climate"] = [url("a"), url("b"), dated]
+        order = SearchOrder(("climate",), take="all")
+        draft = SourceDraft("search", search=order, pages_per_minute=6000, pages_at_once=200)
+        source_id = tools.sources.create(draft, 1)
+        async with tools.running():
+            first = await tools.update(source_id)
+            assert tools.figures(first.id) == {"new": 3}
+            for _ in range(4):
+                visited(fake)
+                await tools.later(days=1)
+                view = await tools.update(source_id)
+                assert (view.state, tools.figures(view.id)) == ("done", {"unchanged": 3})
+                assert visited(fake) == ["a", "b", "dated"]
+                latest = tools.discoveries.latest(source_id)
+                assert latest
+                assert (latest.state, latest.is_complete) == ("finished", False)
+            pages = tools.pages(source_id).values()
+            assert {(one.missed, one.gone_at) for one in pages} == {(0, None)}
+
+            # What the website says about the page itself counts, whatever date the hit has.
+            fake.outcomes[url("dated")] = text("Etwas anderes")
+            fake.outcomes[url("a")] = GONE
+            view = await tools.update(source_id)
+            assert tools.figures(view.id) == {"changed": 1, "unchanged": 1, "gone": 1}
+            fake.hits["climate"] = []
+            for _ in range(3):
+                view = await tools.update(source_id)
+                assert tools.figures(view.id) == {"unchanged": 2}
+        assert tools.pages(source_id)["a"].gone_by == "answer"
+
+    run(test)
+
+
 def test_a_page_of_a_feed_is_not_missed(tools: Updates, fake: FakeWorker) -> None:
     """A feed names only the last pages. They are asked themselves instead."""
 
@@ -469,6 +583,27 @@ def test_a_cancelled_update_ends_its_step(tools: Updates, fake: FakeWorker, stat
             await tools.passes(60)
             assert tools.view(update_id).state == "cancelled"
             assert (await tools.update(source_id)).state == "done"
+
+    run(test)
+
+
+def test_a_cancelled_update_says_what_it_has_read(tools: Updates, fake: FakeWorker) -> None:
+    async def test() -> None:
+        source_id = tools.list_of(*(str(n) for n in range(30)))
+        async with tools.running():
+            await tools.update(source_id)
+            for n in range(30):
+                fake.outcomes[f"https://list.example/{n}"] = text(f"Neu {n}")
+            tools.set_source(source_id, pages_per_minute=5)
+            update_id = tools.updates.begin(source_id, 1)
+            await tools.sees(lambda: tools.view(update_id).run_id)
+            run_id = tools.view(update_id).run_id or 0
+            await tools.sees(lambda: tools.counts(run_id).get("done"))
+            tools.updates.cancel(update_id)
+        read = tools.counts(run_id)["done"]
+        assert 0 < read < 30
+        view = tools.view(update_id)
+        assert (view.state, tools.figures(update_id)) == ("cancelled", {"changed": read})
 
     run(test)
 

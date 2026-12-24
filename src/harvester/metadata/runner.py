@@ -247,6 +247,7 @@ def _differences(session: Session, done: Sequence[Mapping[str, Any]]) -> list[Di
             .where(Record.first_read_at < Run.created_at)
         )
     }
+    asked = _asked_before(session, before)
     found = []
     for one in done:
         known = before.get(one["record"])
@@ -260,9 +261,26 @@ def _differences(session: Session, done: Sequence[Mapping[str, Any]]) -> list[Di
         for key in keys:
             sides = _side(old.get(key)), _side(new.get(key))
             # A field with one of these keys would repeat what the reading has noted.
-            if value_of(sides[0]) != value_of(sides[1]) and key not in (CONTENT, TITLE):
-                found.append(Difference(known.record_id, known.cause_run_id, key, *sides))
+            if value_of(sides[0]) == value_of(sides[1]) or key in (CONTENT, TITLE):
+                continue
+            is_answer = sides[0] is None and (sides[1] or {}).get("origin") == "llm"
+            if is_answer and known.record_id not in asked:
+                continue  # nobody knows what it would have said about the page of before
+            found.append(Difference(known.record_id, known.cause_run_id, key, *sides))
     return found
+
+
+def _asked_before(session: Session, record_ids: Collection[int]) -> set[int]:
+    """Those of the records about which a language model had answered before the run that has read
+    them now."""
+    query = (
+        select(LlmAnswer.record_id)
+        .join(RecordMetadata, RecordMetadata.record_id == LlmAnswer.record_id)
+        .join(Run, Run.id == RecordMetadata.cause_run_id)
+        .where(LlmAnswer.record_id.in_(record_ids))
+        .where(func.coalesce(LlmAnswer.first_at, LlmAnswer.at) < Run.created_at)
+    )
+    return set(session.scalars(query))
 
 
 def _side(value: Mapping[str, Any] | None) -> dict[str, Any] | None:

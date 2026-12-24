@@ -101,11 +101,17 @@ def domain_of(text: str) -> str | None:
     """The domain that a user means: a name or an address of it, without ``www.``."""
     url = clean_url(text.strip().removeprefix("*."))
     host = None if url is None else urlsplit(url).hostname
-    return None if host is None or "." not in host else host.removeprefix("www.")
+    return None if host is None or "." not in host else _bare(host)
+
+
+def _bare(host: str) -> str:
+    """Without ``www.``, unless that is the name itself: of www.de only "de" is left."""
+    short = host.removeprefix("www.")
+    return short if "." in short else host
 
 
 def covers(domains: Collection[str], host: str) -> bool:
     """Whether ``host``, which may have a port, is one of the domains or lies below one."""
     name = host.rpartition(":")[0] if host.rpartition(":")[2].isdigit() else host
-    parts = name.removeprefix("www.").split(".")
+    parts = _bare(name).split(".")
     return any(".".join(parts[start:]) in domains for start in range(len(parts)))

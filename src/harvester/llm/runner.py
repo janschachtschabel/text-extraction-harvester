@@ -33,7 +33,7 @@ from functools import partial
 from typing import Any, Final, cast
 
 import structlog
-from sqlalchemy import exists, or_, select, update
+from sqlalchemy import exists, func, or_, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
@@ -1040,6 +1040,7 @@ class LlmRunner:
             "at": self._now(),
         }
         new = insert(LlmAnswer).values(record_id=call.record_id, stage=call.ask.stage, **values)
+        values["first_at"] = func.coalesce(LlmAnswer.first_at, LlmAnswer.at)
         session.execute(
             new.on_conflict_do_update(index_elements=["record_id", "stage"], set_=values)
         )

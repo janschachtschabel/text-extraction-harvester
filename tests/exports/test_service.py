@@ -239,7 +239,7 @@ def test_the_metadata(
     sources.replace_list(source_id, pages, 1)
     runner._compute_some()
 
-    document = json.loads(built(exports, source_id, only="all").read_bytes())
+    document = json.loads(built(exports, source_id, only="all", gone=True).read_bytes())
     assert document["set"] == "Set v2"
     records = document["records"]
     assert [one["metadata_set"] for one in records] == ["Set v2", "Set v2", "Set v1", "Set v1"]
@@ -249,7 +249,7 @@ def test_the_metadata(
     assert records[3]["metadata"] == {"old": "O"}
 
     def header_of(**options: Any) -> list[str]:
-        file = built(exports, source_id, "csv", only="all", **options)
+        file = built(exports, source_id, "csv", only="all", gone=True, **options)
         with file.open(newline="", encoding="utf-8-sig") as f:
             return next(csv.reader(f, delimiter=";"))
 
@@ -276,7 +276,9 @@ def test_which_records(sources: SourceService, source_id: int, exports: ExportSe
     sources.replace_list(source_id, [FoundPage(f"{SITE}{n}", "file") for n in (1, 2, 4)], 1)
 
     assert urls(built(exports, source_id)) == ["1", "4"]
-    assert urls(built(exports, source_id, only="all")) == ["1", "2", "3", "4"]
+    assert urls(built(exports, source_id, only="all")) == ["1", "2", "4"]
+    assert urls(built(exports, source_id, gone=True)) == ["1", "3", "4"]
+    assert urls(built(exports, source_id, only="all", gone=True)) == ["1", "2", "3", "4"]
 
 
 def test_only_what_has_changed(
@@ -291,7 +293,8 @@ def test_only_what_has_changed(
     built(exports, source_id)
     clock.advance(days=2)
     since = clock()
-    assert exports.last_ready(source_id) == since - timedelta(days=2)
+    # What was read just before may have been stored only after it.
+    assert exports.last_ready(source_id) == since - timedelta(days=2, minutes=2)
 
     add_records(database, clock, source_id, range(7, 8))
     with database.write() as session:
@@ -301,7 +304,7 @@ def test_only_what_has_changed(
         mark_due(session, select(Record.id))  # but of most the values stay the same
     runner._compute_some()
     sources.replace_list(source_id, [FoundPage(f"{SITE}{n}", "file") for n in (1, 2, 3, 4, 7)], 1)
-    sources.decide_pages(source_id, [6], take=False)
+    sources.decide_pages(source_id, [3, 6], take=False)
 
     def found(**options: Any) -> dict[str, str]:
         path = built(exports, source_id, content=False, **options)
@@ -312,13 +315,19 @@ def test_only_what_has_changed(
 
     day = since.isoformat()
     assert found(since=day) == {"1": "changed", "2": "changed", "7": "new"}
-    some = {"1": "changed", "2": "changed", "5": "gone", "7": "new"}
-    assert found(since=day, gone=True) == some
-    assert found(since=day, only="all") == some | {"6": "gone"}
+    some = {"1": "changed", "2": "changed", "7": "new"}
+    left = {"5": "gone", "6": "gone"}
+    assert found(since=day, gone=True) == some | left | {"3": "deselected"}
+    assert found(since=day, only="all") == some | {"3": "changed"}
+    assert found(since=day, only="all", gone=True) == some | left | {"3": "changed"}
     everything = found(gone=True)
-    assert everything == {"1": "unchanged", "5": "gone"} | dict.fromkeys("2347", "new")
-    file_name = exports.list_exports()[2].file_name
+    assert everything == {"1": "unchanged", "5": "gone"} | dict.fromkeys("247", "new")
+    file_name = exports.list_exports()[3].file_name
     assert file_name == "schoene-liste-since-2026-12-26-to-2026-12-26.json"
+    # The days are those of the user who has asked.
+    built(exports, source_id, since="2026-12-26T00:00:00+14:00")
+    file_name = exports.list_exports()[0].file_name
+    assert file_name == "schoene-liste-since-2026-12-26-to-2026-12-27.json"
 
 
 def test_a_failed_second_reading_keeps_the_record(

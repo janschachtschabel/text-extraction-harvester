@@ -25,6 +25,7 @@ class FakePage:
     links: Sequence[tuple[str, str]] = ()  # absolute address and text
     error: str | None = None  # the page fails with this code
     final_url: str | None = None  # after a redirect, also when the page there fails
+    status: int | None = None  # what the website answers when the page fails; None: nothing
 
 
 @dataclass(frozen=True)
@@ -106,7 +107,7 @@ class _Crawl:
     def _page(self, url: str) -> FakePage:
         if self.enforce and url in self.site.blocked:
             return FakePage(error="blocked_by_robots")
-        return self.site.pages.get(url, FakePage(error="target_http_error"))
+        return self.site.pages.get(url, FakePage(error="target_http_error", status=404))
 
     def _append(self, one: _Todo) -> tuple[int, bool]:
         """The index of the item, and whether it is a new one."""
@@ -159,7 +160,9 @@ class _Crawl:
             if self.body["apis"] and not page.error:
                 apis = self._append_apis(origin)
         if page.error:
-            return self._item(one, error=page.error, final_url=page.final_url, apis=apis)
+            item = self._item(one, error=page.error, final_url=page.final_url, apis=apis)
+            item.data["upstream_status"] = page.status
+            return item
         links = [self._link(url, text, index, one.depth + 1) for url, text in page.links]
         reached = any(link["crawl"] == "max_pages" for link in links)
         return self._item(

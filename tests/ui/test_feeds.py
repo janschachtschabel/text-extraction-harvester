@@ -161,6 +161,39 @@ def test_a_contract_source(
     assert len(feeds.list(school)) == 2
 
 
+def test_a_contract_stops_the_links(
+    app: FastAPI,
+    anna: TestClient,
+    ben: TestClient,
+    feeds: FeedService,
+    link: str,
+    school: int,
+) -> None:
+    settings, path = f"/sources/{school}/settings", f"/sources/{school}/feeds"
+    warning = "1 stable link of this source stops"
+    assert warning in text_of(anna.get(settings).text)
+    assert warning not in text_of(ben.get(settings).text)  # who cannot switch it on
+    form = {"name": "School", "start_url": SITE, "scope": "host", "max_pages": "9", "depth": "1"}
+    form |= {"format": "text", "mode": "auto", "pages_per_minute": "60", "pages_at_once": "8"}
+    form |= {"contract": "on", "contract_note": "Mail"}
+    assert anna.post(settings, data=form).status_code == 303
+    assert browse(app).get(link).status_code == 404
+    assert warning not in text_of(anna.get(settings).text)
+
+    page = ben.get(path).text
+    assert "Stopped" in text_of(page)
+    (view,) = feeds.list(school)
+    assert f"{view.id}/resume" not in page
+    assert ben.post(f"{path}/{view.id}/resume").status_code == 403
+    assert f"{path}/{view.id}/resume" in anna.get(path).text
+    answer = anna.post(f"{path}/{view.id}/resume")
+    assert (answer.status_code, answer.headers["location"]) == (303, path)
+    until(lambda: feeds.list(school)[0].as_of)
+    assert browse(app).get(link).status_code == 200
+    assert "Stopped" not in text_of(anna.get(path).text)
+    assert anna.post(f"{path}/{view.id}/resume").status_code == 303  # two clicks
+
+
 # The address
 
 
@@ -228,7 +261,9 @@ def test_nothing_new(app: FastAPI, link: str, clock: Clock) -> None:
             assert answer.headers["etag"] == etag
             assert answer.headers["cache-control"] == "private, no-cache"
         as_of = clock() - timedelta(minutes=2)
-        for moment, status in ((as_of, 304), (as_of - timedelta(seconds=1), 200)):
+        # Only our own date counts: the clock of a program says nothing about our file.
+        second = timedelta(seconds=1)
+        for moment, status in ((as_of, 304), (as_of - second, 200), (as_of + second, 200)):
             known = {"if-modified-since": format_datetime(moment, usegmt=True)}
             assert client.get(path, headers=known).status_code == status
             assert client.get(path, headers=known | {"if-none-match": '"x"'}).status_code == 200
@@ -250,6 +285,37 @@ def test_since(app: FastAPI, link: str) -> None:
         answer = client.get(link, params={"since": bad})
         assert answer.status_code == 400
         assert "2026-12-01" in answer.text
+
+
+def test_only_the_head_and_a_part_that_is_not_there(app: FastAPI, link: str) -> None:
+    client = browse(app)
+    for path in (link, f"{link}?since=2026-12-01"):
+        whole, head = client.get(path), client.head(path)
+        assert (head.status_code, head.content) == (200, b"")
+        names = ("etag", "last-modified", "content-type", "content-disposition", "x-robots-tag")
+        assert [head.headers[one] for one in names] == [whole.headers[one] for one in names]
+    assert client.head(link).headers["content-length"] == str(len(client.get(link).content))
+    assert "content-length" not in client.head(f"{link}?since=2026-12-01").headers
+    known = {"if-none-match": client.get(link).headers["etag"]}
+    assert client.head(link, headers=known).status_code == 304
+    answer = client.get(link, headers={"range": "bytes=99999999-"})
+    assert (answer.status_code, answer.headers["x-robots-tag"]) == (416, "noindex")
+
+
+@pytest.mark.parametrize("more", ["", "?since=2026-12-01"])
+def test_a_link_that_is_switched_off_while_it_is_answered(
+    app: FastAPI, link: str, school: int, monkeypatch: pytest.MonkeyPatch, more: str
+) -> None:
+    open_ = FeedService.open
+
+    def late(self: FeedService, token: str) -> Any:
+        found = open_(self, token)
+        self.revoke(school, self.list(school)[0].id, 1)
+        return found
+
+    monkeypatch.setattr(FeedService, "open", late)
+    answer = browse(app).get(link + more)
+    assert (answer.status_code, answer.headers["x-robots-tag"]) == (404, "noindex")
 
 
 def test_unknown_and_revoked_links_look_alike(

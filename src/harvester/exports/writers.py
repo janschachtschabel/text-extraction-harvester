@@ -13,7 +13,7 @@ import unicodedata
 import zipfile
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, BinaryIO, Final, Literal
 
@@ -45,7 +45,9 @@ class ExportOptions:
     evidence_word: str = "Beleg"  # as ``origin_word``
     base_url: str = ""  # of this service, before the address of a preview
     since: str | None = None  # a moment in ISO 8601: only what is new, changed or gone since then
-    gone: bool = False  # also the pages that are not there any more, with this status
+    # Also the pages that are not there any more, with this status; with ``since`` those, too, that
+    # were left out ("deselected").
+    gone: bool = False
 
 
 @dataclass(frozen=True)
@@ -88,7 +90,7 @@ class ExportRecord:
     imported: Mapping[str, str]
     preview: Path | None = None  # the file of the screenshot, which only an archive has
     # Exactly, and in no format: when it was read first, and the last change of the page, of its
-    # metadata, or that it went.
+    # metadata, or that it went, came back, was left out or selected again.
     first_read_at: datetime | None = None
     changed_at: datetime | None = None
 
@@ -128,7 +130,7 @@ def _json(value: object) -> bytes:
 
 
 def moment_text(moment: datetime) -> str:
-    return f"{moment:%Y-%m-%dT%H:%M:%SZ}"
+    return f"{moment.astimezone(UTC):%Y-%m-%dT%H:%M:%SZ}"
 
 
 def document_start(values: Mapping[str, Any]) -> bytes:
@@ -263,7 +265,7 @@ def _with_files(
             with contextlib.suppress(FileNotFoundError):
                 archive.write(record.preview, f"bilder/{name}.webp", zipfile.ZIP_STORED)
                 entry = {"screenshot_file": f"bilder/{name}.webp"} | entry
-        if options.content:
+        if options.content and (record.content or record.status not in ("gone", "deselected")):
             ending = "md" if record.content_format == "markdown" else "txt"
             entry = {"file": f"texte/{name}.{ending}"} | entry
             text = f"{record.url}\n\n{record.content}"

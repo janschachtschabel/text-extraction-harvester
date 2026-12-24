@@ -349,6 +349,72 @@ def test_the_id_of_a_removed_record_is_not_used_again(
     assert record(database).id > first
 
 
+def read_together(database: Database, clock: Clock, *texts: str) -> list[tuple[str, str | None]]:
+    """One run that finds these texts at the pages 1, 2 ...; what the queue and the page say."""
+    said = []
+    with database.write() as session:
+        run = Run(
+            **{"title": "Run", "kind": "harvest", "state": "active", "contract": False},
+            **{"options": {"format": "markdown"}, "pages_per_minute": 60, "pages_at_once": 8},
+            created_at=clock(),
+        )
+        session.add(run)
+        session.flush()
+        for page_id, content in enumerate(texts, 1):
+            task = Task(run_id=run.id, page_id=page_id, finished_at=clock(), state="done")
+            store_result(session, task, read(content=content, word_count=len(content.split())))
+            one = session.get_one(Page, page_id)
+            assert (task.state == "failed") == (one.read_state == "failed")
+            assert task.error_code == one.error_code
+            said.append((one.read_state or "", one.error_code))
+    return said
+
+
+@pytest.fixture
+def six(database: Database, clock: Clock, source_id: int) -> None:
+    pages = [FoundPage(f"{SITE}{name}", "file") for name in "abcdef"]
+    SourceService(database, clock).replace_list(source_id, pages, 1)
+
+
+def texts_of(database: Database) -> list[str]:
+    with database.read() as session:
+        query = select(RecordText.content).join(Record).order_by(Record.page_id)
+        return list(session.scalars(query))
+
+
+GOOD, SAME = ("success", None), ("failed", "same_text")
+
+
+def test_an_error_page_takes_three_texts_at_most(
+    database: Database, clock: Clock, six: None
+) -> None:
+    assert read_together(database, clock, *"abcdef") == [GOOD] * 6
+    assert read_together(database, clock, *["Back  soon"] * 5, "f") == [GOOD] * 3 + [SAME] * 2 + [
+        GOOD
+    ]
+    assert texts_of(database) == ["Back  soon"] * 3 + ["d", "e", "f"]
+    # The three are asked again whatever the date of the website says.
+    assert read_together(database, clock, *"abcdef") == [GOOD] * 6
+    assert texts_of(database) == list("abcdef")
+
+
+def test_texts_that_were_the_same_before_may_change_together(
+    database: Database, clock: Clock, six: None
+) -> None:
+    assert read_together(database, clock, *["Old"] * 5, "f") == [GOOD] * 6
+    assert read_together(database, clock, *["New"] * 5, "New") == [GOOD] * 5 + [SAME]
+    # Each of these is another one, and a page that has the text already loses nothing.
+    assert read_together(database, clock, "New", "New", *"abcd") == [GOOD] * 6
+    assert read_together(database, clock, *["New"] * 6) == [GOOD] * 5 + [SAME]
+
+
+def test_the_texts_of_before_the_upgrade_count(database: Database, clock: Clock, six: None) -> None:
+    read_together(database, clock, *"abcdef")
+    with database.write() as session:
+        session.execute(update(Record).values(text_hash=None))
+    assert read_together(database, clock, *["x"] * 6) == [GOOD] * 3 + [SAME] * 3
+
+
 # Reading
 
 

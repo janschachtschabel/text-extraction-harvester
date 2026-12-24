@@ -24,6 +24,7 @@
   {{ checkbox("preview_public", t("reading.preview_public"), form["preview_public"] == "on", t("reading.preview_public_hint")) }}
   {% if user.role == "admin" and source.kind != "search" %}
   {{ checkbox("contract", t("reading.contract"), form["contract"] == "on", t("reading.contract_hint")) }}
+  {% if links %}<p class="notice notice-warn">{{ tn("reading.contract_links", links) }}</p>{% endif %}
   {{ text_area("contract_note", t("reading.contract_note"), problem, value=form["contract_note"], hint=t("reading.contract_note_hint"), rows=3) }}
   {% endif %}
 </details>

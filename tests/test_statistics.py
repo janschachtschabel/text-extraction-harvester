@@ -223,6 +223,60 @@ def test_the_days_and_the_workers(
     assert berlin.days == [(date(2026, 12, 24), 3), (date(2026, 11, 25), 1)]
 
 
+def add_tasks(session: Session, source_id: int, *ended: datetime) -> None:
+    run = Run(
+        **{"title": "x", "kind": "harvest", "state": "finished", "options": {}},
+        **{"contract": False, "pages_per_minute": 1, "pages_at_once": 1},
+        **{"created_at": NOW, "source_id": source_id},
+    )
+    session.add(run)
+    session.flush()
+    rows = [
+        {"run_id": run.id, "state": "done", "finished_at": at, "position": n}
+        | {"url": "x", "host": "x"}
+        for n, at in enumerate(ended)
+    ]
+    session.execute(insert(Task), rows)
+
+
+def test_a_day_of_a_zone_with_a_half_hour(
+    database: Database, clock: Clock, sources: tuple[int, int]
+) -> None:
+    before = datetime(2026, 12, 23, 18, 29, tzinfo=UTC)
+    with database.write() as session:
+        add_tasks(session, sources[0], before, before + timedelta(minutes=2))
+    for zone in ("Asia/Kolkata", "Asia/Kathmandu"):
+        found = Statistics(database, clock, ZoneInfo(zone)).figures(sources[0], 20)
+        assert found
+        midnight = zone == "Asia/Kolkata"
+        assert dict(found.days) == (
+            {date(2026, 12, 24): 1, date(2026, 12, 23): 1} if midnight else {date(2026, 12, 24): 2}
+        )
+
+
+@pytest.mark.parametrize(
+    ("keep", "since"),
+    [(None, None), (90, None), (30, None), (7, date(2026, 12, 18)), (1, date(2026, 12, 24))],
+)
+def test_they_say_since_when_they_count(
+    database: Database,
+    clock: Clock,
+    sources: tuple[int, int],
+    keep: int | None,
+    since: date | None,
+) -> None:
+    """Older pages may be cleaned up already, so that a day would have too few."""
+    with database.write() as session:
+        add_tasks(session, sources[0], *(NOW - timedelta(days=n) for n in range(29)))
+    span = None if keep is None else timedelta(days=keep)
+    found = Statistics(database, clock, keep=span).figures(sources[0], 20)
+    assert found
+    assert found.since == since
+    first = since or date(2026, 11, 26)
+    assert min(day for day, _ in found.days) == first
+    assert found.workers == [WorkerFigure(None, len(found.days), 0)]
+
+
 def test_the_cost(database: Database, clock: Clock, sources: tuple[int, int]) -> None:
     first, second = sources
     jobs = [

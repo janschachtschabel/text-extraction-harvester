@@ -15,8 +15,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   have left out, and at most as many hits as you allow. "Never this domain" keeps a website out, and
   one that brings good hits becomes a source of its own.
 - Stable links: another program fetches the newest data of a source at an address that is shown only
-  once, without logging in, and with `?since=` only what has changed. The data renew themselves, and
-  a link can be switched off at any time.
+  once, without logging in, and with `?since=` only what has changed, with every page that has come,
+  gone or been left out. The data renew themselves, and a link can be switched off at any time. When
+  an agreement is entered for a source, its links stop until an admin switches them on again.
+- A website that shows the same text at every address, such as "We will be back soon", replaces at
+  most three texts in an update. The other pages keep theirs and are read again by the next one.
 - Files with only what has changed since the last file or a certain day, and with the pages that no
   longer exist. The JSON files say when a page was first read and last changed.
 - Statistics for a source and for all of them: pages by state, pages read per day, reasons of errors,
