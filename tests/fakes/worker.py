@@ -4,8 +4,9 @@
         worker.outcomes["https://example.org/a"] = [failed("timeout", retryable=True), done()]
         client = WorkerClient(worker.url, worker.key)
 
-It serves ``GET /v1/info``, ``POST /v1/batch``, ``POST /v1/extract``, ``POST /v1/site-structure``
-and ``GET`` and ``DELETE /v1/jobs/{id}`` from a thread of its own.
+It serves ``GET /v1/info``, ``POST /v1/batch``, ``POST /v1/extract``, ``POST /v1/screenshot``,
+``POST /v1/site-structure``, ``GET`` and ``DELETE /v1/jobs/{id}`` and the pictures of the
+screenshots, ``GET /v1/jobs/{id}/artifacts/{name}``, from a thread of its own.
 Every body is checked against the stored API description, as the service does
 it (422), and the refusals of the service are the same: 401, 403 for a ``compliance`` that the key
 may not choose (``features["compliance_choice"]`` and ``["compliance_default"]``), 400 without
@@ -26,9 +27,12 @@ jobs, 404 for an unknown job.
   page. ``site_max_depth`` and ``site_max_pages``: over them the service answers 422;
 - ``delays``: seconds by address that an item of a site structure takes longer, while the later ones
   go on. Only for one that finds nothing: the service adds what an item finds at the end;
+- ``shot_outcomes``: as ``outcomes``, for screenshots; ``pictures``: the bytes of the picture by
+  address, `PICTURE` without an entry; ``shot_seconds``: real seconds that a screenshot takes;
 - ``page_items``: a page of a job ends after so many items, as in the service when they are large;
 - ``answer``: an `Answer` that replaces every answer of the service (HTML, a 503, a redirect), and
-  ``answers``: the same for one route, by method and path: ``("GET", "/v1/jobs/{id}")``;
+  ``answers``: the same for one route, by method and path: ``("GET", "/v1/jobs/{id}")`` or
+  ``("GET", "/v1/jobs/{id}/artifacts/{name}")``;
 - ``drop_after_accept``: a batch is accepted, and then the connection breaks off.
 
 **What a test can do:** ``hold()`` lets no page finish until ``release()``, and a job without a
@@ -36,11 +40,13 @@ finished page is ``queued`` meanwhile; ``die()`` closes the port and all connect
 ``revive()``, which keeps the jobs, as the service does; ``forget_jobs()`` loses them.
 
 **What a test can see:** ``visits`` (every page with its host and the time it was started, by
-``clock``), ``page_times(host)``, ``batches``, ``structures`` and ``extracts`` (the bodies
-accepted), ``calls`` (every request).
+``clock``), ``page_times(host)``, ``batches``, ``structures``, ``extracts`` and ``screenshots``
+(the bodies accepted), ``shots`` (the visits for screenshots, which are in ``visits``, too) and
+``most_shots`` (at once), ``calls`` (every request).
 ``wait_for(condition)`` waits until a request made it true; no test needs to sleep.
 """
 
+import asyncio
 import json
 import math
 import re
@@ -52,6 +58,7 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, Final, Self
 from urllib.parse import urlsplit
 
@@ -65,6 +72,7 @@ from starlette.types import Receive, Scope, Send
 from fakes import contract
 from fakes.site import FakePage, FakeSite, crawl
 
+PICTURE: Final = (Path(__file__).parent / "preview.webp").read_bytes()  # 800 by 500
 _VERSION: Final = contract.SPEC["info"]["version"]
 _WAIT_SECONDS: Final = 10
 _WINDOW_SECONDS: Final = 60
@@ -250,6 +258,14 @@ class FakeWorker:
         self.batches: list[dict[str, Any]] = []
         self.structures: list[dict[str, Any]] = []
         self.extracts: list[dict[str, Any]] = []
+        self.screenshots: list[dict[str, Any]] = []
+        self.shots: list[Visit] = []
+        self.shot_outcomes: dict[str, list[Outcome]] = {}
+        self.shot_seconds = 0.0
+        self.most_shots = 0
+        self._shots_now = 0
+        self.pictures: dict[str, bytes] = {}
+        self._files: dict[str, bytes] = {}  # by the job of the screenshot
         self.calls: list[Call] = []
         self._clock = clock
         self._held = False
@@ -282,7 +298,8 @@ class FakeWorker:
         """Listen again, on the same port and with the same jobs."""
         if self._server is not None:
             return
-        listener = socket.socket()
+        # With the protocol named, asyncio sends small answers at once and not 40 ms later.
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM, socket.IPPROTO_TCP)
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind(("127.0.0.1", self._port))
         self._port = listener.getsockname()[1]
@@ -313,9 +330,10 @@ class FakeWorker:
             self._held = False
 
     def forget_jobs(self) -> None:
-        """Lose all jobs: they answer 404 from now on."""
+        """Lose all jobs and pictures: they answer 404 from now on."""
         with self._changed:
             self._jobs.clear()
+            self._files.clear()
 
     # What happened
 
@@ -339,6 +357,11 @@ class FakeWorker:
 
     async def _handle(self, request: Request) -> Response:
         raw = await request.body()
+        if request.url.path == "/v1/screenshot" and self.shot_seconds:
+            self._shots_now += 1  # only in the thread of the server
+            self.most_shots = max(self.most_shots, self._shots_now)
+            await asyncio.sleep(self.shot_seconds)
+            self._shots_now -= 1
         trace_id = request.headers.get("x-client-trace-id") or uuid.uuid4().hex
         with self._changed:
             self.calls.append(
@@ -351,10 +374,13 @@ class FakeWorker:
                 )
             )
             try:
-                route = re.sub(r"^/v1/jobs/[^/]+$", "/v1/jobs/{id}", request.url.path)
+                route = re.sub(r"^/v1/jobs/[^/]+", "/v1/jobs/{id}", request.url.path)
+                route = re.sub(r"/artifacts/[^/]+$", "/artifacts/{name}", route)
                 given = self.answer or self.answers.get((request.method, route))
                 if given is not None:
                     return Response(given.body, given.status, given.headers)
+                if route.endswith("/artifacts/{name}"):
+                    return self._picture(request)
                 status, envelope = self._route(request, raw)
                 if self.drop_after_accept and status == 202:
                     return _BrokenOff()
@@ -376,6 +402,7 @@ class FakeWorker:
             "/v1/info": {"GET"},
             "/v1/batch": {"POST"},
             "/v1/extract": {"POST"},
+            "/v1/screenshot": {"POST"},
             "/v1/site-structure": {"POST"},
         }
         allowed = {"GET", "DELETE"} if job_path else routes.get(path)
@@ -389,6 +416,8 @@ class FakeWorker:
             return 200, _success(self._info())
         if path == "/v1/extract":
             return 200, self._extract(raw)
+        if path == "/v1/screenshot":
+            return 200, self._screenshot(raw)
         if not self.features["jobs"]:
             raise _RefusedError(400, "invalid_request", "Jobs are disabled on this deployment.")
         if path == "/v1/batch":
@@ -466,6 +495,53 @@ class FakeWorker:
             "error": page.outcome.error,
         }
 
+    def _screenshot(self, raw: bytes) -> dict[str, Any]:
+        if not self.features["browser"]:
+            raise _RefusedError(400, "invalid_request", "Browser mode is off.")
+        body = self._body(raw, "ScreenshotRequest")
+        self.screenshots.append(body)
+        url, now = body["url"], self._clock()
+        visit = Visit(urlsplit(url).hostname or "", url, now)
+        self.visits.append(visit)
+        self.shots.append(visit)
+        outcome, picture = self._outcome(url, self.shot_outcomes), None
+        if outcome.status != "failed":
+            job_id, name = uuid.uuid4().hex, f"screenshot.{body.get('format', 'png')}"
+            self._files[job_id] = content = self.pictures.get(url, PICTURE)
+            picture = {
+                "name": name,
+                "url": f"/v1/jobs/{job_id}/artifacts/{name}",
+                "content_type": "image/webp",
+                "bytes": len(content),
+                "width": 800,
+                "height": 500,
+                "expires_at": _iso(now + 3600),
+            }
+        result = {
+            "url": url,
+            "final_url": url,
+            "upstream_status": 200,
+            "mode_used": "browser",
+            "unblocked": body.get("compliance") == "ignore",
+            "attempts": 1,
+            "title": None,
+            "screenshot": picture,
+            "quality": None,
+            "timings": {"total_ms": 0, "compliance_ms": 0, "fetch_ms": 0, "convert_ms": 0},
+            "compliance": {"mode": body.get("compliance") or "enforce"},
+            "warnings": [],
+        }
+        data = result | {key: one for key, one in outcome.data.items() if key in result}
+        return {"status": outcome.status, "data": data, "error": outcome.error}
+
+    def _picture(self, request: Request) -> Response:
+        self._authenticate(request)
+        self._count()
+        content = self._files.get(request.url.path.split("/")[3])
+        if content is None or not request.url.path.endswith("/screenshot.webp"):
+            raise _RefusedError(404, "not_found", "Artifact not found.")
+        return Response(content, 200, {"content-type": "image/webp"})
+
     def _accept(self, raw: bytes) -> dict[str, Any]:
         body = self._body(raw, "BatchRequest")
         now = self._clock()
@@ -537,9 +613,9 @@ class FakeWorker:
         if not self.features["compliance_choice"]:
             raise _RefusedError(403, "forbidden", "Changing the compliance mode is not allowed.")
 
-    def _outcome(self, url: str) -> Outcome:
+    def _outcome(self, url: str, plans: dict[str, list[Outcome]] | None = None) -> Outcome:
         """The next outcome of the address."""
-        planned = self.outcomes.get(url)
+        planned = (self.outcomes if plans is None else plans).get(url)
         if not planned:
             return Outcome()
         return planned.pop(0) if len(planned) > 1 else planned[0]

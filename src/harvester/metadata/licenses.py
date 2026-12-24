@@ -1,8 +1,11 @@
 """The one reader for Creative Commons licences: names, short forms and addresses. Nothing is
-guessed: a text that says anything else beside the licence is not read as one."""
+guessed: `read_license` takes a text that says anything else beside the licence for none, and
+`license_in`, which is for sentences, one that may name another licence or a part of it."""
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
+from itertools import chain
 from typing import Final
 
 from harvester.metadata.vocabulary import fold
@@ -28,20 +31,24 @@ _ADDRESS: Final = re.compile(
     r"(?<![\w.-])(?:(?:https?:)?//)?(?:www\.)?creativecommons\.org/"
     r"(?:licen[sc]es/by(?P<more>(?:-(?:nc|sa|nd))*)|publicdomain/(?P<zero>zero))"
     rf"(?:/(?P<version>\d\.\d))?(?:/{_PORT})?(?:/(?:deed|legalcode)[\w.-]*)?"
-    r"/?(?:[?#][^\s)]*)?(?=[\s).,;]|$)"
+    r"/?(?:[?#][^\s)]*)?(?=[\s).,;:!>\]\"'*|]|$)"
 )
+_OTHER_ADDRESS: Final = re.compile(r"(?:(?:https?:)?//|www\.)[^\s<>()\[\]\"|]+")
+_CC_ADDRESS: Final = re.compile(r"creativecommons\.org/(?:licen[sc]es|publicdomain)/")
 _LONG: Final = re.compile(
-    rf"(?P<commons>(?<!\w)creative commons {_SEP})?(?<!\w)(?:attribution|namensnennung)"
+    rf"(?P<commons>(?<!\w)creative[ -]commons {_SEP})?(?<!\w)(?:attribution|namensnennung)"
     rf"(?P<more>(?:{_SEP}(?:{_NC}|{_SA}|{_ND}))*)(?!\w){_VERSION}(?: {_PORT})?"
 )
 _SHORT: Final = re.compile(
-    rf"(?<![\w-])(?:cc|creative commons){_SEP}by(?P<more>(?:{_SEP}(?:nc|sa|nd))*)"
+    rf"(?<![\w-])(?:cc|creative[ -]commons){_SEP}by(?P<more>(?:{_SEP}(?:nc|sa|nd))*)"
     rf"(?![^\W_]){_VERSION}(?:[ -]{_PORT})?"
 )
 _ZERO: Final = re.compile(
-    r"(?<![\w-])(?:cc[ _-]?(?P<zero>0|zero)|creative commons zero)(?!\w)"
+    r"(?<![\w-])(?:cc[ _-]?(?P<zero>0|zero)|creative[ -]commons zero)(?!\w)"
     rf"{_VERSION}"
 )
+# After the licences are taken out: one of them goes on, or has a limit.
+_LEFT: Final = re.compile(rf"(?<!\w)(?:nc|sa|nd|{_NC}|{_SA}|{_ND})(?!\w)")
 _FILLERS: Final = frozenset(
     re.findall(
         r"\w+",
@@ -65,40 +72,99 @@ class License:
     version: str | None
     is_port: bool = False  # made for one country, which ``version`` does not say
 
+    @property
+    def name(self) -> str:
+        """As people write it: ``CC BY-SA 4.0``."""
+        parts = self.key.split("_")[1:]
+        name = "CC0" if parts == ["0"] else f"CC {'-'.join(parts)}"
+        return f"{name} {self.version}" if self.version else name
+
 
 def read_license(text: str) -> License | None:
     """The one licence that the text names; None if there is none, more than one, one that does
     not exist, or something else beside it, such as an exception."""
     if len(text) > _MAX_LENGTH:
         return None
-    rest = fold(text)
-    keys: set[str] = set()
-    versions: set[str] = set()
-    is_port = False
-    named = "creative commons" in rest
+    folded = fold(text)
+    found, rest = _taken_out(folded, strict=True)
+    license_ = _one(found)
+    if license_ and license_.key == "CC_0":
+        rest = rest.replace("public domain dedication", " ")
+    return license_ if set(re.findall(r"\w+", rest)) <= _FILLERS else None
+
+
+def license_in(text: str) -> License | None:
+    """The one licence that a sentence names among other words; None if there is none, more than
+    one, or one that is not clear. What the other words say of it is not looked at."""
+    found, rest = _taken_out(fold(text), strict=False)
+    return None if _LEFT.search(rest) else _one(found)
+
+
+def without_licenses(text: str) -> str:
+    """The folded text with spaces in the place of its licences and addresses."""
+    return _taken_out(text, strict=False)[1]
+
+
+def license_places(text: str) -> Iterator[tuple[int, int]]:
+    """Where a folded text may name a licence, in no order; the same one may come twice."""
+    found = chain.from_iterable(one.finditer(text) for one in (_ADDRESS, _LONG, _ZERO, _SHORT))
+    return (one.span() for one in found)
+
+
+def place_of(words: str, text: str) -> tuple[int, int] | None:
+    """Where whole words stand in a text, both folded: a licence that is no Creative Commons one."""
+    found = re.search(rf"(?<!\w){re.escape(words)}(?!\w)", text) if words else None
+    return found.span() if found else None
+
+
+def _one(found: list[License | None]) -> License | None:
+    """What all of them are together. None among them is one that does not exist."""
+    known = [one for one in found if one]
+    versions = {one.version for one in known if one.version}
+    if len(known) < len(found) or len({one.key for one in known}) != 1 or len(versions) > 1:
+        return None
+    return License(known[0].key, next(iter(versions), None), any(one.is_port for one in known))
+
+
+def _taken_out(rest: str, *, strict: bool) -> tuple[list[License | None], str]:
+    """The licences of a folded text, and the text with spaces in their place."""
+    licenses: list[License | None] = []
+    named = bool(re.search("creative[ -]commons", rest)) or (
+        not strict and bool(_SHORT.search(rest))
+    )
 
     for pattern in (_ADDRESS, _LONG, _ZERO, _SHORT):
-        for found in pattern.finditer(rest):
+
+        def take(found: re.Match[str], pattern: re.Pattern[str] = pattern) -> str:
             parts = found.groupdict()
-            version = parts["version"]
-            if pattern is _LONG and not (version or named or keys):
-                return None  # "Namensnennung" alone may be anything
-            more = _more(parts.get("more") or "", in_words=pattern is _LONG)
-            is_zero = pattern is _ZERO or bool(parts.get("zero"))
-            known = {"1.0"} if is_zero else VERSIONS
-            if {"SA", "ND"} <= more or (version and version not in known):
-                return None
-            words = ["0"] if is_zero else ["BY", *(one for one in _WORDS if one in more)]
-            keys.add("_".join(["CC", *words]))
-            versions |= {version} if version else set()
-            is_port |= bool(parts.get("port"))
-        rest = pattern.sub(" ", rest)
-    if keys == {"CC_0"}:
-        rest = rest.replace("public domain dedication", " ")
-    others = set(re.findall(r"\w+", rest))
-    if len(keys) != 1 or len(versions) > 1 or not others <= _FILLERS:
+            version, more = parts["version"], parts.get("more") or ""
+            if pattern is _LONG and not version:
+                # "Namensnennung" alone may be anything.
+                if strict and not (named or licenses):
+                    licenses.append(None)
+                elif not strict and not (parts["commons"] or (more and (named or licenses))):
+                    return found[0]
+            licenses.append(_license(parts, pattern))
+            return " " * len(found[0])
+
+        rest = pattern.sub(take, rest)
+        if pattern is _ADDRESS and not strict:
+            for found in _OTHER_ADDRESS.finditer(rest):
+                if _CC_ADDRESS.search(found[0]):
+                    licenses.append(None)
+            rest = _OTHER_ADDRESS.sub(lambda found: " " * len(found[0]), rest)
+    return licenses, rest
+
+
+def _license(parts: dict[str, str | None], pattern: re.Pattern[str]) -> License | None:
+    version = parts["version"]
+    more = _more(parts.get("more") or "", in_words=pattern is _LONG)
+    is_zero = pattern is _ZERO or bool(parts.get("zero"))
+    known = {"1.0"} if is_zero else VERSIONS
+    if {"SA", "ND"} <= more or (version and version not in known):
         return None
-    return License(keys.pop(), next(iter(versions), None), is_port)
+    words = ["0"] if is_zero else ["BY", *(one for one in _WORDS if one in more)]
+    return License("_".join(["CC", *words]), version, bool(parts.get("port")))
 
 
 def _more(text: str, *, in_words: bool) -> set[str]:

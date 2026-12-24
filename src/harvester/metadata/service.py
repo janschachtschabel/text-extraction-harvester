@@ -14,7 +14,7 @@ from datetime import datetime
 from functools import lru_cache
 from importlib.resources import files
 from pathlib import PurePath
-from typing import Any, Final, Literal
+from typing import Any, Final, Literal, cast
 from weakref import WeakValueDictionary
 
 import structlog
@@ -64,6 +64,7 @@ from harvester.metadata.vocabulary import (
     parse_vocabulary,
     vocabulary_problems,
 )
+from harvester.previews.paths import PreviewMode
 from harvester.sources.errors import FileError
 from harvester.sources.files import Table, read_table
 from harvester.sources.models import Source
@@ -135,6 +136,7 @@ class Recipe:
     fixed_values: Mapping[str, Any]
     import_map: Mapping[str, str]
     selected: Collection[str]  # the fields that have a selector
+    preview: PreviewMode  # as in `Source`
     fingerprint: str  # another one whenever the same page could get other values
 
 
@@ -305,6 +307,8 @@ class MetadataService:
             *(_RULES, set_id, version, tools.fingerprints, source.extension),
             *(source.fixed_values, columns, sorted(source.selectors)),
         ]
+        if source.preview != "page":  # what all sources had when there was no choice
+            parts.append(source.preview)
         text = json.dumps(parts, sort_keys=True)
         return Recipe(
             set_id,
@@ -314,6 +318,7 @@ class MetadataService:
             source.fixed_values,
             source.import_map,
             source.selectors.keys(),
+            cast(PreviewMode, source.preview),
             hashlib.sha256(text.encode()).hexdigest(),
         )
 

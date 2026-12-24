@@ -166,7 +166,7 @@ class WorkerStats:
     last_error_at: datetime | None = field(default=None)
 
 
-def _site_of(url: str) -> str | None:
+def site_of(url: str) -> str | None:
     """The host of an address that a worker can read, else None."""
     if len(url) > MAX_URL_LENGTH or not url.isprintable():
         return None
@@ -251,7 +251,7 @@ class QueueStore:
             pages.setdefault(url.strip(), page_id)
         rows: list[dict[str, Any]] = []
         for position, (url, page_id) in enumerate(pages.items()):
-            host = _site_of(url)
+            host = site_of(url)
             rows.append(
                 {
                     "position": position,
@@ -488,19 +488,19 @@ class QueueStore:
             "sites_paused" if pause_first else "retry_wait", pause.until, pause.host, retry_at
         )
 
-    def tasks(self, filter: TaskFilter, page: int = 1) -> TaskPage:
-        """One page of 50 tasks: those of one run in their order, else the newest first. A
+    def tasks(self, filter: TaskFilter, page: int = 1, size: int = PAGE_SIZE) -> TaskPage:
+        """One page of ``size`` tasks: those of one run in their order, else the newest first. A
         ``page`` beyond the last one is the last."""
         with self._database.read() as session:
             total = session.scalar(_filtered(select(func.count(Task.id)), filter)) or 0
-            pages = max((total + PAGE_SIZE - 1) // PAGE_SIZE, 1)
+            pages = max((total + size - 1) // size, 1)
             page = min(max(page, 1), pages)
             query = (
                 _filtered(select(Task, Run.title, Run.state), filter)
                 .join(Run, Run.id == Task.run_id)
                 .order_by(Task.id if filter.run_id is not None else Task.id.desc())
-                .limit(PAGE_SIZE)
-                .offset((page - 1) * PAGE_SIZE)
+                .limit(size)
+                .offset((page - 1) * size)
             )
             items = [_task_view(*row) for row in session.execute(query)]
         return TaskPage(items, total, page, pages)

@@ -20,6 +20,9 @@ _BATCH_REQUESTS: Final = 5  # that a batch may take: to send it, to ask for it, 
 _LEAST_REQUESTS: Final = 3  # that every batch takes
 _LONGEST_FILL: Final = 10.0  # seconds
 _CALL_SHARE: Final = 0.25  # what single calls get of them when others want them, too
+_VISIT_SHARE: Final = 0.1  # what visits for screenshots get of them when a harvest wants them
+_VISIT_REQUESTS: Final = 2  # that such a visit takes: for the screenshot and for its file
+_FREE_VISIT_SHARE: Final = 0.3  # without a harvest; the rest lets the next one begin at once
 
 type SiteGroup = tuple[str, str]  # a website and the IP group that visits it
 
@@ -88,6 +91,7 @@ class RequestBudget:
         self.per_minute: int | None = None  # of the worker; None: no limit
         self.kept = 0  # free requests that are promised to batches
         self._taken: deque[datetime] = deque()
+        self._visit_at: datetime | None = None  # when the last visit began
 
     @property
     def _allowed(self) -> int | None:
@@ -144,6 +148,24 @@ class RequestBudget:
         return (
             _POLL_SECONDS if allowed is None else max(_POLL_SECONDS, 60 / (allowed * _CALL_SHARE))
         )
+
+    def begin_visit(self, now: datetime, *, harvest: bool) -> datetime:
+        """Begin a visit for a screenshot, which stands behind everything else, and return
+        ``now``; or return when to ask again. With a ``harvest`` that may want the requests such
+        visits get a small share. Without one they get more, one after the other and not all at
+        once, while enough is free beside them."""
+        allowed = self._allowed
+        if allowed is not None and self._visit_at is not None:
+            whole = timedelta(seconds=60 * _VISIT_REQUESTS / allowed)
+            at = self._visit_at + whole / _VISIT_SHARE
+            if not harvest:
+                others = math.ceil(allowed * (1 - _FREE_VISIT_SHARE))
+                free_at = self.free_at(now, others + _VISIT_REQUESTS)
+                at = min(at, max(self._visit_at + whole / _FREE_VISIT_SHARE, free_at))
+            if at > now:
+                return at
+        self._visit_at = now
+        return now
 
     def check_seconds(self) -> float:
         """How often the worker is asked how it is."""

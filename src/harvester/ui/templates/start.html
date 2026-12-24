@@ -1,4 +1,5 @@
 {% extends "frame.html" %}
+{% from "_llm_open.html" import llm_working %}
 {% block title %}{{ t("nav.start") }}{% endblock %}
 {% block heading %}{{ t("greeting.hello", name=user.name) }}{% endblock %}
 {% block content %}
@@ -12,6 +13,17 @@
   {% endif %}
 </section>
 {% endif %}
+{% if open_jobs.paused %}
+<section class="card" id="attention" aria-labelledby="attention-title">
+  <h2 id="attention-title">{{ t("start.attention") }}</h2>
+  <ul class="plain-list">
+    {% for name, one in open_jobs.paused %}
+    <li><a href="/sources/{{ one.job.source_id }}/runs#ai">{{ name }}</a>: {{ t("llm_line.paused") }} {{ one.reason }}</li>
+    {% endfor %}
+  </ul>
+  {% if open_jobs.more_paused %}<p class="muted">{{ tn("sets.more_names", open_jobs.more_paused) }}</p>{% endif %}
+</section>
+{% endif %}
 <div class="tiles">
   <section class="card">
     <h2>{{ t("nav.sources") }}</h2>
@@ -22,6 +34,7 @@
   <section class="card">
     <h2>{{ t("nav.queue") }}</h2>
     <p>{{ tn("start.runs", running) if running else t("start.runs_none") }}</p>
+    {{ llm_working(t, tn, open_jobs) }}
     {% if failed %}<p><a href="/queue?state=failed">{{ tn("start.failed", failed) }}</a></p>{% endif %}
     <p class="card-action"><a class="button secondary" href="/queue">{{ t("start.queue_link") }}</a></p>
   </section>

@@ -14,6 +14,8 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from harvester.accounts.service import Language
+from harvester.llm.errors import ProfileNotFoundError
+from harvester.llm.figures import Draft
 from harvester.metadata.definition import FieldDef, Origin, SetDefinition
 from harvester.metadata.errors import (
     ExtensionNotFoundError,
@@ -25,16 +27,23 @@ from harvester.metadata.service import SetView
 from harvester.metadata.values import normalize
 from harvester.metadata.vocabulary import Matcher, fold
 from harvester.queue.dispatcher import Dispatcher, Needs, NoWorkerError
-from harvester.sources.errors import AdminNeededError, SourceBusyError, SourceChangedError
+from harvester.sources.errors import (
+    AdminNeededError,
+    SourceBusyError,
+    SourceChangedError,
+    SourceInputError,
+)
 from harvester.sources.service import (
     Column,
     PageFilter,
     SourceCard,
+    SourceLlm,
     SourceMetadata,
     SourceView,
 )
 from harvester.ui.forms import Form, Problem, RowId, SentForm, incomplete, whole_number
 from harvester.ui.i18n import translate, translate_count
+from harvester.ui.llm_words import USUAL_CAP, offer_for, read_cap
 from harvester.ui.metadata_words import metadata_of, set_name
 from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other
 from harvester.ui.source_page import (
@@ -44,7 +53,7 @@ from harvester.ui.source_page import (
     source_page,
     sources_of,
 )
-from harvester.ui.templating import error_text, render
+from harvester.ui.templating import cap_text, error_text, render
 from harvester.ui.value_inputs import ValueInput, checked, input_for, raw_of
 from harvester.workers.client import (
     MAX_SELECTORS,
@@ -75,10 +84,20 @@ class _Rule:
 
 
 @dataclass(frozen=True)
+class _Llm:
+    """The choice about the language model as it was entered."""
+
+    enabled: bool
+    profile_id: int | None
+    cap: str
+
+
+@dataclass(frozen=True)
 class _Draft:
     """What the form shows; the values by the keys of the fields."""
 
     chosen: SetView
+    llm: _Llm
     extension: str | None = None
     fixed: Mapping[str, Any] = field(default_factory=dict)  # as `raw_of` gives them
     rules: Mapping[str, _Rule] = field(default_factory=dict)
@@ -125,10 +144,16 @@ def _proposed(definition: _Draft, columns: Sequence[Column]) -> dict[str, str]:
     return found
 
 
+def _stored_llm(request: Request, source: SourceView) -> _Llm:
+    cap = source.llm_cap if source.llm_enabled else source.llm_cap or USUAL_CAP
+    return _Llm(source.llm_enabled, source.llm_profile_id, cap_text(language_of(request), cap))
+
+
 def _stored(request: Request, card: SourceCard, columns: Sequence[Column]) -> _Draft:
     source = card.source
     draft = _Draft(
         metadata_of(request).get_set(source.metadata_set_id),
+        _stored_llm(request, source),
         source.extension,
         source.fixed_values,
         {
@@ -156,7 +181,10 @@ def _sent(
         return None
     is_same = form["shown_set"] == form["set"]  # else the rest of the form is about another set
     extensions = {one.key for one in view.definition.extensions}
-    draft = _Draft(view, form["extension"] if form["extension"] in extensions else None)
+    llm = _stored_llm(request, card.source)
+    if form["llm_shown"]:  # else there was nothing to choose
+        llm = _Llm(form["llm"] == "on", whole_number(form["llm_profile"]), form["llm_cap"].strip())
+    draft = _Draft(view, llm, form["extension"] if form["extension"] in extensions else None)
     fixed, rules = draft.fields("fixed"), draft.fields("selector")
     given = dict(zip(form.all("column"), form.all("column_field"), strict=False))
     draft = replace(
@@ -314,7 +342,17 @@ def _form_values(
         "tested": tested,
         "test_url": test_url,
         "opened": opened,
+        "offer": offer_for(
+            request,
+            card.source.id,
+            Draft(_set_id(draft), draft.extension, draft.llm.profile_id),
+            card.selected,
+        ),
     }
+
+
+def _set_id(draft: _Draft) -> int | None:
+    return None if draft.chosen.builtin_key == DEFAULT_SET else draft.chosen.id
 
 
 def _page(
@@ -426,16 +464,21 @@ def _save(request: Request, card: SourceCard, draft: _Draft, by: int, seen: str)
         if tested.refused:
             problem = Problem(422, tested.problem, "selectors")
             return page(draft, problem, opened="selectors")
-    is_default = draft.chosen.builtin_key == DEFAULT_SET
     metadata = SourceMetadata(
-        metadata_set_id=None if is_default else draft.chosen.id,
+        metadata_set_id=_set_id(draft),
         extension=draft.extension,
         fixed_values=fixed,
         selectors=selectors,
         import_map=draft.columns,
     )
+    llm = draft.llm
+    # A cap that nobody sees is none.
+    chosen = SourceLlm(llm.enabled, llm.profile_id, read_cap(llm.cap) if llm.enabled else None)
     try:
-        sources_of(request).change_metadata(source.id, metadata, by, seen=seen)
+        sources_of(request).change_metadata(source.id, metadata, by, llm=chosen, seen=seen)
+    except SourceInputError as error:
+        problem = Problem(422, translate(language, f"source_input.{error.problem}"), "llm_cap")
+        return page(draft, problem)
     except MetadataInputError as error:
         problem = Problem(422, translate(language, f"metadata_input.{error.problem}"), "selectors")
         return page(draft, problem, opened="selectors")
@@ -446,7 +489,11 @@ def _save(request: Request, card: SourceCard, draft: _Draft, by: int, seen: str)
     except SourceBusyError:
         problem = Problem(409, translate(language, "problem.source_in_use"))
         return page(draft, problem)
-    except (SetNotFoundError, ExtensionNotFoundError):  # removed in this moment
+    except (
+        SetNotFoundError,
+        ExtensionNotFoundError,
+        ProfileNotFoundError,
+    ):  # removed in this moment
         return _page(request, source.id, problem=incomplete(request))
     if _is_new(card):
         return see_other(f"/sources/{source.id}/start")

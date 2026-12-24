@@ -1,15 +1,18 @@
 """The Jinja templates and what each of them can use.
 
 Every template gets ``t`` and ``tn`` (texts), ``when`` (a moment), ``num``, ``size`` (of a file),
+``usd`` (an amount of money), ``about`` (an estimated one),
 ``error`` (what a page failed with), ``warning`` (of a worker), ``address`` (a foreign address as it
-can be shown), ``lang``, ``user`` (None before the login), ``navigation``, ``here`` (the page to
-come back to) and ``problem`` (what is wrong with the form that was sent, or None). A page may set
-``return_to`` when ``here`` is not enough, since it lacks the query.
+can be shown), ``is_picture`` (whether a text is the address of a screenshot here), ``lang``,
+``user`` (None before the login), ``navigation``, ``here`` (the page to come back to) and
+``problem`` (what is wrong with the form that was sent, or None). A page may set ``return_to`` when
+``here`` is not enough, since it lacks the query.
 """
 
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import ROUND_HALF_UP, Decimal
 from functools import partial
 from pathlib import Path
 from typing import Any, Final, Literal
@@ -21,6 +24,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 
 from harvester.accounts.service import Language, UserView
+from harvester.previews.paths import is_path
 from harvester.ui.forms import Problem
 from harvester.ui.i18n import CATALOGUES, LANGUAGES, format_number, translate, translate_count
 from harvester.ui.session import language_of, page_path, visitor
@@ -41,6 +45,7 @@ NAVIGATION: Final = (
     NavigationItem("metadata", "/metadata"),
     NavigationItem("queue", "/queue"),
     NavigationItem("workers", "/workers", admin_only=True),
+    NavigationItem("llm", "/llm", admin_only=True),
     NavigationItem("users", "/users", admin_only=True),
 )
 
@@ -139,6 +144,42 @@ def size_text(language: Language, size: int) -> str:
     return f"{size} B"
 
 
+def usd_text(language: Language, amount: Decimal) -> str:
+    """An amount in US dollars, to the cent."""
+    if 0 < amount < Decimal("0.01"):
+        return translate(language, "money.less")
+    return translate(language, "money.usd", amount=format_number(language, float(amount), 2))
+
+
+def cap_text(language: Language, cap: Decimal | None) -> str:
+    """As it is typed: ``5`` or ``0,50``."""
+    if cap is None:
+        return ""
+    text = f"{cap.normalize():f}"
+    if "." in text:
+        text = f"{cap:.2f}" if cap == cap.quantize(Decimal("0.01")) else text
+    return text.replace(".", ",") if language == "de" else text
+
+
+def limit_text(language: Language, cap: Decimal) -> str:
+    """A cap in US dollars, as exact as somebody has entered it."""
+    return translate(language, "money.usd", amount=cap_text(language, cap))
+
+
+def about_text(language: Language, amount: Decimal) -> str:
+    """An amount that nobody knows exactly, as a person would say it: about 0.60 USD, about 12
+    USD, less than 1 cent."""
+    if amount < Decimal("0.01"):
+        return usd_text(language, amount)
+    size = 100 if amount < Decimal("0.095") else 10 if amount < Decimal("9.5") else 1
+    if amount >= 100:
+        rounded = Decimal(f"{amount:.2g}")
+    else:
+        rounded = (amount * size).quantize(Decimal(1), ROUND_HALF_UP) / size
+    text = format_number(language, float(rounded), 0 if size == 1 else 2)
+    return translate(language, "money.about", amount=text)
+
+
 def warning_text(language: Language, code: str) -> str:
     """What a worker says about a page that it has read all the same."""
     for key in (f"record_warning.{code}", f"error.{code}.what"):
@@ -178,6 +219,10 @@ def render(
         "error": partial(error_text, language),
         "address": address_of,
         "size": partial(size_text, language),
+        "usd": partial(usd_text, language),
+        "limit": partial(limit_text, language),
+        "about": partial(about_text, language),
+        "is_picture": is_path,
         "warning": partial(warning_text, language),
         "license_place": partial(license_place, language),
         "lang": language,

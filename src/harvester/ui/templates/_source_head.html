@@ -7,7 +7,7 @@
 {% endif %}
 <section class="card source-head" aria-label="{{ t('source.head') }}">
   <div class="source-figures">
-    <p class="state">{{ state_pill(t, stage) }}</p>
+    <p class="state">{{ state_pill(t, stage, card.ai_paused) }}</p>
     <dl class="figures">
       <div><dt>{{ t("source.found") }}</dt><dd>{{ num(card.found) }}</dd></div>
       <div><dt>{{ t("source.selected") }}</dt><dd id="count-selected">{{ num(card.selected) }}</dd></div>

@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 import pytest
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from conftest import Clock
 from harvester.app import create_public_app
@@ -26,6 +26,9 @@ from harvester.metadata.definition import parse_definition
 from harvester.metadata.models import RecordMetadata
 from harvester.metadata.runner import MetadataRunner
 from harvester.metadata.service import MetadataService
+from harvester.previews.models import Preview
+from harvester.previews.paths import path_of
+from harvester.previews.service import PreviewService
 from harvester.queue.models import Run, Task
 from harvester.records.models import RecordText
 from harvester.records.service import store_result
@@ -604,3 +607,34 @@ def test_it_waits_for_the_metadata(
     clock.advance(minutes=1)
     view = finished(exports, waiting)
     assert (view.state, view.outdated) == ("ready", 2)
+
+
+def test_a_preview_has_its_full_address(
+    database: Database, clock: Clock, source_id: int, tmp_path: Path, exports: ExportService
+) -> None:
+    previews = PreviewService(database, tmp_path, clock)
+    sources = SourceService(database, clock)
+    sources.update(source_id, SourceDraft("list", name="L"), 1)
+    previews.renew(source_id)
+    shot, *_ = previews.waiting({}, 1)
+    previews.keep(shot, b"a picture")
+    with database.write() as session:
+        tokens = session.scalars(select(Preview.token).order_by(Preview.record_id))
+        path = path_of(tokens.all()[0])
+        values = {
+            "u": {"value": path, "origin": "page"},
+            "m": {"value": [path, "https://a.example/"], "origin": "page"},
+            "t": {"value": f"see {path}", "origin": "page"},
+        }
+        session.execute(update(RecordMetadata).values(values=values, state="done"))
+
+    path_to_file = built(exports, source_id, "zip", only="all", base_url="https://h.example")
+
+    with zipfile.ZipFile(path_to_file) as archive:
+        first, *_ = json.loads(archive.read("metadata.json"))["records"]
+        assert archive.read(first["screenshot_file"]) == b"a picture"
+    assert first["metadata"] == {
+        "u": f"https://h.example{path}",
+        "m": [f"https://h.example{path}", "https://a.example/"],
+        "t": f"see {path}",
+    }

@@ -40,6 +40,11 @@ class Health:
         self._info_at: datetime | None = None  # the last good check
 
     @property
+    def checked_at(self) -> datetime | None:
+        """The last good check; None also after a call that failed."""
+        return self._info_at
+
+    @property
     def fine(self) -> bool:
         return not self.failures and self.down_since is None
 

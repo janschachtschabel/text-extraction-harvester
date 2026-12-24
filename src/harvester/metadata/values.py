@@ -47,6 +47,11 @@ class Word(str):
         return self
 
 
+class ScreenshotPath(str):
+    """The address of a screenshot on this server. The exports put the name of the server before
+    it, so nobody else may name one: the same characters in a page or a file are no address."""
+
+
 @dataclass(frozen=True)
 class Normalized:
     """``value`` as JSON has it, a list if the field is ``multiple``; None: nothing usable.
@@ -160,6 +165,8 @@ def _one(field: FieldDef, raw: Any, matchers: Mapping[str, Matcher]) -> tuple[An
                 value = " ".join(text.split())
         elif field.type == "long_text":
             value = _fitting(field, text)
+        elif field.type == "url" and isinstance(raw, ScreenshotPath):
+            value = text
         else:
             text = " ".join(text.split())
             value = _fitting(field, text) if field.type == "text" else _READERS[field.type](text)
@@ -264,6 +271,11 @@ def _time(text: str) -> str | None:
     except ValueError:
         return None
     return value.isoformat("seconds" if found[3] else "minutes")
+
+
+def is_address(text: str) -> bool:
+    """Whether a field for addresses takes the text."""
+    return _url(text) is not None
 
 
 def _url(text: str) -> str | None:

@@ -1,4 +1,5 @@
 {% extends "frame.html" %}
+{% from "_list.html" import filter_fold %}
 {% block title %}{{ t("nav.sources") }}{% endblock %}
 {% block heading %}{{ t("nav.sources") }}{% endblock %}
 {% block content %}
@@ -6,7 +7,31 @@
 <p class="lead">{{ t("sources.intro") }}</p>
 <p><a class="button" href="/sources/new">{{ t("sources.new") }}</a></p>
 <p class="notice notice-warn" data-stale hidden>{{ t("live.stale") }}</p>
-<div class="live" id="live-sources" tabindex="-1" data-live hx-get="/sources/live" hx-trigger="every 5s, refresh" hx-swap="innerHTML">
-{% include "_source_cards.html" %}
-</div>
+<section class="card" id="sources" aria-label="{{ t('nav.sources') }}">
+  {% if any_source %}
+  {% call filter_fold(t, tn, (query.text != "") + (query.state != "")) %}
+  <form class="page-filter" method="get" action="/sources#sources">
+    <div class="field">
+      <label for="filter-text">{{ t("sources.text") }}</label>
+      <input id="filter-text" name="text" type="search" value="{{ query.text }}" autocomplete="off" autocapitalize="none" spellcheck="false">
+    </div>
+    <div class="field">
+      <label for="filter-state">{{ t("pages.show") }}</label>
+      <select id="filter-state" name="state">
+        <option value="">{{ t("queue.all") }}</option>
+        {% for one in groups %}
+        <option value="{{ one }}"{% if one == query.state %} selected{% endif %}>{{ t("sources_shown." ~ one) }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <button class="secondary" id="filter-submit">{{ t("queue.show") }}</button>
+    {% if query.text or query.state %}<a class="button secondary" id="sources-all" href="/sources">{{ t("sources.show_all") }}</a>{% endif %}
+
+  </form>
+  {% endcall %}
+  {% endif %}
+  <div class="live" id="live-sources" tabindex="-1" data-live hx-get="{{ live_path }}" hx-trigger="every 5s, refresh" hx-swap="innerHTML">
+  {% include "_source_rows.html" %}
+  </div>
+</section>
 {% endblock %}

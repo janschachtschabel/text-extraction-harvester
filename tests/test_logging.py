@@ -54,10 +54,14 @@ def test_level_filters_events(capsys: pytest.CaptureFixture[str]) -> None:
 
 @pytest.mark.parametrize("level", ["DEBUG", "WARNING", "ERROR"])
 def test_the_http_client_is_muted(capsys: pytest.CaptureFixture[str], level: str) -> None:
-    """Its lines have the addresses, and at DEBUG the headers, of the calls to the workers."""
+    """Its lines have the addresses, and at DEBUG the headers, of the calls to the workers
+    and the language models."""
     configure_logging(level, "json")
 
-    for name in ("httpx", "httpcore.connection", "httpcore.http11"):
+    for name in (
+        *("httpx", "httpcore.connection", "httpcore.http11"),
+        *("httpx2", "httpcore2.connection", "openai._base_client"),
+    ):
         logging.getLogger(name).debug("a header")
         logging.getLogger(name).info("HTTP Request: GET https://example.org")
 

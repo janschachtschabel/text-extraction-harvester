@@ -80,7 +80,17 @@ def test_no_page_has_inline_code(
     source = f"/sources/{source_id}"
     sources_of(app).decide_node(source_id, "school.example/", "", True)
     add_records(database, clock, source_id, [SITE])
-    paths = ["/", "/users", "/workers", "/workers/new", "/queue", "/account", "/nowhere"]
+    paths = [
+        "/",
+        "/users",
+        "/workers",
+        "/workers/new",
+        "/llm",
+        "/llm/new",
+        "/queue",
+        "/account",
+        "/nowhere",
+    ]
     paths += ["/sources", "/sources/new", source]
     paths += [f"{source}/{one}" for one in ("start", "runs", "settings", "results", "results/1")]
     for path in paths:
@@ -277,7 +287,11 @@ def test_a_path_without_a_slash(app: FastAPI, anna: TestClient, method: str, pat
 
 # Who may open what
 
-PUBLIC: Final = {"/setup", "/login", "/logout", "/language", "/static"}
+# A preview asks for itself, see `test_previews.py`.
+PUBLIC: Final = {
+    *("/setup", "/login", "/logout", "/language", "/static"),
+    "/previews/{name}.webp",
+}
 
 
 def _calls(dependant: Dependant) -> Iterator[object]:

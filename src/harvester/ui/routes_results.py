@@ -1,8 +1,8 @@
 """What was read of a source: the list, a page with its text, and the files to download."""
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
-from typing import Any, Final, get_args
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Final, Literal, get_args
 from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter
@@ -12,10 +12,11 @@ from starlette.responses import FileResponse, Response
 from harvester.exports.service import ExportFormat, ExportNotFoundError, ExportService, ExportView
 from harvester.exports.writers import ExportOptions
 from harvester.metadata.definition import ORIGINS, FieldDef, SetDefinition
-from harvester.metadata.engine import ValueOrigin
+from harvester.metadata.engine import Value, ValueOrigin, role_of
 from harvester.metadata.errors import MetadataValueError
 from harvester.metadata.runner import MetadataRunner
 from harvester.metadata.vocabulary import Matcher, Vocabulary
+from harvester.previews.paths import is_path
 from harvester.records.service import (
     RecordFilter,
     RecordNotFoundError,
@@ -31,12 +32,14 @@ from harvester.ui.forms import (
     SecondId,
     SentForm,
     incomplete,
-    whole_number,
 )
 from harvester.ui.i18n import translate
+from harvester.ui.lists import Place, other_rows, pager_of, place_of
+from harvester.ui.llm_words import line_values
 from harvester.ui.metadata_words import metadata_of
-from harvester.ui.record_metadata import shown_metadata, value_texts
-from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other
+from harvester.ui.record_metadata import evidence_in, record_ai, shown_metadata, value_texts
+from harvester.ui.routes_previews import preview_values, previews_of
+from harvester.ui.session import CurrentUser, base_url, for_live_part, language_of, see_other
 from harvester.ui.source_page import (
     head_values,
     metadata_news,
@@ -44,7 +47,7 @@ from harvester.ui.source_page import (
     source_page,
     sources_of,
 )
-from harvester.ui.templating import render
+from harvester.ui.templating import address_of, render
 from harvester.ui.value_inputs import problem_text, raw_of
 
 router = APIRouter()
@@ -59,6 +62,9 @@ FORMATS: Final[tuple[ExportFormat, ...]] = ("csv", "json", "jsonl", "zip")
 STATUSES: Final[tuple[RecordStatus, ...]] = get_args(RecordStatus.__value__)
 STATES: Final[tuple[RecordState, ...]] = get_args(RecordState.__value__)
 VALUE_ORIGINS: Final[tuple[ValueOrigin, ...]] = (*ORIGINS, "manual")
+LLM_STATES: Final[tuple[Literal["waiting", "failed"], ...]] = ("waiting", "failed")
+# What came of asking the model again without a call; texts `record_ai.<note>`.
+_ASK_NOTES: Final = frozenset({"answered", "full", "no_profile", "llm_off"})
 
 
 def exports_of(request: Request) -> ExportService:
@@ -96,19 +102,29 @@ class Query:
 
     source_id: int
     filter: RecordFilter
-    page: int = 1
+    place: Place
     columns: Sequence[str] = ()  # the keys of fields
     field: str = ""  # with ``value``, as they were entered: `RecordFilter.field_value`
     value: str = ""
 
     @property
     def is_filtered(self) -> bool:
-        return self.filter != RecordFilter()
+        return self.filters_set > 0
+
+    @property
+    def filters_set(self) -> int:
+        some = self.filter
+        values = (
+            *(some.text, some.status, some.state, some.missing, some.origin, some.field_value),
+            some.llm,
+        )
+        return sum(value is not None for value in values)
 
     def path(self, part: str = "", *, page: int = 1) -> str:
         values: dict[str, Any] = {
             **{"text": self.filter.text, "status": self.filter.status, "state": self.filter.state},
             **{"missing": self.filter.missing, "origin": self.filter.origin},
+            "ai": self.filter.llm,
             **{"field": self.value and self.field, "value": self.value},
             "column": self.columns,
             "page": page if page > 1 else None,
@@ -137,8 +153,9 @@ def _query(request: Request, source_id: int, fields: Mapping[str, FieldDef]) -> 
             missing=missing if missing in fields else None,
             origin=next((one for one in VALUE_ORIGINS if one == values.get("origin")), None),
             field_value=wanted,
+            llm=next((one for one in LLM_STATES if one == values.get("ai")), None),
         ),
-        max(whole_number(values.get("page", "")) or 1, 1),
+        place_of(request, values),
         [one for one in dict.fromkeys(columns) if one in fields][:_MOST_COLUMNS],
         field if field in fields and fields[field].vocabulary else "",
         value if wanted else "",
@@ -156,8 +173,39 @@ class Cell:
     origin: ValueOrigin | None  # None: there is no value
 
 
+@dataclass(frozen=True)
+class RowPicture:
+    """What stands beside a page in the list."""
+
+    own: str | None = None  # a screenshot of ours
+    link: str | None = None  # an image elsewhere, which the browser of the reader does not load
+
+
+type _Known = Mapping[int, Mapping[str, Value]]
+
+
+def _pictures(
+    request: Request, rows: Sequence[RecordRow], fields: Iterable[FieldDef], known: _Known
+) -> dict[int, RowPicture]:
+    """The picture of each record that has one: the value of the field for it, or else the
+    screenshot, if the set has no such field."""
+    key = next((one.key for one in fields if role_of(one) == "image"), None)
+    if key is None:
+        own = previews_of(request).pictures([one.id for one in rows])
+        return {record_id: RowPicture(own=path) for record_id, path in own.items()}
+    found = {}
+    for one in rows:
+        value = known[one.id][key].value if key in known.get(one.id, {}) else None
+        text = str((value[0] if value else None) if isinstance(value, list) else value)
+        if is_path(text):
+            found[one.id] = RowPicture(own=text)
+        elif link := address_of(text).link:
+            found[one.id] = RowPicture(link=link)
+    return found
+
+
 def _cells(
-    request: Request, rows: Sequence[RecordRow], columns: Sequence[FieldDef]
+    request: Request, rows: Sequence[RecordRow], columns: Sequence[FieldDef], known: _Known
 ) -> dict[int, list[Cell]]:
     """The chosen columns of each record."""
     if not columns:
@@ -165,7 +213,6 @@ def _cells(
     language = language_of(request)
     lists = metadata_of(request).vocabularies_for(SetDefinition(fields=tuple(columns)))
     matchers = {key: Matcher(one) for key, one in lists.items()}
-    known = records_of(request).values([one.id for one in rows])
 
     def cell(record_id: int, field: FieldDef) -> Cell:
         value = known.get(record_id, {}).get(field.key)
@@ -180,9 +227,11 @@ def _cells(
 def _record_values(
     request: Request, query: Query, fields: Mapping[str, FieldDef]
 ) -> dict[str, Any]:
-    records = records_of(request).records(query.source_id, query.filter, query.page)
+    rows = query.place.rows
+    records = records_of(request).records(query.source_id, query.filter, query.place.page, rows)
     card = sources_of(request).card(query.source_id)
     columns = [fields[key] for key in query.columns]
+    known = records_of(request).values([one.id for one in records.items])
     unknown = ""  # a word that a closed list does not have, so no page can have it
     if query.value and not records.total:
         vocabulary = _vocabulary_of(request, fields[query.field])
@@ -191,10 +240,13 @@ def _record_values(
     return {
         "records": records,
         "counts": records_of(request).counts(query.source_id),
-        "query": replace(query, page=records.page),
+        "query": query,
+        "pager": pager_of(records, rows, lambda page: query.path(page=page), card="records"),
         "reading": card.last_run is not None and card.last_run.state == "active",
+        "llm_working": line_values(request, card.source)["llm_working"],
         "columns": columns,
-        "cells": _cells(request, records.items, columns),
+        "cells": _cells(request, records.items, columns, known),
+        "pictures": _pictures(request, records.items, fields.values(), known),
         "unknown": unknown,
     }
 
@@ -215,12 +267,18 @@ def _results_page(request: Request, source_id: int, problem: Problem | None = No
     groups = _field_groups(request, values["source"])
     fields = {one.key: one for group in groups for one in group.fields}
     query = _query(request, source_id, fields)
+    if problem is None and (
+        elsewhere := other_rows(request, query.place, query.path(page=query.place.page))
+    ):
+        return elsewhere
     values |= _record_values(request, query, fields) | _file_values(request, source_id)
+    values |= preview_values(request, values["source"]) | line_values(request, values["source"])
     values |= {
         "formats": FORMATS,
         "statuses": STATUSES,
         "states": STATES,
         "origins": VALUE_ORIGINS,
+        "llm_states": LLM_STATES,
         "groups": groups,
         "vocabulary_groups": [
             FieldGroup(group.title, some)
@@ -261,7 +319,7 @@ def results_live(request: Request, _user: CurrentUser, source_id: RowId) -> Resp
     fields = {one.key: one for group in groups for one in group.fields}
     query = _query(request, source_id, fields)
     if not for_live_part(request):
-        return see_other(query.path(page=query.page))
+        return see_other(query.path(page=query.place.page))
     return render(request, "_records.html", **_record_values(request, query, fields))
 
 
@@ -273,13 +331,6 @@ def result_words(request: Request, _user: CurrentUser, source_id: RowId) -> Resp
     field = next((one for group in groups for one in group.fields if one.key == key), None)
     words = _choices(request, field) if field is not None and field.vocabulary else []
     return render(request, "_result_words.html", values=words)
-
-
-@router.post("/sources/{source_id}/recompute")
-def recompute(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
-    """Have the metadata of a changed set computed again."""
-    runner_of(request).recompute(source_id)
-    return see_other(f"/sources/{source_id}/results#records")
 
 
 # One page
@@ -299,17 +350,22 @@ def _record_page(
     raw: Any = None,
     problem: Problem | None = None,
 ) -> Response:
+    source, shown = sources_of(request).get(record.source_id), record.content[:_MOST_SHOWN]
+    evidence = evidence_in(shown, record)
+    note = request.query_params.get("note")
     values: dict[str, Any] = {
         "record": record,
-        "source": sources_of(request).get(record.source_id),
-        "shown": shown_metadata(request, record, edit, raw),
+        "source": source,
+        "shown": shown_metadata(request, record, edit, raw, evidence.places),
+        "ai": record_ai(request, record, source),
+        "ask_note": note if note in _ASK_NOTES else None,
         "edit": edit,
         "path": f"/sources/{record.source_id}/results/{record.id}",
     }
     if for_live_part(request):
         return render(request, "_record_metadata.html", **values)
     values |= {
-        "content": record.content[:_MOST_SHOWN],
+        "content": evidence.parts,
         "cut": len(record.content) > _MOST_SHOWN,
     }
     return render(request, "record.html", problem=problem, **values)
@@ -379,8 +435,11 @@ def order_file(request: Request, user: CurrentUser, source_id: RowId, form: Sent
         vocabulary="values" if form["vocabulary"] == "values" else "labels",
         language=language_of(request),
         origins=form["origins"] == "on",
+        evidence=form["evidence"] == "on",
         headings="keys" if form["headings"] == "keys" else "names",
         origin_word=translate(language_of(request), "files.origin_word"),
+        evidence_word=translate(language_of(request), "files.evidence_word"),
+        base_url=base_url(request),
     )
     exports_of(request).begin(source_id, format_, options, user.id)
     return see_other(f"/sources/{source_id}/results#files")

@@ -11,6 +11,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from harvester.accounts.service import UserView
+from harvester.previews.paths import PreviewMode
 from harvester.sources.errors import (
     AdminNeededError,
     FileError,
@@ -41,6 +42,8 @@ from harvester.ui.forms import (
     whole_number,
 )
 from harvester.ui.i18n import translate
+from harvester.ui.lists import Place, other_rows, pager_of, place_of, sheet_of
+from harvester.ui.llm_words import job_values, offer_of
 from harvester.ui.removals import begin_removal
 from harvester.ui.routes_queue import run_cards, runs_of
 from harvester.ui.routes_selection import pages_page
@@ -79,6 +82,7 @@ _FIELDS: Final[dict[InputProblem, str]] = {
     "contract_note_missing": "contract_note",
     "pages_per_minute_range": "pages_per_minute",
     "pages_at_once_range": "pages_at_once",
+    "llm_cap_invalid": "llm_cap",
 }
 _LIMITS: Final = {
     "most_pages": MAX_PAGES,
@@ -91,8 +95,10 @@ _CHOICES: Final[dict[str, tuple[str, ...]]] = {
     "mode": ("auto", "fast", "browser"),
     "format": get_args(Format.__value__),
     "scope": get_args(Scope.__value__),
+    "preview": get_args(PreviewMode.__value__),
 }
 assert set(_CHOICES["mode"]) == set(get_args(Mode.__value__))  # noqa: S101 - in our order
+_MAX_TEXT: Final = 200  # of a search
 _FULL: Final = 507  # the status when the disk is
 _LIST_NOTES: Final = frozenset({"removed", "removing", "upload_gone"})  # texts `sources.note.<key>`
 
@@ -126,24 +132,87 @@ class ListedSource:
     card: SourceCard
     stage: Stage
 
+    def is_in(self, group: str) -> bool:
+        """Each one is in one group. A paused language model needs somebody whatever else the
+        source does, unless it is being removed."""
+        if self.card.ai_paused and self.card.source.removing_at is None:
+            return group == "needs"
+        return self.stage in _GROUPS[group]
 
-def _listed(request: Request) -> dict[str, Any]:
+
+# What the list can be narrowed to; texts `sources_shown.<key>`.
+_GROUPS: Final[dict[str, frozenset[Stage]]] = {
+    "needs": frozenset({"removal_broken", "empty", "choose", "ready", "paused"}),
+    "works": frozenset({"reading", "searching", "removing"}),
+    "done": frozenset({"read"}),
+}
+
+
+@dataclass(frozen=True)
+class ListQuery:
+    """The filters and the place in the address of the list."""
+
+    text: str
+    state: str
+    place: Place
+
+    @classmethod
+    def of(cls, request: Request) -> "ListQuery":
+        values = request.query_params
+        state = values.get("state", "")
+        return cls(
+            values.get("text", "").strip()[:_MAX_TEXT],
+            state if state in _GROUPS else "",
+            place_of(request, values),
+        )
+
+    def path(self, page: int, base: str = "/sources") -> str:
+        values = {"text": self.text, "state": self.state, "page": page if page > 1 else None}
+        query = urlencode({name: value for name, value in values.items() if value})
+        return f"{base}?{query}" if query else base
+
+    def matches(self, one: ListedSource) -> bool:
+        wanted, source = self.text.casefold(), one.card.source
+        return (not self.state or one.is_in(self.state)) and (
+            wanted in source.name.casefold() or wanted in (source.start_url or "").casefold()
+        )
+
+
+def _listed(request: Request, query: ListQuery) -> dict[str, Any]:
+    """Those that need somebody first, then the ones where something has happened last."""
     cards = sources_of(request).list_sources()
-    return {"sources": [ListedSource(card, stage_of(request, card)) for card in cards]}
+    listed = [ListedSource(card, stage_of(request, card)) for card in cards]
+    found = [one for one in listed if query.matches(one)]
+    found.sort(key=lambda one: one.card.active_at, reverse=True)
+    found.sort(key=lambda one: not one.is_in("needs"))
+    sheet = sheet_of(found, query.place)
+    return {
+        "any_source": bool(cards),
+        "sources": sheet.items,
+        "found": sheet.total,
+        "pager": pager_of(sheet, query.place.rows, query.path, card="sources"),
+        "live_path": query.path(sheet.page, "/sources/live"),
+        "return_to": query.path(sheet.page),
+    }
 
 
 @router.get("/sources")
 def sources(request: Request, _user: CurrentUser) -> Response:
+    query = ListQuery.of(request)
+    if elsewhere := other_rows(request, query.place, query.path(query.place.page)):
+        return elsewhere
     note = request.query_params.get("note")
     note = note if note in _LIST_NOTES else None
-    return render(request, "sources.html", note=note, **_listed(request))
+    values = _listed(request, query)
+    return render(request, "sources.html", note=note, query=query, groups=[*_GROUPS], **values)
 
 
 @router.get("/sources/live")
 def sources_live(request: Request, _user: CurrentUser) -> Response:
+    query = ListQuery.of(request)
     if not for_live_part(request):
-        return see_other("/sources")
-    return render(request, "_source_cards.html", **_listed(request))
+        return see_other(query.path(query.place.page))
+    return render(request, "_source_rows.html", **_listed(request, query))
 
 
 # A new one
@@ -368,6 +437,8 @@ def _form_of(source: SourceView) -> Form:
         pages_at_once=str(source.pages_at_once),
         contract="on" if source.contract else "",
         contract_note=source.contract_note or "",
+        preview=source.preview,
+        preview_public="on" if source.preview_public else "",
         which="unread",
     )
 
@@ -383,6 +454,10 @@ def _changed(draft: SourceDraft, form: Form, *names: str) -> SourceDraft | None:
     if any(form[name] not in _CHOICES[name] for name in names if name in _CHOICES):
         return None
     values: dict[str, Any] = {}
+    if form["preview"]:  # a form from before an update has neither field
+        if form["preview"] not in _CHOICES["preview"]:
+            return None
+        values = {"preview": form["preview"], "preview_public": form["preview_public"] == "on"}
     for name in names:
         if name in ("max_pages", "depth", "pages_per_minute", "pages_at_once"):
             values[name] = _number(form, name)
@@ -430,6 +505,8 @@ def _start_page(
             # Without its fields the form is that of a user, who cannot change it.
             contract=form["contract"] == "on" if form["mode"] else card.source.contract,
         ),
+        "offer": offer_of(request, card.source, pages) if card.source.llm_enabled else None,
+        "read_again": pages > values["fresh"],
     }
     if for_live_part(request):
         return render(request, "_estimate.html", **values)
@@ -484,11 +561,17 @@ def _run_values(request: Request, source_id: int) -> dict[str, Any]:
     return run_cards(*runs, f"/sources/{source_id}/runs")
 
 
+def runs_page(request: Request, source_id: int, problem: Problem | None = None) -> Response:
+    values = head_values(request, source_id, "runs") | _run_values(request, source_id)
+    values |= job_values(request, values["source"])
+    values["reading_already"] = request.query_params.get("note") == "reading"
+    values["asked_already"] = request.query_params.get("note") == "asked"
+    return source_page(request, "source_runs.html", values, problem)
+
+
 @router.get("/sources/{source_id}/runs")
 def source_runs(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
-    values = head_values(request, source_id, "runs") | _run_values(request, source_id)
-    values["reading_already"] = request.query_params.get("note") == "reading"
-    return source_page(request, "source_runs.html", values)
+    return runs_page(request, source_id)
 
 
 @router.get("/sources/{source_id}/runs/live")

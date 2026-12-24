@@ -7,7 +7,8 @@ requests that the worker allows.
 **Single calls** of other parts of the application (`call`) run beside that, in the task of the
 caller. When requests are scarce, a call now and then goes before everything else
 (``RequestBudget.call_seconds``); between two of these it takes only what is free beside one
-request for the others. So neither side waits for the other without an end.
+request for the others. So neither side waits for the other without an end. Visits for screenshots
+come after both (``RequestBudget.begin_visit``).
 
 **Trouble.** When a worker has been down for a minute (`Health`), the pages of its jobs go back to
 the queue without an attempt, because the worker is to blame. A job that cannot be read while the
@@ -225,20 +226,37 @@ class WorkerLoop:
             self._checked and self._view.enabled and not self._closed and self._client is not None
         )
 
+    def begin_visit(self, now: datetime, *, harvest: bool) -> datetime:
+        """See ``RequestBudget``."""
+        return self._budget.begin_visit(now, harvest=harvest)
+
+    @property
+    def is_limited(self) -> bool:
+        """Whether the worker allows only so many requests."""
+        return self._budget.per_minute is not None
+
+    def was_checked_since(self, moment: datetime) -> bool | None:
+        """Whether the worker has passed a check since then; None: that is not known yet."""
+        if self._health.checked_at is not None and self._health.checked_at >= moment:
+            return True
+        return None if self._state == "ready" and not self._closed else False
+
     def call_order(self, now: datetime) -> tuple[float, int]:
         """The larger, the better is the worker for a call: its free requests, then its idleness."""
         free = self._budget.free(now)
         return math.inf if free is None else free, -len(self._calls)
 
     async def call[T](
-        self, function: Callable[[WorkerClient], Awaitable[T]], *, patient: bool
+        self, function: Callable[[WorkerClient], Awaitable[T]], *, patient: bool, behind: bool
     ) -> T:
         """Run ``function``, which sends one request, as soon as the budget has one. While the
-        worker has asked for a pause, only a ``patient`` call waits. Raises ``CannotCallError``
-        when the worker cannot take it, and ``WorkerError`` as ``function`` does."""
+        worker has asked for a pause, only a ``patient`` call waits. One that stands ``behind``
+        the others does not put off the next one that goes before everything else. Raises
+        ``CannotCallError`` when the worker cannot take it, and ``WorkerError`` as ``function``
+        does."""
         while True:
             try:
-                sent = await self._send_in_turn(function)
+                sent = await self._send_in_turn(function, behind=behind)
                 break
             except CannotCallError:
                 if not (patient and self._can_call() and self._state == "limited"):
@@ -263,7 +281,7 @@ class WorkerLoop:
         return result
 
     async def _send_in_turn[T](
-        self, function: Callable[[WorkerClient], Awaitable[T]]
+        self, function: Callable[[WorkerClient], Awaitable[T]], *, behind: bool
     ) -> asyncio.Future[T]:
         """Wait for a request, and begin with it."""
         async with self._turn:
@@ -274,7 +292,8 @@ class WorkerLoop:
                 assert self._client is not None  # noqa: S101 - `_call_at` has looked
                 now = self._now()
                 self._budget.take(now)
-                self._call_first_at = now + timedelta(seconds=self._budget.call_seconds())
+                if not behind:
+                    self._call_first_at = now + timedelta(seconds=self._budget.call_seconds())
                 return asyncio.ensure_future(function(self._client))
             finally:
                 self._call_waits = False

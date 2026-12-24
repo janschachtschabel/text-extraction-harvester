@@ -11,6 +11,12 @@ have is a list of addresses, you get there just as well.
 - At least one worker is connected. That is the service that opens and reads the pages. Only an
   admin can connect it, under "Workers".
 
+## Find a source again
+
+Under "Sources", those that need you come first, for example because you still have to choose pages.
+After them come the ones where something happened last. Look for the name or the address, or have only
+those shown that need you, that are running or that are done. On a phone you find this under "Filter".
+
 ## Read a website
 
 ### 1. Enter the address
@@ -27,8 +33,11 @@ On the left you see the parts of the website, on the right the pages in them.
 
 - Tick everything that you want to read. A tick also counts for everything below it.
 - Open a part with the small arrow and take out again what does not fit.
+- If the website has many parts, look for one by its name. "Show … more" brings the others.
 - Press the number behind a part to see its pages on the right. There you can also choose single
   pages or filter by a word.
+- Below every long list you can go to the next page. Or you enter the number of a page and press the
+  Enter key. Beside that you choose whether you see 25, 50 or 100 rows at once.
 - The overview of a part, for example `/courses/`, is a page of the part above it. If you want to
   read it too, tick it on the right.
 
@@ -78,6 +87,32 @@ longer, the file is made all the same, and beside it you see how many pages were
 
 A table for Excel is safe to open only with the separator that you have chosen under "More settings".
 Only then is it certain that Excel runs nothing from foreign pages as a formula.
+
+## Preview images
+
+Many pages name an image that goes with them. If a page names none, a worker takes a screenshot of it.
+For this it opens the page once more. Reading goes first: while pages are waiting to be read, there are
+only a few screenshots or none. You choose what you want at the start or in the settings of the source,
+under "More settings":
+
+- The page's own image, or else a screenshot: chosen already for new sources.
+- Always a screenshot: every page is opened twice, so this takes longer.
+- Only the page's own image: pages without one stay without.
+- None.
+
+Under "Results" the list has small images. The image of a page is on somebody else's website, so there
+you only see a symbol that leads to it. At the very bottom you see how much space the screenshots take
+and whether any are missing. "Create preview images again" takes the missing ones, for example when you
+have changed the setting after reading.
+
+If you do not want any more, you can also delete the old ones there. Their addresses in files that you
+have passed on then show nothing. If the source takes screenshots again later, the new ones get the
+same addresses.
+
+Your files have the address of the image. Anybody who knows the address of a screenshot can open it. If
+you do not want that, clear the box "Screenshots can be seen without logging in". Whoever has opened one
+before may still see it for up to a day, because browsers keep pictures for that long. The ZIP file has
+the screenshots themselves.
 
 ## Read a list
 

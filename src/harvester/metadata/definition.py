@@ -58,6 +58,7 @@ MAX_EXTENSIONS: Final = 50
 MAX_INSTRUCTION: Final = 4000
 MAX_LEVELS: Final = 2  # of sub-fields
 ORIGINS: Final[tuple[Origin, ...]] = get_args(Origin.__value__)
+_PROVEN: Final = ("license", "license_version", "custom_license", "authors")
 _MAX_PATTERN: Final = 500
 _MAX_PROBLEMS: Final = 50
 KEY: Final = r"^[A-Za-z0-9@][A-Za-z0-9_:.@-]*$"
@@ -123,6 +124,13 @@ class FieldDef(Strict):
     pattern: str | None = Field(default=None, max_length=_MAX_PATTERN)  # for the whole text
     max_length: int | None = Field(default=None, ge=1, le=100_000)
     fields: tuple["FieldDef", ...] = Field(default=(), max_length=50)  # of an object
+
+    @property
+    def needs_quote(self) -> bool:
+        """Whether an answer of the LLM counts only with a quote: also for a licence and an
+        author of a set that does not ask for it, and for an object with such a sub-field."""
+        is_proven = bool(self.page_sources) and self.page_sources[0] in _PROVEN
+        return self.quote or is_proven or any(one.needs_quote for one in self.fields)
 
 
 class Extension(Strict):

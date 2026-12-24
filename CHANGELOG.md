@@ -10,6 +10,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Admins connect language models on the page "AI": any endpoint with an interface like OpenAI's. A
+  test shows whether the key, the model and the form of the answers work, and the page shows the cost
+  of the month.
+- AI fills empty fields: one tick at the source, with what it will cost and where the texts of the
+  pages are sent, and a limit of 5 USD that you can change. It never replaces what your list, the
+  page or a person says. A licence or an author needs a sentence of the page as evidence.
+- The work of the AI has a bar with its cost, time and filled fields per page. It can be paused and
+  stopped. When it stops by itself, such as at the limit, the source and the start page say why and
+  what to do.
+- A source whose AI has paused is among those that need you. Of two who raise the limit of the same
+  work, the second one hears of the first and overwrites nothing. With an agreement, users who are no
+  admins compute again only up to the limit of the source.
+- "Compute again" says how many requests it takes and what they cost, and lets you choose between
+  the empty fields, everything, and no AI at all. A single page can be read again by itself.
+- The page of a result shows the evidence in its text; the files can have it, too. The list of
+  results finds the pages that the AI has not read yet, or could not evaluate.
+- A [guide](docs/user-guide/en/llm.md) to the AI, in English and German.
 - Metadata sets say what you learn about every page. Three templates come with the harvester: page
   data only, WLO Basic, and WLO Basic with extensions for events, persons and more. Copy one and
   change its fields, or make, export and import sets of your own.
@@ -28,6 +45,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A place on the page that you name for a field counts before what the page says itself.
 - Two who change the metadata of a source at the same time hear of each other before one replaces
   what the other has saved.
+- Preview images: a page that names no image gets a screenshot, taken by a worker with a browser.
+  Reading goes first: while pages wait, screenshots get at most a small share of the requests that a
+  worker allows. Choose per source between the page's image, a screenshot, both or none, and whether
+  the screenshots can be seen without logging in. Sources from before keep the page's image alone.
 - The files have the metadata with their origins, as words or as identifiers. The table calls its
   columns like the fields, or by technical names for other programs. A file waits until the
   metadata are computed, at most 10 minutes, and says so.

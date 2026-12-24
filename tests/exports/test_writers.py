@@ -7,6 +7,7 @@ import zipfile
 from collections.abc import Callable, Iterable
 from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, BinaryIO, Final
 
 import pytest
@@ -124,6 +125,30 @@ def test_the_metadata_in_json() -> None:
     (one,) = json.loads(written(write_json, [RECORD], **options))["records"]
     assert "origins" not in one
     assert (one["metadata"]["l"], one["labels"]["l"]) == (["u:1", "x"], ["One", "x"])
+
+
+def test_the_evidence_of_the_llm() -> None:
+    of_llm = Value("CC BY", None, "llm", "gpt-6-luna", evidence="It is CC BY.")
+    record = replace(RECORD, metadata={**RECORD.metadata, "o": of_llm})
+    (one,) = json.loads(written(write_json, [record]))["records"]
+    assert one["origins"]["o"] == {"origin": "llm", "detail": "gpt-6-luna"}
+    assert "evidence" not in one
+    (one,) = json.loads(written(write_json, [record], evidence=True))["records"]
+    assert one["evidence"] == {"o": "It is CC BY."}
+
+    head = replace(HEAD, quoted={"o"})
+    target = io.BytesIO()
+    write_csv([record], head, target, ExportOptions(evidence=True))
+    (row,) = rows(target.getvalue())
+    assert (row["o"], row["o (Herkunft)"], row["o (Beleg)"]) == ("CC BY", "llm", "It is CC BY.")
+    assert "Titel (Beleg)" not in row  # no page has any
+    target = io.BytesIO()
+    write_csv([record], head, target, ExportOptions(evidence=True, headings="keys", origins=False))
+    (row,) = rows(target.getvalue())
+    assert row["o__evidence"] == "It is CC BY."
+    assert "o__origin" not in row
+    (row,) = rows(written(write_csv, [record]))
+    assert "o (Beleg)" not in row
 
 
 def test_json_without_records() -> None:
@@ -362,3 +387,19 @@ def test_zip_names_are_safe_and_unique() -> None:
 )
 def test_slug(text: str, expected: str) -> None:
     assert slug(text) == expected
+
+
+def test_an_archive_has_the_screenshots(tmp_path: Path) -> None:
+    picture = tmp_path / "x.webp"
+    picture.write_bytes(b"a picture")
+    records = [
+        replace(RECORD, preview=picture),
+        replace(RECORD, preview=tmp_path / "gone.webp"),
+        RECORD,
+    ]
+    with zipfile.ZipFile(io.BytesIO(written(write_zip, records, content=False))) as archive:
+        assert archive.namelist() == ["bilder/0001-brueche.webp", "metadata.json"]
+        assert archive.read("bilder/0001-brueche.webp") == b"a picture"
+        found = json.loads(archive.read("metadata.json"))["records"]
+    assert [one.get("screenshot_file") for one in found] == ["bilder/0001-brueche.webp", None, None]
+    assert list(json.loads(written(write_jsonl, records[:1]))) == JSON_KEYS

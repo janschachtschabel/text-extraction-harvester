@@ -1,0 +1,31 @@
+{#- The pager of every long list: see lists.py. The one above the list is there on phones only. -#}
+{% macro turn(pager, id, page, text) %}
+<a class="button secondary small" id="{{ id }}" href="{{ pager.link(page) }}#{{ pager.card }}"{% if pager.post %} hx-post="{{ pager.post }}" hx-vals="{{ {'next': pager.link(page)} | tojson | forceescape }}" data-reveal="{{ pager.card }}"{% endif %}>{{ text }}</a>
+{% endmacro %}
+{% macro pager_bar(t, num, pager, above=false) %}
+{% if pager.is_shown and (pager.pages > 1 or not above) %}
+{% set id = "pager-above" if above else "pager" %}
+<nav class="pager{{ ' pager-above' if above }}" aria-label="{{ t('pager.label_above') if above else t('pager.label') }}">
+  {% if pager.pages > 1 %}
+  <div class="pager-pages">
+    {% if pager.page > 1 %}{{ turn(pager, id ~ "-previous", pager.page - 1, t("pager.previous")) }}{% endif %}
+    <form class="jump" method="get" action="{{ pager.action }}#{{ pager.card }}"{% if pager.post %} hx-post="{{ pager.post }}" hx-include="#live-source [name=loaded], #live-source [name=wide]" data-reveal="{{ pager.card }}"{% endif %}>
+      {% for name, value in pager.fields %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}
+      <label for="{{ id }}-page">{{ t("pager.page") }}</label>
+      <input id="{{ id }}-page" name="page" value="{{ pager.page }}" inputmode="numeric" enterkeyhint="go" autocomplete="off" maxlength="6" title="{{ t('pager.jump') }}">
+      <span>{{ t("pager.of", pages=num(pager.pages)) }}</span>
+    </form>
+    {% if pager.page < pager.pages %}{{ turn(pager, id ~ "-next", pager.page + 1, t("pager.next")) }}{% endif %}
+  </div>
+  {% endif %}
+  {% if not above %}
+  <div class="pager-rows" role="group" aria-label="{{ t('pager.rows_label') }}">
+    <span aria-hidden="true">{{ t("pager.rows") }}</span>
+    {% for one in pager.choices %}
+    <a id="rows-{{ one }}"{% if one == pager.rows %} aria-current="true"{% endif %} href="{{ pager.link(pager.page, one) }}#{{ pager.card }}"{% if pager.post %} hx-post="{{ pager.post }}" hx-vals="{{ {'next': pager.link(pager.page, one)} | tojson | forceescape }}" data-reveal="{{ pager.card }}"{% endif %}>{{ one }}</a>
+    {% endfor %}
+  </div>
+  {% endif %}
+</nav>
+{% endif %}
+{% endmacro %}

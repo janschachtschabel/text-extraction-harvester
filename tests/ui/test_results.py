@@ -14,7 +14,7 @@ from harvester.records.models import Record, RecordText
 from harvester.sources.files import found_pages, read_table
 from harvester.sources.models import Page
 from harvester.ui.i18n import CATALOGUES
-from ui.conftest import browse, text_of
+from ui.conftest import browse, sheet_of, text_of
 from ui.source_data import (
     HTMX,
     SITE,
@@ -75,9 +75,9 @@ def test_the_list_of_results(
     assert "&lt;script&gt;" in page
     assert "<script>alert" not in page
     assert "1,234" in text_of(page)
-    assert "Page 1 of 2" in text_of(page)
+    assert sheet_of(page) == (1, 3)
     assert "data-poll" not in page
-    assert "Page 2 of 2" in text_of(ben.get(f"{base}?page=9").text)
+    assert sheet_of(ben.get(f"{base}?page=9").text) == (3, 3)
     for query, count in (
         ("status=changed", 1),
         ("state=partial", 1),

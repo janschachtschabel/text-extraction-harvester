@@ -11,10 +11,16 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from fakes.worker import Answer, FakeWorker, done, failed
+from fakes.worker import PICTURE, Answer, FakeWorker, done, failed
 from harvester.logging import configure_logging
 from harvester.workers import client as client_module
-from harvester.workers.client import ExtractOptions, PageError, Selector, WorkerClient
+from harvester.workers.client import (
+    ExtractOptions,
+    PageError,
+    ScreenshotResult,
+    Selector,
+    WorkerClient,
+)
 from harvester.workers.errors import WorkerError
 
 PAGE = "https://example.org/a"
@@ -567,3 +573,104 @@ def test_a_large_answer_is_read_in_a_thread(
 
     assert call(worker, read) == "x" * size
     assert len(calls) == threads
+
+
+# Screenshots
+
+
+async def shoot(client: WorkerClient) -> ScreenshotResult:
+    return await client.screenshot(PAGE)
+
+
+async def shoot_and_fetch(client: WorkerClient) -> bytes:
+    found = await client.screenshot(PAGE)
+    assert found.data is not None
+    assert found.data.screenshot is not None
+    return await client.picture(found.data.screenshot)
+
+
+def test_a_screenshot_and_its_picture(worker: FakeWorker) -> None:
+    assert call(worker, shoot_and_fetch) == PICTURE
+    call(worker, lambda client: client.screenshot(PAGE, contract=True, enforce=True))
+    call(worker, lambda client: client.screenshot(PAGE, enforce=True))
+
+    plain, contract, enforced = worker.screenshots
+    assert plain == {
+        "url": PAGE,
+        "full_page": False,
+        "viewport": {"width": 1280, "height": 800},
+        "format": "webp",
+        "width": 800,
+    }
+    assert contract == plain | {"compliance": "ignore", "unblock": True}
+    assert enforced == plain | {"compliance": "enforce"}
+
+
+def test_a_page_without_a_screenshot(worker: FakeWorker) -> None:
+    worker.shot_outcomes[PAGE] = [failed("target_http_error", upstream_status=503)]
+
+    result = call(worker, shoot)
+
+    assert (result.status, result.error_code) == ("failed", "target_busy")
+    assert result.data is not None
+    assert result.data.screenshot is None
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        b"<!doctype html><title>Welcome</title>",
+        b"",
+        b"\x89PNG\r\n\x1a\n" + bytes(100),
+        PICTURE[:-10],
+        PICTURE + b"more",
+        b"RIFF\x04\x00\x00\x00WEBP",  # a head without a picture
+    ],
+)
+def test_a_picture_that_is_none(worker: FakeWorker, content: bytes) -> None:
+    worker.pictures[PAGE] = content
+
+    assert refusal(worker, shoot_and_fetch).kind == "invalid_answer"
+
+
+def test_a_picture_over_the_limit(worker: FakeWorker, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert client_module.MAX_PICTURE_BYTES == 5_000_000
+    monkeypatch.setattr(client_module, "MAX_PICTURE_BYTES", len(PICTURE))
+    assert call(worker, shoot_and_fetch) == PICTURE
+
+    monkeypatch.setattr(client_module, "MAX_PICTURE_BYTES", len(PICTURE) - 1)
+    assert refusal(worker, shoot_and_fetch).kind == "invalid_answer"
+
+
+def test_a_picture_that_is_gone(worker: FakeWorker) -> None:
+    async def late(client: WorkerClient) -> None:
+        found = await client.screenshot(PAGE)
+        worker.forget_jobs()
+        assert found.data is not None
+        assert found.data.screenshot is not None
+        await client.picture(found.data.screenshot)
+
+    assert refusal(worker, late).kind == "gone"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://elsewhere.example/v1/jobs/1/artifacts/screenshot.webp",
+        "//elsewhere.example/v1/jobs/1/artifacts/screenshot.webp",
+        "/v1/jobs/../artifacts/screenshot.webp",
+        "/v1/jobs/1/artifacts/../../info",
+        "/v1/jobs/1/artifacts/screenshot.webp?x=1",
+        "/v1/jobs/1/artifacts/screenshot.webp\n",
+    ],
+)
+def test_a_picture_that_would_lead_elsewhere(worker: FakeWorker, url: str) -> None:
+    result = {
+        "status": "success",
+        "data": {"final_url": PAGE, "upstream_status": 200, "screenshot": {"url": url}},
+        "error": None,
+    }
+    worker.answers["POST", "/v1/screenshot"] = Answer(200, json.dumps(result).encode())
+
+    assert refusal(worker, shoot_and_fetch).kind == "invalid_answer"
+    assert [one.path for one in worker.calls] == ["/v1/screenshot"]

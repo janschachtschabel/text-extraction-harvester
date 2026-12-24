@@ -26,6 +26,8 @@ from sqlalchemy import (
 from sqlalchemy.orm import Session
 
 from harvester.db import Database, contains
+from harvester.llm.jobs import add_for_run
+from harvester.llm.models import LlmJob, LlmTask
 from harvester.metadata.definition import KEY, FieldDef
 from harvester.metadata.engine import (
     Value,
@@ -38,8 +40,10 @@ from harvester.metadata.engine import (
 )
 from harvester.metadata.errors import FieldNotFoundError, MetadataValueError, ValueProblem
 from harvester.metadata.models import ManualValue, MetadataSet, RecordMetadata, mark_due
+from harvester.metadata.page_values import own_image
 from harvester.metadata.service import MetadataService, Recipe, Tools
 from harvester.metadata.values import read_boolean, read_number
+from harvester.previews.service import want_preview
 from harvester.queue.models import Run, Task
 from harvester.records.models import Record, RecordText
 from harvester.sources.errors import SourceNotFoundError
@@ -120,6 +124,7 @@ def _store(session: Session, page: Page, run_id: int, result: PageResult, now: d
         "mode_used": data.mode_used,
         "warnings": list(data.warnings),
         "page_data": page_data,
+        "own_image": own_image(page_data) is not None,
         "selected_values": selected,
         "last_checked_at": now,
     }
@@ -143,6 +148,8 @@ def _store(session: Session, page: Page, run_id: int, result: PageResult, now: d
         ).one()
         session.execute(insert(RecordText).values(record_id=record_id, content=content))
         session.execute(insert(RecordMetadata).values(record_id=record_id, state="due"))
+        want_preview(session, record_id, now)
+        add_for_run(session, page.source_id, run_id, record_id, now)
         return
     changes = [update(Record).where(Record.id == known.id).values(values)]
     if not is_same:
@@ -153,6 +160,9 @@ def _store(session: Session, page: Page, run_id: int, result: PageResult, now: d
     before = (known.final_url, known.page_data, known.selected_values)
     if not is_same or before != (data.final_url, page_data, selected):
         mark_due(session, select(Record.id).where(Record.id == known.id))
+    want_preview(session, known.id, now)
+    if not is_same:
+        add_for_run(session, page.source_id, run_id, known.id, now)
 
 
 def _hash(content: str, title: str | None, page_data: Mapping[str, Any]) -> str:
@@ -177,6 +187,8 @@ class RecordFilter:
     missing: str | None = None  # the key of a field without a value
     origin: ValueOrigin | None = None  # of at least one value
     field_value: tuple[str, str] | None = None  # the key of a field, and one of its values
+    # A call to the LLM for it is still to come, or the last one has failed.
+    llm: Literal["waiting", "failed"] | None = None
 
 
 @dataclass(frozen=True)
@@ -286,22 +298,24 @@ class RecordService:
         self._metadata = metadata
         self._now = now
 
-    def records(self, source_id: int, filter: RecordFilter, page: int = 1) -> RecordPage:
-        """50 of the records, in the order in which they were first read. A ``page`` beyond the
-        last one is the last."""
+    def records(
+        self, source_id: int, filter: RecordFilter, page: int = 1, size: int = PAGE_SIZE
+    ) -> RecordPage:
+        """``size`` of the records, in the order in which they were first read. A ``page`` beyond
+        the last one is the last."""
         wanted = _matching(source_id, filter)
         with self._database.read() as session:
             count = select(func.count()).select_from(Record).join(Page).where(*wanted)
             total = session.scalar(count) or 0
-            pages = max((total + PAGE_SIZE - 1) // PAGE_SIZE, 1)
+            pages = max((total + size - 1) // size, 1)
             page = min(max(page, 1), pages)
             query = (
                 select(*_ROW)
                 .join_from(Record, Page)
                 .where(*wanted)
                 .order_by(Record.id)
-                .limit(PAGE_SIZE)
-                .offset((page - 1) * PAGE_SIZE)
+                .limit(size)
+                .offset((page - 1) * size)
             )
             items = [RecordRow(*row) for row in session.execute(query)]
         return RecordPage(items, total, page, pages)
@@ -543,6 +557,12 @@ def _matching(source_id: int, filter: RecordFilter) -> list[ColumnElement[bool]]
         wanted.append(exists().where(RecordMetadata.record_id == Record.id, has))
     if filter.field_value is not None:
         wanted.append(_with(filter.field_value[0], _has_value(*filter.field_value)))
+    if filter.llm is not None:
+        task = exists().where(LlmTask.record_id == Record.id, LlmTask.state == filter.llm)
+        if filter.llm == "waiting":  # the tasks of a job that was stopped stay as they are
+            is_open = LlmJob.state.in_(("active", "paused"))
+            task = task.where(LlmJob.id == LlmTask.job_id, is_open)
+        wanted.append(task)
     return wanted
 
 

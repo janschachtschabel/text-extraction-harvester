@@ -17,7 +17,7 @@ from harvester.db import Database
 from harvester.queue.metrics import PAGES
 from harvester.queue.models import SitePause, Task, WorkerJob
 from harvester.queue.store import UNREADABLE_ANSWER, ResultHandler, finish_idle_runs
-from harvester.workers.client import PageError, PageResult
+from harvester.workers.client import PageError, PageResult, ScreenshotResult
 
 MAX_ATTEMPTS: Final = 3
 RETRY_WAITS: Final = (30, 120)  # seconds after the first and the second attempt
@@ -183,7 +183,7 @@ class Ledger:
             for index, result in results:
                 task = tasks.pop(index, None)
                 if task is not None:
-                    _note_site(session, task, result, now)
+                    note_site(session, task.host, task.sent_at, result, now)
                     outcomes.append(self._settle(session, task, result, now))
             if complete:
                 lost = PageResult(status="failed", error=LOST)
@@ -305,7 +305,13 @@ def _finish(task: Task, state: str, result: PageResult, now: datetime) -> None:
     task.attempts += 1
 
 
-def _note_site(session: Session, task: Task, result: PageResult, now: datetime) -> None:
+def note_site(
+    session: Session,
+    host: str,
+    sent_at: datetime | None,
+    result: PageResult | ScreenshotResult,
+    now: datetime,
+) -> None:
     """Pause a website that asks for it, and forget its pauses once it answers again.
 
     Of the pages that were in work when a pause began, more may come back with the same refusal.
@@ -318,15 +324,15 @@ def _note_site(session: Session, task: Task, result: PageResult, now: datetime) 
     refused = error is not None and (
         status in (429, 503) or (error.code == "rate_limited" and named is not None)
     )
-    pause = session.get(SitePause, task.host)
-    is_new = pause is None or task.sent_at is None or task.sent_at >= pause.until
+    pause = session.get(SitePause, host)
+    is_new = pause is None or sent_at is None or sent_at >= pause.until
     if not refused:
         if pause is not None and is_new and result.status != "failed":
             session.delete(pause)
             session.flush()
         return
     if pause is None:
-        pause = SitePause(host=task.host, until=now, step=0)
+        pause = SitePause(host=host, until=now, step=0)
         session.add(pause)
     if named is not None:
         pause.until = max(pause.until, now + timedelta(seconds=named))
@@ -335,4 +341,4 @@ def _note_site(session: Session, task: Task, result: PageResult, now: datetime) 
         pause.until = now + timedelta(seconds=seconds)
         pause.step += 1
     session.flush()
-    _log.info("site_paused", host=task.host, until=pause.until.isoformat())
+    _log.info("site_paused", host=host, until=pause.until.isoformat())

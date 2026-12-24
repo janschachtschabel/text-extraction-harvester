@@ -16,14 +16,23 @@
   {% set chosen = view.node == row.key and view.origin == row.origin and not row.more %}
   <li class="node{{ ' node-chosen' if chosen }}">
     {% if row.more %}
-    <p class="muted node-more">{{ tn("tree.more", row.more) }}</p>
+    <p class="muted node-more">
+      {% if one.more %}
+      {# Afterwards the focus is where the new rows begin. #}
+      <a id="{{ one.id }}" href="{{ view.path(node=row.key, origin='', branches=one.wide) }}#tree" hx-post="/sources/{{ view.source_id }}/view" hx-vals="{{ {'widen': one.wide ~ ' ' ~ row.key} | tojson | forceescape }}" data-focus="{{ loop.previtem.id }}-pages">{{ tn("tree.show_more", one.more) if one.more == row.more else t("tree.show_some", count=num(one.more), all=num(row.more)) }}</a>
+      {% else %}
+      {% if view.find %}{{ t("tree.more_found", count=num(row.more)) }}{% else %}{{ t("tree.more_by_name", count=num(row.more)) }}{% endif %}
+
+      {% endif %}
+    </p>
     {% else %}
     <div class="node-tick">{% if row.total %}{{ tick(row, one.id, one.label) }}{% endif %}</div>
     {% if row.has_children %}
     <details id="{{ one.id }}"{% if one.is_open and not live | default(false) %} open{% endif %}
       {%- if one.branches is none %} hx-get="/sources/{{ view.source_id }}/tree?node={{ row.key | urlencode }}" hx-trigger="toggle once" hx-target="find .branch" hx-swap="innerHTML" hx-params="none" hx-sync="this:drop"{% endif %}>
       <summary id="{{ one.id }}-summary">{{ words(one) }}</summary>
-      <div class="branch">
+      {# What htmx is told above is about this branch, not about the links in it. #}
+      <div class="branch" hx-target="#live-source" hx-params="*" hx-sync="#live-source:replace">
         {% if one.branches is none %}
         <p><a href="{{ view.path(node=row.key, origin='', show='', text='') }}#tree">{{ t("tree.open_branch") }}</a></p>
         {% else %}
@@ -39,6 +48,8 @@
   </li>
   {% endfor %}
   {% if key %}<li hidden><input type="hidden" name="loaded" value="{{ key }}"></li>{% endif %}
+  {% if key in wide %}<li hidden><input type="hidden" name="wide" value="{{ wide[key] }} {{ key }}"></li>{% endif %}
+
 </ul>
 {% endmacro %}
 {{ level(tree, key | default("")) }}

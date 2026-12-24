@@ -1,4 +1,6 @@
 {#- The live part of a source with its pages: see routes_selection.py. -#}
+{% from "_list.html" import both_ends, filter_fold, rows_box %}
+{% from "_pager.html" import pager_bar %}
 {% include "_source_head.html" %}
 {% if searching or run %}
 <div hidden data-poll hx-post="/sources/{{ source.id }}/view" hx-trigger="every 5s, refresh" hx-sync="#live-source:drop"></div>
@@ -24,16 +26,30 @@
   <section class="card tree" id="tree" aria-labelledby="tree-title">
     <h2 id="tree-title">{{ t("tree.title") }}</h2>
     <p class="muted">{{ t("tree.help") }}</p>
-    <div class="tree-rows" id="tree-rows" data-keep-scroll>
-      {% include "_tree.html" %}
+    <form class="page-filter tree-find" method="get" action="/sources/{{ source.id }}#tree" hx-post="/sources/{{ source.id }}/view" hx-include="#live-source [name=loaded], #live-source [name=wide]">
+      {% for name in ("node", "origin", "show", "text") if view[name] %}<input type="hidden" name="{{ name }}" value="{{ view[name] }}">{% endfor %}
+      <div class="field">
+        <label class="visually-hidden" for="tree-find">{{ t("tree.find") }}</label>
+        <input id="tree-find" name="find" type="search" value="{{ view.find }}" placeholder="{{ t('tree.find') }}" autocomplete="off" autocapitalize="none" spellcheck="false">
+      </div>
+      <button class="secondary" id="tree-find-submit">{{ t("lists.search") }}</button>
+    </form>
+    {% if view.find %}<p><a id="tree-all" href="{{ view.path(find='', page=view.page) }}#tree" hx-post="/sources/{{ source.id }}/view" hx-vals="{{ {'next': view.path(find='', page=view.page)} | tojson | forceescape }}">{{ t("tree.show_all") }}</a></p>{% endif %}
+    <div class="tree-rows" id="tree-rows" data-keep-scroll data-shows="{{ view.find }}">
+      {% if tree %}{% include "_tree.html" %}{% else %}<p>{{ t("tree.none_found") }}</p>{% endif %}
+
     </div>
   </section>
+  {% set everything = view.path(node="", origin="", show="", text="") %}
   <section class="card page-list" id="pages" aria-labelledby="pages-title">
     <div class="card-head">
       <h2 id="pages-title">{% if place %}{{ place }}{% else %}{{ t("pages.all") }}{% endif %}</h2>
-      {% if view.node or view.is_filtered %}<a id="pages-all" href="/sources/{{ source.id }}#pages" hx-post="/sources/{{ source.id }}/view" hx-vals="{{ {'next': '/sources/' ~ source.id} | tojson | forceescape }}">{{ t("queue.show_all") }}</a>{% endif %}
+      {% if view.node or view.is_filtered %}<a id="pages-all" href="{{ everything }}#pages" hx-post="/sources/{{ source.id }}/view" hx-vals="{{ {'next': everything} | tojson | forceescape }}">{{ t("queue.show_all") }}</a>{% endif %}
     </div>
-    <form class="page-filter" method="get" action="/sources/{{ source.id }}#pages" hx-post="/sources/{{ source.id }}/view" hx-include="#live-source [name=loaded]">
+    {% call filter_fold(t, tn, view.filters_set) %}
+    <form class="page-filter" method="get" action="/sources/{{ source.id }}#pages" hx-post="/sources/{{ source.id }}/view" hx-include="#live-source [name=loaded], #live-source [name=wide]">
+      {% if view.find %}<input type="hidden" name="find" value="{{ view.find }}">{% endif %}
+
       <input type="hidden" name="node" value="{{ view.node }}">
       <input type="hidden" name="origin" value="{{ view.origin }}">
       <div class="field">
@@ -51,9 +67,10 @@
       </div>
       <button class="secondary" id="filter-submit">{{ t("queue.show") }}</button>
     </form>
+    {% endcall %}
     {% if pages.items %}
     <div class="pages-found">
-      <p class="muted">{{ tn("queue.found", pages.total) }}</p>
+      <p class="muted found-count">{{ tn("queue.found", pages.total) }}</p>
       {% if view.is_filtered and view.show != "gone" %}
       <div class="row">
         <button type="submit" form="decide" class="secondary small" id="take-all" name="all" value="take">{{ t("pages.take_all") }}</button>
@@ -61,6 +78,8 @@
       </div>
       {% endif %}
     </div>
+    {{ pager_bar(t, num, pager, above=true) }}
+    {% call rows_box(t, view.path(page=pages.page)) %}
     <table class="page-table" aria-labelledby="pages-title">
       <thead class="visually-hidden"><tr><th scope="col">{{ t("pages.choice") }}</th><th scope="col">{{ t("queue.page") }}</th><th scope="col">{{ t("users.state") }}</th></tr></thead>
       <tbody>
@@ -71,20 +90,15 @@
         <tr>
           <td>{% if not page.gone_at %}<button type="submit" form="decide" class="tick" role="checkbox" aria-checked="{{ 'true' if page.decision == 'selected' else 'false' }}" id="page-{{ page.id }}" name="{{ 'leave' if page.decision == 'selected' else 'take' }}" value="{{ page.id }}"><span class="visually-hidden">{{ t("tree.read", name=title) }}</span></button>{% endif %}</td>
           <th scope="row"><span class="page-title">{{ title }}</span>
-            {% if shown_url.link %}<a id="page-{{ page.id }}-link" href="{{ shown_url.link }}" target="_blank" rel="noopener noreferrer">{{ shown_url.text }}</a>{% else %}{{ shown_url.text }}{% endif %}
+            {% if shown_url.link %}<a id="page-{{ page.id }}-link" href="{{ shown_url.link }}" target="_blank" rel="noopener noreferrer">{{ both_ends(shown_url.text) }}</a>{% else %}{{ shown_url.text }}{% endif %}
             {% if page.read_state == "failed" and page.error_code %}<span class="page-error">{{ error(page.error_code, "what") }}</span>{% endif %}</th>
           <td>{% if page.gone_at %}<span class="pill">{{ t("pages_shown.gone") }}</span>{% elif page.read_state %}<span class="pill {{ pills[page.read_state] }}">{{ t("read_state." ~ page.read_state) }}</span>{% elif page.decision == "open" and not first_time %}<span class="pill pill-warn">{{ t("pages.new") }}</span>{% endif %}</td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
-    {% if pages.pages > 1 %}
-    <nav class="pager row" aria-label="{{ t('queue.pager') }}">
-      {% if pages.page > 1 %}<a class="button secondary small" id="pager-previous" href="{{ view.path(page=pages.page - 1) }}#pages" hx-post="/sources/{{ source.id }}/view" hx-vals="{{ {'next': view.path(page=pages.page - 1)} | tojson | forceescape }}" data-reveal="pages">{{ t("queue.previous") }}</a>{% endif %}
-      <span>{{ t("queue.page_of", page=num(pages.page), pages=num(pages.pages)) }}</span>
-      {% if pages.page < pages.pages %}<a class="button secondary small" id="pager-next" href="{{ view.path(page=pages.page + 1) }}#pages" hx-post="/sources/{{ source.id }}/view" hx-vals="{{ {'next': view.path(page=pages.page + 1)} | tojson | forceescape }}" data-reveal="pages">{{ t("queue.next") }}</a>{% endif %}
-    </nav>
-    {% endif %}
+    {% endcall %}
+    {{ pager_bar(t, num, pager) }}
     {% else %}
     <p>{{ t("queue.none_found") }}</p>
     {% endif %}

@@ -1,0 +1,71 @@
+{#- What the language model does for a source, with time and cost: a live part. -#}
+{% from "_llm_offer.html" import llm_help %}
+{% set base = "/sources/" ~ source.id %}
+{% macro job_card(one) %}
+{% set job = one.job %}
+{% set name = "ai-" ~ job.id %}
+<article class="card run" id="{{ name }}" aria-labelledby="{{ name }}-title"{% if job.state == "done" %} data-finished="{{ t('llm_job.finished_news') }}"{% endif %}>
+  <div class="card-head">
+    <h3 id="{{ name }}-title">{{ t("llm_job.title") }}</h3>
+    <p class="state"><span class="pill {{ {'active': 'pill-good', 'done': 'pill-good', 'paused': 'pill-warn'}[job.state] | default('') }}">{{ t("llm_job_state." ~ job.state) }}</span> {{ when(job.finished_at or job.created_at) }}</p>
+  </div>
+  {% if job.state != "done" %}<progress aria-labelledby="{{ name }}-title" max="{{ job.records or 1 }}" value="{{ one.settled }}"></progress>{% endif %}
+  <p class="progress-text"><strong>{{ t("queue.progress", done=num(one.settled), total=num(job.records)) }}</strong></p>
+  {% if job.state == "paused" %}
+  <div class="notice notice-warn"><p>{{ one.reason }}{% if one.for_admins %} {{ llm_help(t, user, name ~ "-help") }}{% endif %}{% if one.asks_cap and not may_raise %} {{ t("queue.tell_admin") }}{% endif %}</p></div>
+  {% endif %}
+  <dl class="figures">
+    <div><dt>{{ t("llm_job.cost") }}</dt><dd>{% if job.cost is none %}{{ t("llm_job.unknown") }}{% else %}{{ usd(job.cost) }}{% endif %}{% if job.cap is not none and job.cost is not none %}<span class="aside-line">{{ t("llm_job.cap", amount=limit(job.cap)) }}</span>{% elif job.cap is none %}<span class="aside-line">{{ t("llm_job.no_cap") }}</span>{% endif %}</dd></div>
+    <div><dt>{{ t("llm_job.time") }}</dt><dd>{{ one.duration }}</dd></div>
+    {% if one.filled is not none %}<div><dt>{{ t("llm_job.filled") }}</dt><dd>{{ num(one.filled, 1) }}<span class="aside-line">{{ t("llm_job.per_page") }}</span></dd></div>{% endif %}
+  </dl>
+  {% if job.failed %}<p class="field-problem">{{ tn("llm_job.failed", job.failed) }} {{ one.failure }} <a id="{{ name }}-failed" href="{{ base }}/results?ai=failed#records">{{ t("llm_job.show_failed") }}</a></p>{% endif %}
+  <details class="more" id="{{ name }}-more">
+    <summary>{{ t("llm_job.more") }}</summary>
+    <dl class="facts">
+      {% if one.per_thousand is not none %}<div><dt>{{ t("llm_job.per_thousand") }}</dt><dd>{{ about(one.per_thousand) }}</dd></div>{% endif %}
+      <div><dt>{{ t("llm_job.read") }}</dt><dd>{{ t("llm_job.tokens", count=num(job.tokens_input), cached=num(job.tokens_cached)) }}</dd></div>
+      <div><dt>{{ t("llm_job.written") }}</dt><dd>{{ t("llm_job.tokens_out", count=num(job.tokens_output)) }}</dd></div>
+      <div><dt>{{ t("llm_job.calls") }}</dt><dd>{{ num(job.calls) }}</dd></div>
+      {% if job.skipped %}<div><dt>{{ t("llm_job.skipped") }}</dt><dd>{{ num(job.skipped) }}</dd></div>{% endif %}
+      {% if job.profile_name %}<div><dt>{{ t("llm_choice.profile") }}</dt><dd>{{ job.profile_name }}</dd></div>{% endif %}
+    </dl>
+  </details>
+  {% if job.state in ("active", "paused") and job.reason != "filling" %}
+  <div class="row card-action">
+    {% if job.state == "active" %}
+    <form method="post" action="{{ base }}/ai/{{ job.id }}/pause"><button class="secondary" id="{{ name }}-pause">{{ t("queue.pause") }}</button></form>
+    {% elif not one.asks_cap %}
+    <form method="post" action="{{ base }}/ai/{{ job.id }}/resume"><button id="{{ name }}-resume">{{ t("queue.resume") }}</button></form>
+    {% elif may_raise %}
+    <form class="row raise" method="post" action="{{ base }}/ai/{{ job.id }}/resume">
+      <input type="hidden" name="seen" value="{{ job.cap_mark }}">
+      <label for="{{ name }}-cap">{{ t("llm_job.new_cap") }}</label>
+      <input id="{{ name }}-cap" name="cap" type="text" inputmode="decimal" class="amount" value="{{ one.next_cap }}" autocomplete="off" required>
+      <button id="{{ name }}-resume">{{ t("queue.resume") }}</button>
+    </form>
+    {% endif %}
+    <form method="post" action="{{ base }}/ai/{{ job.id }}/stop" data-confirm-title="{{ t('llm_job.stop_title') }}" data-confirm-text="{{ t('llm_job.stop_text') }}" data-confirm-yes="{{ t('llm_job.stop') }}">
+      <input type="hidden" name="sure" value="">
+      <button class="secondary" id="{{ name }}-stop">{{ t("llm_job.stop") }}</button>
+    </form>
+  </div>
+  {% endif %}
+</article>
+{% endmacro %}
+{% if jobs_live %}
+<div hidden data-poll hx-get="{{ base }}/ai" hx-target="#live-ai" hx-trigger="every 5s, refresh"></div>
+{% endif %}
+{% for one in jobs %}
+{{ job_card(one) }}
+{% endfor %}
+{% if older_jobs %}
+<details class="older" id="older-ai">
+  <summary id="older-ai-summary">{{ tn("llm_job.older", older_jobs | length) }}</summary>
+  <ul class="card plain-list">
+    {% for one in older_jobs %}
+    <li>{{ when(one.job.finished_at or one.job.created_at) }}: {{ tn("queue.found", one.job.records) }} · {{ t("llm_job.unknown") if one.job.cost is none else usd(one.job.cost) }} · {{ t("llm_job.time_short", time=one.duration) }}{% if one.job.failed %} · {{ tn("llm_job.failed_short", one.job.failed) }}{% endif %}{% if one.job.state == "stopped" %} · {{ t("llm_job_state.stopped") }}{% endif %}</li>
+    {% endfor %}
+  </ul>
+</details>
+{% endif %}

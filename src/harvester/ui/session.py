@@ -16,7 +16,7 @@ from starlette.responses import RedirectResponse, Response
 from harvester.accounts.service import AccountService, Language, UserView
 from harvester.settings import Settings
 from harvester.ui.i18n import known_language, negotiate
-from harvester.ui.security import local_or_start
+from harvester.ui.security import is_host, local_or_start
 
 SESSION_COOKIE: Final = "harvester_session"
 LANGUAGE_COOKIE: Final = "harvester_language"
@@ -143,6 +143,14 @@ def client_of(request: Request) -> str:
 
 def _over_https(request: Request) -> bool:
     return "https" in (request.scope["scheme"], _last(request, "x-forwarded-proto").lower())
+
+
+def base_url(request: Request) -> str:
+    """The address of this service as others reach it: ``DOMAIN``, else what the user has open."""
+    if domain := settings_of(request).domain:
+        return f"https://{domain}"
+    host = request.headers.get("host", "")
+    return f"{'https' if _over_https(request) else 'http'}://{host}" if is_host(host) else ""
 
 
 def start_session(request: Request, response: Response, token: str) -> None:

@@ -14,6 +14,7 @@ that serve the pages. A crash is logged, and everything starts again from the da
 import asyncio
 import contextlib
 import functools
+from collections import Counter
 from collections.abc import Awaitable, Callable, Collection
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -26,9 +27,15 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from harvester.db import Database, utcnow
 from harvester.queue.ledger import Ledger
-from harvester.queue.limits import RequestBudget
+from harvester.queue.limits import RequestBudget, SiteGroup
 from harvester.queue.models import Task, WorkerJob
-from harvester.queue.scheduler import Scheduler
+from harvester.queue.scheduler import (
+    BEHIND_PAGES,
+    Scheduler,
+    SiteBusyError,
+    SiteVisit,
+    WorkerBusyError,
+)
 from harvester.queue.store import QueueStore, ResultHandler, WaitReason, ignore_result
 from harvester.queue.timing import Alarm, Clock, Sleep
 from harvester.queue.worker_loop import CannotCallError, WorkerLoop
@@ -41,6 +48,9 @@ RESTART: Final = 5.0  # seconds after a crash; doubled up to the next one
 LONGEST_RESTART: Final = 60.0
 ROUND_AGAIN: Final = 1.0  # seconds, once, after an error of the database such as a lock
 TIDY_EVERY: Final = timedelta(hours=1)
+_CHECK_COMES: Final = timedelta(minutes=1)  # after a call that failed
+
+__all__ = ["Dispatcher", "Needs", "NoWorkerError", "SiteBusyError", "SiteVisit", "WorkerBusyError"]
 
 _log = structlog.get_logger(__name__)
 
@@ -96,6 +106,9 @@ class Dispatcher:
         self._loops: dict[int, WorkerLoop] = {}
         self._tasks: dict[int, asyncio.Task[None]] = {}
         self._farewells: set[asyncio.Task[None]] = set()
+        self._scheduler: Scheduler | None = None  # while it works
+        # The single calls on their way to a website, in their order.
+        self._visits: list[tuple[SiteGroup, object]] = []
 
     # For the server and the pages
 
@@ -123,22 +136,81 @@ class Dispatcher:
         *,
         needs: Needs = Needs(),
         worker_id: int | None = None,
+        site: SiteVisit | None = None,
+        behind: bool = False,
     ) -> T:
         """Run ``function``, which sends one request, at the worker ``worker_id``, or else at the
         one that ``pick`` finds. It waits until the budget of the worker has a request; for a
         named worker also until the end of a pause that it has asked for, which may take an hour.
         What the call says about the worker counts like every other one. Raises ``NoWorkerError``,
-        or the ``WorkerError`` of the call. Only in the event loop of the dispatcher."""
+        or the ``WorkerError`` of the call. Only in the event loop of the dispatcher.
+
+        ``site``: the call makes the worker visit this website. It then counts for the rate of
+        the website and for its pages at once, as a page of a run does, but does not wait: while
+        the website has no room, asked for a pause or has pages of a run waiting, it raises
+        ``SiteBusyError``. Nor does it wait for the pause of a worker, and one that allows few
+        requests spares only some for it while a run has pages for this worker, else
+        ``WorkerBusyError``. ``behind``: a call that belongs to such a visit."""
         while True:
             chosen = self.pick(needs).id if worker_id is None else worker_id
             loop = self._loops.get(chosen)
             if loop is None:
                 raise NoWorkerError("no_ready_worker")
             try:
-                return await loop.call(function, patient=worker_id is not None)
+                if site is not None:
+                    return await self._visit(loop, site, function)
+                return await loop.call(function, patient=worker_id is not None, behind=behind)
             except CannotCallError:  # nothing is sent yet, so another one may take it
                 if worker_id is not None:
                     raise NoWorkerError("no_ready_worker") from None
+
+    async def _visit[T](
+        self,
+        loop: WorkerLoop,
+        site: SiteVisit,
+        function: Callable[[WorkerClient], Awaitable[T]],
+    ) -> T:
+        scheduler, group = self._scheduler, loop.view.group
+        if scheduler is None or loop.view.version is None:
+            # A round after its first good check tells which IP group the worker is of.
+            raise NoWorkerError("no_ready_worker")
+
+        async def look(*, take: bool) -> None:
+            # Only those before it have a place that it may not take.
+            before = sum(one[0] == mine[0] for one in self._visits[: self._visits.index(mine)])
+            workers = [one.view for one in self._loops.values()]
+            await self._in_thread(scheduler.visit, site, group, workers, before, take=take)
+
+        async def visit(client: WorkerClient) -> T:
+            await look(take=True)  # now, since the wait for the worker may have been long
+            return await function(client)
+
+        mine = ((site.host, group), object())
+        self._visits.append(mine)  # at once: a round or another visit must not take the place
+        try:
+            await look(take=False)  # so that a busy website costs no request
+            if loop.is_limited:
+                harvest = await self._in_thread(scheduler.has_pages_for, loop.view)
+                now = self._now()
+                at = loop.begin_visit(now, harvest=harvest)
+                if at > now:
+                    raise WorkerBusyError(min(at, now + BEHIND_PAGES))
+            return await loop.call(visit, patient=False, behind=True)
+        finally:
+            self._visits.remove(mine)
+            self._alarm.ring()  # a page of a run may have the place
+
+    async def passes_check(self, worker_id: int) -> bool:
+        """After a call that failed without saying whose fault it was: whether the worker passes
+        its next check, which comes soon."""
+        began = self._now()
+        while self._now() < began + _CHECK_COMES:
+            await self._sleep(1)
+            loop = self._loops.get(worker_id)
+            passed = False if loop is None else loop.was_checked_since(began)
+            if passed is not None:
+                return passed
+        return False
 
     def pick(self, needs: Needs = Needs(), *, avoid: Collection[int] = ()) -> WorkerView:
         """The ready worker for a call that has the most free requests, or ``NoWorkerError``."""
@@ -229,6 +301,7 @@ class Dispatcher:
             )
             scheduler = Scheduler(self._database, self._now)
             await self._in_thread(lambda: scheduler.restore(self._workers.list_workers()))
+            self._scheduler = scheduler
             tidy_at = self._now()
             while True:
                 if self._now() >= tidy_at:
@@ -239,6 +312,7 @@ class Dispatcher:
                 await self._sleep(pause)
                 await self._alarm.wait_until(tidy_at if next_at is None else min(next_at, tidy_at))
         finally:
+            self._scheduler = None
             await self._end_loops()
 
     async def _tidy(self) -> None:
@@ -280,7 +354,13 @@ class Dispatcher:
             return min(later, default=None), AFTER_NOTHING
         offers = {one: self._loops[one].offer(now) for one in ready}
         try:
-            result = await self._in_thread(scheduler.round, seen.workers, ready, offers)
+            result = await self._in_thread(
+                scheduler.round,
+                seen.workers,
+                ready,
+                offers,
+                Counter(key for key, _ in self._visits),
+            )
             if self._stopping:  # the next start gives them back
                 return None, AFTER_NOTHING
             for batch in result.batches:

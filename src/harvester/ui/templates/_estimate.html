@@ -1,4 +1,5 @@
-{#- How many pages, and how long they take at least. -#}
+{#- How many pages, how long they take at least, and what the language model costs for them. -#}
+{% from "_llm_offer.html" import llm_cost, llm_help %}
 <p class="estimate"><strong>{{ tn("queue.found", estimate.pages) }}</strong>
 {% if estimate.missing %}</p>
 <p class="notice notice-warn">{{ t("wait." ~ estimate.missing) }} {{ t("estimate.waits") }}
@@ -6,4 +7,13 @@
 {% elif estimate.pages %}
  · {% if estimate.minutes < 120 %}{{ tn("estimate.minutes", estimate.minutes) }}{% elif estimate.minutes < 2880 %}{{ tn("estimate.hours", estimate.minutes // 60) }}{% else %}{{ tn("estimate.days", estimate.minutes // 1440) }}{% endif %}</p>
 {% else %}</p>
+{% endif %}
+{% if offer and offer.state == "ready" and estimate.pages %}
+<div class="llm-start" id="ai-estimate">
+  <p><strong>{{ t("llm_start.on") }}</strong> {{ llm_cost(t, tn, num, about, offer, user) }}{% if source.llm_cap is not none and offer.has_prices %} {{ t("llm_start.cap", amount=limit(source.llm_cap)) }}{% elif source.llm_cap is none %} {{ t("llm_start.no_cap") }}{% endif %}{% if read_again %} {{ t("llm_start.again") }}{% endif %} {{ t("llm_offer.goes_to", host=offer.profile.host) }}
+    <a href="/sources/{{ source.id }}/metadata#ai">{{ t("llm_start.change") }}</a></p>
+  {% if source.llm_cap is not none and offer.cost is not none and offer.cost > source.llm_cap %}<p class="notice notice-warn">{{ t("llm_start.over_cap") }}</p>{% endif %}
+</div>
+{% elif offer and offer.state == "no_profile" %}
+<p class="notice notice-warn">{{ t("llm_pause.no_profile") }} {{ t("llm_start.waits") }} {{ llm_help(t, user) }}</p>
 {% endif %}

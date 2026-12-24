@@ -13,6 +13,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Final, Literal, cast
 
 import structlog
@@ -36,6 +37,8 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from harvester.accounts.models import User
 from harvester.db import Database, contains
+from harvester.llm.errors import ProfileNotFoundError
+from harvester.llm.models import LlmJob, LlmProfile
 from harvester.metadata.definition import SetDefinition
 from harvester.metadata.errors import (
     ExtensionNotFoundError,
@@ -43,6 +46,7 @@ from harvester.metadata.errors import (
     SetNotFoundError,
 )
 from harvester.metadata.models import MetadataSet, is_set_of, mark_due
+from harvester.previews.paths import PreviewMode
 from harvester.queue.models import Run
 from harvester.queue.store import QueueStore, RunState
 from harvester.records.models import Record
@@ -58,12 +62,14 @@ from harvester.sources.errors import (
 )
 from harvester.sources.models import Discovery, Page, SelectionRule, Source
 from harvester.sources.tree import (
+    MAX_ROWS,
     Decision,
     TreeNode,
     below,
     children,
     covered,
     decide,
+    find,
     shown_title,
 )
 from harvester.sources.urls import clean_url, name_of, node_of, url_key
@@ -84,6 +90,7 @@ MAX_DEPTH: Final = 10
 MAX_OVERVIEW_URLS: Final = 50
 MAX_PER_MINUTE: Final = 6000
 MAX_AT_ONCE: Final = 200
+MAX_CAP: Final = 100_000  # USD
 PAGE_SIZE: Final = 50
 LINK: Final = "link"  # the origin that says the least
 _WEAK_ORIGINS: Final = {LINK: 0, "feed": 1, "overview": 1}  # any other one says more
@@ -113,6 +120,8 @@ class SourceDraft:
     contract_note: str | None = None  # needed with ``contract``
     pages_per_minute: int = 60
     pages_at_once: int = 8
+    preview: PreviewMode = "page_or_screenshot"
+    preview_public: bool = True  # screenshots, without a login
 
 
 @dataclass(frozen=True)
@@ -141,6 +150,20 @@ class SourceView:
     fixed_values: Mapping[str, Any]
     selectors: Mapping[str, Mapping[str, Any]]
     import_map: Mapping[str, str]
+    preview: PreviewMode
+    preview_public: bool
+    llm_enabled: bool  # the next three: as in `SourceLlm`
+    llm_profile_id: int | None
+    llm_cap: Decimal | None
+
+
+@dataclass(frozen=True)
+class SourceLlm:
+    """Whether a language model fills what stays empty, and what one job of it may cost."""
+
+    enabled: bool = False
+    profile_id: int | None = None  # None: the one for metadata
+    cap: Decimal | None = None  # USD
 
 
 @dataclass(frozen=True)
@@ -185,6 +208,8 @@ class SourceCard:
     failed: int
     last_run: LastRun | None
     running: bool  # a run or a discovery is not over
+    active_at: datetime  # when something last happened: a run, a discovery or a change
+    ai_paused: bool  # the LLM waits until somebody does something about it
 
 
 @dataclass(frozen=True)
@@ -309,6 +334,8 @@ def _checked(draft: SourceDraft) -> dict[str, Any]:
         "contract_note": note if draft.contract else None,
         "pages_per_minute": draft.pages_per_minute,
         "pages_at_once": draft.pages_at_once,
+        "preview": draft.preview,
+        "preview_public": draft.preview_public,
     }
 
 
@@ -342,6 +369,8 @@ def _metadata_of(source: Source) -> str:
     settings = [
         *(source.metadata_set_id, source.extension, source.fixed_values, source.selectors),
         list(source.import_map.items()),
+        *(source.llm_enabled, source.llm_profile_id),
+        None if source.llm_cap is None else str(source.llm_cap.normalize()),
     ]
     return json.dumps(settings, sort_keys=True)
 
@@ -510,15 +539,25 @@ class SourceService:
             return _metadata_mark(session, _source(session, source_id))
 
     def change_metadata(
-        self, source_id: int, metadata: SourceMetadata, by: int, *, seen: str | None = None
+        self,
+        source_id: int,
+        metadata: SourceMetadata,
+        by: int,
+        *,
+        llm: SourceLlm | None = None,
+        seen: str | None = None,
     ) -> None:
-        """What the records say already stays until they are computed again. `SetNotFoundError`,
+        """What the records say already stays until they are computed again, and the LLM is asked
+        about them only by a job. ``llm`` None: as it is; `ProfileNotFoundError`, and
+        `SourceInputError` with a cap that makes no sense. `SetNotFoundError`,
         `ExtensionNotFoundError`, `MetadataInputError` with too many selectors, and the rights
         and `SourceBusyError` as in ``update``. `SourceChangedError` if ``seen`` is not the
         ``metadata_mark`` any more, unless what is there is the same already, as after a double
         click."""
         if len(metadata.selectors) > MAX_SELECTORS:
             raise MetadataInputError("too_many_selectors")
+        if llm is not None and llm.cap is not None and not 0 < llm.cap <= MAX_CAP:
+            raise SourceInputError("llm_cap_invalid")
         with self._database.write() as session:
             self.refuse_changing(session, source_id)
             source = _source(session, source_id)
@@ -540,6 +579,11 @@ class SourceService:
                 key: selector.model_dump() for key, selector in metadata.selectors.items()
             }
             source.import_map = dict(metadata.import_map)
+            if llm is not None:
+                if llm.profile_id is not None and not session.get(LlmProfile, llm.profile_id):
+                    raise ProfileNotFoundError
+                source.llm_enabled, source.llm_profile_id = llm.enabled, llm.profile_id
+                source.llm_cap = llm.cap
             if has_changed and _metadata_of(source) != before:
                 raise SourceChangedError  # which takes all of this back
             flag_modified(source, "import_map")  # another order alone would not be stored
@@ -804,31 +848,42 @@ class SourceService:
             mark_due(session, select(Record.id).where(_is_one_of(Record.page_id, refilled)))
         return Added(added=len(new), known=len(seen), over_limit=len(unknown) - len(new))
 
-    def tree(self, source_id: int, node: str | None = None) -> list[TreeNode]:
-        """The rows below ``node``, the largest first; without a node the hosts."""
+    def tree(
+        self, source_id: int, node: str | None = None, most: int = MAX_ROWS, keep: str = ""
+    ) -> list[TreeNode]:
+        """The rows below ``node``, the largest first; without a node the hosts. Beyond ``most``
+        there is one more for the others, but for the one with the node ``keep``."""
         with self._database.read() as session:
-            return children(session, source_id, node)
+            return children(session, source_id, node, most, keep)
+
+    def find_folders(self, source_id: int, name: str, most: int) -> list[TreeNode]:
+        """The folders with ``name`` in theirs, the largest first, as rows with their whole
+        path."""
+        with self._database.read() as session:
+            return find(session, source_id, name, most)
 
     def has_page(self, source_id: int, url: str) -> bool:
         with self._database.read() as session:
             query = select(Page.id).where(Page.source_id == source_id, Page.url == url)
             return session.scalar(query) is not None
 
-    def pages(self, source_id: int, filter: PageFilter, page: int = 1) -> PagePage:
-        """50 of the pages, in the order of the tree. A ``page`` beyond the last one is the
+    def pages(
+        self, source_id: int, filter: PageFilter, page: int = 1, size: int = PAGE_SIZE
+    ) -> PagePage:
+        """``size`` of the pages, in the order of the tree. A ``page`` beyond the last one is the
         last."""
         wanted = _matching(source_id, filter)
         with self._database.read() as session:
             total = session.scalar(select(func.count()).select_from(Page).where(*wanted)) or 0
-            pages = max((total + PAGE_SIZE - 1) // PAGE_SIZE, 1)
+            pages = max((total + size - 1) // size, 1)
             page = min(max(page, 1), pages)
             columns = {name: getattr(Page, name) for name in PageView.__dataclass_fields__}
             query = (
                 select(*(columns | {"title": shown_title()}).values())
                 .where(*wanted)
                 .order_by(Page.node, Page.id)
-                .limit(PAGE_SIZE)
-                .offset((page - 1) * PAGE_SIZE)
+                .limit(size)
+                .offset((page - 1) * size)
             )
             items = [PageView(*row) for row in session.execute(query)]
         return PagePage(items, total, page, pages)
@@ -913,6 +968,29 @@ def _cards(session: Session, sources: Sequence[Source]) -> list[SourceCard]:
     newest = select(func.max(Run.id)).where(Run.source_id.in_(ids)).group_by(Run.source_id)
     runs = {run.source_id: run for run in session.scalars(select(Run).where(Run.id.in_(newest)))}
     running = set(session.scalars(select(Source.id).where(_is_running(Source.id))))
+    # Of those whose records are still being collected nobody has to do anything.
+    waits = (LlmJob.state == "paused", LlmJob.reason != "filling")
+    ai_paused = set(
+        session.scalars(select(LlmJob.source_id).where(LlmJob.source_id.in_(ids), *waits))
+    )
+    searched = {
+        source_id: moment
+        for source_id, moment in session.execute(
+            select(
+                Discovery.source_id,
+                func.max(func.coalesce(Discovery.finished_at, Discovery.created_at)),
+            )
+            .where(Discovery.source_id.in_(ids))
+            .group_by(Discovery.source_id)
+        )
+    }
+
+    def active_at(source: Source) -> datetime:
+        run = runs.get(source.id)
+        ran = None if run is None else run.finished_at or run.created_at
+        moments = (source.updated_at, searched.get(source.id), ran)
+        return max(moment for moment in moments if moment is not None)
+
     return [
         SourceCard(
             source=_view(source),
@@ -926,6 +1004,8 @@ def _cards(session: Session, sources: Sequence[Source]) -> list[SourceCard]:
             if (run := runs.get(source.id)) is None
             else LastRun(run.id, cast(RunState, run.state), run.created_at, run.finished_at),
             running=source.id in running,
+            active_at=active_at(source),
+            ai_paused=source.id in ai_paused,
         )
         for source in sources
     ]

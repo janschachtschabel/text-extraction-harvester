@@ -8,7 +8,7 @@ from starlette.testclient import TestClient
 
 from harvester.metadata.definition import Label, parse_definition
 from harvester.metadata.vocabulary import Entry, Vocabulary
-from ui.conftest import error_at, text_of
+from ui.conftest import error_at, sheet_of, text_of
 from ui.test_sets import form_in, service_of
 from ui.test_sources import german, go
 
@@ -58,9 +58,9 @@ def test_the_lists(app: FastAPI, ben: TestClient) -> None:
 def test_search_and_pages(app: FastAPI, ben: TestClient) -> None:
     path = f"/metadata/lists/{subjects(app)}"
     page = ben.get(path).text
-    assert page.count('scope="row"') == 50
-    assert "Sheet 1 of 2" in text_of(page) or "1 of 2" in text_of(page)
-    assert ben.get(f"{path}?page=2").text.count('scope="row"') == 19
+    assert page.count('scope="row"') == 25
+    assert sheet_of(page) == (1, 3)
+    assert ben.get(f"{path}?page=3").text.count('scope="row"') == 19
     assert ben.get(f"{path}?page=99").text.count('scope="row"') == 19
     found = ben.get(f"{path}?text=MATHE").text
     assert "Mathematics" in text_of(found)

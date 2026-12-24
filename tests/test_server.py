@@ -12,6 +12,7 @@ import pytest
 
 from conftest import Clock
 from harvester.db import Database
+from harvester.llm.profiles import ProfileData, ProfileService
 from harvester.secrets import SecretBox
 from harvester.workers.service import WorkerService
 from processes import HARVESTER, environment, running, status_of, wait_for
@@ -135,10 +136,14 @@ def test_an_unusable_lock_file_ends_the_start(tmp_path: Path) -> None:
     assert str(tmp_path / "harvester.lock") in line["message"]
 
 
+@pytest.mark.parametrize("of", ["worker", "model"])
 def test_a_lost_secret_key_ends_the_start(
-    database: Database, secrets: SecretBox, clock: Clock, tmp_path: Path
+    database: Database, secrets: SecretBox, clock: Clock, tmp_path: Path, of: str
 ) -> None:
-    WorkerService(database, secrets, clock).add("One", "https://example.org", "key")
+    if of == "worker":
+        WorkerService(database, secrets, clock).add("One", "https://example.org", "key")
+    else:
+        ProfileService(database, secrets, clock).create(ProfileData("One"), "key")
     (tmp_path / "secret.key").unlink()
 
     code, line = failed_start(environment(DATA_DIR=str(tmp_path)))

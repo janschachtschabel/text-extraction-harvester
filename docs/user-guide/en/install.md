@@ -66,7 +66,8 @@ was faster. Then delete the project together with its data (the volume), deploy 
 To read pages, the harvester needs at least one worker. That is the service
 [text-extraction](https://github.com/janschachtschabel/text-extraction), which opens the pages.
 Connect it under "Workers". How you then get from a website to a finished file is in
-[Harvest websites](sources.md).
+[Harvest websites](sources.md). If you want AI to fill in metadata, connect it under "AI", see
+[Fill empty fields with AI](llm.md).
 
 ### 6. Close the port
 
@@ -148,9 +149,9 @@ Docker Manager with the [current one](../../../docker-compose.yml).
 ## Backup
 
 All data is in one Docker volume. Deleting the project with its volume deletes the data. A backup is
-one file with everything in it, except for the files built for downloads: you can build these again
-at any time. The commands below run in the folder of the project. At Hostinger, open the web console
-of the VPS and go there first:
+one file with everything in it, except for the files built for downloads and the screenshots of the
+pages: you can create both again at any time. The commands below run in the folder of the project. At
+Hostinger, open the web console of the VPS and go there first:
 
 ```bash
 cd /docker/text-extraction-harvester
@@ -193,6 +194,9 @@ docker compose up -d --wait
 The harvester has to be stopped for this, else the command refuses. It keeps the replaced files and
 shows their names.
 
+If preview images are missing then, open "Results" at the source and press "Create preview images
+again". This is the same on a new server.
+
 ### Move to a new server
 
 First install the harvester there as above; you need not create an account. Then copy the backup
@@ -231,8 +235,8 @@ attempts you may have to wait up to an hour first, or restart the project.
 
 ## Lost secret key
 
-The file `secret.key` in the volume encrypts the keys of your workers. If it is lost or damaged and
-you have no backup, delete the stored keys, so that the harvester starts again:
+The file `secret.key` in the volume encrypts the keys of your workers and language models. If it is
+lost or damaged and you have no backup, delete the stored keys, so that the harvester starts again:
 
 ```bash
 cd /docker/text-extraction-harvester
@@ -241,7 +245,7 @@ docker compose run --rm harvester harvester-admin forget-worker-keys --yes
 docker compose up -d --wait
 ```
 
-Everything else stays. Then enter the key of each worker again.
+Everything else stays. Then enter the key of each worker and each language model again.
 
 ## When something does not work
 

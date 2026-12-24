@@ -27,6 +27,7 @@ MAX_BATCH_URLS: Final = 20
 MAX_SELECTORS: Final = 50  # with more, the worker refuses the whole batch
 MAX_URL_LENGTH: Final = 2048  # one longer address makes the worker refuse the whole batch
 MAX_ANSWER_BYTES = 100_000_000
+MAX_PICTURE_BYTES = 5_000_000
 # The wait for one piece of an answer is bounded by the timeout; this bounds the whole call, also
 # for a worker that sends its answer in drops.
 TOTAL_SECONDS: float = 180
@@ -38,6 +39,9 @@ _WAIT_IN_TEXT: Final = re.compile(r"\bretry after ([0-9]{1,9}) s\b", re.IGNORECA
 # Bytes; a longer answer is parsed in a thread. The parser itself holds Python's lock (about 4 ms
 # per MB), so this frees the event loop only between its steps.
 _LARGE_ANSWER: Final = 1_000_000
+# The address of a picture is never followed as it is: only its job and name count.
+_PICTURE: Final = re.compile(r"/v1/jobs/([A-Za-z0-9_-]{1,64})/artifacts/(screenshot\.webp)")
+_PICTURE_KINDS: Final = (b"VP8 ", b"VP8L", b"VP8X")
 _USER_AGENT: Final = f"text-extraction-harvester/{version('text-extraction-harvester')}"
 _KINDS: Final[dict[int, WorkerErrorKind]] = {
     401: "unauthorized",
@@ -149,6 +153,25 @@ class SiteOptions(BaseModel):
         if self.contract or enforce:
             body["compliance"] = "ignore" if self.contract else "enforce"
         return body
+
+
+def screenshot_payload(
+    url: str, *, contract: bool = False, enforce: bool = False
+) -> dict[str, Any]:
+    """The body of ``POST /v1/screenshot`` for a preview: what a visitor sees first, scaled down.
+    ``contract`` and ``enforce``: as in ``ExtractOptions.payload``."""
+    body: dict[str, Any] = {
+        "url": url,
+        "full_page": False,
+        "viewport": {"width": 1280, "height": 800},
+        "format": "webp",
+        "width": 800,
+    }
+    if contract:
+        body |= {"compliance": "ignore", "unblock": True}
+    elif enforce:
+        body["compliance"] = "enforce"
+    return body
 
 
 # What comes back
@@ -283,14 +306,40 @@ class PageResult(_Answer):
     def error_code(self) -> str | None:
         """The code of the error, with two more than the worker has: it says ``target_http_error``
         for a page that is not there as well as for a website in trouble."""
-        if self.error is None:
-            return None
-        status = None if self.data is None else self.data.upstream_status
-        if self.error.code != "target_http_error" or status is None or status < 429:
-            return self.error.code
-        if status in (429, 503):
-            return "target_busy"
-        return "target_failed" if status >= 500 else self.error.code
+        return _code(self.error, None if self.data is None else self.data.upstream_status)
+
+
+class ScreenshotFile(_Answer):
+    """Where the worker keeps the picture for a while; for ``WorkerClient.picture``."""
+
+    url: str
+
+
+class ScreenshotData(_Answer):
+    final_url: str | None
+    upstream_status: int | None
+    screenshot: ScreenshotFile | None
+
+
+class ScreenshotResult(_Answer):
+    status: Literal["success", "partial", "failed"]
+    data: ScreenshotData | None = None
+    error: PageError | None = None
+
+    @property
+    def error_code(self) -> str | None:
+        """As in ``PageResult``."""
+        return _code(self.error, None if self.data is None else self.data.upstream_status)
+
+
+def _code(error: PageError | None, status: int | None) -> str | None:
+    if error is None:
+        return None
+    if error.code != "target_http_error" or status is None or status < 429:
+        return error.code
+    if status in (429, 503):
+        return "target_busy"
+    return "target_failed" if status >= 500 else error.code
 
 
 class JobItem(_Answer):
@@ -404,6 +453,25 @@ class WorkerClient:
         # The answer is the result itself, since its status and error count.
         return await self._send("POST", "/v1/extract", PageResult, body=body, slow=True)
 
+    async def screenshot(
+        self, url: str, *, contract: bool = False, enforce: bool = False
+    ) -> ScreenshotResult:
+        """Take a picture of the page; ``picture`` fetches it. See ``screenshot_payload``."""
+        body = screenshot_payload(url, contract=contract, enforce=enforce)
+        return await self._send("POST", "/v1/screenshot", ScreenshotResult, body=body, slow=True)
+
+    async def picture(self, file: ScreenshotFile) -> bytes:
+        """The WebP picture of a screenshot, from the worker that has taken it. An answer that is
+        none, such as the page of a proxy, or that is too large, is an ``invalid_answer``."""
+        named = _PICTURE.fullmatch(file.url)
+        if named is None:
+            raise WorkerError("invalid_answer")
+        path = f"/v1/jobs/{named[1]}/artifacts/{named[2]}"
+        content, status = await self._exchange("GET", path, job=True, most=MAX_PICTURE_BYTES)
+        if not _is_webp(content):
+            raise WorkerError("invalid_answer", status=status)
+        return content
+
     async def job(self, job_id: str, offset: int = 0, *, limit: int | None = None) -> JobPage:
         """The job with its items from ``offset`` on, at most ``limit`` of them."""
         params = {"offset": offset} | ({} if limit is None else {"limit": limit})
@@ -447,6 +515,29 @@ class WorkerClient:
     ) -> T:
         """Send one request and return the whole answer as ``model``. ``job``: the path names a
         job, so 404 means that it is gone. ``slow``: the answer may take long to begin."""
+        content, status = await self._exchange(
+            method, path, body=body, params=params, job=job, slow=slow
+        )
+        try:
+            if len(content) > _LARGE_ANSWER:
+                return await asyncio.to_thread(model.model_validate_json, content)
+            return model.model_validate_json(content)
+        except ValidationError:
+            raise WorkerError("invalid_answer", status=status) from None
+
+    async def _exchange(
+        self,
+        method: str,
+        path: str,
+        *,
+        body: dict[str, Any] | None = None,
+        params: dict[str, int] | None = None,
+        job: bool = False,
+        slow: bool = False,
+        most: int | None = None,
+    ) -> tuple[bytes, int]:
+        """Send one request and return the content and the status of the answer, if it is a good
+        one. ``most``: bytes of it, else ``MAX_ANSWER_BYTES``."""
         # `from None` everywhere: the errors of httpx carry the request with its key.
         try:
             async with (
@@ -459,23 +550,28 @@ class WorkerClient:
                     timeout=_READING_TIMEOUT if slow else _TIMEOUT,
                 ) as response,
             ):
-                content = await _read(response)
+                content = await _read(response, most or MAX_ANSWER_BYTES)
         except httpx.InvalidURL:
             raise WorkerError("invalid_answer") from None
         except (httpx.TransportError, TimeoutError):
             raise WorkerError("unreachable") from None
         if not response.is_success:
             raise _refusal(response, content, job=job)
-        try:
-            if len(content) > _LARGE_ANSWER:
-                return await asyncio.to_thread(model.model_validate_json, content)
-            return model.model_validate_json(content)
-        except ValidationError:
-            raise WorkerError("invalid_answer", status=response.status_code) from None
+        return content, response.status_code
 
 
-async def _read(response: httpx.Response) -> bytes:
-    """The body, at most ``MAX_ANSWER_BYTES``. It is unpacked here and not by httpx, which takes
+def _is_webp(content: bytes) -> bool:
+    """Whether it begins as a WebP picture and is as long as it says."""
+    return (
+        content[:4] == b"RIFF"
+        and content[8:12] == b"WEBP"
+        and content[12:16] in _PICTURE_KINDS
+        and int.from_bytes(content[4:8], "little") + 8 == len(content)
+    )
+
+
+async def _read(response: httpx.Response, most: int) -> bytes:
+    """The body, at most ``most`` bytes. It is unpacked here and not by httpx, which takes
     several layers of compression and unpacks each piece whole: a small answer could fill the
     memory before anyone sees its size."""
     bad = WorkerError("invalid_answer", status=response.status_code)
@@ -487,12 +583,12 @@ async def _read(response: httpx.Response) -> bytes:
     async for part in response.aiter_raw():
         if unpacker is not None:
             try:  # one byte more than allowed shows that there is more
-                part = unpacker.decompress(part, MAX_ANSWER_BYTES + 1 - len(content))
+                part = unpacker.decompress(part, most + 1 - len(content))
             except zlib.error:
                 raise bad from None
         content += part
         # Anything after the end of the compressed data would pile up in `unused_data`.
-        if len(content) > MAX_ANSWER_BYTES or (unpacker is not None and unpacker.unused_data):
+        if len(content) > most or (unpacker is not None and unpacker.unused_data):
             raise bad
     if unpacker is not None and not unpacker.eof:
         raise bad

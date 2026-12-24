@@ -826,11 +826,196 @@ button.link {
   font-size: 15px;
 }
 
+/* Long lists: _list.html and _pager.html */
 .pager {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-top: 16px;
+  font-size: 15px;
+}
+
+.pager-above {
+  display: none; /* only a phone needs a second one */
+}
+
+.pager-pages,
+.pager-rows,
+.jump {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pager-pages {
+  gap: 12px;
+}
+
+.jump {
+  margin: 0;
+}
+
+.jump label {
+  margin: 0;
+  font-weight: 400;
+}
+
+.jump input {
+  width: 4.2rem;
+  padding: 8px;
+  text-align: center;
+}
+
+.jump span {
+  white-space: nowrap;
+}
+
+.pager-rows {
+  gap: 0;
+  margin-left: auto;
+  color: var(--muted);
+}
+
+.pager-rows span {
+  margin-right: 6px;
+}
+
+.pager-rows a {
+  display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 8px 16px;
-  margin-top: 20px;
+  min-width: 36px;
+  min-height: var(--control);
+  border-radius: var(--radius-field);
+}
+
+.pager-rows a:hover {
+  background: var(--neutral-wash);
+}
+
+.pager-rows [aria-current] {
+  color: var(--accent-strong);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.found-count {
+  margin-bottom: 8px;
+}
+
+.list-rows {
+  position: relative; /* what is hidden in it does not make the page longer */
+}
+
+.one-line {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.address {
+  display: flex; /* the end of an address says the most */
+}
+
+.address > :first-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.address > :last-child {
+  flex: none;
+}
+
+/* Everything in here is there all the time; only a phone folds it away. A browser that does not
+   know the pseudo-element folds it everywhere. */
+@supports selector(::details-content) {
+  @media (min-width: 720px) {
+    .filter-fold > summary {
+      display: none;
+    }
+
+    .filter-fold::details-content {
+      content-visibility: visible;
+    }
+  }
+}
+
+/* A low window scrolls as a whole. */
+@media (min-width: 720px) and (min-height: 600px) {
+  .list-rows,
+  .tree-rows {
+    max-height: max(240px, 100vh - 410px);
+    overflow-y: auto;
+  }
+
+  #live-tasks .list-rows {
+    max-height: max(240px, 100vh - 500px); /* the runs stand above it */
+  }
+
+  .list-rows {
+    margin: 0 -8px;
+    padding: 0 8px; /* room for the outline of what has the focus */
+  }
+
+  .list-rows thead:not(.visually-hidden) th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--paper);
+    box-shadow: inset 0 -1px var(--line);
+  }
+
+  .list-rows tbody tr:first-child > * {
+    border-top: 0;
+  }
+}
+
+@media (min-width: 720px) {
+  .on-phone {
+    display: none !important;
+  }
+
+  .list-rows .users th,
+  .list-rows .users td {
+    padding-block: 8px;
+  }
+
+  .task-extras summary {
+    min-height: 32px;
+  }
+
+  .task-extras button.link {
+    min-height: 32px;
+  }
+}
+
+.sources {
+  table-layout: fixed;
+}
+
+.sources tbody th {
+  max-width: none;
+  font-weight: 400;
+}
+
+.sources thead th:nth-child(2) {
+  width: 21%;
+}
+
+.sources thead th:nth-child(3) {
+  width: 32%;
+}
+
+.sources thead th:nth-child(4) {
+  width: 14%;
+}
+
+.source-pages p {
+  margin: 0 0 8px;
 }
 
 /* More fields */
@@ -968,11 +1153,6 @@ summary h2 {
   padding: 16px 24px;
 }
 
-.source-card .counts,
-.source-address {
-  margin-bottom: 4px;
-}
-
 .source-head {
   margin-bottom: 16px;
   padding: 16px 24px;
@@ -1100,8 +1280,14 @@ div.notice {
 
 .tree-rows {
   position: relative;
-  max-height: 72vh;
-  overflow-y: auto;
+}
+
+.tree-find {
+  margin: 0 0 12px;
+}
+
+.tree-find ~ p {
+  margin-bottom: 8px;
 }
 
 .tree-level {
@@ -1367,6 +1553,66 @@ div.notice {
 
 .records td {
   white-space: nowrap;
+}
+
+#live-previews form {
+  margin-top: 16px;
+}
+
+.with-picture {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.with-picture > div {
+  min-width: 0;
+}
+
+.picture {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 80px;
+  height: 50px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.picture.none {
+  border-style: dashed;
+}
+
+.picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+
+.picture svg {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.screenshot-link {
+  display: inline-block;
+}
+
+.screenshot {
+  display: block;
+  width: 100%;
+  max-width: 320px;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-field);
 }
 
 .record {
@@ -1764,6 +2010,28 @@ div.notice {
   margin: 0;
 }
 
+.more-filters > summary {
+  margin: 0;
+}
+
+/* Beside the fields while there is room. */
+@media (min-width: 1100px) {
+  .more-filters:not([open]) {
+    grid-column: auto;
+    align-self: end;
+    white-space: nowrap;
+  }
+
+  .task-filters {
+    grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  }
+
+  .task-filters .filter-actions:has(> :only-child) {
+    grid-column: auto;
+    align-self: end;
+  }
+}
+
 .values {
   margin: 0;
 }
@@ -1836,6 +2104,83 @@ div.notice {
   font-size: 15px;
 }
 
+/* The language model: the choice, its jobs, and what it has read */
+.llm-choice {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.llm-choice > p,
+.llm-choice .more {
+  margin-bottom: 0;
+}
+
+.llm-choice .choice label {
+  font-weight: 600;
+}
+
+.llm-more {
+  margin: 8px 0 0 32px;
+}
+
+/* A browser that does not know :has() shows it all the time. */
+.llm-choice:has(#llm:not(:checked)) .llm-more {
+  display: none;
+}
+
+.amount {
+  max-width: 9rem;
+}
+
+.llm-start p,
+.llm-line {
+  margin-bottom: 16px;
+}
+
+.progress-text + .notice {
+  margin-top: 12px;
+}
+
+.raise {
+  align-items: center;
+}
+
+.raise label {
+  margin: 0;
+}
+
+#live-ai,
+#live-ai-line,
+.record-ai {
+  margin-bottom: 20px;
+}
+
+#live-ai:not(:has(*)),
+#live-ai-line:not(:has(*)) {
+  margin: 0;
+}
+
+.record-ai p,
+.record-ai form {
+  margin: 0 0 8px;
+}
+
+.values dd > .evidence {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+mark {
+  border-radius: 4px;
+  background: var(--warn-wash);
+  color: inherit;
+}
+
+mark:target {
+  outline: 2px solid var(--warn);
+}
+
 .records .cell {
   min-width: 9rem;
   max-width: 260px;
@@ -1847,10 +2192,6 @@ div.notice {
   .selection,
   .record {
     grid-template-columns: minmax(0, 1fr);
-  }
-
-  .tree-rows {
-    max-height: 60vh;
   }
 
   .tree {
@@ -2016,12 +2357,197 @@ div.notice {
     grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
   }
 
-  .tasks tbody th {
+  .on-desktop {
+    display: none !important;
+  }
+
+  .tree-rows {
+    max-height: 60vh;
+    overflow-y: auto;
+  }
+
+  .pager-above {
+    display: flex;
+    margin: 0 0 8px;
+  }
+
+  .pager-pages {
+    flex: 1;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .jump {
+    margin: 0 auto;
+    gap: 6px;
+  }
+
+  .jump input {
+    width: 3.6rem;
+  }
+
+  .filter-fold {
+    margin-bottom: 8px;
+  }
+
+  /* Rows of two or three lines: what matters first, the rest beside each other. */
+  .list-rows .users tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+    padding: 8px 0;
+    line-height: 1.4;
+  }
+
+  .list-rows .users tbody th {
+    flex: 1 0 100%;
+    min-width: 0;
+    padding: 0;
     font-size: 16px;
   }
 
-  .tasks td:not([data-label]) {
-    display: none; /* nothing in it */
+  .list-rows .users td {
+    display: block;
+    min-width: 0;
+    padding: 0;
+    font-size: 14px;
+  }
+
+  .records tbody th a:not(.picture),
+  .records .aside-line,
+  .list-rows .page-title,
+  .page-error {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .records .aside-line {
+    margin: 0;
+  }
+
+  .tasks .task-state {
+    flex: 1 0 100%;
+  }
+
+  .task-state > span {
+    display: flex;
+    flex-wrap: wrap; /* with a wide font the time does not fit beside the state */
+    align-items: baseline;
+    gap: 0 8px;
+  }
+
+  .task-state .aside-line {
+    flex: none;
+    margin: 0;
+    white-space: nowrap;
+  }
+
+  .task-state .aside-line.on-phone {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .has-error .aside-line:not(.on-phone),
+  .task-hint:not(.has-hint) {
+    display: none !important; /* the details have the time */
+  }
+
+  .task-hint.has-hint {
+    flex: 1 0 100%;
+  }
+
+  .task-extras,
+  .task-extras summary,
+  .task-extras button {
+    min-height: 28px;
+    font-size: 14px !important;
+  }
+
+  .task-extras:not(:has(details[open])) {
+    flex-wrap: nowrap;
+    gap: 8px;
+    white-space: nowrap;
+  }
+
+
+  .records .with-picture > div {
+    flex: 1;
+  }
+
+  .records .picture {
+    width: 64px;
+    height: 40px;
+  }
+
+  /* The title and the state in one line, then up to four values in two. */
+  .list-rows .with-columns tbody th {
+    flex: 1 1 55%;
+  }
+
+  .with-columns th .aside-line,
+  .with-columns .cell .aside-line {
+    display: none;
+  }
+
+  .list-rows .with-columns .cell {
+    flex: 0 0 calc(50% - 5px);
+    max-width: none;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .list-rows .users td[data-label]::before {
+    content: attr(data-label) ": ";
+  }
+
+  .list-rows .entries tbody th {
+    flex: 1 1 50%;
+  }
+
+  .list-rows .entries .actions {
+    flex: none;
+    padding: 0;
+  }
+
+  .list-rows .entries td[data-label] {
+    display: flex;
+    flex: 1 0 100%;
+    order: 1; /* below the word and its button */
+    gap: 6px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  .entries td > span {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .list-rows .sources tr {
+    flex-wrap: wrap;
+  }
+
+  .list-rows .sources tbody th {
+    flex: 1 1 50%;
+  }
+
+  .sources .source-pages {
+    flex: 1 0 100%;
+  }
+
+  .source-counts {
+    display: block;
+    overflow: hidden;
+    color: var(--muted);
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .users td.actions {
@@ -2084,6 +2610,13 @@ div.notice {
 
   .entries td:not([data-label], .actions) {
     display: none; /* nothing in it */
+  }
+}
+
+@media (max-width: 359.98px) {
+  .task-extras summary,
+  .task-extras button {
+    font-size: 13px !important;
   }
 }
 

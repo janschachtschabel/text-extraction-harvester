@@ -9,9 +9,9 @@ auffrischen. Ein Container, alle Daten in einem Volume, Seiten auf Deutsch und E
 
 ## Stand
 
-In Entwicklung: Pakete 1 bis 4 von 8. Du gibst die Adresse einer Website oder eine Liste ein, wählst
-die Seiten aus, lässt sie lesen und mit Metadaten beschreiben und lädst das Ergebnis als Tabelle,
-JSON oder ZIP herunter. Metadaten durch KI, automatische Aktualisierungen und die Auswahl per Chat
+In Entwicklung: Pakete 1 bis 5 von 8. Du gibst die Adresse einer Website oder eine Liste ein, wählst
+die Seiten aus, lässt sie lesen und mit Metadaten beschreiben, auf Wunsch durch KI, und lädst das
+Ergebnis als Tabelle, JSON oder ZIP herunter. Automatische Aktualisierungen und die Auswahl per Chat
 fehlen noch. Die [Pakete](docs/packages.md) (Englisch) zeigen, was als Nächstes kommt.
 
 ## Starten
@@ -35,6 +35,7 @@ Zum Lesen brauchst du einen laufenden Dienst
 
 - [Websites erschließen](docs/user-guide/de/sources.md), von der Adresse bis zur Datei
 - [Metadaten](docs/user-guide/de/metadata.md): Sets, Listen, Korrekturen und woher ein Wert kommt
+- [Leere Felder mit KI füllen](docs/user-guide/de/llm.md): was es kostet und was sie darf
 - [Installationsanleitung](docs/user-guide/de/install.md) mit allen Einstellungen
 - [Änderungen](CHANGELOG.md) (Englisch)
 - [Pakete](docs/packages.md) und [Entwurf](docs/superpowers/specs/2026-12-24-harvester-design.md) (Englisch)

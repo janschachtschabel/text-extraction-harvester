@@ -2,6 +2,7 @@
 that the size of a source does not matter. It does not close the target."""
 
 import codecs
+import contextlib
 import csv
 import gzip
 import io
@@ -10,9 +11,10 @@ import re
 import shutil
 import unicodedata
 import zipfile
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 from typing import Any, BinaryIO, Final, Literal
 
 from harvester.metadata.definition import Label
@@ -39,6 +41,9 @@ class ExportOptions:
     # What a CSV file calls the fields: as people do, in the ``language``, or by their keys.
     headings: Literal["names", "keys"] = "names"
     origin_word: str = "Herkunft"  # in the ``language``, for the headings with names
+    evidence: bool = False  # with the words of the page that prove a value of the LLM
+    evidence_word: str = "Beleg"  # as ``origin_word``
+    base_url: str = ""  # of this service, before the address of a preview
 
 
 @dataclass(frozen=True)
@@ -54,6 +59,7 @@ class ExportHead:
     fields: Sequence[str]
     columns: Sequence[str]
     names: Mapping[str, Label] = field(default_factory=dict)  # of the fields, as far as known
+    quoted: Collection[str] = ()  # the fields that may have evidence
 
 
 @dataclass(frozen=True)
@@ -77,9 +83,10 @@ class ExportRecord:
     metadata: Mapping[str, Value]
     page: PageFields
     imported: Mapping[str, str]
+    preview: Path | None = None  # the file of the screenshot, which only an archive has
 
 
-_OWN: Final = tuple(ExportRecord.__dataclass_fields__)[:-3]  # up to `metadata`
+_OWN: Final = tuple(ExportRecord.__dataclass_fields__)[:-4]  # up to `metadata`
 
 
 def _own_fields(options: ExportOptions) -> list[str]:
@@ -95,6 +102,9 @@ def _as_dict(record: ExportRecord, fields: Iterable[str], options: ExportOptions
             key: {"origin": one.origin} | ({"detail": one.detail} if one.detail else {})
             for key, one in values.items()
         }
+    if options.evidence:
+        quotes = {key: one.evidence for key, one in values.items() if one.evidence}
+        entry["evidence"] = quotes
     entry["labels"] = {key: one.shown(options.language) for key, one in values.items() if one.label}
     return entry | {"page": record.page, "import": record.imported}
 
@@ -146,15 +156,19 @@ def write_csv(
         labels = (head.names.get(key, Label()).get(options.language) or key for key in head.fields)
         names = [_free(" ".join(label.split()), taken, " ") for label in labels]
         origins = [f"{name} ({options.origin_word})" for name in names]
+        evidence = [f"{name} ({options.evidence_word})" for name in names]
         between = " "
     else:
         names = [_free(key, taken) for key in head.fields]
         origins = [f"{name}__origin" for name in names]
+        evidence = [f"{name}__evidence" for name in names]
         between = "_"
-    if options.origins:
-        origins = [_free(name, taken, between) for name in origins]
-        names = [name for pair in zip(names, origins, strict=True) for name in pair]
-    table.writerow([_cell(name) for name in fields + names + after])
+    headings: list[str] = []
+    for key, name, origin, quote in zip(head.fields, names, origins, evidence, strict=True):
+        headings.append(name)
+        headings += [_free(origin, taken, between)] if options.origins else []
+        headings += [_free(quote, taken, between)] if _is_quoted(key, head, options) else []
+    table.writerow([_cell(name) for name in fields + headings + after])
     for record in records:
         values = [getattr(record, name) for name in fields]
         for key in head.fields:
@@ -165,9 +179,15 @@ def write_csv(
             values.append(shown)
             if options.origins:
                 values.append(one and one.origin)
+            if _is_quoted(key, head, options):
+                values.append(one and one.evidence)
         values += [record.page[name] for name in PAGE_FIELDS]
         values += [record.imported.get(column) for column in head.columns]
         table.writerow([_cell(value) for value in values])
+
+
+def _is_quoted(key: str, head: ExportHead, options: ExportOptions) -> bool:
+    return options.evidence and key in head.quoted
 
 
 def _free(name: str, taken: set[str], between: str = "_") -> str:
@@ -194,8 +214,9 @@ def _cell(value: Any) -> str | int | float | None:
 def write_zip(
     records: Iterable[ExportRecord], head: ExportHead, target: BinaryIO, options: ExportOptions
 ) -> None:
-    """One file per page, and ``metadata.json`` with everything else. An archive takes one file
-    after the other, so the metadata waits, compressed, until the texts are written."""
+    """One file per page and one per screenshot, and ``metadata.json`` with everything else. An
+    archive takes one file after the other, so the metadata waits, compressed, until these are
+    written."""
     waiting = io.BytesIO()
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
         with gzip.GzipFile(fileobj=waiting, mode="wb", compresslevel=1) as metadata:
@@ -211,12 +232,17 @@ def write_zip(
 def _with_files(
     records: Iterable[ExportRecord], archive: zipfile.ZipFile, options: ExportOptions
 ) -> Iterator[dict[str, Any]]:
-    """The metadata of each record, once its text is in the archive."""
+    """The metadata of each record, once its text and its screenshot are in the archive."""
     fields = _own_fields(ExportOptions(content=False))
     for number, record in enumerate(records, 1):
         entry = _as_dict(record, fields, options)
+        name = "-".join(filter(None, (f"{number:04d}", slug(record.title or ""))))
+        if record.preview is not None:
+            # One that has just been removed or replaced is no reason to give up all.
+            with contextlib.suppress(FileNotFoundError):
+                archive.write(record.preview, f"bilder/{name}.webp", zipfile.ZIP_STORED)
+                entry = {"screenshot_file": f"bilder/{name}.webp"} | entry
         if options.content:
-            name = "-".join(filter(None, (f"{number:04d}", slug(record.title or ""))))
             ending = "md" if record.content_format == "markdown" else "txt"
             entry = {"file": f"texte/{name}.{ending}"} | entry
             text = f"{record.url}\n\n{record.content}"

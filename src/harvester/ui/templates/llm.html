@@ -1,0 +1,81 @@
+{% extends "frame.html" %}
+{% from "fields.html" import form_problem %}
+{% from "llm_facts.html" import good_words, problem_words %}
+{% set pills = {"ready": "pill-good", "faulty": "pill-off", "no_key": "pill-warn", "unchecked": "pill-warn"} %}
+{% block title %}{{ t("nav.llm") }}{% endblock %}
+{% block heading %}{{ t("nav.llm") }}{% endblock %}
+{% block content %}
+{% if done %}<p class="notice notice-good" role="status">{{ t("llm.done." ~ done) }}</p>{% endif %}
+{% if checked %}
+<p class="notice {{ 'notice-good' if checked.state == 'ready' else 'notice-error' }}" role="status"><strong>{{ checked.name }}:</strong>
+  {% if not checked.has_key %}{{ t("llm.no_key") }}
+  {% elif checked.check and checked.check.problem %}{{ problem_words(t, checked.check.problem) }}
+  {% elif checked.check %}{{ good_words(t, num, checked.check) }}
+  {% endif %}</p>
+{% endif %}
+{{ form_problem(problem) }}
+<p class="lead">{{ t("llm.intro") }}</p>
+{% if profiles %}
+<p><a class="button" href="/llm/new">{{ t("llm.add") }}</a></p>
+{% if not profiles | selectattr("for_metadata") | list %}
+<p class="notice notice-warn">{{ t("llm.none_chosen") }}</p>
+{% endif %}
+{% endif %}
+{% for profile in profiles %}
+{% set name = "llm-" ~ profile.id %}
+{% set used = spent[profile.id] | default(none) %}
+{% set named %}<span class="visually-hidden"> {{ profile.name }}</span>{% endset %}
+<article class="card" id="{{ name }}" aria-labelledby="{{ name }}-title">
+  <div class="card-head">
+    <h2 id="{{ name }}-title">{{ profile.name }}</h2>
+    <p class="state"><span class="pill {{ pills[profile.state] | default('') }}">{{ t("llm_state." ~ profile.state) }}</span></p>
+  </div>
+  <p class="muted">{{ t("llm.goes_to", host=profile.host) }}</p>
+  {% if profile.state == "faulty" %}
+  <p class="notice notice-error">{{ problem_words(t, profile.check.problem) }}</p>
+  {% elif profile.state == "no_key" %}
+  <p class="notice notice-warn">{{ t("llm.no_key") }}</p>
+  {% endif %}
+  <dl class="facts">
+    <div><dt>{{ t("llm.model") }}</dt><dd>{{ profile.model }}</dd></div>
+    <div><dt>{{ t("llm.used_for") }}</dt><dd>{{ t("llm.for_metadata") if profile.for_metadata else t("llm.for_nothing") }}</dd></div>
+    <div><dt>{{ t("llm.this_month") }}</dt><dd>
+      {%- if not used or not (used.tokens_input or used.tokens_output) %}{{ t("llm.nothing_yet") }}
+      {%- elif used.unpriced and not used.cost %}{{ t("llm.cost_unknown") }}
+      {%- elif used.unpriced %}{{ t("llm.at_least", amount=usd(used.cost)) }}
+      {%- else %}{{ usd(used.cost) }}{% endif %}
+      {%- if used and used.tokens_input %}<span class="aside-line">{{ tn("llm.pages", used.records) }}, {{ t("llm.tokens", read=num(used.tokens_input), written=num(used.tokens_output)) }}</span>{% endif %}</dd></div>
+    {% if profile.price_input is none %}
+    <div><dt>{{ t("llm.prices") }}</dt><dd>{{ t("llm.no_prices") }}</dd></div>
+    {% endif %}
+    {% if profile.checked_at %}
+    <div><dt>{{ t("llm.last_check") }}</dt><dd>{% if profile.state == "ready" %}{{ good_words(t, num, profile.check) }} {% endif %}<span class="muted">({{ when(profile.checked_at) }})</span></dd></div>
+    {% endif %}
+  </dl>
+  <div class="row card-action">
+    {% if profile.has_key %}
+    <form method="post" action="/llm/{{ profile.id }}/check"><button class="secondary" id="{{ name }}-check">{{ t("llm.check_now") }}{{ named }}</button></form>
+    {% endif %}
+    <a class="button secondary" id="{{ name }}-edit" href="/llm/{{ profile.id }}/edit">{{ t("workers.edit") }}{{ named }}</a>
+    {% if not profile.for_metadata %}
+    <form method="post" action="/llm/{{ profile.id }}/metadata"><button class="secondary" id="{{ name }}-metadata">{{ t("llm.use") }}{{ named }}</button></form>
+    {% endif %}
+    <form method="post" action="/llm/{{ profile.id }}/enabled">
+      <input type="hidden" name="enabled" value="{{ 'false' if profile.enabled else 'true' }}">
+      <button class="secondary" id="{{ name }}-enabled">{{ t("workers.switch_off") if profile.enabled else t("workers.switch_on") }}{{ named }}</button>
+    </form>
+    <form method="post" action="/llm/{{ profile.id }}/remove" data-confirm-title="{{ t('llm.remove_title', name=profile.name) }}" data-confirm-text="{{ t('llm.remove_text') }}" data-confirm-yes="{{ t('llm.remove_yes') }}">
+      <input type="hidden" name="sure" value="">
+      <button class="secondary" id="{{ name }}-remove">{{ t("workers.remove") }}{{ named }}</button>
+    </form>
+  </div>
+</article>
+{% else %}
+<section class="card">
+  <h2>{{ t("llm.none_title") }}</h2>
+  <p>{{ t("llm.none_text") }}</p>
+  <p><a class="button" href="/llm/new">{{ t("llm.add") }}</a></p>
+</section>
+{% endfor %}
+{% include "_confirm.html" %}
+{% endblock %}

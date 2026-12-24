@@ -1,0 +1,88 @@
+# Fill empty fields with AI
+
+Deutsch: [Leere Felder mit KI füllen](../de/llm.md)
+
+Many pages do not say which subject they belong to, or what they are about in short. Artificial
+intelligence (AI) reads the text of the page and fills such fields. It is switched off at first: you
+switch it on for each source yourself, since it costs something.
+
+## Connect an AI
+
+An admin does this, once for everybody. You need a key from OpenAI or from another provider with the
+same interface. A server of your own works, too.
+
+1. Open "AI" at the top and press "Connect an AI".
+2. Enter the key and press "Test the connection".
+3. If the test works, press "Save".
+
+The prices of the model are under "Prices". Check them at the provider: only with the right prices are
+the estimate and the limit right.
+
+## Switch it on
+
+1. At the source, under "Metadata", choose the set "WLO Basic" or one of your own.
+2. Tick "Fill empty fields with AI". Beside it you see what it costs, more or less, and to which
+   address the texts of the pages are sent.
+3. Enter the most that you want to spend. 5 USD are suggested. An empty field means that there is no
+   limit.
+
+Before the start you see the cost and the limit once more. If the pages have been read already, press
+"Also with those that were read already", or later "Compute again".
+
+## What AI may do
+
+- It only fills empty fields. What your list, the page or you say goes first.
+- For fields with a list it only chooses from that.
+- The harvester takes a licence or an author only with evidence: the sentence of the page that says
+  so. Press "Show in the text" at the page to read it.
+
+AI can be wrong. All its values have the origin "AI", and you find them under "Results" with "Filter by
+metadata". Look at some of them and correct what is not right.
+
+## Cost and limit
+
+Under "Runs" you see how far AI has come, what it has cost so far and how many fields it fills on
+average. "Exact figures" also has the cost of 1,000 pages. Read some 100 pages first: then you know
+what the rest costs and whether you like the result.
+
+The estimate before the start is a rough one. After the first answers it goes by your real figures.
+
+- The limit counts each time you have pages read or computed again.
+- If there is an agreement with the website for the source, only admins raise the limit. All others can
+  have pages computed again, but only up to the limit of the source. If the source has none, they have
+  to enter one themselves.
+- "Time with pauses" counts from the start, also the time in which the AI was paused.
+- The harvester does not ask about an unchanged page twice with the same settings.
+- What a provider charges is on its bill in the end. If a connection breaks or an answer takes too
+  long, it may charge for that all the same. The harvester does not hear of it and does not count it.
+  So set a limit at the provider, too.
+
+## When AI stops
+
+It always says why, at the source and on the start page. Under "Sources", the source is then among
+those that need you. What the AI has filled already stays.
+
+| Reason | What helps |
+|---|---|
+| Your limit is reached | Enter a higher one and press "Go on", or press "Stop for good" |
+| The credit is used up | An admin adds credit at the provider. Then press "Go on" |
+| The key is not accepted | An admin enters it again under "AI" |
+| The provider has an error or cannot be reached | Wait a few minutes and press "Go on" |
+| Many answers were useless | An admin chooses another model under "AI" |
+
+## Compute again
+
+If you have changed a set or the settings, you choose under "Compute again":
+
+- **Empty fields:** AI only reads pages where something is missing.
+- **Everything:** AI reads all pages that it has not read with the present settings yet.
+- **Without AI only:** this costs nothing.
+
+You first see how many requests there are and what they cost, more or less. For a single page there is
+"Read again with AI" at the result.
+
+## Privacy
+
+The text and the details of each page are sent to the address beside the tick, and nowhere else. Do not
+switch AI on if the pages must not go there, for example since they have personal data. The key is
+stored encrypted and is on no page and in no file.

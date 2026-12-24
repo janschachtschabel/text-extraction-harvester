@@ -4,7 +4,13 @@ import time
 
 import pytest
 
-from harvester.metadata.licenses import License, is_statement, read_license, read_version
+from harvester.metadata.licenses import (
+    License,
+    is_statement,
+    license_in,
+    read_license,
+    read_version,
+)
 
 
 @pytest.mark.parametrize(
@@ -84,6 +90,28 @@ def test_a_licence_for_one_country_says_so(text: str) -> None:
 )  # fmt: skip
 def test_what_is_no_single_licence_is_not_guessed(text: str) -> None:
     assert read_license(text) is None
+
+
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [
+        ("Dieses Arbeitsblatt steht unter CC BY 4.0", "CC BY 4.0"),
+        ("Text: CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)", "CC BY-SA 4.0"),
+        ("Namensnennung erforderlich: CC BY 4.0", "CC BY 4.0"),
+        ("CC BY-SA (Namensnennung - Weitergabe unter gleichen Bedingungen)", "CC BY-SA"),
+        ("Das Material ist gemeinfrei (CC0 1.0)", "CC0 1.0"),
+        ("Bild: CC BY 4.0. Text: CC BY-SA 4.0", None),
+        ("CC BY 3.0 und CC BY 4.0", None),
+        ("Dieses Werk steht unter CC BY-SA-ND", None),
+        ("CC BY 4.0, keine kommerzielle Nutzung", None),
+        ("Siehe https://a.example/cc-by", None),
+        ("CC BY 4.0, siehe https://creativecommons.org/publicdomain/mark/1.0/", None),
+        ("Alle Rechte vorbehalten", None),
+    ],
+)
+def test_the_licence_in_a_sentence(text: str, name: str | None) -> None:
+    found = license_in(text)
+    assert (found and found.name) == name
 
 
 def test_the_version_alone() -> None:

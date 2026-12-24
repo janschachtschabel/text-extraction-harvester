@@ -78,8 +78,8 @@ def queue_of(request: Request) -> QueueStore:
     return store
 
 
-def kept_keys_of(request: Request) -> KeptKeys:
-    memory: KeptKeys = request.app.state.kept_keys
+def kept_keys_of(request: Request) -> KeptKeys[CheckResult]:
+    memory: KeptKeys[CheckResult] = request.app.state.kept_keys
     return memory
 
 
@@ -216,7 +216,7 @@ def _find(request: Request, worker_id: int) -> WorkerView:
     raise WorkerNotFoundError
 
 
-def _is_own_machine(base_url: str) -> bool:
+def is_own_machine(base_url: str) -> bool:
     """Whether the address names the machine that asks, which in a container is the harvester."""
     host = urlsplit(base_url).hostname or ""
     try:
@@ -249,7 +249,7 @@ def _form_page(
         failure=failure,
         info=info,
         abilities=None if info is None else _abilities(info.role, info.features),
-        own_machine=failure == "unreachable" and _is_own_machine(form["base_url"]),
+        own_machine=failure == "unreachable" and is_own_machine(form["base_url"]),
         most_pages=MAX_MAX_PAGES,
     )
 
@@ -297,7 +297,7 @@ async def _submit(
         return _form_page(request, form, worker, problem=incomplete(request))
     service = workers_of(request)
     memory = kept_keys_of(request)
-    kept: KeptKey | None = memory.find(admin.id, form["kept"])
+    kept: KeptKey[CheckResult] | None = memory.find(admin.id, form["kept"])
     typed = form["key"].strip()
     key = typed or (kept.key if kept is not None else "")
     result: CheckResult | None = None

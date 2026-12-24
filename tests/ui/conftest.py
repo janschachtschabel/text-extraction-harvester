@@ -92,6 +92,13 @@ def text_of(page: str) -> str:
     return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", body)).split())
 
 
+def sheet_of(page: str) -> tuple[int, int]:
+    """Which page of a list this is, and of how many."""
+    match = re.search(r'id="pager-page"[^>]*value="(\d+)".*?<span>of (\d+)</span>', page, re.DOTALL)
+    assert match
+    return int(match[1]), int(match[2])
+
+
 def error_at(page: str, field: str) -> str:
     """The message that the input ``field`` points to; empty without one."""
     tag = re.search(rf'<(?:input|select|textarea)\b[^>]*\bid="{field}"[^>]*>', page)

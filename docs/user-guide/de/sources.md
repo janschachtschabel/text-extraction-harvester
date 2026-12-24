@@ -11,6 +11,13 @@ Computer. Wer nur seine Adressen in einer Liste hat, kommt genauso ans Ziel.
 - Mindestens ein Worker ist verbunden. Das ist der Dienst, der die Seiten öffnet und liest.
   Verbinden kann ihn nur ein Admin, unter „Worker“.
 
+## Eine Quelle wiederfinden
+
+Unter „Quellen“ stehen oben die, die dich brauchen, zum Beispiel weil du noch Seiten auswählen musst.
+Danach kommen die, bei denen zuletzt etwas passiert ist. Such nach dem Namen oder der Adresse, oder
+lass dir nur zeigen, was dich braucht, was läuft oder was fertig ist. Auf dem Handy findest du das
+unter „Filtern“.
+
 ## Eine Website lesen
 
 ### 1. Adresse eingeben
@@ -27,8 +34,11 @@ Links siehst du die Bereiche der Website, rechts die Seiten darin.
 
 - Setze Haken bei allem, was du lesen willst. Ein Haken gilt auch für alles darunter.
 - Öffne einen Bereich mit dem kleinen Pfeil und nimm darin wieder heraus, was nicht passt.
+- Hat die Website viele Bereiche, such einen über seinen Namen. „Weitere … anzeigen“ holt die übrigen.
 - Drücke auf die Zahl hinter einem Bereich, um seine Seiten rechts zu sehen. Dort kannst du auch
   einzelne Seiten wählen oder nach einem Wort filtern.
+- Unter jeder langen Liste blätterst du weiter. Oder du gibst die Seitenzahl ein und drückst die
+  Eingabetaste. Daneben wählst du, ob du 25, 50 oder 100 Zeilen auf einmal siehst.
 - Die Übersicht eines Bereichs, zum Beispiel `/kurse/`, ist eine Seite des Bereichs darüber. Willst du
   sie mitlesen, setze rechts den Haken bei ihr.
 
@@ -78,6 +88,32 @@ länger, entsteht sie trotzdem, und daneben steht, wie viele Seiten noch nicht f
 
 Öffne eine Tabelle für Excel nur mit dem Trennzeichen, das du unter „Weitere Einstellungen“ gewählt
 hast. Nur damit ist sicher, dass Excel nichts aus fremden Seiten als Formel ausführt.
+
+## Vorschaubilder
+
+Viele Seiten nennen selbst ein Bild, das zu ihnen passt. Nennt eine Seite keins, macht ein Worker ein
+Bildschirmfoto von ihr. Dafür öffnet er die Seite noch einmal. Lesen geht vor: Solange Seiten darauf
+warten, gibt es nur wenige Bildschirmfotos oder keine. Was du willst, wählst du beim Start oder in den
+Einstellungen der Quelle unter „Weitere Einstellungen“:
+
+- Das Bild der Seite, sonst ein Bildschirmfoto: für neue Quellen schon gewählt.
+- Immer ein Bildschirmfoto: Jede Seite wird zweimal geöffnet, darum dauert es länger.
+- Nur das Bild der Seite: Seiten ohne Bild bleiben ohne.
+- Keins.
+
+Unter „Ergebnisse“ stehen kleine Bilder in der Liste. Ein Bild der Seite liegt auf einer fremden
+Website, darum siehst du dort nur ein Zeichen, das zum Bild führt. Ganz unten steht, wie viel Platz die
+Bildschirmfotos brauchen und ob welche fehlen. „Vorschaubilder neu erstellen“ holt die fehlenden nach,
+zum Beispiel wenn du die Einstellung nach dem Lesen geändert hast.
+
+Willst du keine mehr, kannst du dort auch die alten löschen. Ihre Adressen in Dateien, die du
+weitergegeben hast, zeigen dann nichts mehr. Macht die Quelle später wieder Bildschirmfotos, bekommen
+die neuen dieselben Adressen.
+
+In deinen Dateien steht die Adresse des Bildes. Bildschirmfotos kann dort jeder öffnen, der die Adresse
+kennt. Nimm den Haken bei „Bildschirmfotos sind ohne Anmeldung zu sehen“ heraus, wenn du das nicht
+willst. Wer eins schon geöffnet hat, sieht es vielleicht noch bis zu einem Tag lang, denn so lange
+heben Browser Bilder auf. Die ZIP-Datei enthält die Bildschirmfotos selbst.
 
 ## Eine Liste lesen
 

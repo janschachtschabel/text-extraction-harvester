@@ -36,10 +36,12 @@ def translate(language: Language, key: str, /, **params: object) -> str:
     return _PLACEHOLDER.sub(lambda match: str(params.get(match[1], match[0])), text)
 
 
-def translate_count(language: Language, key: str, count: int, /) -> str:
+def translate_count(language: Language, key: str, count: int, /, **params: object) -> str:
     """The text ``<key>.one`` for 1, ``<key>.other`` for any other number."""
     number = format_number(language, count)
-    return translate(language, f"{key}.one" if count == 1 else f"{key}.other", count=number)
+    return translate(
+        language, f"{key}.one" if count == 1 else f"{key}.other", count=number, **params
+    )
 
 
 def format_number(language: Language, value: float, digits: int = 0) -> str:

@@ -77,6 +77,7 @@ def test_wlo_basic_with_origins(reader: Reader, fake: FakeWorker) -> None:
     page = reader.send(f"{source}/metadata", **form, action="save")
     assert "takes at least" in page
     reading = {"which": "unread", "format": "markdown", "mode": "auto", "languages": ""}
+    reading["preview"] = "page"  # no screenshots, which may be there in time or not
     reader.send(f"{source}/start", **reading, pages_per_minute="6000", pages_at_once="50")
     reader.wait(f"{source}/runs", lambda page: "Finished" in page)
     reader.wait(f"{source}/results", lambda page: "being computed" not in page)

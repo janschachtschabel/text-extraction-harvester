@@ -11,21 +11,24 @@ The other methods use the database and block, so async code calls them in a thre
 """
 
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from threading import Event, Thread
 from typing import Any, Final
 
 import structlog
-from sqlalchemy import bindparam, func, select, update
+from sqlalchemy import and_, bindparam, func, select, update
 from sqlalchemy.orm import Session
 
 from harvester.db import Database
+from harvester.llm.models import LlmAnswer
 from harvester.metadata.engine import Computed, compute
 from harvester.metadata.models import ManualValue, RecordMetadata, mark_due
 from harvester.metadata.page_values import Facts
 from harvester.metadata.service import MetadataService, Recipe, Tools
+from harvester.previews.models import Preview
+from harvester.previews.paths import path_of
 from harvester.records.models import Record
 from harvester.records.service import is_stale
 from harvester.sources.errors import SourceNotFoundError
@@ -58,7 +61,7 @@ class MetadataRunner:
         self, database: Database, metadata: MetadataService, now: Callable[[], datetime]
     ) -> None:
         self._database = database
-        self._metadata = metadata
+        self.metadata = metadata
         self._now = now
         self._last_source = 0
         self._aside: dict[int, float] = {}  # sources with an error, and when to try them again
@@ -92,7 +95,7 @@ class MetadataRunner:
             source = session.get(Source, source_id)
             if source is None:
                 raise SourceNotFoundError
-            stale = is_stale(self._metadata.recipe(session, source))
+            stale = is_stale(self.metadata.recipe(session, source))
         query = select(RecordMetadata.record_id).join(Record)
         query = query.where(Record.source_id == source_id, stale)
         count = last = 0
@@ -146,8 +149,8 @@ class MetadataRunner:
             source = session.get(Source, source_id)
             if source is None:
                 return
-            recipe = self._metadata.recipe(session, source)
-            jobs = _jobs(session, self._metadata, source_id, recipe)
+            recipe = self.metadata.recipe(session, source)
+            jobs = _jobs(session, self.metadata, source_id, recipe)
         results: list[tuple[_Job, Computed | None]] = []
         for job in jobs:
             if self._stopping.is_set():
@@ -188,7 +191,7 @@ class MetadataRunner:
             source = session.get(Source, source_id)
             if source is None:
                 return
-            if self._metadata.recipe(session, source).fingerprint != recipe.fingerprint:
+            if self.metadata.recipe(session, source).fingerprint != recipe.fingerprint:
                 return
             if done:
                 session.connection().execute(_DONE, done)
@@ -216,26 +219,36 @@ _DONE: Final = _STILL.values(
 _BROKEN: Final = _STILL.values(state="done", fingerprint=None, keeps_version=False)
 
 
-def _jobs(
-    session: Session, metadata: MetadataService, source_id: int, recipe: Recipe
-) -> list[_Job]:
+def facts_of(
+    session: Session, recipe: Recipe, record_ids: Collection[int]
+) -> dict[int, tuple[Facts, dict[str, Any]]]:
+    """What is stored of these records of the source that has the ``recipe``, by their ids, each
+    with the values that users have set. An answer of the LLM to an older text counts, too, but
+    not where it quotes that text: a licence may have gone since."""
     rows = session.execute(
         select(
-            *(Record.id, RecordMetadata.revision, Page.url, Page.extra, Record.final_url),
+            *(Record.id, Record.content_hash, Page.url, Page.extra, Record.final_url),
             *(Record.title, Record.language, Record.page_data, Record.selected_values),
-            *(RecordMetadata.keeps_version, RecordMetadata.set_id, RecordMetadata.set_version),
+            Preview.token,
         )
-        .select_from(RecordMetadata)
-        .join(Record)
+        .select_from(Record)
         .join(Page)
-        .where(RecordMetadata.state == "due", Record.source_id == source_id)
-        .order_by(RecordMetadata.record_id)
-        .limit(_PORTION)
+        .outerjoin(Preview, and_(Preview.record_id == Record.id, Preview.bytes.is_not(None)))
+        .where(Record.id.in_(record_ids))
     ).all()
     manual: dict[int, dict[str, Any]] = {row.id: {} for row in rows}
     for one in session.scalars(select(ManualValue).where(ManualValue.record_id.in_(manual))):
         manual[one.record_id][one.key] = one.value
-    jobs = []
+    hashes = {row.id: row.content_hash for row in rows}
+    answers: dict[int, dict[str, dict[str, Any]]] = {}
+    given = select(
+        LlmAnswer.record_id, LlmAnswer.stage, LlmAnswer.content_hash, LlmAnswer.answer
+    ).where(LlmAnswer.record_id.in_(record_ids))
+    for record_id, stage, content_hash, answer in session.execute(given.order_by(LlmAnswer.stage)):
+        if content_hash != hashes.get(record_id):
+            answer = {key: one for key, one in answer.items() if not one.get("quote")}
+        answers.setdefault(record_id, {})[stage] = answer
+    found = {}
     for row in rows:
         imported: dict[str, dict[str, str]] = {}
         for column, key in recipe.import_map.items():
@@ -254,13 +267,34 @@ def _jobs(
                 key: value for key, value in row.selected_values.items() if key in recipe.selected
             },
             fixed=recipe.fixed_values,
+            answers=answers.get(row.id, {}),
+            screenshot=path_of(row.token) if row.token else None,
+            preview=recipe.preview,
         )
+        found[row.id] = facts, manual[row.id]
+    return found
+
+
+def _jobs(
+    session: Session, metadata: MetadataService, source_id: int, recipe: Recipe
+) -> list[_Job]:
+    row = RecordMetadata
+    rows = session.execute(
+        select(row.record_id, row.revision, row.keeps_version, row.set_id, row.set_version)
+        .join(Record)
+        .where(row.state == "due", Record.source_id == source_id)
+        .order_by(row.record_id)
+        .limit(_PORTION)
+    ).all()
+    facts = facts_of(session, recipe, [one.record_id for one in rows])
+    jobs = []
+    for one in rows:
         now = made = recipe.set_id, recipe.set_version
-        if row.keeps_version and row.set_id is not None:
-            made = row.set_id, row.set_version
+        if one.keeps_version and one.set_id is not None:
+            made = one.set_id, one.set_version
         jobs.append(
             _Job(
-                *(row.id, row.revision, facts, manual[row.id], *made),
+                *(one.record_id, one.revision, *facts[one.record_id], *made),
                 recipe.tools if made == now else metadata.tools(session, *made),
                 recipe.fingerprint if made == now else None,
             )

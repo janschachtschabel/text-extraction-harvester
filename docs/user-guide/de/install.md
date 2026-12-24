@@ -69,7 +69,8 @@ Lösche dann das Projekt samt seinen Daten (dem Volume), stelle es neu bereit un
 Damit der Harvester Seiten lesen kann, braucht er mindestens einen Worker. Das ist der Dienst
 [text-extraction](https://github.com/janschachtschabel/text-extraction), der die Seiten öffnet.
 Verbinde ihn unter „Worker“. Wie du dann von einer Website zur fertigen Datei kommst, steht in
-[Websites erschließen](sources.md).
+[Websites erschließen](sources.md). Willst du Metadaten mit KI füllen, verbinde sie unter „KI“, siehe
+[Leere Felder mit KI füllen](llm.md).
 
 ### 6. Den Port schließen
 
@@ -151,9 +152,9 @@ ersetze ihren Text im Docker Manager durch den [aktuellen](../../../docker-compo
 ## Sicherung
 
 Alle Daten liegen in einem Docker-Volume. Wer das Projekt samt Volume löscht, löscht die Daten. Eine
-Sicherung ist eine einzige Datei, in der alles steckt, außer den Dateien zum Herunterladen: Die
-kannst du jederzeit neu erstellen. Die folgenden Befehle laufen im Ordner des Projekts. Öffne bei
-Hostinger die Webkonsole des VPS und wechsle zuerst dorthin:
+Sicherung ist eine einzige Datei, in der alles steckt, außer den Dateien zum Herunterladen und den
+Bildschirmfotos der Seiten: Beides kannst du jederzeit neu erstellen. Die folgenden Befehle laufen im
+Ordner des Projekts. Öffne bei Hostinger die Webkonsole des VPS und wechsle zuerst dorthin:
 
 ```bash
 cd /docker/text-extraction-harvester
@@ -196,6 +197,9 @@ docker compose up -d --wait
 Der Harvester muss dafür angehalten sein, sonst weigert sich der Befehl. Er bewahrt die ersetzten
 Dateien auf und zeigt ihre Namen.
 
+Fehlen danach Vorschaubilder, öffne bei der Quelle „Ergebnisse“ und drücke „Vorschaubilder neu
+erstellen“. Das gilt auch auf einem neuen Server.
+
 ### Auf einem neuen Server weitermachen
 
 Installiere den Harvester dort zuerst wie oben; ein Konto brauchst du nicht anzulegen. Kopiere dann
@@ -234,9 +238,9 @@ Fehlversuchen musst du vorher vielleicht bis zu einer Stunde warten oder das Pro
 
 ## Geheimer Schlüssel verloren
 
-Die Datei `secret.key` im Volume verschlüsselt die Schlüssel deiner Worker. Ist sie verloren oder
-beschädigt und hast du keine Sicherung, lösche die gespeicherten Schlüssel, damit der Harvester
-wieder startet:
+Die Datei `secret.key` im Volume verschlüsselt die Schlüssel deiner Worker und Sprachmodelle. Ist sie
+verloren oder beschädigt und hast du keine Sicherung, lösche die gespeicherten Schlüssel, damit der
+Harvester wieder startet:
 
 ```bash
 cd /docker/text-extraction-harvester
@@ -245,7 +249,7 @@ docker compose run --rm harvester harvester-admin forget-worker-keys --yes
 docker compose up -d --wait
 ```
 
-Alles andere bleibt. Gib danach den Schlüssel jedes Workers neu ein.
+Alles andere bleibt. Gib danach den Schlüssel jedes Workers und jedes Sprachmodells neu ein.
 
 ## Wenn etwas nicht klappt
 

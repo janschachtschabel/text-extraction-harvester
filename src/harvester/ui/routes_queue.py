@@ -1,5 +1,6 @@
 """The queue, for all users: the runs, and the pages of all runs with filters in the address."""
 
+import dataclasses
 import re
 from dataclasses import dataclass
 from typing import Any, Final
@@ -20,9 +21,12 @@ from harvester.queue.store import (
 from harvester.sources.errors import SourceBusyError
 from harvester.ui.forms import Problem, RowId, SentForm, incomplete, whole_number
 from harvester.ui.i18n import translate
+from harvester.ui.lists import Place, other_rows, pager_of, place_of
+from harvester.ui.llm_words import open_jobs
 from harvester.ui.routes_workers import queue_of, wake_dispatcher, workers_of
 from harvester.ui.security import local_or_start
 from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other
+from harvester.ui.source_page import sources_of
 from harvester.ui.templating import error_text, render
 
 router = APIRouter()
@@ -42,11 +46,11 @@ class Query:
     """The filters and the page number in an address. What makes no sense there is ignored."""
 
     filter: TaskFilter
-    page: int = 1
+    place: Place
 
     def path(self, base: str = "/queue", *, page: int | None = None) -> str:
         """An address with these filters, by default with this page number."""
-        page = self.page if page is None else page
+        page = self.place.page if page is None else page
         values = {
             "run": self.filter.run_id,
             "worker": self.filter.worker_id,
@@ -72,7 +76,7 @@ def _query(request: Request, user: UserView) -> Query:
             error_code=code if _CODE.fullmatch(code) else None,
             text=values.get("text", "").strip()[:_MAX_TEXT] or None,
         ),
-        max(whole_number(values.get("page", "")) or 1, 1),
+        place_of(request, values),
     )
 
 
@@ -105,13 +109,16 @@ def _run_values(query: Query, open_runs: list[RunView], ended: list[RunView]) ->
 
 
 def _task_values(request: Request, user: UserView, query: Query) -> dict[str, Any]:
-    found = queue_of(request).tasks(query.filter, query.page)
-    query = Query(query.filter, found.page)
+    found = queue_of(request).tasks(query.filter, query.place.page, query.place.rows)
+    query = Query(query.filter, Place(found.page, query.place.rows))
     names = {}
     if user.role == "admin":
         names = {worker.id: worker.name for worker in workers_of(request).list_workers()}
     return {
         "tasks": found,
+        "pager": pager_of(
+            found, query.place.rows, lambda page: query.path(page=page), card="pages"
+        ),
         "worker_names": names,
         "query": query,
         "return_to": query.path(),
@@ -131,6 +138,7 @@ def _page_values(request: Request, user: UserView, query: Query) -> dict[str, An
         codes.add(query.filter.error_code)
     return {
         "all_runs": all_runs,
+        "filters_set": sum(value is not None for value in dataclasses.astuple(query.filter)),
         "codes": sorted((error_text(language, code, "what"), code) for code in codes),
         **_run_values(query, open_runs, ended),
         **_task_values(request, user, query),
@@ -139,10 +147,12 @@ def _page_values(request: Request, user: UserView, query: Query) -> dict[str, An
 
 def _queue_page(request: Request, user: UserView, problem: Problem | None = None) -> Response:
     query = _query(request, user)
+    names = {one.source.id: one.source.name for one in sources_of(request).list_sources()}
     return render(
         request,
         "queue.html",
         problem=problem,
+        open_jobs=open_jobs(request, names),
         nothing_retried=request.query_params.get("note") == _NO_RETRY,
         first_part=query.path("/queue/first"),
         **_page_values(request, user, query),
@@ -151,6 +161,9 @@ def _queue_page(request: Request, user: UserView, problem: Problem | None = None
 
 @router.get("/queue")
 def queue(request: Request, user: CurrentUser) -> Response:
+    query = _query(request, user)
+    if elsewhere := other_rows(request, query.place, query.path()):
+        return elsewhere
     return _queue_page(request, user)
 
 

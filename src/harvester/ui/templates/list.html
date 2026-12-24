@@ -1,5 +1,7 @@
 {#- One list with its entries. -#}
 {% extends "frame.html" %}
+{% from "_list.html" import both_ends, rows_box %}
+{% from "_pager.html" import pager_bar %}
 {% block title %}{{ row.name }}{% endblock %}
 {% block heading %}{{ row.name }}{% endblock %}
 {% block content %}
@@ -39,9 +41,11 @@
     </div>
     <button class="secondary" id="filter-submit">{{ t("queue.show") }}</button>
   </form>
-  <p class="muted">{{ tn("lists.found", found) }}{% if text %} · <a href="/metadata/lists/{{ row.id }}#entries">{{ t("lists.show_all") }}</a>{% endif %}</p>
+  <p class="muted found-count">{{ tn("lists.found", found) }}{% if text %} · <a href="/metadata/lists/{{ row.id }}#entries">{{ t("lists.show_all") }}</a>{% endif %}</p>
   {% endif %}
   {% if entries %}
+  {{ pager_bar(t, num, pager, above=true) }}
+  {% call rows_box(t, return_to) %}
   <table class="users entries" role="table" aria-labelledby="entries-title">
     <thead role="rowgroup"><tr role="row">
       <th role="columnheader" scope="col">{{ t("entry_form.word") }}</th>
@@ -54,21 +58,16 @@
       {% set word = one.label.get(lang) %}
       {% set other = one.label.en if lang == "de" else one.label.de %}
       <tr role="row">
-        <th role="rowheader" scope="row">{{ word }}{% if other and other != word %}<span class="aside-line">{{ other }}</span>{% endif %}</th>
+        <th role="rowheader" scope="row">{{ word }}{% if other and other != word %}<span class="aside-line on-desktop">{{ other }}</span>{% endif %}</th>
         <td role="cell"{% if one.synonyms %} data-label="{{ t('entry_form.synonyms_short') }}"{% endif %}><span>{{ one.synonyms | join(", ") }}</span></td>
-        <td role="cell" data-label="{{ t('entry_form.value_short') }}"><span class="entry-value">{{ one.value }}</span></td>
+        <td role="cell" data-label="{{ t('entry_form.value_short') }}"><span class="entry-value">{{ both_ends(one.value) }}</span></td>
         {% if not row.builtin %}<td role="cell" class="actions"><a class="button secondary small" href="{{ entry_address(one) }}">{{ t("lists.edit") }}<span class="visually-hidden"> {{ word }}</span></a></td>{% endif %}
       </tr>
       {% endfor %}
     </tbody>
   </table>
-  {% if pages > 1 %}
-  <nav class="pager row" aria-label="{{ t('queue.pager') }}">
-    {% if page > 1 %}<a class="button secondary" id="pager-previous" href="{{ address(page - 1) }}#entries">{{ t("queue.previous") }}</a>{% endif %}
-    <span>{{ t("queue.page_of", page=num(page), pages=num(pages)) }}</span>
-    {% if page < pages %}<a class="button secondary" id="pager-next" href="{{ address(page + 1) }}#entries">{{ t("queue.next") }}</a>{% endif %}
-  </nav>
-  {% endif %}
+  {% endcall %}
+  {{ pager_bar(t, num, pager) }}
   {% else %}
   <p>{{ t("lists.none_found") if row.entries else t("lists.empty") }}</p>
   {% endif %}

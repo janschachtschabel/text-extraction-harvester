@@ -15,6 +15,7 @@ import socket
 import threading
 import time
 from collections.abc import Iterator
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Final
 
@@ -22,20 +23,29 @@ import pytest
 import uvicorn
 from fastapi import FastAPI
 from playwright.sync_api import Browser, Page, expect, sync_playwright
+from sqlalchemy import select, update
 
 from conftest import Clock
+from fakes import answers
+from fakes.llm import FakeLlm
 from fakes.site import FakePage, FakeSite
 from fakes.worker import FakeWorker, done, failed
 from harvester.accounts.service import Language
 from harvester.app import create_public_app
 from harvester.db import Database, create_db_engine, utcnow
+from harvester.llm.models import LlmJob
+from harvester.llm.profiles import ProfileData
+from harvester.llm.runner import LlmRunner
+from harvester.previews.models import Preview
 from harvester.queue.dispatcher import Dispatcher
+from harvester.queue.models import Run
 from harvester.queue.store import QueueStore
+from harvester.records.models import Record, RecordText
 from harvester.secrets import SecretBox
 from harvester.settings import Settings
 from harvester.sources.models import Page as PageRow
 from harvester.sources.models import Source
-from harvester.sources.service import SourceMetadata
+from harvester.sources.service import FoundPage, SourceMetadata
 from harvester.ui.i18n import LANGUAGES, translate
 from processes import environment, running, wait_for
 from queue_tools import OPTIONS, Harness, tasks_of, urls
@@ -52,6 +62,7 @@ from ui.source_data import (
     page_ids,
     sources_of,
 )
+from ui.test_previews import add_pictures
 
 pytestmark = pytest.mark.browser
 
@@ -64,6 +75,14 @@ _RUN_AXE: Final = """async () => {
   const result = await axe.run(document, {runOnly: {type: "tag", values: tags}});
   return result.violations.map(one => `${one.id}: ${one.nodes.map(n => n.target).join(", ")}`);
 }"""
+
+
+@pytest.fixture
+def clock() -> Clock:
+    """It begins now, as the browser has no other clock, and the setup is open for an hour only."""
+    clock = Clock()
+    clock.time = utcnow()
+    return clock
 
 
 @pytest.fixture(scope="module")
@@ -381,6 +400,21 @@ def served(app: FastAPI, dispatcher: Dispatcher | None = None) -> Iterator[str]:
         thread.join(10)
 
 
+@contextlib.contextmanager
+def working(runner: LlmRunner) -> Iterator[None]:
+    """The runner of the language model at work, in a loop of its own."""
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+    loop.call_soon_threadsafe(runner.start)
+    try:
+        yield
+    finally:
+        asyncio.run_coroutine_threadsafe(runner.stop(), loop).result(20)
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(5)
+
+
 @pytest.fixture
 def still(app: FastAPI, database: Database, clock: Clock) -> Iterator[tuple[FastAPI, str]]:
     """A filled harvester without its dispatcher, so nothing changes by itself; and its origin."""
@@ -594,7 +628,7 @@ def test_the_queue_without_a_script(chromium: Browser, still: tuple[FastAPI, str
         enter(page, app, origin)
         page.goto(f"{origin}/queue")
         page.select_option("#filter-state", "failed")
-        page.click("text=Filtern")
+        page.locator(".filter-actions button").click()
         expect(page.locator("tbody tr")).to_have_count(9)
         page.locator("#run-3-cancel").click()
         expect(page.locator("h1")).to_have_text("Lernportal Mathematik abbrechen?")
@@ -860,6 +894,51 @@ def test_the_pages_of_a_source(
         look(page, "source-long-address")
 
 
+@pytest.mark.parametrize("width", [1440, 390, 320])
+def test_the_preview_images(
+    chromium: Browser,
+    school: tuple[FastAPI, str, int],
+    database: Database,
+    clock: Clock,
+    width: int,
+) -> None:
+    app, origin, _ = school
+    source_id = add_website(app, database, name="Mit Bildern", preview="page_or_screenshot")
+    add_pictures(app, database, clock, source_id, count=5, taken=3)
+    app.state.previews.fail(app.state.previews.waiting({}, 1)[0], "timeout", again=False)
+    with database.read() as session:
+        query = select(Preview.record_id).order_by(Preview.record_id)
+        with_picture, *_, with_link = session.scalars(query)
+    app.state.records.set_manual(with_link, "preview:url", "https://img.example/a.png", 1)
+    base = f"{origin}/sources/{source_id}"
+    with browsing(chromium, "de", width) as page:
+        enter(page, app, origin)
+        page.goto(f"{base}/results")
+        page.locator("#previews").scroll_into_view_if_needed()
+        images = page.locator(".picture img")
+        expect(images).to_have_count(3)
+        assert page.evaluate(
+            "Promise.all([...document.images].map(one => (one.loading = 'eager', one.decode())))"
+            ".then(all => all.length)"
+        )
+        look(page, "results-previews")
+        page.goto(f"{base}/results/{with_picture}")
+        assert page.locator("img.screenshot").evaluate("one => one.decode().then(() => 1)")
+        look(page, "record-preview")
+        page.goto(f"{base}/settings")
+        page.locator("#more summary").first.click()
+        look(page, "settings-previews")
+        page.locator("#preview-none").check()
+        page.locator("#preview_public").uncheck()
+        page.locator("main form button").first.click()
+        page.goto(f"{base}/results")
+        page.click("#previews-remove")
+        expect(page.locator("dialog[open]")).to_contain_text("3 Bildschirmfotos löschen?")
+        look(page, "results-previews-remove")
+        page.locator("dialog[open] button.danger").click()
+        expect(page.locator("#previews")).to_have_count(0)
+
+
 @pytest.mark.parametrize(
     ("width", "language"), [(1440, "de"), (768, "en"), (390, "de"), (320, "en")]
 )
@@ -907,6 +986,8 @@ def test_the_metadata_of_a_source(
         page.click("#recompute")
         compute(app)
         page.reload()
+        if width < 720:
+            page.locator("#filter-fold-summary").click()
         page.locator("#more-columns summary").click()
         for number, key in enumerate(("cclom:general_keyword", "ccm:educationalcontext"), 1):
             page.select_option(f"#column-{number}", key)
@@ -915,7 +996,7 @@ def test_the_metadata_of_a_source(
         expect(page.locator("#words option")).not_to_have_count(0)
         page.select_option("#filter-field", "")
         page.locator(".filter-actions button").click()
-        expect(page.locator("#records table td.cell")).to_have_count(100)
+        expect(page.locator("#records table td.cell")).to_have_count(50)
         look(page, "results-columns")
 
         page.locator("#records table a").first.click()
@@ -968,6 +1049,213 @@ def test_the_tree_without_a_script(chromium: Browser, school: tuple[FastAPI, str
         page.goto(f"{origin}/sources/{source_id}/results")
         page.locator(".order button").click()
         expect(page.locator(".files li")).to_have_count(1)
+
+
+# Long lists
+
+
+@pytest.fixture
+def large(app: FastAPI, database: Database, clock: Clock) -> Iterator[tuple[FastAPI, str, int]]:
+    """1,000 pages, their results, a run with all of them, and 40 more sources."""
+    clock.time = utcnow()
+    app.state.accounts.complete_setup("jan", PASSWORD, None)
+    kinds = ("artikel", "aufgaben", "themen", "termine", "personen", "videos")
+    pages = [
+        FoundPage(
+            f"{SITE}{kinds[n % 6]}/klasse-{n % 13}/thema-{n % 25}/seite-{n}.html",
+            "link",
+            f"Eine Seite mit einem etwas längeren Titel, wie es ihn oft gibt: {n}",
+        )
+        for n in range(1000)
+    ]
+    source_id = add_website(app, database, pages, name="Lernportal")
+    sources_of(app).decide_node(source_id, "school.example/", "", True)
+    add_records(database, clock, source_id, [page.url for page in pages])
+    compute(app)
+    for n in range(40):
+        add_website(app, database, [article(n)], name=f"Quelle {n}: Material für die Schule")
+    run_id = app.state.queue.create_run("Lernportal", [page.url for page in pages], OPTIONS)
+    tasks = tasks_of(database, run_id)
+    for task, code in zip(tasks[-9:], ["timeout", "bot_protection", "not_found"] * 3, strict=True):
+        ended: dict[str, Any] = {"state": "failed", "finished_at": utcnow(), "attempts": 3}
+        set_task(database, task.id, error_code=code, **ended)
+    with served(app) as origin:
+        yield app, origin, source_id
+
+
+@pytest.mark.parametrize("size", [(1440, 900), (1280, 720), (390, 844), (320, 844)])
+def test_long_lists_stay_short(
+    chromium: Browser, large: tuple[FastAPI, str, int], size: tuple[int, int]
+) -> None:
+    app, origin, source_id = large
+    base = f"{origin}/sources/{source_id}"
+    width, height = size
+    most = {  # in screens
+        "sources": (f"{origin}/sources", 1.5, 3),
+        "pages": (base, 1.5, 4),
+        "results": (f"{base}/results", 2, 4.5),
+        "queue": (f"{origin}/queue", 1.5, 4),
+    }
+    with browsing(chromium, "de", width) as page:
+        page.set_viewport_size({"width": width, "height": height})
+        enter(page, app, origin)
+        for name, (path, desktop, phone) in most.items():
+            page.goto(path)
+            look(page, f"long-{name}")
+            screens = page.evaluate("document.documentElement.scrollHeight / innerHeight")
+            rows = page.locator(".list-rows tbody tr")
+            expect(rows).to_have_count(25)
+            box = page.locator("#list-rows")
+            scrolls = box.evaluate("one => one.scrollHeight > one.clientHeight + 1")
+            if width >= 720:
+                assert scrolls, name
+                # On a low screen the head of the page takes more of it.
+                assert screens <= (desktop if height >= 900 else desktop + 0.25), (name, screens)
+                # All of the card fits on the screen, and the keyboard moves the rows in it.
+                card = page.locator(".card", has=box).last.bounding_box()
+                assert card
+                assert card["height"] <= height, name
+                page.locator(".card", has=box).last.evaluate("one => one.scrollIntoView()")
+                box.focus()
+                page.keyboard.press("End")
+                expect(rows.last).to_be_in_viewport()
+                expect(page.locator("#pager-next")).to_be_in_viewport()
+            else:
+                assert not scrolls, name
+                if width == 390:
+                    assert screens <= phone, (name, screens)
+                lines = rows.evaluate_all("all => Math.max(...all.map(one => one.clientHeight))")
+                assert lines <= 100, (name, lines)
+                expect(page.locator("#pager-above-next")).to_be_visible()
+                expect(page.locator("#filter-text")).to_be_hidden()
+                page.locator("#filter-fold-summary").click()
+                expect(page.locator("#filter-text")).to_be_visible()
+                look(page, f"long-{name}-filters")
+        page.goto(f"{origin}/queue?state=failed")
+        expect(page.locator(".list-rows tbody tr")).to_have_count(9)
+        if width < 720:
+            expect(page.locator("#filter-fold-summary")).to_have_text("Filtern (1 gesetzt)")
+        look(page, "long-queue-failed")
+        columns = "column=ccm:taxonid&column=cclom:general_keyword&column=cclom:title"
+        page.goto(f"{base}/results?{columns}")
+        look(page, "long-results-columns")
+        lists = app.state.metadata.list_vocabularies()
+        subjects = next(one.id for one in lists if one.vocabulary.key == "wlo:taxonid")
+        page.goto(f"{origin}/metadata/lists/{subjects}")
+        look(page, "long-words")
+        page.locator("#copy").click()
+        look(page, "long-own-words")
+
+
+def test_a_low_window_scrolls_as_a_whole(
+    chromium: Browser, large: tuple[FastAPI, str, int]
+) -> None:
+    app, origin, source_id = large
+    with browsing(chromium, "de") as page:
+        page.set_viewport_size({"width": 1000, "height": 560})
+        enter(page, app, origin)
+        page.goto(f"{origin}/sources/{source_id}")
+        for box in ("#list-rows", "#tree-rows"):
+            assert page.locator(box).evaluate("one => one.scrollHeight <= one.clientHeight + 1")
+
+
+def test_through_a_long_list(
+    chromium: Browser, large: tuple[FastAPI, str, int], database: Database, clock: Clock
+) -> None:
+    """The pager, the rows per page, and that a live list keeps its place."""
+    app, origin, source_id = large
+    add_discovery(database, clock, source_id, state="running", finished_at=None, found=1000)
+    with browsing(chromium, "de") as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/sources/{source_id}")
+        page.evaluate("window.sameVisit = true")
+        box = page.locator("#list-rows")
+        titles = page.locator(".page-title")
+        box.evaluate("one => one.scrollTop = 300")
+        page.fill("#pager-page", "7")
+        page.keyboard.press("Enter")
+        expect(page).to_have_url(re.compile(r"\?page=7$"))
+        assert box.evaluate("one => one.scrollTop") == 0  # other rows begin at the top
+        page.locator("#rows-50").click()
+        expect(titles).to_have_count(50)
+        expect(page.locator("#pager-page")).to_have_value("4")
+        assert page.url.endswith("?page=4")
+
+        # A branch inside of one that came later shows its pages like any other.
+        page.locator("summary", has_text="artikel").click()
+        page.get_by_role("link", name=re.compile(r"Seiten.*klasse-10$")).click()
+        expect(page.locator("#pages-title")).to_contain_text("artikel/klasse-10")
+        page.locator("#pages-all").click()
+        expect(page.locator("#pages-title")).to_have_text("Alle Seiten")
+
+        box.evaluate("one => one.scrollTop = 400")
+        before = titles.first.inner_text()
+        news = [FoundPage(f"{SITE}zuletzt/{n}", "link") for n in range(3)]
+        with database.write() as session:
+            sources_of(app).add_found(session, source_id, news)
+        expect(page.locator("#tree-rows")).to_contain_text("zuletzt", timeout=8_000)
+        assert box.evaluate("one => one.scrollTop") == 400
+        assert titles.first.inner_text() == before
+        assert page.evaluate("window.sameVisit")
+
+        page.goto(f"{origin}/queue?state=queued&page=2")
+        box.evaluate("one => one.scrollTop = 250")
+        task = tasks_of(database, 1)[0]
+        set_task(database, task.id, state="done")
+        refresh(page)
+        expect(page.locator(".found-count")).to_have_text("990 Seiten")
+        assert box.evaluate("one => one.scrollTop") == 250
+        expect(page.locator("#pager-page")).to_have_value("2")
+
+
+def test_a_wide_tree(chromium: Browser, sets: tuple[FastAPI, str], database: Database) -> None:
+    app, origin = sets
+    pages = [FoundPage(f"{SITE}teil-{n:03}/x", "link") for n in range(170)]
+    source_id = add_website(app, database, pages)
+    for script in (True, False):
+        with browsing(chromium, "de", java_script_enabled=script) as page:
+            enter(page, app, origin)
+            page.goto(f"{origin}/sources/{source_id}")
+            nodes = page.locator(".node-name")
+            expect(nodes).to_have_count(51)
+            if script:
+                look(page, "tree-wide")
+            page.click("text=Weitere 120 anzeigen")
+            expect(nodes).to_have_count(171)
+            last = page.get_by_role("checkbox", name="teil-169 lesen")
+            state = last.get_attribute("aria-checked")
+            last.click()
+            expect(last).to_have_attribute("aria-checked", "false" if state == "true" else "true")
+            expect(nodes).to_have_count(171)
+            page.fill("#tree-find", "TEIL-16")
+            page.keyboard.press("Enter")
+            expect(nodes).to_have_count(10)
+            assert page.locator("#tree-rows").evaluate("one => one.scrollTop") == 0
+            if script:
+                look(page, "tree-found")
+            page.locator(".node-count").nth(3).click()
+            expect(page.locator("#pages-title")).to_contain_text("teil-163")
+            page.locator("#tree-all").click()
+            expect(nodes.filter(has_text="teil-163")).to_have_count(1)
+
+
+def test_long_lists_without_a_script(chromium: Browser, large: tuple[FastAPI, str, int]) -> None:
+    app, origin, source_id = large
+    with browsing(chromium, "de", java_script_enabled=False) as page:
+        enter(page, app, origin)
+        for path in ("/queue?state=queued", "/sources", f"/sources/{source_id}?show=read"):
+            page.goto(origin + path)
+            rows = page.locator(".list-rows tbody tr")
+            page.locator("#rows-50").click()
+            expect(page.locator("#rows-50")).to_have_attribute("aria-current", "true")
+            page.locator("#rows-25").click()
+            expect(rows).to_have_count(25)
+            page.fill("#pager-page", "2")
+            page.keyboard.press("Enter")
+            expect(page).to_have_url(re.compile("page=2"))
+            assert page.url.startswith(origin + path)
+            page.locator("#pager-previous").click()
+            expect(page.locator("#pager-previous")).to_have_count(0)
 
 
 # Metadata
@@ -1110,3 +1398,244 @@ def test_a_set_without_a_script(chromium: Browser, sets: tuple[FastAPI, str]) ->
         yes()
         expect(page.locator("#set-3")).to_be_visible()
         assert len(app.state.metadata.list_sets()) == 3
+
+
+# Language models
+
+
+@pytest.mark.parametrize(("language", "width"), [("de", 1440), ("en", 768), ("de", 390)])
+def test_from_a_key_to_a_connected_model(
+    chromium: Browser, still: tuple[FastAPI, str], language: Language, width: int
+) -> None:
+    app, origin = still
+    with FakeLlm() as llm, browsing(chromium, language, width) as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/llm")
+        look(page, "llm-empty")
+        page.click(f"text={translate(language, 'llm.add')}")
+        look(page, "llm-new")
+        page.fill("#base_url", llm.url)
+        page.fill("#key", "wrong")
+        page.keyboard.press("Enter")
+        expect(page.locator("#result .notice-error")).to_be_visible()
+        look(page, "llm-failed")
+        page.fill("#key", llm.key)
+        page.locator("button[value=check]").click()
+        expect(page.locator("#result")).to_contain_text(translate(language, "llm_mode.schema"))
+        look(page, "llm-connected")
+        page.locator("#prices > summary").click()
+        page.locator("#more > summary").click()
+        look(page, "llm-open")
+        page.locator("button:not(.secondary)[value=save]").click()
+        expect(page.locator("#llm-1 .pill-good")).to_be_visible()
+
+        profiles = app.state.llm_profiles
+        profiles.create(ProfileData("Eigener Server", base_url="https://ki.schule.example/v1"))
+        no_prices = ProfileData("Ohne Preise", price_input=None, price_cached=None)
+        profiles.create(dataclasses.replace(no_prices, price_output=None), "sk-x")
+        source_id = add_website(app, app.state.database)
+        with app.state.database.write() as session:
+            for number, cost in ((1, Decimal("4.273")), (3, None)):
+                session.add(
+                    LlmJob(
+                        **{
+                            "source_id": source_id,
+                            "kind": "run",
+                            "profile_id": number,
+                            "cost": cost,
+                        },
+                        **{
+                            "state": "done",
+                            "done": 6120,
+                            "tokens_input": 43_201_877,
+                            "tokens_output": 3_672_410,
+                        },
+                        created_at=utcnow(),
+                    )
+                )
+        page.goto(f"{origin}/llm")
+        look(page, "llm")
+        page.locator("#llm-1-remove").click()
+        expect(page.locator("#confirm")).to_be_visible()
+        look(page, "llm-remove")
+        page.locator("#confirm-yes").click()
+        expect(page.locator("#llm-1")).to_have_count(0)
+
+
+@pytest.fixture
+def thousand(app: FastAPI, database: Database, clock: Clock) -> Iterator[tuple[FastAPI, str, int]]:
+    """A list of 1,000 pages that have been read with a set that a model can fill."""
+    clock.time = utcnow()
+    app.state.accounts.complete_setup("jan", PASSWORD, None)
+    addresses = [f"{SITE}artikel/{n}" for n in range(1000)]
+    source_id = add_list(app, addresses, "Schule am See")
+    wlo = next(one for one in app.state.metadata.list_sets() if one.builtin_key == "wlo_base")
+    sources_of(app).change_metadata(source_id, SourceMetadata(wlo.id), 1)
+    add_records(database, clock, source_id, addresses)
+    with database.write() as session:
+        session.execute(update(Record).values(page_data={}, language="de"))
+        session.execute(update(RecordText).values(content=answers.TEXT))
+    compute(app)
+    with served(app) as origin:
+        yield app, origin, source_id
+
+
+@pytest.mark.parametrize(("language", "width"), [("de", 1440), ("en", 1440), ("de", 390)])
+def test_a_model_fills_the_fields(
+    chromium: Browser, thousand: tuple[FastAPI, str, int], language: Language, width: int
+) -> None:
+    """From the tick with its cost over a pause to the evidence of a value."""
+    app, origin, source_id = thousand
+    app.state.accounts.set_language(1, language)
+    base = f"{origin}/sources/{source_id}"
+
+    def text(key: str, **params: object) -> str:
+        return translate(language, key, **params)
+
+    with FakeLlm() as llm, browsing(chromium, language, width) as page:
+        llm.reply = answers.everything
+        enter(page, app, origin)
+        page.goto(f"{base}/metadata")
+        expect(page.locator("#ai")).to_contain_text(text("llm_choice.not_connected"))
+        look(page, "ai-not-connected")
+        app.state.llm_profiles.create(ProfileData("OpenAI", base_url=llm.url), llm.key)
+
+        page.reload()
+        expect(page.locator("#llm_cap")).to_be_hidden()
+        look(page, "ai-choice")
+        page.check("#llm")
+        expect(page.locator("#llm_cap")).to_be_visible()
+        look(page, "ai-chosen")
+        page.fill("#llm_cap", "0")
+        page.click("#metadata-save")
+        expect(page.locator("#llm_cap-problem")).to_be_visible()
+        look(page, "ai-cap-problem")
+        page.fill("#llm_cap", "0,02")
+        page.click("#metadata-save")
+        look(page, "ai-saved")
+        page.goto(f"{base}/start?which=all")
+        expect(page.locator("#ai-estimate")).to_be_visible()
+        look(page, "ai-estimate")
+
+        page.goto(f"{base}/recompute")
+        look(page, "ai-recompute")
+        page.click("#recompute-start")
+        expect(page.locator("#ai-1 progress")).to_be_visible()
+        look(page, "ai-running")
+        ai_runner = app.state.llm_runner
+        with working(ai_runner):
+            expect(page.locator("#ai-1-cap")).to_be_visible(timeout=60_000)
+            look(page, "ai-cap-reached")
+            page.goto(f"{base}/results")
+            expect(page.locator("#live-ai-line")).to_contain_text(text("llm_line.paused"))
+            look(page, "ai-results")
+            page.goto(origin)
+            expect(page.locator("#attention")).to_contain_text("Schule am See")
+            look(page, "ai-start")
+            page.locator("#attention a").click()
+            page.fill("#ai-1-cap", "0,03")
+            page.click("#ai-1-resume")
+            expect(page.locator("#ai-1-pause")).to_be_visible()
+            expect(page.locator("#ai-1-cap")).to_be_visible(timeout=60_000)
+            page.click("#ai-1-stop")
+            expect(page.locator("#confirm")).to_be_visible()
+            look(page, "ai-stop")
+            page.locator("#confirm-yes").click()
+            expect(page.locator("#ai-1 .pill")).to_have_text(text("llm_job_state.stopped"))
+        page.locator("#ai-1-more summary").click()
+        look(page, "ai-figures")
+
+        compute(app)
+        page.goto(f"{base}/results?origin=llm&column=ccm:taxonid&column=ccm:commonlicense_key")
+        look(page, "ai-results-filtered")
+        page.locator("#records table a").first.click()
+        expect(page.locator("[id='field-ccm:commonlicense_key'] .origin-llm")).to_be_visible()
+        look(page, "ai-record")
+        page.locator("[id='to-ccm:commonlicense_key']").click()
+        expect(page.locator("mark:target")).to_be_in_viewport()
+        page.click("#ask-again")
+        expect(page.locator("#ask")).to_contain_text(text("record_ai.answered"))
+        look(page, "ai-asked-again")
+
+
+def test_typing_a_limit_while_the_page_asks(
+    chromium: Browser, thousand: tuple[FastAPI, str, int], database: Database
+) -> None:
+    """A run that is still reading has the part ask again, which must not change what is typed."""
+    app, origin, source_id = thousand
+    paused = {"state": "paused", "reason": "cap", "cap": Decimal(5), "cost": Decimal("4.99")}
+    with browsing(chromium, "de") as page:
+        with database.write() as session:
+            session.execute(update(Source).values(llm_enabled=True, llm_cap=Decimal(5)))
+            run = Run(
+                **{"title": "R", "kind": "harvest", "state": "active", "contract": False},
+                **{"options": {"format": "markdown"}, "pages_per_minute": 1, "pages_at_once": 1},
+                created_at=utcnow(),
+                source_id=source_id,
+            )
+            session.add(run)
+            session.flush()
+            session.add(
+                LlmJob(
+                    **{"source_id": source_id, "run_id": run.id, "kind": "run", "calls": 9},
+                    **{"records": 500, "done": 400, "created_at": utcnow()},
+                    **paused,
+                )
+            )
+        enter(page, app, origin)
+        page.goto(f"{origin}/sources/{source_id}/runs")
+        field = page.locator("#ai-1-cap")
+        expect(field).to_have_value("10")
+        field.press("Control+A")
+        page.keyboard.type("2")
+        with database.write() as session:
+            session.execute(update(LlmJob).values(records=501))
+        with page.expect_response(re.compile("/ai$"), timeout=10_000):
+            pass
+        page.wait_for_timeout(300)  # what the answer would change
+        page.keyboard.type("0")
+        expect(field).to_have_value("20")
+
+
+def test_a_model_fills_without_a_script(
+    chromium: Browser, thousand: tuple[FastAPI, str, int]
+) -> None:
+    app, origin, source_id = thousand
+    base = f"{origin}/sources/{source_id}"
+    with FakeLlm() as llm, browsing(chromium, "de", java_script_enabled=False) as page:
+        app.state.llm_profiles.create(ProfileData("OpenAI", base_url=llm.url), llm.key)
+        enter(page, app, origin)
+        page.goto(f"{base}/metadata")
+        page.check("#llm")
+        page.fill("#llm_cap", "2,50")
+        page.click("#metadata-save")
+        page.goto(f"{base}/recompute")
+        page.check("#how-all")
+        page.click("#recompute-start")
+        page.click("#ai-1-pause")
+        page.click("#ai-1-resume")
+        page.click("#ai-1-stop")
+        page.click("main button")
+        expect(page.locator("#ai-1 .pill")).to_have_text("Beendet")
+        page.goto(f"{base}/results")
+        page.locator("#records table a").first.click()
+        page.click("#ask-again")
+        expect(page.locator("#ask")).to_contain_text("KI liest diese Seite gerade.")
+
+
+def test_a_model_without_a_script(chromium: Browser, still: tuple[FastAPI, str]) -> None:
+    app, origin = still
+    with FakeLlm() as llm, browsing(chromium, "de", java_script_enabled=False) as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/llm/new")
+        page.fill("#base_url", llm.url)
+        page.fill("#key", llm.key)
+        page.locator("button[value=check]").click()
+        page.locator("button[value=save]").click()
+        page.locator("#llm-1-check").click()
+        expect(page.locator(".notice-good")).to_contain_text("OpenAI: Verbunden.")
+        page.locator("#llm-1-enabled").click()
+        expect(page.locator("#llm-1 .pill")).to_have_text("Ausgeschaltet")
+        page.locator("#llm-1-remove").click()
+        page.click("main button")
+        expect(page.locator("#llm-1")).to_have_count(0)

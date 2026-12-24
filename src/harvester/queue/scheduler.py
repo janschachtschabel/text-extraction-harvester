@@ -16,7 +16,7 @@ from typing import Final
 
 import structlog
 from pydantic import ValidationError
-from sqlalchemy import Integer, String, bindparam, func, select, text, update
+from sqlalchemy import Integer, String, bindparam, exists, func, select, text, update
 from sqlalchemy.orm import Session
 
 from harvester.db import Database, UtcDateTime
@@ -42,6 +42,7 @@ _SCAN_SITES: Final = 100  # websites of one run that a round looks at
 _LEAST_PAGES: Final = 4  # that a round reads of a run
 _SCAN_AGAIN: Final = timedelta(seconds=1)
 _REPLAY: Final = timedelta(minutes=2)
+BEHIND_PAGES: Final = timedelta(seconds=5)  # a visit looks again whether a run has pages left
 
 # The next websites with waiting pages, each found with one step in the index.
 _SITES = text("""
@@ -137,6 +138,32 @@ class _Sites:
     more_at: datetime | None  # when one of the others may get a page
 
 
+@dataclass(frozen=True)
+class SiteVisit:
+    """A single call that visits a website, such as one for a screenshot."""
+
+    host: str  # as `site_of` names it
+    limit: SiteLimit
+
+
+class SiteBusyError(Exception):
+    """The website gets no visit now, and nothing has been sent. It may have a place ``until``
+    then."""
+
+    def __init__(self, until: datetime) -> None:
+        super().__init__("the website is busy")
+        self.until = until
+
+
+class WorkerBusyError(Exception):
+    """The worker allows few requests, and others need them. Nothing has been sent; ask again
+    at ``until``."""
+
+    def __init__(self, until: datetime) -> None:
+        super().__init__("the worker is busy")
+        self.until = until
+
+
 class Scheduler:
     """Blocks, and is used by one thread at a time. It remembers the rates and whose turn it is."""
 
@@ -184,15 +211,19 @@ class Scheduler:
         workers: Sequence[WorkerView],
         ready: Iterable[int],
         offers: Mapping[int, Offer] | None = None,
+        visits: Mapping[SiteGroup, int] | None = None,
     ) -> Round:
         """Plan once and mark the planned pages as sent. ``ready``: the ids of the workers that
-        can take a batch right now; ``offers``: what limits some of them."""
+        can take a batch right now; ``offers``: what limits some of them; ``visits``: the single
+        calls on their way to a website, which take places there."""
         now = self._now()
         self._rounds += 1
         if self._rounds % 1000 == 0:
             self._book.prune(now)
         with self._database.read() as session:
-            given, next_at = self._read(session, workers, set(ready), offers or {}, now)
+            given, next_at = self._read(
+                session, workers, set(ready), offers or {}, visits or {}, now
+            )
         assignments = plan(given) if given is not None else []
         if not assignments or given is None:
             return Round([], next_at)
@@ -207,6 +238,71 @@ class Scheduler:
         # What was left out for lack of room in the plan may go out in the next round.
         return Round(batches, now)
 
+    def visit(
+        self,
+        site: SiteVisit,
+        group: str,
+        workers: Sequence[WorkerView],
+        visits: int,
+        *,
+        take: bool,
+    ) -> None:
+        """Take a page of the website's rate for a single call from the IP group, or
+        raise ``SiteBusyError``. The pages of runs go first. ``visits``: the calls from there that
+        are on their way to the website; ``take``: False only looks."""
+        now, key = self._now(), (site.host, group)
+        with self._database.read() as session:
+            pause = session.get(SitePause, site.host)
+            if pause is not None and pause.until > now:
+                raise SiteBusyError(pause.until)
+            waits = exists().where(
+                Task.run_id == Run.id,
+                Task.state == "queued",
+                Task.host == site.host,
+                Task.not_before.is_(None) | (Task.not_before <= now),
+            )
+            if session.scalar(select(Run.id).where(Run.state == "active", waits).limit(1)):
+                raise SiteBusyError(now + BEHIND_PAGES)
+            in_work = session.scalar(
+                select(func.count())
+                .select_from(Task)
+                .where(
+                    Task.state == "sent",
+                    Task.host == site.host,
+                    Task.worker_id.in_([one.id for one in workers if one.group == group]),
+                )
+            )
+            limit = _tightened(session, {site.host: site.limit})[site.host]
+        if (in_work or 0) + visits >= limit.pages_at_once:
+            raise SiteBusyError(now + BEHIND_PAGES)
+        at = self._book.next_token(key, limit, now)
+        if at > now:
+            raise SiteBusyError(at)
+        if take:
+            self._book.take(key, limit, now)
+
+    def has_pages_for(self, worker: WorkerView) -> bool:
+        """Whether the worker has pages of runs in work or could get one now, if it had room."""
+        now = self._now()
+        paused = select(SitePause.host).where(SitePause.until > now)
+        waits = exists().where(
+            Task.run_id == Run.id,
+            Task.state == "queued",
+            Task.not_before.is_(None) | (Task.not_before <= now),
+            Task.host.not_in(paused),
+        )
+        with self._database.read() as session:
+            in_work = select(Task.id).where(Task.state == "sent", Task.worker_id == worker.id)
+            if session.scalar(in_work.limit(1)) is not None:
+                return True
+            mode = func.json_extract(Run.options, "$.mode")
+            runs = session.execute(select(Run.contract, mode).where(Run.state == "active", waits))
+            return any(
+                (worker.can_unblock or not contract)
+                and (worker.features.browser or mode != "browser")
+                for contract, mode in runs
+            )
+
     # Reading
 
     def _read(
@@ -215,6 +311,7 @@ class Scheduler:
         workers: Sequence[WorkerView],
         ready: set[int],
         offers: Mapping[int, Offer],
+        visits: Mapping[SiteGroup, int],
         now: datetime,
     ) -> tuple[PlanInput | None, datetime | None]:
         in_work = session.execute(
@@ -234,7 +331,7 @@ class Scheduler:
             for pause in session.scalars(select(SitePause).where(SitePause.until > now))
         }
         groups_of = {one.id: one.group for one in workers}
-        used: Counter[SiteGroup] = Counter()
+        used: Counter[SiteGroup] = Counter(visits)
         for host, worker_id, count in in_work:
             if worker_id in groups_of:
                 used[host, groups_of[worker_id]] += count

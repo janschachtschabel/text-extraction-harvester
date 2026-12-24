@@ -12,6 +12,7 @@ from starlette.responses import Response
 
 from harvester.accounts.errors import BusyError, UserNotFoundError
 from harvester.exports.service import ExportNotFoundError
+from harvester.llm.errors import JobNotFoundError, ProfileNotFoundError
 from harvester.metadata.errors import (
     BuiltinError,
     SetChangedError,
@@ -105,7 +106,7 @@ def add_error_pages(app: FastAPI) -> None:
     app.add_exception_handler(SourceNotFoundError, _no_source)
     for error in (
         *(UserNotFoundError, WorkerNotFoundError, RunNotFoundError),
-        *(RecordNotFoundError, ExportNotFoundError),
-        *(SetNotFoundError, VocabularyNotFoundError),
+        *(RecordNotFoundError, ExportNotFoundError, ProfileNotFoundError),
+        *(SetNotFoundError, VocabularyNotFoundError, JobNotFoundError),
     ):
         app.add_exception_handler(error, _not_found)

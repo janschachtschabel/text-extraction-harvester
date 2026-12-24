@@ -11,7 +11,7 @@ from pydantic import BaseModel
 
 from fakes import contract
 from fakes.site import FakePage, FakeSite
-from fakes.worker import FakeWorker, done, failed
+from fakes.worker import PICTURE, FakeWorker, done, failed
 from harvester.workers import client
 from harvester.workers.client import ExtractOptions, Selector, SiteOptions
 from harvester.workers.errors import WorkerError
@@ -90,6 +90,23 @@ def test_an_extraction_is_the_whole_answer() -> None:
     (envelope,) = resolve(answer["content"]["application/json"]["schema"])
 
     check_model(client.PageResult, envelope, answer=True)
+
+
+def test_a_screenshot_and_its_picture() -> None:
+    answer = contract.SPEC["paths"]["/v1/screenshot"]["post"]["responses"]["200"]
+    (envelope,) = resolve(answer["content"]["application/json"]["schema"])
+    check_model(client.ScreenshotResult, envelope, answer=True)
+
+    picture = contract.SPEC["paths"]["/v1/jobs/{job_id}/artifacts/{name}"]["get"]["responses"]
+    assert "image/webp" in picture["200"]["content"]
+
+
+@pytest.mark.parametrize("contract_mode", [False, True])
+@pytest.mark.parametrize("enforce", [False, True])
+def test_every_payload_of_a_screenshot(contract_mode: bool, enforce: bool) -> None:
+    body = client.screenshot_payload(PAGE, contract=contract_mode, enforce=enforce)
+
+    assert contract.problems("ScreenshotRequest", body) == []
 
 
 def test_the_check_finds_a_difference() -> None:
@@ -212,6 +229,19 @@ def test_the_fake_worker_answers_as_the_service() -> None:
                 "POST", "/v1/extract", "Envelope_ExtractResult_", 200, json={"url": PAGE + "3"}
             )
             await answer("POST", "/v1/extract", "ErrorEnvelope", 422, json={"urls": [PAGE]})
+            shot = await answer(
+                *("POST", "/v1/screenshot", "Envelope_ScreenshotResult_", 200),
+                json=client.screenshot_payload(PAGE + "4"),
+            )
+            picture = await http.get(shot["data"]["screenshot"]["url"])
+            assert (picture.status_code, picture.content) == (200, PICTURE)
+            worker.shot_outcomes[PAGE + "4"] = [failed("timeout", retryable=True)]
+            await answer(
+                *("POST", "/v1/screenshot", "Envelope_ScreenshotResult_", 200),
+                json={"url": PAGE + "4"},
+            )
+            gone = "/v1/jobs/0/artifacts/screenshot.webp"
+            await answer("GET", gone, "ErrorEnvelope", 404)
             for name, limit in (("depth", 5), ("max_pages", 1000)):
                 too_much = {"url": PAGE, name: limit + 1}
                 await answer("POST", "/v1/site-structure", "ErrorEnvelope", 422, json=too_much)
@@ -249,7 +279,7 @@ def test_the_fake_worker_answers_as_the_service() -> None:
         worker.sites["example.net"] = SITE
         asyncio.run(run(worker))
         assert len(worker.batches) == 2 + worker.max_open_jobs
-        assert len(worker.page_times("example.org")) == 3 * (1 + worker.max_open_jobs) + 2
+        assert len(worker.page_times("example.org")) == 3 * (1 + worker.max_open_jobs) + 4
 
 
 @pytest.mark.parametrize(
