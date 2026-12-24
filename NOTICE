@@ -5,4 +5,5 @@ This product includes software developed by Jan Schachtschabel and contributors,
 under the Apache License, Version 2.0 (see LICENSE).
 
 Portions adapted from text-extraction, Copyright Jan Schachtschabel, Apache-2.0:
-src/harvester/{logging,tracing,server,internal}.py and scripts/check_licenses.py.
+src/harvester/{logging,tracing,server,internal}.py and
+scripts/{check_licenses,release_notes}.py.

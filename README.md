@@ -1,2 +1,34 @@
 # text-extraction-harvester
-Harvester for text-extraction worker
+
+Deutsch: [README.de.md](README.de.md)
+
+A web app that opens up whole websites with the help of
+[text-extraction](https://github.com/janschachtschabel/text-extraction): pick the right pages, read
+them, describe them with metadata, keep the data and refresh it later. One container, all data in
+one volume, pages in German and English.
+
+## Status
+
+In development: package 1 of 8. You can install it, create the main admin, log in and manage users.
+**It does not harvest any website yet.** The [packages](docs/packages.md) show what comes next.
+
+## Start
+
+You need Docker with Compose. In a checkout of this repository:
+
+```bash
+docker compose up -d --wait
+```
+
+Then open http://localhost:8090 at once: the first visitor becomes the main admin.
+
+For a server, HTTPS, updates and backups see the
+[installation guide](docs/user-guide/en/install.md). It also covers Hostinger, step by step.
+
+## More
+
+- [Installation guide](docs/user-guide/en/install.md), with all settings
+- [Changes](CHANGELOG.md)
+- [Packages](docs/packages.md) and [design](docs/superpowers/specs/2026-12-24-harvester-design.md)
+- [Working on the code](CLAUDE.md)
+- License: [Apache-2.0](LICENSE)

@@ -44,7 +44,9 @@ dev = [
     "playwright>=1.64",
     "pre-commit",
     "pytest",
+    "pyyaml",  # reads the compose files and workflows in the tests
     "ruff",
+    "types-pyyaml",
 ]
 
 [tool.ruff]

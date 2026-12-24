@@ -11,19 +11,20 @@ One container, SQLite in one volume, a user interface in German and English.
 
 - Design: [docs/superpowers/specs/2026-12-24-harvester-design.md](docs/superpowers/specs/2026-12-24-harvester-design.md);
   its section 17 lists the packages and when each is done.
-- Plans: `docs/superpowers/plans/`
+- Plans: `docs/superpowers/plans/`; status of the packages: [docs/packages.md](docs/packages.md)
 
 ## Rules
 
 1. **Language:** English code, comments, commits and developer docs. Every UI text comes from
    `src/harvester/ui/locales/en.json` and `de.json`, with identical keys and placeholders. German
-   addresses the reader with "du".
+   addresses the reader with "du". `README.md` and `docs/user-guide/en/` have German partners with
+   the same structure (tested).
 2. **Dependencies:** Python `>=3.13,<3.14`, uv `>=0.11,<0.12`. No dependency younger than 14 days
    (`exclude-newer`). No AGPL or GPL dependency; `scripts/check_licenses.py` proves it.
 3. **Two ports:** public 8080; internal 9090 with `/health`, `/ready` and `/metrics`, which never
    appear on the public port.
 4. **Settings:** every setting is an env var with a documented default (`settings.py`); the
-   service starts without any.
+   service starts without any. The default is also in both install guides (tested).
 5. **Logs:** JSON on stdout. Passwords, session tokens, keys and `SETUP_CODE` never appear in a
    log line.
 6. **Database:** exactly one process. All access goes through `Database.read()` and
@@ -33,6 +34,8 @@ One container, SQLite in one volume, a user interface in German and English.
    connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'`. No inline
    script or style. Every main action works without JavaScript.
 8. **Deployment:** works at `http://<ip>:8090` and at `https://<domain>` behind Traefik.
+   The root `docker-compose.yml` follows the rules of Hostinger's Docker Manager
+   (`tests/test_compose_files.py`) and stays in step with `docker-compose.build.yml`.
 9. **GitHub Actions** are pinned to a commit SHA, the same ones as in text-extraction.
 10. **text-extraction** is the model for style and conventions: adapt its code, never import it.
 
@@ -56,4 +59,6 @@ uv run ruff format .         # format
 uv run mypy                  # type-check (strict)
 uv run python scripts/check_licenses.py --lock uv.lock  # licence gate
 uv run pre-commit install    # install the git hooks
+docker compose -f docker-compose.build.yml up -d --wait --build  # build and run the image
+tests/image/check_image.sh text-extraction-harvester:dev         # check it as a new server runs it
 ```
