@@ -1,15 +1,49 @@
 """Shared pytest fixtures."""
 
 import logging
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from threading import Barrier
 
 import pytest
 import structlog
+from argon2 import PasswordHasher
 from sqlalchemy import Engine
 
+from harvester.accounts import passwords
+from harvester.accounts.service import AccountService
 from harvester.db import Database, create_db_engine, migrate
 from harvester.settings import Settings
+
+
+class Clock:
+    """A clock that only a test moves."""
+
+    def __init__(self) -> None:
+        self.time = datetime(2026, 12, 24, 10, 30, tzinfo=UTC)
+
+    def __call__(self) -> datetime:
+        return self.time
+
+    def advance(self, **span: float) -> None:
+        self.time += timedelta(**span)
+
+
+def in_parallel(calls: list[Callable[[], object]]) -> list[object]:
+    """Run all calls at the same moment, each in its own thread; an error is its result."""
+    barrier = Barrier(len(calls))
+
+    def run(call: Callable[[], object]) -> object:
+        barrier.wait()
+        try:
+            return call()
+        except Exception as error:
+            return error
+
+    with ThreadPoolExecutor(len(calls)) as pool:
+        return list(pool.map(run, calls))
 
 
 @pytest.fixture(autouse=True)
@@ -32,6 +66,44 @@ def database(engine: Engine) -> Database:
     """A migrated database without rows."""
     migrate(engine)
     return Database(engine)
+
+
+@pytest.fixture
+def clock() -> Clock:
+    return Clock()
+
+
+@pytest.fixture
+def fast_hashing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Real Argon2 with the smallest parameters, for tests with many logins."""
+    hasher = PasswordHasher(time_cost=1, memory_cost=8, parallelism=1)
+    monkeypatch.setattr(passwords, "_HASHER", hasher)
+    monkeypatch.setattr(passwords, "_DUMMY_HASH", hasher.hash("nobody"))
+
+
+type MakeService = Callable[..., AccountService]
+
+
+@pytest.fixture
+def make_service(database: Database, clock: Clock, fast_hashing: None) -> MakeService:
+    """Build a service on the test database that has started just now."""
+
+    def make(*, setup_code: str | None = None) -> AccountService:
+        return AccountService(
+            database,
+            setup_code=setup_code,
+            setup_window=timedelta(minutes=60),
+            session_lifetime=timedelta(days=14),
+            started_at=clock(),
+            now=clock,
+        )
+
+    return make
+
+
+@pytest.fixture
+def service(make_service: MakeService) -> AccountService:
+    return make_service()
 
 
 @pytest.fixture(autouse=True)

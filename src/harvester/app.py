@@ -1,10 +1,11 @@
 """The public app (port 8080)."""
 
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from fastapi import FastAPI
 
+from harvester.accounts.service import AccountService
 from harvester.db import Database, utcnow
 from harvester.settings import Settings
 from harvester.tracing import TraceMiddleware
@@ -19,6 +20,15 @@ def create_public_app(
     app.state.database = database
     app.state.now = now
     app.state.started_at = now()
+    code = settings.setup_code
+    app.state.accounts = AccountService(
+        database,
+        setup_code=None if code is None else code.get_secret_value(),
+        setup_window=timedelta(minutes=settings.setup_window_minutes),
+        session_lifetime=timedelta(days=settings.session_days),
+        started_at=app.state.started_at,
+        now=now,
+    )
 
     # Added last, so it is the outermost middleware and sees every request.
     app.add_middleware(TraceMiddleware)

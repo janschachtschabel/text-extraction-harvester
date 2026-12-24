@@ -1,0 +1,64 @@
+"""Passwords: Argon2id hashes, the rule for new ones and generated start passwords."""
+
+import secrets
+import threading
+
+from argon2 import PasswordHasher
+from argon2.exceptions import VerifyMismatchError
+from argon2.profiles import RFC_9106_LOW_MEMORY
+
+from harvester.accounts.errors import PasswordRuleError
+
+MIN_LENGTH = 10
+MAX_LENGTH = 256
+
+_HASHER = PasswordHasher.from_parameters(RFC_9106_LOW_MEMORY)
+# What an unknown name is verified against, so it takes as long as a wrong password. It is the
+# hash of a random text nobody knows; a test keeps its parameters equal to those of `_HASHER`.
+_DUMMY_HASH = (
+    "$argon2id$v=19$m=65536,t=3,p=4$hkP88QV6mDIv5iqHJ5SRSA"
+    "$CaoCHqLWi0sJu/i1AMu94jD0b/YBr3SOIt0D1tys0p0"
+)
+# One run takes 64 MiB. Without a bound, many logins at once would exhaust a small server.
+_SLOTS = threading.BoundedSemaphore(2)
+
+_START_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"  # without i, l, o, 0 and 1
+
+
+def _encode(raw: str) -> bytes:
+    # A strict encoder would raise an error that holds the whole password.
+    return raw.encode("utf-8", "surrogatepass")
+
+
+def hash_password(raw: str) -> str:
+    """The Argon2id hash of ``raw`` with a new salt. At most two hash operations run at once;
+    never call this inside a write transaction."""
+    with _SLOTS:
+        return _HASHER.hash(_encode(raw))
+
+
+def verify_password(stored: str | None, raw: str) -> bool:
+    """Whether ``raw`` is the password of the hash ``stored``. Without a hash (unknown user) it
+    does the same work and answers False. Shares the bound of `hash_password`."""
+    with _SLOTS:
+        try:
+            _HASHER.verify(_DUMMY_HASH if stored is None else stored, _encode(raw))
+        except VerifyMismatchError:
+            return False
+    return stored is not None
+
+
+def needs_rehash(stored: str) -> bool:
+    """Whether ``stored`` was made with other parameters than those in use today."""
+    return _HASHER.check_needs_rehash(stored)
+
+
+def check_password_rules(raw: str) -> None:
+    """Raise ``PasswordRuleError`` unless ``raw`` has 10 to 256 characters."""
+    if not MIN_LENGTH <= len(raw) <= MAX_LENGTH:
+        raise PasswordRuleError(f"a password has {MIN_LENGTH} to {MAX_LENGTH} characters")
+
+
+def new_start_password() -> str:
+    """A random password that is easy to pass on, such as ``k7mw-p3xd-9hqa-tz4c``."""
+    return "-".join("".join(secrets.choice(_START_ALPHABET) for _ in range(4)) for _ in range(4))
