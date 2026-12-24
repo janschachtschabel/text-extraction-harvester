@@ -10,8 +10,9 @@ from structlog.typing import Processor
 _HANDLER_MARK = "_harvester_handler"
 _UVICORN_LOGGERS = ("uvicorn", "uvicorn.error")
 _UVICORN_ACCESS_LOGGER = "uvicorn.access"
-# They log the address of every call to a worker, and at DEBUG the headers of the answers.
-_HTTP_CLIENT_LOGGERS = ("httpx", "httpcore")
+# They log the address of every call to a worker or a language model, and at DEBUG the headers of
+# the answers and what is sent.
+_HTTP_CLIENT_LOGGERS = ("httpx", "httpcore", "httpx2", "httpcore2", "openai")
 
 
 def configure_logging(level: str, fmt: Literal["json", "text"]) -> None:

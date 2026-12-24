@@ -7,7 +7,7 @@ import asyncio
 import re
 import socket
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from ipaddress import ip_address
@@ -110,8 +110,9 @@ class CheckResult:
     address: str | None = None  # None: not resolved
 
 
-def normalize_base_url(raw: str) -> str:
-    """The address of a service in the form in which it is stored and compared."""
+def normalize_base_url(raw: str, known_ends: Sequence[str] = _KNOWN_ENDS) -> str:
+    """The address of a service in the form in which it is stored and compared. One of
+    ``known_ends`` is cut off."""
     raw = raw.strip()
     if len(raw) > _MAX_URL or not raw.isprintable() or " " in raw:
         raise WorkerInputError("url_invalid")
@@ -142,7 +143,7 @@ def normalize_base_url(raw: str) -> str:
         raise WorkerInputError("url_invalid")
     port = "" if url.port is None else f":{url.port}"
     path = url.raw_path.decode("ascii").partition("?")[0].rstrip("/")
-    for end in _KNOWN_ENDS:
+    for end in known_ends:
         if path.endswith(end):
             path = path.removesuffix(end).rstrip("/")
             break

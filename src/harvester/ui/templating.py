@@ -1,6 +1,7 @@
 """The Jinja templates and what each of them can use.
 
 Every template gets ``t`` and ``tn`` (texts), ``when`` (a moment), ``num``, ``size`` (of a file),
+``usd`` (an amount of money),
 ``error`` (what a page failed with), ``warning`` (of a worker), ``address`` (a foreign address as it
 can be shown), ``lang``, ``user`` (None before the login), ``navigation``, ``here`` (the page to
 come back to) and ``problem`` (what is wrong with the form that was sent, or None). A page may set
@@ -10,6 +11,7 @@ come back to) and ``problem`` (what is wrong with the form that was sent, or Non
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
+from decimal import Decimal
 from functools import partial
 from pathlib import Path
 from typing import Any, Final, Literal
@@ -41,6 +43,7 @@ NAVIGATION: Final = (
     NavigationItem("metadata", "/metadata"),
     NavigationItem("queue", "/queue"),
     NavigationItem("workers", "/workers", admin_only=True),
+    NavigationItem("llm", "/llm", admin_only=True),
     NavigationItem("users", "/users", admin_only=True),
 )
 
@@ -139,6 +142,13 @@ def size_text(language: Language, size: int) -> str:
     return f"{size} B"
 
 
+def usd_text(language: Language, amount: Decimal) -> str:
+    """An amount in US dollars, to the cent."""
+    if 0 < amount < Decimal("0.01"):
+        return translate(language, "money.less", amount=format_number(language, 0.01, 2))
+    return translate(language, "money.usd", amount=format_number(language, float(amount), 2))
+
+
 def warning_text(language: Language, code: str) -> str:
     """What a worker says about a page that it has read all the same."""
     for key in (f"record_warning.{code}", f"error.{code}.what"):
@@ -178,6 +188,7 @@ def render(
         "error": partial(error_text, language),
         "address": address_of,
         "size": partial(size_text, language),
+        "usd": partial(usd_text, language),
         "warning": partial(warning_text, language),
         "license_place": partial(license_place, language),
         "lang": language,

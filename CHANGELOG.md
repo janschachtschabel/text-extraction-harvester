@@ -10,6 +10,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Admins connect language models on the page "AI": any endpoint with an interface like OpenAI's. A
+  test shows whether the key, the model and the form of the answers work, and the page shows the cost
+  of the month. No text is sent yet.
 - Metadata sets say what you learn about every page. Three templates come with the harvester: page
   data only, WLO Basic, and WLO Basic with extensions for events, persons and more. Copy one and
   change its fields, or make, export and import sets of your own.

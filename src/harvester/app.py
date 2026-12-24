@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from harvester.accounts.service import AccountService
 from harvester.db import Database, utcnow
 from harvester.exports.service import ExportService
+from harvester.llm.profiles import ProfileService
 from harvester.metadata.runner import MetadataRunner
 from harvester.metadata.service import MetadataService
 from harvester.queue.dispatcher import Dispatcher
@@ -20,7 +21,9 @@ from harvester.sources.service import SourceService
 from harvester.tracing import TraceMiddleware
 from harvester.ui import add_ui
 from harvester.ui.kept_keys import KeptKeys
+from harvester.ui.routes_llm import LlmCheck
 from harvester.ui.uploads import Uploads
+from harvester.workers.service import CheckResult as WorkerCheck
 from harvester.workers.service import WorkerService
 
 
@@ -58,10 +61,12 @@ def create_public_app(
     sources = app.state.sources = SourceService(database, now, queue=queue, on_removed=exports.wake)
     metadata = app.state.metadata = MetadataService(database, now)
     metadata.sync_builtin()
+    app.state.llm_profiles = ProfileService(database, secrets, now)
     app.state.records = RecordService(database, metadata, now)
     app.state.metadata_runner = MetadataRunner(database, metadata, now)
     app.state.discoveries = DiscoveryService(database, sources, dispatcher, now=now)
-    app.state.kept_keys = KeptKeys(now)
+    app.state.kept_keys = KeptKeys[WorkerCheck](now)
+    app.state.kept_llm_keys = KeptKeys[LlmCheck](now)
     app.state.uploads = Uploads(settings.data_dir)
 
     add_ui(app)

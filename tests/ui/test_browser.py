@@ -15,6 +15,7 @@ import socket
 import threading
 import time
 from collections.abc import Iterator
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, Final
 
@@ -24,11 +25,14 @@ from fastapi import FastAPI
 from playwright.sync_api import Browser, Page, expect, sync_playwright
 
 from conftest import Clock
+from fakes.llm import FakeLlm
 from fakes.site import FakePage, FakeSite
 from fakes.worker import FakeWorker, done, failed
 from harvester.accounts.service import Language
 from harvester.app import create_public_app
 from harvester.db import Database, create_db_engine, utcnow
+from harvester.llm.models import LlmJob
+from harvester.llm.profiles import ProfileData
 from harvester.queue.dispatcher import Dispatcher
 from harvester.queue.store import QueueStore
 from harvester.secrets import SecretBox
@@ -1110,3 +1114,83 @@ def test_a_set_without_a_script(chromium: Browser, sets: tuple[FastAPI, str]) ->
         yes()
         expect(page.locator("#set-3")).to_be_visible()
         assert len(app.state.metadata.list_sets()) == 3
+
+
+# Language models
+
+
+@pytest.mark.parametrize(("language", "width"), [("de", 1440), ("en", 768), ("de", 390)])
+def test_from_a_key_to_a_connected_model(
+    chromium: Browser, still: tuple[FastAPI, str], language: Language, width: int
+) -> None:
+    app, origin = still
+    with FakeLlm() as llm, browsing(chromium, language, width) as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/llm")
+        look(page, "llm-empty")
+        page.click(f"text={translate(language, 'llm.add')}")
+        look(page, "llm-new")
+        page.fill("#base_url", llm.url)
+        page.fill("#key", "wrong")
+        page.keyboard.press("Enter")
+        expect(page.locator("#result .notice-error")).to_be_visible()
+        look(page, "llm-failed")
+        page.fill("#key", llm.key)
+        page.locator("button[value=check]").click()
+        expect(page.locator("#result")).to_contain_text(translate(language, "llm_mode.schema"))
+        look(page, "llm-connected")
+        page.locator("#prices > summary").click()
+        page.locator("#more > summary").click()
+        look(page, "llm-open")
+        page.locator("button:not(.secondary)[value=save]").click()
+        expect(page.locator("#llm-1 .pill-good")).to_be_visible()
+
+        profiles = app.state.llm_profiles
+        profiles.create(ProfileData("Eigener Server", base_url="https://ki.schule.example/v1"))
+        no_prices = ProfileData("Ohne Preise", price_input=None, price_cached=None)
+        profiles.create(dataclasses.replace(no_prices, price_output=None), "sk-x")
+        source_id = add_website(app, app.state.database)
+        with app.state.database.write() as session:
+            for number, cost in ((1, Decimal("4.273")), (3, None)):
+                session.add(
+                    LlmJob(
+                        **{
+                            "source_id": source_id,
+                            "kind": "run",
+                            "profile_id": number,
+                            "cost": cost,
+                        },
+                        **{
+                            "state": "done",
+                            "done": 6120,
+                            "tokens_input": 43_201_877,
+                            "tokens_output": 3_672_410,
+                        },
+                        created_at=utcnow(),
+                    )
+                )
+        page.goto(f"{origin}/llm")
+        look(page, "llm")
+        page.locator("#llm-1-remove").click()
+        expect(page.locator("#confirm")).to_be_visible()
+        look(page, "llm-remove")
+        page.locator("#confirm-yes").click()
+        expect(page.locator("#llm-1")).to_have_count(0)
+
+
+def test_a_model_without_a_script(chromium: Browser, still: tuple[FastAPI, str]) -> None:
+    app, origin = still
+    with FakeLlm() as llm, browsing(chromium, "de", java_script_enabled=False) as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/llm/new")
+        page.fill("#base_url", llm.url)
+        page.fill("#key", llm.key)
+        page.locator("button[value=check]").click()
+        page.locator("button[value=save]").click()
+        page.locator("#llm-1-check").click()
+        expect(page.locator(".notice-good")).to_contain_text("OpenAI: Verbunden.")
+        page.locator("#llm-1-enabled").click()
+        expect(page.locator("#llm-1 .pill")).to_have_text("Ausgeschaltet")
+        page.locator("#llm-1-remove").click()
+        page.click("main button")
+        expect(page.locator("#llm-1")).to_have_count(0)

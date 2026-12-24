@@ -231,8 +231,8 @@ attempts you may have to wait up to an hour first, or restart the project.
 
 ## Lost secret key
 
-The file `secret.key` in the volume encrypts the keys of your workers. If it is lost or damaged and
-you have no backup, delete the stored keys, so that the harvester starts again:
+The file `secret.key` in the volume encrypts the keys of your workers and language models. If it is
+lost or damaged and you have no backup, delete the stored keys, so that the harvester starts again:
 
 ```bash
 cd /docker/text-extraction-harvester
@@ -241,7 +241,7 @@ docker compose run --rm harvester harvester-admin forget-worker-keys --yes
 docker compose up -d --wait
 ```
 
-Everything else stays. Then enter the key of each worker again.
+Everything else stays. Then enter the key of each worker and each language model again.
 
 ## When something does not work
 

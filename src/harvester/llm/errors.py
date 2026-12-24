@@ -1,0 +1,93 @@
+"""What can go wrong with language models. No text holds a key, an address or a text of a page."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from harvester.llm.client import Usage
+
+type LlmErrorKind = Literal[
+    "auth",  # the key is wrong or may not do this
+    "quota",  # the account has no money left, or its limit for the month is reached
+    "rate_limit",  # 429: too many calls or tokens for now
+    "not_found",  # no such model, or no such interface at the address
+    "bad_request",  # the endpoint does not take this request
+    "server",  # an error of the endpoint, or an answer that cannot be read
+    "timeout",
+    "unreachable",
+    "refused",  # the model or a filter does not want to answer
+    "cut_off",  # the answer is longer than allowed
+]
+type CheckProblem = Literal[
+    LlmErrorKind,
+    "no_json",  # it answers, but not in the form that was asked for
+    "key_unreadable",  # the stored key cannot be decrypted
+]
+type Setting = Literal["mode", "effort", "limit"]  # what an older server may not know
+type InputProblem = Literal[
+    "name_invalid",
+    "name_taken",
+    "url_scheme",
+    "url_host",
+    "url_credentials",
+    "url_query",
+    "url_invalid",
+    "key_missing",
+    "key_invalid",
+    "model_invalid",
+    "calls_range",
+    "requests_range",
+    "tokens_range",
+    "price_input_invalid",
+    "price_cached_invalid",
+    "price_output_invalid",
+    "price_input_missing",
+    "price_output_missing",
+]
+
+
+class LlmError(Exception):
+    """A call failed. ``retry_after``: the wait in seconds that the endpoint asks for;
+    ``status``: its HTTP status; ``usage``: what an answer has used that is no use (``refused``,
+    ``cut_off``), since it is paid all the same; ``about``: the setting that it does not take, if
+    it says so."""
+
+    def __init__(
+        self,
+        kind: LlmErrorKind,
+        retry_after: float | None = None,
+        *,
+        status: int | None = None,
+        usage: Usage | None = None,
+        about: Setting | None = None,
+    ) -> None:
+        super().__init__(kind if status is None else f"{kind} (HTTP {status})")
+        self.kind: LlmErrorKind = kind
+        self.retry_after = retry_after
+        self.status = status
+        self.usage = usage
+        self.about: Setting | None = about
+
+
+class LlmInputError(Exception):
+    """A value for a profile is not usable; ``problem`` says which and why."""
+
+    def __init__(self, problem: InputProblem) -> None:
+        super().__init__(problem)
+        self.problem: InputProblem = problem
+
+
+class ProfileNotFoundError(Exception):
+    """There is no such profile."""
+
+    def __init__(self) -> None:
+        super().__init__("no such profile")
+
+
+class ProfileInUseError(Exception):
+    """The profile cannot go: a source names it, or a job that is not finished."""
+
+    def __init__(self, by: Literal["source", "job"]) -> None:
+        super().__init__(f"a {by} uses the profile")
+        self.by: Literal["source", "job"] = by

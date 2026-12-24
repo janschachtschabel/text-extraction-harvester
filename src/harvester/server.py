@@ -40,13 +40,14 @@ from harvester.db import (
 )
 from harvester.exports.service import ExportService
 from harvester.internal import Readiness, create_internal_app
+from harvester.llm import profiles as llm_profiles
 from harvester.logging import configure_logging
 from harvester.metadata.runner import MetadataRunner
 from harvester.queue.dispatcher import Dispatcher
 from harvester.secrets import SecretBox, SecretKeyError
 from harvester.settings import ConfigError, Settings, load_settings
 from harvester.sources.discovery import DiscoveryService
-from harvester.workers.service import stores_keys
+from harvester.workers import service as workers
 
 EXIT_DATA_ERROR = 1
 EXIT_CONFIG_ERROR = 2
@@ -218,7 +219,8 @@ def _start(settings: Settings) -> None:
             sys.exit(EXIT_DATA_ERROR)
         database = Database(engine)
         try:
-            secrets = SecretBox.open(settings.data_dir, may_create=not stores_keys(database))
+            in_use = workers.stores_keys(database) or llm_profiles.stores_keys(database)
+            secrets = SecretBox.open(settings.data_dir, may_create=not in_use)
         except SecretKeyError as error:
             _log.error("secret_key_unusable", message=str(error))
             sys.exit(EXIT_DATA_ERROR)

@@ -23,6 +23,7 @@ from harvester.accounts.errors import LoginFailedError
 from harvester.accounts.service import AccountService
 from harvester.admin_cli import main
 from harvester.db import Database, create_db_engine
+from harvester.llm.profiles import ProfileData, ProfileService
 from harvester.secrets import SecretBox
 from harvester.workers.service import WorkerService
 from processes import HARVESTER, environment, running, wait_for
@@ -515,6 +516,16 @@ def test_forget_worker_keys(
     (data_dir / "secret.key").write_bytes(b"damaged")
     assert main(["forget-worker-keys", "--yes"]) == 0
     assert SecretBox.open(data_dir)
+
+
+def test_forget_the_key_of_a_language_model(
+    database: Database, secrets: SecretBox, clock: Clock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    profiles = ProfileService(database, secrets, clock)
+    profiles.create(ProfileData("One"), "key")
+    assert main(["forget-worker-keys", "--yes"]) == 0
+    assert "1 language models" in capsys.readouterr().out
+    assert profiles.list()[0].state == "no_key"
 
 
 def test_reset_password_makes_no_secret_key(token: str, data_dir: Path) -> None:

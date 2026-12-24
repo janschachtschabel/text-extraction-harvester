@@ -234,9 +234,9 @@ Fehlversuchen musst du vorher vielleicht bis zu einer Stunde warten oder das Pro
 
 ## Geheimer Schlüssel verloren
 
-Die Datei `secret.key` im Volume verschlüsselt die Schlüssel deiner Worker. Ist sie verloren oder
-beschädigt und hast du keine Sicherung, lösche die gespeicherten Schlüssel, damit der Harvester
-wieder startet:
+Die Datei `secret.key` im Volume verschlüsselt die Schlüssel deiner Worker und Sprachmodelle. Ist sie
+verloren oder beschädigt und hast du keine Sicherung, lösche die gespeicherten Schlüssel, damit der
+Harvester wieder startet:
 
 ```bash
 cd /docker/text-extraction-harvester
@@ -245,7 +245,7 @@ docker compose run --rm harvester harvester-admin forget-worker-keys --yes
 docker compose up -d --wait
 ```
 
-Alles andere bleibt. Gib danach den Schlüssel jedes Workers neu ein.
+Alles andere bleibt. Gib danach den Schlüssel jedes Workers und jedes Sprachmodells neu ein.
 
 ## Wenn etwas nicht klappt
 

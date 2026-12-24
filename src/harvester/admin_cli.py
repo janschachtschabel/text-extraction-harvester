@@ -31,9 +31,10 @@ from harvester.db import (
     prepare_data_dir,
     utcnow,
 )
+from harvester.llm import profiles as llm_profiles
 from harvester.secrets import replace_key
 from harvester.settings import ConfigError, load_settings
-from harvester.workers.service import forget_keys
+from harvester.workers import service as workers
 
 
 def _reset_password(database_path: Path, name: str) -> str:
@@ -73,13 +74,15 @@ def _forget_worker_keys(data_dir: Path, database_path: Path) -> None:
     with hold_data_dir(data_dir):
         engine = create_db_engine(database_path)
         try:
-            count = forget_keys(Database(engine), utcnow())
+            database = Database(engine)
+            of_workers = workers.forget_keys(database, utcnow())
+            of_models = llm_profiles.forget_keys(database)
         finally:
             engine.dispose()
         replace_key(data_dir)
     print(
-        f"The keys of {count} workers are deleted, and there is a new secret key. Start the "
-        "harvester again and enter the key of each worker."
+        f"The keys of {of_workers} workers and {of_models} language models are deleted, and there "
+        "is a new secret key. Start the harvester again and enter each key."
     )
 
 
@@ -101,7 +104,7 @@ def _parser() -> argparse.ArgumentParser:
         help="write the database and the secret key to one file",
         description=(
             "Write the database and the secret key to one file. Keep it safe: with it, the keys "
-            "of the workers can be read."
+            "of the workers and language models can be read."
         ),
     )
     backup.add_argument(
@@ -125,12 +128,12 @@ def _parser() -> argparse.ArgumentParser:
     )
     forget = commands.add_parser(
         "forget-worker-keys",
-        help="delete the stored keys of all workers and create a new secret key; stop the service "
-        "first",
+        help="delete the stored keys of all workers and language models and create a new secret "
+        "key; stop the service first",
         description=(
-            "Delete the stored keys of all workers and create a new secret key. This is the way "
-            "out when secret.key is lost or damaged and there is no backup. Stop the service "
-            "first. The workers stay and need their keys again."
+            "Delete the stored keys of all workers and language models and create a new secret "
+            "key. This is the way out when secret.key is lost or damaged and there is no backup. "
+            "Stop the service first. The workers and models stay and need their keys again."
         ),
     )
     forget.add_argument("--yes", action="store_true", help="confirm that the keys are deleted")
@@ -158,7 +161,7 @@ def main(argv: list[str] | None = None) -> int:
         if not path.is_file():
             return _fail(f"there is no database {path}; check DATA_DIR")
     if arguments.command == "forget-worker-keys" and not arguments.yes:
-        return _fail("this deletes the stored keys of all workers; confirm it with --yes", 2)
+        return _fail("this deletes the keys of all workers and models; confirm it with --yes", 2)
     try:
         match arguments.command:
             case "reset-password":

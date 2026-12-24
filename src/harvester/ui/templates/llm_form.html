@@ -1,0 +1,66 @@
+{% extends "frame.html" %}
+{% from "fields.html" import field, form_problem, select %}
+{% from "llm_facts.html" import good_words, problem_words %}
+{% set headline = t("worker_form.edit_title", name=profile.name) if profile else t("llm.add") %}
+{% set wrong = problem.field if problem else none %}
+{% set works = result is not none and not result.problem %}
+{% block title %}{{ headline }}{% endblock %}
+{% block heading %}{{ headline }}{% endblock %}
+{% block width %}column medium{% endblock %}
+{% block content %}
+{% if not profile %}<p class="lead">{{ t("llm_form.intro") }}</p>{% endif %}
+{{ form_problem(problem) }}
+{% if result is not none %}
+<section class="card check-result" id="result" role="status">
+  {% if works %}
+  <h2>{{ t("worker_form.good_title") }}</h2>
+  <p>{{ good_words(t, num, result) }}</p>
+  <p>{{ t("llm_form.good_text") }}</p>
+  {% else %}
+  <h2>{{ t("llm_form.failed_title") }}</h2>
+  <p class="notice notice-error">{{ problem_words(t, result.problem) }}</p>
+  {% if own_machine %}<p>{{ t("llm_form.localhost") }}</p>{% endif %}
+  {% endif %}
+</section>
+{% endif %}
+<section class="card">
+  <form method="post" action="/llm{{ '/' ~ profile.id if profile }}">
+    <input type="hidden" name="kept" value="{{ kept }}">
+    <input type="hidden" name="priced" value="{{ priced }}">
+    {{ field("name", t("field.name"), problem, value=form["name"], hint=t("llm_form.name_hint"), required=false) }}
+    {{ field("key", t("worker_form.key"), problem, type="password", autocomplete="new-password", hint=t("worker_form.key_kept") if key_kept else t("worker_form.key_stored") if profile and profile.has_key else t("llm_form.key_hint"), required=false) }}
+    {{ field("base_url", t("worker_form.url"), problem, value=form["base_url"], hint=t("llm_form.url_hint"), required=false) }}
+    {{ field("model", t("llm.model"), problem, value=form["model"], hint=t("llm_form.model_hint"), required=false) }}
+    <details class="more" id="prices"{% if form["price_input"] == "" or wrong in ("price_input", "price_cached", "price_output") %} open{% endif %}>
+      <summary>{{ t("llm.prices") }}</summary>
+      <p class="hint">{{ t("llm_form.prices_hint") }}</p>
+      <div class="filters">
+        {{ field("price_input", t("llm_form.price_input"), problem, value=form["price_input"], required=false) }}
+        {{ field("price_cached", t("llm_form.price_cached"), problem, value=form["price_cached"], required=false) }}
+        {{ field("price_output", t("llm_form.price_output"), problem, value=form["price_output"], required=false) }}
+      </div>
+    </details>
+    <details class="more" id="more"{% if wrong in ("calls_at_once", "requests_per_minute", "text_tokens") %} open{% endif %}>
+      <summary>{{ t("worker_form.more") }}</summary>
+      {% set options = [] %}
+      {% for effort in efforts %}{% set _ = options.append((effort, t("llm_effort." ~ effort))) %}{% endfor %}
+      {{ select("reasoning_effort", t("llm_form.effort"), options, form["reasoning_effort"], problem, hint=t("llm_form.effort_hint"), empty=t("llm_form.effort_default")) }}
+      {{ field("text_tokens", t("llm_form.text_tokens"), problem, value=form["text_tokens"], hint=t("llm_form.text_tokens_hint", min=num(min_tokens), max=num(max_tokens)), required=false) }}
+      {{ field("calls_at_once", t("llm_form.calls"), problem, value=form["calls_at_once"], hint=t("llm_form.calls_hint", max=max_calls), required=false) }}
+      {{ field("requests_per_minute", t("worker_form.rate"), problem, value=form["requests_per_minute"], hint=t("llm_form.requests_hint"), required=false) }}
+    </details>
+    <p class="muted">{{ t("llm_form.privacy") }}</p>
+    {# The first button is what the Enter key does. #}
+    <div class="row">
+      {% if works %}
+      <button name="action" value="save">{{ t("worker_form.save") }}</button>
+      <button class="secondary" name="action" value="check">{{ t("llm_form.check_again") }}</button>
+      {% else %}
+      <button name="action" value="check">{{ t("llm_form.check_again") if result is not none else t("llm.check_now") }}</button>
+      <button class="secondary" name="action" value="save">{{ t("worker_form.save_anyway") if result is not none else t("llm_form.save_unchecked") }}</button>
+      {% endif %}
+      <a class="button secondary" href="/llm">{{ t("confirm.no") }}</a>
+    </div>
+  </form>
+</section>
+{% endblock %}

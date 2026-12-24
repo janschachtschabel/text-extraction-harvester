@@ -120,7 +120,10 @@ def restore_logging() -> Iterator[None]:
     Its handler writes to the `sys.stdout` of the moment, which under `capsys` is a capture
     stream that pytest closes after the test.
     """
-    names = (None, "uvicorn", "uvicorn.error", "uvicorn.access", "httpx", "httpcore")
+    names = (
+        *(None, "uvicorn", "uvicorn.error", "uvicorn.access"),
+        *("httpx", "httpcore", "httpx2", "httpcore2", "openai"),
+    )
     loggers = [logging.getLogger(name) for name in names]
     saved = [(log, list(log.handlers), log.level, log.propagate, log.disabled) for log in loggers]
     yield

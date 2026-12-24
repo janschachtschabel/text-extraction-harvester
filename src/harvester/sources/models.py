@@ -1,12 +1,13 @@
 """The tables of the sources."""
 
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import JSON, CheckConstraint, ForeignKey, Index, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column
 
-from harvester.db import Base, UtcDateTime
+from harvester.db import Base, Usd, UtcDateTime
 
 
 class Source(Base):
@@ -48,6 +49,10 @@ class Source(Base):
     selectors: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, server_default="{}")
     # The column of an uploaded file to the key of the field that it fills.
     import_map: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, server_default="{}")
+    # Whether a language model fills what stays empty. None as the profile: the one for metadata.
+    llm_enabled: Mapped[bool] = mapped_column(default=False, server_default="0")
+    llm_profile_id: Mapped[int | None] = mapped_column(ForeignKey("llm_profiles.id"))
+    llm_cap: Mapped[Decimal | None] = mapped_column(Usd)  # the most that one job may cost
 
 
 class Page(Base):

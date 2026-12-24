@@ -357,3 +357,32 @@ def test_the_migration_to_metadata_keeps_sources_and_records(engine: Engine) -> 
     assert everything() == before
     # The id of a removed source is still never used again.
     assert rows("SELECT seq FROM sqlite_sequence WHERE name = 'sources'") == [(8,)]
+
+
+def test_the_migration_to_language_models_keeps_the_sources(engine: Engine) -> None:
+    config = Config()
+    config.set_main_option("script_location", "harvester:migrations")
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0005")
+        for name, values in ROWS_OF_0004.items():
+            connection.execute(insert(_table(name)).values(values))
+        connection.execute(text("UPDATE sources SET extension = 'event'"))
+        connection.execute(text("UPDATE sqlite_sequence SET seq = 8 WHERE name = 'sources'"))
+    migrate(engine)
+
+    with engine.begin() as connection:
+        for name, values in ROWS_OF_0004.items():
+            found = connection.execute(select(_table(name))).mappings()
+            assert [dict(row) for row in found] == [values]
+        # No source begins to cost money by itself.
+        query = "SELECT extension, llm_enabled, llm_profile_id, llm_cap FROM sources"
+        assert connection.execute(text(query)).all() == [("event", 0, None, None)]
+        query = "SELECT seq FROM sqlite_sequence WHERE name = 'sources'"
+        assert connection.execute(text(query)).all() == [(8,)]
+
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.downgrade(config, "0005")
+        assert "llm_profiles" not in inspect(connection).get_table_names()
+        assert connection.scalar(text("SELECT extension FROM sources")) == "event"
