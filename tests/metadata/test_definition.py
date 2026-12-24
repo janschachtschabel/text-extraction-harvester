@@ -5,6 +5,7 @@ from typing import Any
 import pytest
 
 from harvester.metadata.definition import (
+    MAX_ALL_FIELDS,
     MAX_FIELDS,
     MAX_INSTRUCTION,
     ORIGINS,
@@ -81,16 +82,21 @@ def test_what_is_dumped_reads_the_same_and_has_no_defaults() -> None:
         ({"instruction": {"de": "x" * (MAX_INSTRUCTION + 1)}}, "instruction.de", "too_long"),
         ({"colour": "red"}, "colour", "unknown"),
         ({"pattern": "("}, "pattern", "invalid"),
-        ({"pattern": "(a+)+b"}, "pattern", "unsafe"),
-        ({"pattern": "(a|a){2,}"}, "pattern", "unsafe"),
+        ({"pattern": r"(a)\1"}, "pattern", "invalid"),  # RE2 has no such thing
+        ({"pattern": "(?=a)a"}, "pattern", "invalid"),
+        ({"pattern": "(?x)(a+) +b"}, "pattern", "invalid"),
+        ({"pattern": r"\p{L}{1000}"}, "pattern", "invalid"),  # too large
+        ({"pattern": "\ud800"}, "pattern", "invalid"),
     ],
 )
 def test_a_field_that_does_not_fit_is_named(values: dict[str, Any], path: str, code: str) -> None:
     assert in_field(**values) == {(f"fields.0.{path}", code)}
 
 
-@pytest.mark.parametrize("pattern", [r"\d{4}(-\d{2})?", r"[)+]+", r"\)+", "a+b*"])
-def test_harmless_patterns_are_allowed(pattern: str) -> None:
+@pytest.mark.parametrize(
+    "pattern", [r"\d{4}(-\d{2})?", "(a+)+b", r"(\p{L}+ ?)+", r"[\p{L} -]{1,40}"]
+)
+def test_what_re2_can_do_is_allowed(pattern: str) -> None:
     parse_definition({"fields": [field(pattern=pattern)]})
 
 
@@ -153,6 +159,21 @@ def test_the_bound_is_what_one_record_can_have() -> None:
     assert problems({"fields": [*fields, field("more")]}) == {("fields", "too_many")}
     data = {"fields": fields, "extensions": [extension(fields=[field("more")])]}
     assert problems(data) == {("extensions.0.fields", "too_many")}
+
+
+def test_a_set_has_a_bound_for_all_fields_together() -> None:
+    """With the sub-fields, which no other bound counts."""
+
+    def definition(last: int) -> dict[str, Any]:
+        parts = [field(f"p{number}") for number in range(49)]
+        objects = [field(f"o{one}", type="object", fields=parts) for one in range(20)]
+        return {
+            "extensions": [extension(fields=objects[:19]), extension("f", fields=objects[19:])],
+            "fields": [field(f"f{number}") for number in range(last)],
+        }
+
+    assert len(list(parse_definition(definition(0)).walk())) == MAX_ALL_FIELDS
+    assert problems(definition(1)) == {("fields", "too_many")}
 
 
 def test_the_type_field_is_a_vocabulary_with_one_value() -> None:

@@ -595,7 +595,7 @@ def test_corrections_outlive_the_field(
     def change(*fields: dict[str, Any]) -> MetadataView:
         known = next(one for one in metadata.list_sets() if one.name == "S")
         definition = parse_definition({"fields": list(fields)})
-        metadata.save(known.id, definition, "S", "", expected_version=known.version)
+        metadata.save(known.id, definition, "S", "", expected_edits=known.edits)
         runner.recompute(source_id)
         compute()
         return records.get(1).metadata

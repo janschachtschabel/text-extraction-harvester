@@ -6,7 +6,7 @@
 
 **Architecture:** A set is one JSON definition with versions. A pure engine turns the stored data of a record (page data, imported columns, selector values, fixed values) into values with origins. A runner in the server process computes records that are due, outside of write transactions; package 5 adds the LLM stage to the same runner.
 
-**Tech Stack:** as before, no new dependency.
+**Tech Stack:** as before, and `google-re2` (BSD-3) for the patterns of users: Python's `re` can stop the whole process.
 
 **Spec:** `docs/superpowers/specs/2026-12-24-harvester-design.md` sections 4, 8, 12, 13. **Model of fields and vocabularies:** `/home/claude/metadata-agent-10-2026` at `afb0d1c`, `src/schemata/default/v2.0.0/` (Apache-2.0; name it in `NOTICE`).
 
@@ -15,7 +15,7 @@
 - `CLAUDE.md` and the "Global Constraints" of the earlier plans stay in force. Migration 0004 counts as released: the new tables come in 0005.
 - Origins: `import`, `fixed`, `page`, `selector`, `llm`, `manual`. `manual` always wins and is never overwritten. The order of the others is the field's own; the default is that of the design. `llm` can be chosen in a field already, but does nothing before package 5; the UI says so.
 - Licences are never guessed: `CC-BY-SA` without a version leaves the version empty.
-- Bounds: 200 fields per set with extensions, 5,000 entries per vocabulary, set file 5 MB, sub-fields at most 2 levels deep, instruction 4,000 characters.
+- Bounds: 200 fields for one record (those of the set and of one extension) and 1,000 in a set with all extensions and sub-fields, 5,000 entries per vocabulary, set file 5 MB, sub-fields at most 2 levels deep, instruction 4,000 characters.
 - Set and vocabulary editing is open to all users; contract sources still change only through admins.
 - A changed set never recomputes by itself. The source shows how many records are out of date and offers "Neu berechnen".
 
@@ -44,7 +44,7 @@
 - `definition.FieldDef(key, label, type, multiple, required, group, active, vocabulary, instruction, origins, page_sources, quote, pattern, max_length, fields)`; `type`: `text | long_text | number | integer | boolean | date | datetime | time | url | vocabulary | object`. `quote`: package 5 accepts an LLM value only with a verbatim quote. `Extension(key, label, type_value, by_llm, fields)`, `SetDefinition(groups, fields, extensions, type_field)`; `SetDefinition.fields_for(extension) -> list[FieldDef]`. pydantic, frozen, `extra="forbid"`; every problem becomes `DefinitionError(problems: list[Problem(path, code)])`.
 - `vocabulary.Matcher(vocabulary).match(raw: str) -> Entry | None`: value or URI (http and https are the same, trailing slash ignored), label in both languages, synonyms; case, surrounding space, soft hyphen and dash variants ignored; two entries with the same label: no match unless the value decides. No fuzzy guess.
 - `values.normalize(field, raw, matchers) -> Normalized(value, note)`: per type; dates `2024-03-01`, `01.03.2024`, `2024-03-01T10:00:00+01:00`, a year or a month only stays as given for text and is refused for `date`; numbers with a decimal comma; booleans de/en; URLs http(s) only; lists are split only at `|` and line breaks, and at `,` and `;` for imported columns when the field is multiple.
-- `service.MetadataService(database, now)`: sets: `list_sets`, `get_set`, `create(definition, name, description, by)`, `save(id, definition, name, description, *, expected_version)` (`SetChangedError` when someone else saved), `copy(id, name, by)`, `remove(id)` (not while a source uses it), `export_file(id) -> bytes` (definition with its vocabularies), `import_file(content, by) -> int`; the same for vocabularies (CSV or JSON of entries as well). Builtin ones are read-only. `sync_builtin()` at every start brings them to the state of the package and keeps their ids.
+- `service.MetadataService(database, now)`: sets: `list_sets`, `get_set`, `create(definition, name, description, by)`, `save(id, definition, name, description, *, expected_edits)` (`SetChangedError` when someone else saved; `edits` rises with every save, renames too), `copy(id, name, by)`, `remove(id)` (not while a source uses it), `export_file(id) -> bytes` (definition with its vocabularies), `import_file(content, by) -> int`; the same for vocabularies (CSV or JSON of entries as well). Builtin ones are read-only. `sync_builtin()` at every start brings them to the state of the package and keeps their ids.
 - Templates: `page_data` "Nur Seitendaten", `wlo_base` "WLO Basis", `wlo_full` "WLO Basis mit Erweiterungen"; built by the script from the schema files into JSON that is checked in (a test runs the script's transformation on small copies of the schemas; the output is reproducible).
 
 **Rules for the templates:**

@@ -224,7 +224,7 @@ def test_the_metadata(
     second = first.model_copy(
         update={"fields": (parse_definition({"fields": [field("new")]}).fields[0], first.fields[1])}
     )
-    metadata.save(set_id, second, "Set", "", expected_version=1)
+    metadata.save(set_id, second, "Set", "", expected_edits=1)
     pages = [FoundPage(f"{SITE}{n}", "file", extra={"Fach": "a"}) for n in range(1, 3)]
     sources.replace_list(source_id, pages, 1)
     runner._compute_some()

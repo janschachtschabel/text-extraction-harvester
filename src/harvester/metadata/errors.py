@@ -10,7 +10,6 @@ type ProblemCode = Literal[
     "invalid",  # of another kind than expected
     "twice",
     "not_for_type",  # a setting that fields of this type do not have
-    "unsafe",  # a pattern that may take forever
     "too_long",
     "too_many",
     "too_deep",
@@ -120,7 +119,7 @@ class BuiltinError(MetadataError):
 
 
 class InUseError(MetadataError):
-    """A source uses the set, or a set the vocabulary; ``names`` are theirs."""
+    """A source uses the set, or a set the vocabulary or one of its values; ``names`` are theirs."""
 
     def __init__(self, names: Sequence[str]) -> None:
         super().__init__("in use")

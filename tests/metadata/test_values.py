@@ -1,5 +1,8 @@
 """Raw values in the form of their field."""
 
+import json
+import math
+import time
 from typing import Any
 
 import pytest
@@ -58,12 +61,28 @@ def one(type_: str, raw: object, *, imported: bool = False, **values: Any) -> No
         ("number", "1.234.567", 1234567),
         ("number", "1.5", 1.5),
         ("number", 3.0, 3),
+        ("number", 1.234, 1.234),
+        ("number", 0.1 + 0.2, 0.1 + 0.2),
+        ("number", 1e16, 10**16),
+        ("number", 1e-07, 1e-07),
+        ("number", 1e300, 1e300),
+        ("number", math.inf, None),
+        ("number", math.nan, None),
+        ("number", 10**400, None),
         ("number", "etwa 5", None),
         ("number", "nan", None),
         ("number", True, None),
         ("integer", "1.200", 1200),
         ("integer", "12", 12),
         ("integer", "1,5", None),
+        ("integer", 12, 12),
+        ("integer", 12.0, 12),
+        ("integer", 1.234, None),
+        ("integer", 12.345, None),
+        ("integer", 1e15, 10**15),
+        ("integer", 1e300, None),
+        ("integer", math.nan, None),
+        ("integer", False, None),
         ("boolean", "ja", True),
         ("boolean", "No", False),
         ("boolean", False, False),
@@ -81,7 +100,7 @@ def test_each_type_reads_its_values(type_: str, raw: object, value: object) -> N
     assert type(found.value) is type(value)
     assert (found.note is None) == (value is not None)
     if value is None:
-        assert found.note == ("true" if raw is True else str(raw))
+        assert found.note == (raw if isinstance(raw, str) else json.dumps(raw))
 
 
 @pytest.mark.parametrize("raw", [None, "", " \n", [], {}, [None, ""]])
@@ -124,6 +143,13 @@ def test_the_same_value_is_there_once() -> None:
     assert one("text", ["a", "a ", "b"], multiple=True) == Normalized(["a", "b"])
 
 
+def test_many_values_are_compared_quickly() -> None:
+    raw = [str(number % 30_000) for number in range(60_000)]
+    began = time.process_time()
+    assert len(one("text", raw, multiple=True).value) == 30_000
+    assert time.process_time() - began < 2
+
+
 @pytest.mark.parametrize(
     ("type_", "raw", "value"),
     [
@@ -156,6 +182,21 @@ def test_nothing_is_cut_to_fit() -> None:
     assert one("text", "3.0", pattern=r"\d\.\d") == Normalized("3.0")
 
 
+@pytest.mark.parametrize(
+    ("pattern", "text", "fits"),
+    [
+        ("a?" * 28 + "a" * 28, "a" * 28, True),
+        ("(a+)+b", "a" * 1000, False),
+        (r"\w*\d*\w*\d*\w*!", "a" * 1000, False),
+    ],
+)
+def test_no_pattern_holds_up_the_service(pattern: str, text: str, fits: bool) -> None:
+    """Python's own `re` needs years for these."""
+    began = time.process_time()
+    assert (one("text", text, pattern=pattern).value is not None) == fits
+    assert time.process_time() - began < 1
+
+
 OBJECT: dict[str, Any] = {
     "multiple": True,
     "fields": [
@@ -167,6 +208,7 @@ OBJECT: dict[str, Any] = {
 
 def test_an_object_has_its_sub_fields() -> None:
     raw = [{"name": "A", "price": "1,5"}, {"name": "B", "price": "frei", "x": 1}, "C", {}]
+    raw.append({"price": 1.5, "name": "A"})  # the first one again
     found = one("object", raw, **OBJECT)
     assert found == Normalized([{"name": "A", "price": 1.5}, {"name": "B"}], found.note)
     assert found.note == "x: 1, price: frei | C"

@@ -15,6 +15,9 @@ differences:
 - Where a prompt would make a model guess, as with the licence, or does not fit its field, the text
   is ours (`_INSTRUCTIONS`), as is that of the fields that the schema does not have.
 - The variants of an object become one list of sub-fields.
+- No label stands for two entries of a vocabulary, since nobody could choose either of them: some
+  labels are ours (`_ENTRY_LABELS`), and groups of occupations have their code in brackets where a
+  sub-group has the same name. A new pair of equal labels ends the script.
 """
 
 import argparse
@@ -84,11 +87,17 @@ _GROUPS: Final[_Texts] = {
 _QUOTE: Final = frozenset(
     {
         *("ccm:commonlicense_key", "ccm:commonlicense_cc_version", "ccm:custom_license"),
-        *("hv:image_license", "cm:author"),
+        *("hv:image_license", "cm:author", "ccm:commonlicense_ai_allow_usage"),
     }
 )
 # What the harvester knows itself or no text says.
-_WITHOUT_LLM: Final = frozenset({"ccm:wwwurl", "preview:url", "hv:preview_origin"})
+_WITHOUT_LLM: Final = frozenset(
+    {
+        *("ccm:wwwurl", "preview:url", "hv:preview_origin", "ccm:editorial_owner"),
+        *("harv:last_run", "harv:next_run", "harv:status", "harv:mode", "harv:scope"),
+        *("harv:storage_context", "inherit:topdown_fields", "inherit:bottomup_facets"),
+    }
+)
 # The first ones are in the schema's list of types; the last two only a user can choose.
 _EXTENSIONS: Final = (
     *("learning_material", "education_offer", "event", "person", "organization"),
@@ -116,6 +125,10 @@ _LONG: Final = frozenset(
 )
 # Dates of which often only the year is known. A date would have to invent the day.
 _PARTIAL_DATE: Final = r"\d{4}(-\d{2}(-\d{2})?)?"
+# As in ISO 8601, from years to days and from hours to seconds, and at least one of them.
+_DAYS: Final = r"(\d+Y(\d+M)?(\d+D)?|\d+M(\d+D)?|\d+D)"
+_HOURS: Final = r"T(\d+H(\d+M)?(\d+S)?|\d+M(\d+S)?|\d+S)"
+_DURATION: Final = rf"P(\d+W|{_DAYS}({_HOURS})?|{_HOURS})"
 _PARTIAL: Final = frozenset({"schema:foundingDate", "schema:birthDate", "schema:deathDate"})
 _LABELS: Final[_Texts] = {
     TYPE_FIELD: ("Inhaltsart", "Content type"),
@@ -181,6 +194,42 @@ _PREVIEW_ORIGIN: Final = {
         {"value": "screenshot", "label": {"de": "Bildschirmfoto", "en": "Screenshot"}},
     ],
 }
+_KLDB: Final = "/vocabs/kldb/"  # the classification of occupations; its code is the end of the URI
+# Labels in place of those of the schema that are technical, or that two entries have; by the field
+# and the end of the value.
+_ENTRY_LABELS: Final[dict[str, _Texts]] = {
+    "ccm:taxonid": {"400": ("Mediendidaktik", "Media didactics")},
+    "ccm:oeh_lrt": {
+        # Among the software; the other one is among the collections.
+        "58bb5be8-301d-488d-a0b1-b74ac9435209": ("Suchmaschine (Software)",) * 2,
+        # Among the methods; the other one is among the materials.
+        "74a7c3cb-82db-4e63-8c0d-1726e2fe53b4": ("Stationenlernen (Methode)",) * 2,
+    },
+    "oeh:educationalOffering": {
+        "learning-support-youth": ("Lernförderung", "Learning Support (Youth)"),
+    },
+    "oeh:assessment_type": {
+        "selbsttest": ("Selbsttest", "Self-test"),
+        "klausur": ("Klausur", "Exam"),
+        "projektbewertung": ("Projektbewertung", "Project evaluation"),
+        "peer_review": ("Peer-Review", "Peer review"),
+        "muendlich": ("Mündlich", "Oral"),
+        "praxis": ("Praxis", "Practical"),
+    },
+    "oeh:accessibility_conformance": {
+        "wcag20_a": ("WCAG 2.0 Stufe A", "WCAG 2.0 Level A"),
+        "wcag20_aa": ("WCAG 2.0 Stufe AA", "WCAG 2.0 Level AA"),
+        "wcag21_aa": ("WCAG 2.1 Stufe AA", "WCAG 2.1 Level AA"),
+        "none": ("Keine", "None"),
+    },
+    "harv:mode": {
+        "crawler-generic": ("Crawler (allgemein)", "Crawler (generic)"),
+        "crawler-rss": ("Crawler (RSS)", "Crawler (RSS)"),
+        "crawler-api": ("Crawler (API)", "Crawler (API)"),
+    },
+    "inherit:topdown_fields": {"login_required": ("Anmeldung erforderlich", "Login required")},
+    "inherit:bottomup_facets": {"login_required": ("Anmeldung erforderlich", "Login required")},
+}
 # Other words for exactly the same, by the German label; the schema has none.
 _SYNONYMS: Final[dict[str, dict[str, tuple[str, ...]]]] = {
     "ccm:taxonid": {
@@ -203,7 +252,10 @@ _SYNONYMS: Final[dict[str, dict[str, tuple[str, ...]]]] = {
     },
     "ccm:educationalcontext": {
         "Elementarbereich": ("Kindergarten", "Kita", "Vorschule", "preschool"),
-        "Primarstufe": ("Grundschule", "Primarbereich", "primary education", "elementary school"),
+        "Primarstufe": (
+            *("Grundschule", "Primarbereich"),
+            *("primary", "primary education", "elementary school"),
+        ),
         "Sekundarstufe I": (
             *("Sekundarstufe 1", "Sek I", "Sek 1", "Mittelstufe"),
             *("lower secondary", "lower secondary education"),
@@ -266,12 +318,13 @@ _SYNONYMS: Final[dict[str, dict[str, tuple[str, ...]]]] = {
         "Musik": ("music",),
     },
     "cclom:general_language": {
-        "Deutsch": ("de-DE", "de-AT", "de-CH", "deu"),
-        "Englisch": ("en-US", "en-GB", "eng"),
+        "Deutsch": ("de-DE", "de-AT", "de-CH", "de_DE", "de_AT", "de_CH", "deu"),
+        "Englisch": ("en-US", "en-GB", "en-AU", "en_US", "en_GB", "en_AU", "eng"),
         "Französisch": ("fr-FR",),
         "Spanisch": ("es-ES",),
         "Italienisch": ("it-IT",),
     },
+    "priceCurrency": {"Euro (EUR)": ("Euro", "€")},
     "ccm:commonlicense_key": {
         "CC0": ("CC-0", "CC 0", "CC Zero"),
         "CC BY": ("CC-BY",),
@@ -470,12 +523,96 @@ _INSTRUCTIONS: Final[_Texts] = {
         "The gender, if the page names it.",
     ),
     "ccm:open_source": (
-        "Ist der Quelltext offen? Ja oder nein.",
-        "Is the source code open? Yes or no.",
+        "Ist der Quelltext offen? Ja, wenn die Seite das sagt oder eine Open-Source-Lizenz nennt, "
+        "z. B. 'MIT' oder 'GPL'; nein, wenn sie sagt, dass er nicht offen ist. Sagt die Seite "
+        "nichts dazu, bleibt das Feld leer.",
+        "Is the source code open? Yes, if the page says so or names an open source licence, e.g. "
+        "'MIT' or 'GPL'; no, if it says that the code is not open. If the page says nothing about "
+        "it, the field stays empty.",
     ),
     "oeh:offers_certificate": (
-        "Gibt es ein Zertifikat? Ja oder nein.",
-        "Is there a certificate? Yes or no.",
+        "Gibt es ein Zertifikat? Ja oder nein, wenn die Seite es sagt. Sagt die Seite nichts dazu, "
+        "bleibt das Feld leer.",
+        "Is there a certificate? Yes or no, if the page says so. If the page says nothing about "
+        "it, the field stays empty.",
+    ),
+    TYPE_FIELD: (
+        "Was die Seite selbst zeigt, nicht, wer sie betreibt. Lernmaterial: Arbeitsblätter, "
+        "Videos, Audios, Übungen, Simulationen, Lernspiele, Texte und Bilder zum Lernen. "
+        "Bildungsangebot: Kurse, Seminare, Workshops, Studiengänge, Weiterbildungen und "
+        "Zertifikatsprogramme, auch wenn sie feste Termine haben. Veranstaltung: etwas, das "
+        "einmal zu einer festen Zeit stattfindet, z. B. eine Tagung, ein Konzert, ein Vortrag, "
+        "eine Messe, ein Festival oder ein einzelnes Webinar. Das Datum, an dem ein Text "
+        "veröffentlicht wurde, macht ihn nicht zur Veranstaltung. Person: jemand wird "
+        "vorgestellt. Organisation: eine Einrichtung stellt sich selbst vor. Tool/Dienst: "
+        "Software, Apps, Plattformen. Beruf: Berufsbilder und Tätigkeitsfelder. Didaktische "
+        "Planung: Unterrichtsentwürfe und Methoden. Passt nichts davon, bleibt das Feld leer.",
+        "What the page itself shows, not who runs it. Learning Material: worksheets, videos, "
+        "audios, exercises, simulations, learning games, texts and images for learning. "
+        "Educational Offering: courses, seminars, workshops, degree programmes, continuing "
+        "education and certificate programmes, also if they have fixed dates. Event: something "
+        "that takes place once at a set time, e.g. a conference, a concert, a lecture, a fair, a "
+        "festival or a single webinar. The date on which a text was published does not make it an "
+        "event. Person: somebody is presented. Organization: an institution presents itself. "
+        "Tool/Service: software, apps, platforms. Occupation: job profiles and fields of work. "
+        "Didactic Planning: lesson designs and methods. If none of these fits, the field stays "
+        "empty.",
+    ),
+    "ccm:commonlicense_ai_allow_usage": (
+        "Ob die Seite ausdrücklich etwas über die Nutzung für KI-Training oder Text und Data "
+        "Mining sagt. 'Ja \u2013 KI-Nutzung erlaubt', wenn sie diese Nutzung erlaubt; 'Nein \u2013 "
+        "KI-Nutzung untersagt', wenn sie sich diese Nutzung vorbehält oder sie untersagt. Aus der "
+        "Lizenz allein folgt nichts. Sagt die Seite nichts dazu, bleibt das Feld leer.",
+        "Whether the page explicitly says something about use for AI training or text and data "
+        "mining. 'Yes \u2013 AI usage permitted' if it allows this use; 'No \u2013 AI usage not "
+        "permitted' if it reserves or forbids this use. The licence alone says nothing about it. "
+        "If the page says nothing about it, the field stays empty.",
+    ),
+    **{
+        f"{extension}/ccm:price": (
+            "Ob die Nutzung kostet. 'nein (kostenfrei)' nur, wenn die Seite ausdrücklich sagt, "
+            "dass sie kostenlos ist (kostenlos, kostenfrei, gratis, 0 €); 'ja (kostenpflichtig)', "
+            "wenn ein Preis, ein Abo oder Lizenzkosten genannt werden; 'zusätzliche Inhalte / "
+            "Features per Kauf möglich', wenn ein Basisangebot frei ist, aber Erweiterungen "
+            "kosten. Eine freie Lizenz (CC, OER) sagt nichts über die Kosten. Sagt die Seite "
+            "nichts dazu, bleibt das Feld leer.",
+            "Whether the use costs money. 'no (free of charge)' only if the page says explicitly "
+            "that it is free (free, free of charge, no fee, €0); 'yes (paid)' if a price, a "
+            "subscription or a licence fee is mentioned; 'additional content / features "
+            "purchasable' if a basic offer is free but extras cost money. A free licence (CC, "
+            "OER) says nothing about the cost. If the page says nothing about it, the field stays "
+            "empty.",
+        )
+        for extension in ("learning_material", "tool_service")
+    },
+    "oeh:isNonprofit": (
+        "Ist die Organisation gemeinnützig? 'gemeinnützig' oder 'nicht gemeinnützig' nur, wenn die "
+        "Seite es sagt, z. B. mit 'gemeinnützig anerkannt' oder 'gGmbH'. Aus einer Rechtsform wie "
+        "e. V., Stiftung oder GmbH allein folgt nichts. Sagt die Seite nichts dazu, bleibt das "
+        "Feld leer.",
+        "Is the organisation non-profit? Only if the page says so, e.g. with 'registered charity' "
+        "or 'non-profit'. A legal form such as an association, a foundation or a limited company "
+        "alone says nothing about it. If the page says nothing about it, the field stays empty.",
+    ),
+    "ccm:data_protection": (
+        "Was die Seite selbst zum Datenschutz sagt, z. B. 'DSGVO-konform (Selbstauskunft)', "
+        "'AV-Vertrag vorhanden' oder 'Datenverarbeitung in EU/EWR'. Sagt die Seite nichts dazu, "
+        "bleibt das Feld leer.",
+        "What the page itself says about data protection, e.g. 'GDPR-compliant "
+        "(self-declaration)', 'DPA available' or 'Data processing in EU/EEA'. If the page says "
+        "nothing about it, the field stays empty.",
+    ),
+    "ccm:educationaltypicalagerange_from": (
+        "Das untere Alter der Zielgruppe in Jahren, z. B. 6, 10 oder 14. Nur, wenn die Seite ein "
+        "Alter nennt; aus einer Klassenstufe oder Schulform wird keines abgeleitet.",
+        "The lower age of the target group in years, e.g. 6, 10 or 14. Only if the page names an "
+        "age; none is derived from a grade or a type of school.",
+    ),
+    "ccm:educationaltypicalagerange_to": (
+        "Das obere Alter der Zielgruppe in Jahren, z. B. 10 oder 16. Nur, wenn die Seite ein "
+        "Alter nennt; aus einer Klassenstufe oder Schulform wird keines abgeleitet.",
+        "The upper age of the target group in years, e.g. 10 or 16. Only if the page names an "
+        "age; none is derived from a grade or a type of school.",
     ),
     "dpf:learning_objectives": (
         "Was die Lernenden danach können, ein Lernziel je Eintrag.",
@@ -589,6 +726,7 @@ _PHRASES: Final[dict[str, tuple[tuple[str, str], ...]]] = {
         (r"steht in schema:address", "steht in der Adresse"),
         (r" Gib als Freitext zurück\.", ""),
         (r"\bz\.\s?B\.", "z. B."),
+        (r" Wähle die passendste spezifische Ebene \(4-Steller bevorzugt\)\.", ""),
         (r"oder 'ähnlich' erwähnt", "oder Ähnliches erwähnt"),
         (r"gehören in 'Identifier'", "gehören zu den Kennungen"),
         (r"'Bild-KI', ", ""),
@@ -652,6 +790,7 @@ _PHRASES: Final[dict[str, tuple[tuple[str, str], ...]]] = {
         (r"different from schema:address", "different from the address"),
         (r"goes in schema:address", "goes in the address"),
         (r" Return as free text\.", ""),
+        (r" Choose the most specific level \(4-digit preferred\)\.", ""),
         (r"belong in 'Identifier'", "belong to the identifiers"),
         (r"'Image AI', ", ""),
         (r"Berufe in der (Lehrtätigkeit an allgemeinbild)enden Schulen", r"\1. Schulen"),
@@ -752,6 +891,8 @@ class _Import:
             pattern = rules.get("pattern") or rules.get("regex") or ""
             if pattern.startswith("^(https?://"):
                 values["type"] = "url"
+            elif pattern.startswith("^P"):
+                values["pattern"] = _DURATION
             elif pattern:
                 values["pattern"] = pattern
         elif key in _PARTIAL:
@@ -802,9 +943,7 @@ class _Import:
     def _vocabulary(self, raw: _Schema) -> str:
         words = _SYNONYMS.get(raw["id"], {})
         entries = []
-        for one in raw["system"]["vocabulary"]["concepts"]:
-            if one.get("type") == "ConceptScheme":  # a heading
-                continue
+        for one in _concepts(raw):
             label = one["label"]
             entry = {"value": one.get("uri") or one["value"], "label": label}
             entries.append(entry | {"synonyms": words.get(label["de"], ())})
@@ -826,6 +965,7 @@ class _Import:
         name = make_key(name, ())
         if name in _VOCABULARY_NAMES:
             label = _texts(_VOCABULARY_NAMES[name])
+        _refuse_equal_labels(name, found)
         key = make_key(name, {one.removeprefix("wlo:") for one in self.vocabularies})
         key = f"wlo:{key}"
         self.vocabularies[key] = parse_vocabulary({"key": key, "name": label, "entries": found})
@@ -838,11 +978,48 @@ class _Import:
         own = _INSTRUCTIONS.get(f"{file}/{key}") or _INSTRUCTIONS.get(key)
         if own:
             return _texts(own)
-        entries = raw["system"].get("vocabulary", {}).get("concepts", [])
+        entries = _concepts(raw)
         return {
             language: _readable(raw["prompt"][language], language, entries)
             for language in _LANGUAGES
         }
+
+
+def _concepts(raw: _Schema) -> list[_Schema]:
+    """The entries of the field's vocabulary, with the labels that they have here."""
+    vocabulary = raw["system"].get("vocabulary", {})
+    # The others are headings.
+    found = [one for one in vocabulary.get("concepts", []) if one.get("type") != "ConceptScheme"]
+    codes: dict[str, list[str]] = {}  # of the occupations, by their names
+    for one in found:
+        if _KLDB in one.get("uri", ""):
+            codes.setdefault(fold(one["label"]["de"]), []).append(_end(one))
+    ours = dict(_ENTRY_LABELS.get(raw["id"], {}))
+    entries: list[_Schema] = []
+    for one in found:
+        end, label = _end(one), one["label"]
+        if end in ours:
+            label = _texts(ours.pop(end))
+        elif end in sorted(codes.get(fold(label["de"]), []))[:-1]:  # the last one is a sub-group
+            label = {language: f"{text} (KldB {end})" for language, text in label.items()}
+        entries.append({**one, "label": label})
+    if found and ours:
+        raise ValueError(f"{raw['id']}: labels for values that are gone: {sorted(ours)}")
+    return entries
+
+
+def _end(concept: _Schema) -> str:
+    value: str = concept.get("uri") or concept["value"]
+    return value.rpartition("/")[2]
+
+
+def _refuse_equal_labels(name: str, entries: Sequence[Entry]) -> None:
+    """Nobody could choose an entry whose label another one has, in either language."""
+    known: dict[str, str] = {}
+    for entry in entries:
+        for label in {fold(entry.label.de), fold(entry.label.en)} - {""}:
+            if known.setdefault(label, entry.value) != entry.value:
+                raise ValueError(f"{name}: {known[label]} and {entry.value} are both {label!r}")
 
 
 def _readable(text: str, language: str, entries: Sequence[_Schema]) -> str:

@@ -94,9 +94,9 @@ class Setting:
         return {one.field.key: one.value.value for one in fields if one.value}
 
     def change_set(self, *fields: dict[str, Any]) -> None:
-        version = self.metadata.get_set(self.set_id).version
+        edits = self.metadata.get_set(self.set_id).edits
         definition = parse_definition({"fields": list(fields)})
-        self.metadata.save(self.set_id, definition, "S", "", expected_version=version)
+        self.metadata.save(self.set_id, definition, "S", "", expected_edits=edits)
 
 
 @pytest.fixture
@@ -188,7 +188,7 @@ def test_another_list_of_a_vocabulary_makes_records_stale(setting: Setting) -> N
     known = vocabulary.vocabulary
     entry = known.entries[0].model_copy(update={"synonyms": ("T",)})
     metadata.save_vocabulary(
-        vocabulary.id, known.name, [entry], closed=True, expected_fingerprint=vocabulary.fingerprint
+        vocabulary.id, known.name, [entry], closed=True, expected_edits=vocabulary.edits
     )
     assert setting.runner.recompute(setting.source_id) == 3
     setting.compute()

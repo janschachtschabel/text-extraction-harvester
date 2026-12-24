@@ -174,6 +174,38 @@ def test_an_entry(app: FastAPI, ben: TestClient) -> None:
     assert ben.get(f"{base}/entry?value=Blau").status_code == 303
 
 
+def test_an_entry_with_an_extension_stays(app: FastAPI, ben: TestClient) -> None:
+    list_id = add(app, "Rot", "Blau")
+    label = {"de": "X"}
+    service_of(app).create(
+        parse_definition(
+            {
+                "fields": [
+                    {"key": "c", "label": label, "type": "vocabulary"}
+                    | {"vocabulary": vocabulary(app, list_id).key}
+                ],
+                "extensions": [{"key": "e", "label": label, "type_value": "Rot"}],
+                "type_field": "c",
+            }
+        ),
+        "Mein Set",
+        "",
+        1,
+    )
+    base = f"/metadata/lists/{list_id}"
+    path = f"{base}/entry?value=Rot"
+    form = form_in(ben.get(path).text, "entry?value=Rot")
+    for answer in (
+        ben.post(path, data=form | {"value": "Red"}),
+        ben.post(f"{base}/entry/remove?value=Rot", data={"sure": "yes"}),
+        send(ben, f"{base}/upload", text="Blau", how="replace"),
+    ):
+        assert answer.status_code == 409
+        assert "chooses an extension in a set: Mein Set." in text_of(answer.text)
+    assert values(app, list_id) == ["Rot", "Blau"]
+    assert ben.post(path, data=form | {"label_en": "Red"}).status_code == 303
+
+
 def test_an_entry_that_somebody_else_has_changed(app: FastAPI, ben: TestClient) -> None:
     list_id = add(app, "Rot", "Blau")
     path = f"/metadata/lists/{list_id}/entry?value=Rot"

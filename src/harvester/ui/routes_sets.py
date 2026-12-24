@@ -117,7 +117,7 @@ def _update(
         if view.builtin_key:
             raise BuiltinError
         try:
-            service.save(set_id, *change(view), expected_version=view.version)
+            service.save(set_id, *change(view), expected_edits=view.edits)
         except SetChangedError:
             if not left:
                 raise

@@ -241,7 +241,7 @@ def _update(
         name, entries, closed = change(view)
         try:
             metadata_of(request).save_vocabulary(
-                list_id, name, entries, closed=closed, expected_fingerprint=view.fingerprint
+                list_id, name, entries, closed=closed, expected_edits=view.edits
             )
         except VocabularyChangedError:
             if not left:
@@ -442,12 +442,15 @@ def save_entry(request: Request, _user: CurrentUser, list_id: RowId, form: SentF
 
     try:
         _update_entries(request, list_id, change)
-    except (OtherwiseChangedError, DefinitionError) as error:
+    except (OtherwiseChangedError, DefinitionError, InUseError) as error:
         view = _own_list(request, list_id)
         entries = view.vocabulary.entries
         old = next((one for one in entries if one.value == old_value), None)
         if isinstance(error, DefinitionError):
             return _entry_page(request, view, old, form, _entry_problem(request, error, form))
+        if isinstance(error, InUseError):
+            problem = in_use(request, error, "entry_form.in_use")
+            return _entry_page(request, view, old, form, problem)
         # Without the old one the form becomes that of a new one.
         text = translate(language, "entry_form.changed" if old else "entry_form.gone")
         return _entry_page(request, view, old, form, Problem(409, text), old)
@@ -475,9 +478,14 @@ def remove_entry(request: Request, _user: CurrentUser, list_id: RowId, form: Sen
             return_to=f"{address}?{query}",
         )
     if entry is not None:
-        _update_entries(
-            request, list_id, lambda entries: [one for one in entries if one.value != value]
-        )
+        try:
+            _update_entries(
+                request, list_id, lambda entries: [one for one in entries if one.value != value]
+            )
+        except InUseError as error:
+            form = Form({"text": text, "page": str(page)} | _entry_form(entry))
+            problem = in_use(request, error, "entry_form.in_use")
+            return _entry_page(request, view, entry, form, problem)
     return see_other(_address(list_id, text, page, note="entry_removed"))
 
 
@@ -527,6 +535,8 @@ def upload_entries(
             return (*old, *added)
 
         _update_entries(request, list_id, change)
+    except InUseError as error:
+        return _more_page(request, view, form, in_use(request, error, "entry_form.in_use"))
     except (DefinitionError, MetadataFileError) as error:
         field = "file" if upload.name else "text"
         return _more_page(request, view, form, file_problem(request, error, field))

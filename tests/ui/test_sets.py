@@ -304,8 +304,8 @@ def test_a_new_field(app: FastAPI, ben: TestClient) -> None:
         ({"type": "magic"}, "type", "was für ein Wert"),
         ({"key": "b"}, "key", "schon ein anderes Feld"),
         ({"key": "ä b"}, "key", "Umlaute"),
-        ({"pattern": "("}, "pattern", "kein gültiger"),
-        ({"pattern": "(a+)+"}, "pattern", "endlos"),
+        ({"pattern": "("}, "pattern", "einen Fehler"),
+        ({"pattern": "(?=a)a"}, "pattern", "nicht möglich"),
         ({"max_length": "viel"}, "max_length", "Gib eine Zahl ein"),
         ({"instruction_en": "x" * 4001}, "instruction_en", "höchstens 4.000"),
         ({"origin": ["page", "page"]}, "origin-1", "nur einmal"),
@@ -444,7 +444,7 @@ def test_somebody_saves_in_the_same_moment(
             changed = view.definition.model_copy(
                 update={"fields": (*fields, view.definition.fields[0])}
             )
-            save(self, id_, changed, "Other", "", expected_version=view.version)
+            save(self, id_, changed, "Other", "", expected_edits=view.edits)
         return save(self, id_, *args, **more)
 
     monkeypatch.setattr(MetadataService, "save", slow)

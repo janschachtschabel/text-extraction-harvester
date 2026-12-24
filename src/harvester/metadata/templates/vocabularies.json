@@ -333,7 +333,7 @@
     "value": "http://w3id.org/openeduhub/vocabs/discipline/400",
     "label": {
      "de": "Mediendidaktik",
-     "en": "Media education"
+     "en": "Media didactics"
     }
    },
    {
@@ -608,6 +608,7 @@
     "synonyms": [
      "Grundschule",
      "Primarbereich",
+     "primary",
      "primary education",
      "elementary school"
     ]
@@ -1089,8 +1090,8 @@
    {
     "value": "http://w3id.org/openeduhub/vocabs/new_lrt/74a7c3cb-82db-4e63-8c0d-1726e2fe53b4",
     "label": {
-     "de": "Stationenlernen",
-     "en": "Stationenlernen"
+     "de": "Stationenlernen (Methode)",
+     "en": "Stationenlernen (Methode)"
     }
    },
    {
@@ -1180,8 +1181,8 @@
    {
     "value": "http://w3id.org/openeduhub/vocabs/new_lrt/58bb5be8-301d-488d-a0b1-b74ac9435209",
     "label": {
-     "de": "Suchmaschine",
-     "en": "Suchmaschine"
+     "de": "Suchmaschine (Software)",
+     "en": "Suchmaschine (Software)"
     }
    },
    {
@@ -2575,6 +2576,9 @@
      "de-DE",
      "de-AT",
      "de-CH",
+     "de_DE",
+     "de_AT",
+     "de_CH",
      "deu"
     ]
    },
@@ -2587,6 +2591,10 @@
     "synonyms": [
      "en-US",
      "en-GB",
+     "en-AU",
+     "en_US",
+     "en_GB",
+     "en_AU",
      "eng"
     ]
    },
@@ -4208,43 +4216,43 @@
    {
     "value": "http://w3id.org/openeduhub/vocabs/assessmentType/selbsttest",
     "label": {
-     "de": "selbsttest",
-     "en": "self-test"
+     "de": "Selbsttest",
+     "en": "Self-test"
     }
    },
    {
     "value": "http://w3id.org/openeduhub/vocabs/assessmentType/klausur",
     "label": {
-     "de": "klausur",
-     "en": "exam"
+     "de": "Klausur",
+     "en": "Exam"
     }
    },
    {
     "value": "http://w3id.org/openeduhub/vocabs/assessmentType/projektbewertung",
     "label": {
-     "de": "projektbewertung",
-     "en": "project evaluation"
+     "de": "Projektbewertung",
+     "en": "Project evaluation"
     }
    },
    {
     "value": "http://w3id.org/openeduhub/vocabs/assessmentType/peer_review",
     "label": {
-     "de": "peer_review",
-     "en": "peer review"
+     "de": "Peer-Review",
+     "en": "Peer review"
     }
    },
    {
     "value": "http://w3id.org/openeduhub/vocabs/assessmentType/muendlich",
     "label": {
-     "de": "mündlich",
-     "en": "oral"
+     "de": "Mündlich",
+     "en": "Oral"
     }
    },
    {
     "value": "http://w3id.org/openeduhub/vocabs/assessmentType/praxis",
     "label": {
-     "de": "praxis",
-     "en": "practical"
+     "de": "Praxis",
+     "en": "Practical"
     }
    }
   ]
@@ -4361,29 +4369,29 @@
    {
     "value": "http://w3id.org/openeduhub/vocabs/accessibilityConformance/wcag20_a",
     "label": {
-     "de": "wcag20_a",
+     "de": "WCAG 2.0 Stufe A",
      "en": "WCAG 2.0 Level A"
     }
    },
    {
     "value": "http://w3id.org/openeduhub/vocabs/accessibilityConformance/wcag20_aa",
     "label": {
-     "de": "wcag20_aa",
+     "de": "WCAG 2.0 Stufe AA",
      "en": "WCAG 2.0 Level AA"
     }
    },
    {
     "value": "http://w3id.org/openeduhub/vocabs/accessibilityConformance/wcag21_aa",
     "label": {
-     "de": "wcag21_aa",
+     "de": "WCAG 2.1 Stufe AA",
      "en": "WCAG 2.1 Level AA"
     }
    },
    {
     "value": "http://w3id.org/openeduhub/vocabs/accessibilityConformance/none",
     "label": {
-     "de": "none",
-     "en": "none"
+     "de": "Keine",
+     "en": "None"
     }
    }
   ]
@@ -4970,7 +4978,7 @@
     "value": "http://w3id.org/openeduhub/vocabs/educationalOffering/learning-support-youth",
     "label": {
      "de": "Lernförderung",
-     "en": "Learning Support"
+     "en": "Learning Support (Youth)"
     }
    },
    {
@@ -5046,7 +5054,7 @@
    {
     "value": "http://w3id.org/openeduhub/vocabs/kldb/011",
     "label": {
-     "de": "Offiziere"
+     "de": "Offiziere (KldB 011)"
     }
    },
    {
@@ -5058,7 +5066,7 @@
    {
     "value": "http://w3id.org/openeduhub/vocabs/kldb/012",
     "label": {
-     "de": "Unteroffiziere mit Portepee"
+     "de": "Unteroffiziere mit Portepee (KldB 012)"
     }
    },
    {
@@ -5070,7 +5078,7 @@
    {
     "value": "http://w3id.org/openeduhub/vocabs/kldb/013",
     "label": {
-     "de": "Unteroffiziere ohne Portepee"
+     "de": "Unteroffiziere ohne Portepee (KldB 013)"
     }
    },
    {
@@ -5082,7 +5090,7 @@
    {
     "value": "http://w3id.org/openeduhub/vocabs/kldb/014",
     "label": {
-     "de": "Angeh. reguläre Streitkräfte sonst.Ränge"
+     "de": "Angeh. reguläre Streitkräfte sonst.Ränge (KldB 014)"
     }
    },
    {
@@ -5112,7 +5120,7 @@
    {
     "value": "http://w3id.org/openeduhub/vocabs/kldb/1110",
     "label": {
-     "de": "Berufe in der Landwirtschaft"
+     "de": "Berufe in der Landwirtschaft (KldB 1110)"
     }
    },
    {
@@ -5262,7 +5270,7 @@
    {
     "value": "http://w3id.org/openeduhub/vocabs/kldb/1150",
     "label": {
-     "de": "Berufe in der Tierpflege"
+     "de": "Berufe in der Tierpflege (KldB 1150)"
     }
    },
    {
@@ -5628,7 +5636,7 @@
    {
     "value": "http://w3id.org/openeduhub/vocabs/kldb/2230",
     "label": {
-     "de": "Berufe i.d. Holzbe-,-verarbeitung"
+     "de": "Berufe i.d. Holzbe-,-verarbeitung (KldB 2230)"
     }
    },
    {
@@ -6150,7 +6158,7 @@
    {
     "value": "http://w3id.org/openeduhub/vocabs/kldb/2630",
     "label": {
-     "de": "Berufe in der Elektrotechnik"
+     "de": "Berufe in der Elektrotechnik (KldB 2630)"
     }
    },
    {
@@ -6528,7 +6536,7 @@
    {
     "value": "http://w3id.org/openeduhub/vocabs/kldb/2930",
     "label": {
-     "de": "Köche/Köchinnen"
+     "de": "Köche/Köchinnen (KldB 2930)"
     }
    },
    {
@@ -7020,7 +7028,7 @@
    {
     "value": "http://w3id.org/openeduhub/vocabs/kldb/4110",
     "label": {
-     "de": "Berufe in der Mathematik"
+     "de": "Berufe in der Mathematik (KldB 4110)"
     }
    },
    {
@@ -7050,7 +7058,7 @@
    {
     "value": "http://w3id.org/openeduhub/vocabs/kldb/4120",
     "label": {
-     "de": "Berufe in der Biologie"
+     "de": "Berufe in der Biologie (KldB 4120)"
     }
    },
    {
@@ -7116,7 +7124,7 @@
    {
     "value": "http://w3id.org/openeduhub/vocabs/kldb/4130",
     "label": {
-     "de": "Berufe in der Chemie"
+     "de": "Berufe in der Chemie (KldB 4130)"
     }
    },
    {
@@ -7164,7 +7172,7 @@
    {
     "value": "http://w3id.org/openeduhub/vocabs/kldb/4140",
     "label": {
-     "de": "Berufe in der Physik"
+     "de": "Berufe in der Physik (KldB 4140)"
     }
    },
    {
@@ -7614,7 +7622,7 @@
    {
     "value": "http://w3id.org/openeduhub/vocabs/kldb/5150",
     "label": {
-     "de": "Berufe Überwachung Verkehrsbetrieb"
+     "de": "Berufe Überwachung Verkehrsbetrieb (KldB 5150)"
     }
    },
    {
@@ -7956,7 +7964,7 @@
    {
     "value": "http://w3id.org/openeduhub/vocabs/kldb/5410",
     "label": {
-     "de": "Berufe in der Reinigung"
+     "de": "Berufe in der Reinigung (KldB 5410)"
     }
    },
    {
@@ -8070,7 +8078,7 @@
    {
     "value": "http://w3id.org/openeduhub/vocabs/kldb/6120",
     "label": {
-     "de": "Kaufleute im Handel"
+     "de": "Kaufleute im Handel (KldB 6120)"
     }
    },
    {
@@ -8832,7 +8840,7 @@
    {
     "value": "http://w3id.org/openeduhub/vocabs/kldb/8110",
     "label": {
-     "de": "Medizinische Fachangestellte"
+     "de": "Medizinische Fachangestellte (KldB 8110)"
     }
    },
    {
@@ -9198,7 +9206,7 @@
    {
     "value": "http://w3id.org/openeduhub/vocabs/kldb/8210",
     "label": {
-     "de": "Berufe in der Altenpflege"
+     "de": "Berufe in der Altenpflege (KldB 8210)"
     }
    },
    {
@@ -9606,7 +9614,7 @@
    {
     "value": "http://w3id.org/openeduhub/vocabs/kldb/8450",
     "label": {
-     "de": "Sportlehrer/innen"
+     "de": "Sportlehrer/innen (KldB 8450)"
     }
    },
    {
@@ -9810,7 +9818,7 @@
    {
     "value": "http://w3id.org/openeduhub/vocabs/kldb/9140",
     "label": {
-     "de": "Berufe in Wirtschaftswissenschaften"
+     "de": "Berufe in Wirtschaftswissenschaften (KldB 9140)"
     }
    },
    {
@@ -9882,7 +9890,7 @@
    {
     "value": "http://w3id.org/openeduhub/vocabs/kldb/9230",
     "label": {
-     "de": "Verlags- und Medienkaufleute"
+     "de": "Verlags- und Medienkaufleute (KldB 9230)"
     }
    },
    {
@@ -10104,7 +10112,7 @@
    {
     "value": "http://w3id.org/openeduhub/vocabs/kldb/9360",
     "label": {
-     "de": "Berufe im Musikinstrumentenbau"
+     "de": "Berufe im Musikinstrumentenbau (KldB 9360)"
     }
    },
    {
@@ -10242,7 +10250,7 @@
    {
     "value": "http://w3id.org/openeduhub/vocabs/kldb/9430",
     "label": {
-     "de": "Berufe in Moderation, Unterhaltung"
+     "de": "Berufe in Moderation, Unterhaltung (KldB 9430)"
     }
    },
    {
@@ -11311,7 +11319,11 @@
     "label": {
      "de": "Euro (EUR)",
      "en": "Euro (EUR)"
-    }
+    },
+    "synonyms": [
+     "Euro",
+     "€"
+    ]
    },
    {
     "value": "USD",
@@ -15829,22 +15841,22 @@
    {
     "value": "http://w3id.org/openeduhub/vocabs/harvestingMode/crawler-generic",
     "label": {
-     "de": "crawler:generic",
-     "en": "crawler:generic"
+     "de": "Crawler (allgemein)",
+     "en": "Crawler (generic)"
     }
    },
    {
     "value": "http://w3id.org/openeduhub/vocabs/harvestingMode/crawler-rss",
     "label": {
-     "de": "crawler:rss",
-     "en": "crawler:rss"
+     "de": "Crawler (RSS)",
+     "en": "Crawler (RSS)"
     }
    },
    {
     "value": "http://w3id.org/openeduhub/vocabs/harvestingMode/crawler-api",
     "label": {
-     "de": "crawler:api",
-     "en": "crawler:api"
+     "de": "Crawler (API)",
+     "en": "Crawler (API)"
     }
    },
    {
@@ -16106,7 +16118,7 @@
     "value": "http://w3id.org/openeduhub/vocabs/inheritableField/login_required",
     "label": {
      "de": "Anmeldung erforderlich",
-     "en": "login_required"
+     "en": "Login required"
     }
    }
   ]
@@ -16164,7 +16176,7 @@
     "value": "http://w3id.org/openeduhub/vocabs/inheritableField/login_required",
     "label": {
      "de": "Anmeldung erforderlich",
-     "en": "login_required"
+     "en": "Login required"
     }
    }
   ]

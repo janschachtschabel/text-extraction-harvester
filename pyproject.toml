@@ -12,6 +12,7 @@ dependencies = [
     "cryptography>=45",  # Apache-2.0 OR BSD-3-Clause
     "defusedxml>=0.7.1",  # PSF-2.0; openpyxl reads XML with it
     "fastapi>=0.162.0",  # MIT
+    "google-re2>=1.1.20261208",  # BSD-3-Clause; matches the patterns of users
     "httpx>=0.28",  # BSD-3-Clause
     "jinja2>=3.1.6",  # BSD-3-Clause
     "openpyxl>=3.1.5",  # MIT
@@ -74,6 +75,10 @@ select = ["E", "W", "F", "I", "B", "UP", "S", "SIM", "RUF", "N", "ASYNC", "PT"]
 strict = true
 python_version = "3.13"
 files = ["src", "tests", "scripts"]
+
+[[tool.mypy.overrides]]
+module = "re2"  # has no types
+ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

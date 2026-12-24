@@ -23,6 +23,7 @@ class VocabularyRow(Base):
     builtin: Mapped[bool]  # comes with the package and is read-only
     entries: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
     fingerprint: Mapped[str] = mapped_column(String)  # `Vocabulary.fingerprint`
+    edits: Mapped[int] = mapped_column(default=0)  # rises with every save, also of the name alone
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime)
 
 
@@ -36,7 +37,8 @@ class MetadataSet(Base):
     name: Mapped[str] = mapped_column(String, unique=True)
     description: Mapped[str] = mapped_column(String)
     builtin_key: Mapped[str | None] = mapped_column(String, unique=True)  # of a template
-    version: Mapped[int]
+    version: Mapped[int]  # rises with every other definition
+    edits: Mapped[int] = mapped_column(default=0)  # rises with every save, also of the name alone
     definition: Mapped[dict[str, Any]] = mapped_column(JSON)
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(UtcDateTime)

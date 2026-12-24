@@ -11,6 +11,7 @@ import pytest
 
 from harvester.metadata.definition import FieldDef, SetDefinition, parse_definition
 from harvester.metadata.service import TEMPLATES
+from harvester.metadata.values import normalize
 from harvester.metadata.vocabulary import Matcher, Vocabulary, parse_vocabulary
 
 FOLDER = files("harvester.metadata") / "templates"
@@ -135,7 +136,7 @@ def test_a_licence_is_never_guessed(full: SetDefinition) -> None:
     quoted = {one.key for one in fields.values() if one.quote}
     assert quoted == {
         *("ccm:commonlicense_key", "ccm:commonlicense_cc_version", "ccm:custom_license"),
-        *("hv:image_license", "cm:author"),
+        *("hv:image_license", "cm:author", "ccm:commonlicense_ai_allow_usage"),
     }
     version = fields["ccm:commonlicense_cc_version"]
     assert "bleibt das Feld leer" in version.instruction.de
@@ -156,7 +157,69 @@ def test_the_words_of_a_page_find_their_entries(vocabularies: dict[str, Vocabula
     assert match("general_language", "de") == "Deutsch"
     assert match("commonlicense_key", "CC BY-SA") == "CC BY-SA"
     assert match("commonlicense_key", "CC-BY-SA") == "CC BY-SA"
-    assert match("oeh_lrt", "Suchmaschine") is None  # two entries have this label
+    assert match("educationalcontext", "Primary") == "Primarstufe"
+    assert match("general_language", "en-AU") == "Englisch"
+    assert match("general_language", "de_DE") == "Deutsch"
+    assert match("occupationalcategory", "Köche/Köchinnen (KldB 2930)")
+
+
+def test_every_label_finds_its_entry(vocabularies: dict[str, Vocabulary]) -> None:
+    for vocabulary in vocabularies.values():
+        match = Matcher(vocabulary).match
+        for entry in vocabulary.entries:
+            for label in filter(None, (entry.label.de, entry.label.en)):
+                assert match(label) == entry, (vocabulary.key, label)
+
+
+def test_no_label_is_a_technical_name(vocabularies: dict[str, Vocabulary]) -> None:
+    technical = re.compile(r"[a-z0-9]+([_:][a-z0-9]+)+|none")
+    for vocabulary in vocabularies.values():
+        for entry in vocabulary.entries:
+            for label in (entry.label.de, entry.label.en):
+                assert not technical.fullmatch(label), (vocabulary.key, label)
+
+
+def test_the_llm_is_not_asked_what_no_page_says(full: SetDefinition) -> None:
+    source = next(one for one in full.extensions if one.key == "source")
+    without = {one.key for one in source.fields if "llm" not in one.origins}
+    assert without == {
+        *("harv:last_run", "harv:next_run", "harv:status", "harv:mode", "harv:scope"),
+        *("harv:storage_context", "inherit:topdown_fields", "inherit:bottomup_facets"),
+        "ccm:editorial_owner",
+    }
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        *("ccm:open_source", "oeh:offers_certificate", "ccm:commonlicense_ai_allow_usage"),
+        *("ccm:price", "oeh:isNonprofit", "ccm:data_protection"),
+        *("ccm:educationaltypicalagerange_from", "ccm:educationaltypicalagerange_to"),
+    ],
+)
+def test_what_the_page_does_not_say_stays_empty(full: SetDefinition, key: str) -> None:
+    found = [one for _, one in full.walk() if one.key == key]
+    assert found
+    for one in found:
+        text = one.instruction.de
+        assert re.search(r"[Nn]ur, wenn|bleibt das Feld leer|Feld leer lassen", text), text
+        assert not re.search(r"CC-lizenziert|Leite|wenn e\.\s?V|[Ss]ofern bekannt", text), text
+
+
+@pytest.mark.parametrize(
+    ("text", "fits"),
+    [
+        *(("PT45M", True), ("PT1H30M", True), ("P2D", True), ("P4W", True), ("P3Y6M", True)),
+        *(("P1DT2H", True), ("P", False), ("PT", False), ("P1DT", False), ("P1D2H", False)),
+        *(("P6M etwa", False), ("45 Minuten", False)),
+    ],
+)
+def test_a_duration_has_at_least_one_part(full: SetDefinition, text: str, fits: bool) -> None:
+    keys = {"oeh:time_required", "schema:duration", "schema:timeToComplete"}
+    found = [one for _, one in full.walk() if one.key in keys and one.pattern]
+    assert {one.key for one in found} == keys
+    for one in found:
+        assert (normalize(one, text, {}).value is not None) == fits, one.key
 
 
 def test_the_notice_names_the_metadata_agent() -> None:

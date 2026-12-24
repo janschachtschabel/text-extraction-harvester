@@ -47,6 +47,7 @@ def script(monkeypatch: pytest.MonkeyPatch) -> Any:
     monkeypatch.setitem(sys.modules, spec.name, module)
     spec.loader.exec_module(module)
     monkeypatch.setattr(module, "_SYNONYMS", {"ccm:taxonid": {"Mathematik": ("Mathe",)}})
+    monkeypatch.setattr(module, "_ENTRY_LABELS", {})
     return module
 
 
@@ -81,6 +82,8 @@ def schemas(script: Any) -> dict[str, Any]:
         raw("cclom:title"),
         raw("schema:url", validation={"pattern": "^(https?://.+)$"}),
         raw("schema:code", validation={"pattern": "[A-Z]+"}),
+        raw("schema:duration", validation={"regex": "^P(?=.)(.*)$"}),
+        raw("harv:mode", **concepts("a:b", "c")),
         raw("schema:max", datatype="number", validation={"integer": True}),
     ]
     return files
@@ -127,6 +130,44 @@ def test_the_fields_of_an_extension(script: Any, schemas: dict[str, Any]) -> Non
     assert (fields["schema:url"].type, fields["schema:url"].pattern) == ("url", None)
     assert (fields["schema:code"].type, fields["schema:code"].pattern) == ("text", "[A-Z]+")
     assert fields["schema:max"].type == "integer"
+    assert fields["schema:duration"].pattern == script._DURATION
+    assert "llm" not in fields["harv:mode"].origins
+    assert "llm" in fields["schema:code"].origins
+
+
+@pytest.mark.parametrize("language", ["de", "en"])
+def test_two_entries_with_the_same_label_end_the_script(
+    script: Any, schemas: dict[str, Any], language: str
+) -> None:
+    entries = schemas["core"]["fields"][3]["system"]["vocabulary"]["concepts"]
+    entries[1]["label"][language] = "mathematik "
+    with pytest.raises(ValueError, match=r"taxonid.*mathematik"):
+        script.build(schemas)
+
+
+def test_some_labels_are_ours(
+    script: Any, schemas: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(script, "_ENTRY_LABELS", {"ccm:taxonid": {"Deutsch": ("A", "B")}})
+    listed = {one["key"]: one for one in script.build(schemas)["vocabularies"]}
+    assert listed["wlo:taxonid"]["entries"][1]["label"] == {"de": "A", "en": "B"}
+    schemas["core"]["fields"][3]["system"] |= concepts("Mathematik")
+    with pytest.raises(ValueError, match="Deutsch"):
+        script.build(schemas)
+
+
+def test_a_group_of_occupations_has_its_code_where_a_sub_group_has_its_name(
+    script: Any, schemas: dict[str, Any]
+) -> None:
+    names = {"2938": "Köche", "293": "Speisen", "2930": "Köche"}
+    entries = [
+        {"uri": f"http://w3id.org/openeduhub/vocabs/kldb/{code}", "label": {"de": name}}
+        for code, name in names.items()
+    ]
+    schemas["occupation"]["fields"].append(raw("ccm:job", vocabulary={"concepts": entries}))
+    listed = {one["key"]: one for one in script.build(schemas)["vocabularies"]}
+    labels = [one["label"]["de"] for one in listed["wlo:job"]["entries"]]
+    assert labels == ["Köche", "Speisen", "Köche (KldB 2930)"]
 
 
 def test_the_vocabularies_get_our_synonyms(script: Any, schemas: dict[str, Any]) -> None:

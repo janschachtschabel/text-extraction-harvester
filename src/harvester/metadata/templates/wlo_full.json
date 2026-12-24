@@ -615,8 +615,8 @@
     "group": "typification",
     "vocabulary": "wlo:oeh_extendedtype",
     "instruction": {
-     "de": "Bewerte die DARGESTELLTE RESSOURCE auf der Seite, NICHT den Website-Betreiber. Wähle den passenden Inhaltstyp: Lernmaterial (z. B. Arbeitsblätter, Videos, Audios, interaktive Übungen, OER, Simulationen, Lernspiele, Texte, Bilder), Bildungsangebot (z. B. Kurse, Seminare, Workshops, VHS-Kurse, Studiengänge, Weiterbildungen, Fortbildungen, Zertifikatsprogramme), Veranstaltung (z. B. Konferenzen, Tagungen, Theater, Lesungen, Konzerte, Aufführungen, Vorträge, Messen, Festivals, Ausstellungseröffnungen, Webinare – JEDE Seite mit konkretem Datum/Uhrzeit/Ort), Person (z. B. Autoren, Referenten, Lehrende), Organisation (z. B. Schulen, Hochschulen, Verlage – NUR wenn die Seite die Organisation SELBST vorstellt), Tool/Dienst (z. B. Software, Apps, Plattformen, digitale Werkzeuge), Beruf (z. B. Berufsbilder, Tätigkeitsfelder, Berufsorientierung), Didaktische Planung (z. B. Unterrichtsentwürfe, Methoden, Stundenpläne).",
-     "en": "Evaluate the RESOURCE PRESENTED on the page, NOT the website operator. Select the matching content type: Learning Material (e.g. worksheets, videos, audios, interactive exercises, OER, simulations, learning games, texts, images), Educational Offering (e.g. courses, seminars, workshops, degree programs, continuing education, certificate programs), Event (e.g. conferences, conventions, theater, readings, concerts, performances, lectures, fairs, festivals, exhibition openings, webinars – ANY page with specific date/time/venue), Person (e.g. authors, speakers, educators), Organization (e.g. schools, universities, publishers – ONLY if the page presents the organization ITSELF), Tool/Service (e.g. software, apps, platforms, digital tools), Occupation (e.g. job profiles, career orientation), Didactic Planning (e.g. lesson designs, methods, lesson plans)."
+     "de": "Was die Seite selbst zeigt, nicht, wer sie betreibt. Lernmaterial: Arbeitsblätter, Videos, Audios, Übungen, Simulationen, Lernspiele, Texte und Bilder zum Lernen. Bildungsangebot: Kurse, Seminare, Workshops, Studiengänge, Weiterbildungen und Zertifikatsprogramme, auch wenn sie feste Termine haben. Veranstaltung: etwas, das einmal zu einer festen Zeit stattfindet, z. B. eine Tagung, ein Konzert, ein Vortrag, eine Messe, ein Festival oder ein einzelnes Webinar. Das Datum, an dem ein Text veröffentlicht wurde, macht ihn nicht zur Veranstaltung. Person: jemand wird vorgestellt. Organisation: eine Einrichtung stellt sich selbst vor. Tool/Dienst: Software, Apps, Plattformen. Beruf: Berufsbilder und Tätigkeitsfelder. Didaktische Planung: Unterrichtsentwürfe und Methoden. Passt nichts davon, bleibt das Feld leer.",
+     "en": "What the page itself shows, not who runs it. Learning Material: worksheets, videos, audios, exercises, simulations, learning games, texts and images for learning. Educational Offering: courses, seminars, workshops, degree programmes, continuing education and certificate programmes, also if they have fixed dates. Event: something that takes place once at a set time, e.g. a conference, a concert, a lecture, a fair, a festival or a single webinar. The date on which a text was published does not make it an event. Person: somebody is presented. Organization: an institution presents itself. Tool/Service: software, apps, platforms. Occupation: job profiles and fields of work. Didactic Planning: lesson designs and methods. If none of these fits, the field stays empty."
     }
    },
    {
@@ -1079,9 +1079,10 @@
     "active": false,
     "vocabulary": "wlo:commonlicense_ai_allow_usage",
     "instruction": {
-     "de": "Leite aus der Lizenz ab, ob der Inhalt für KI-Training bzw. Text- und Data-Mining genutzt werden darf. Gib 'Ja – KI-Nutzung erlaubt' zurück bei offenen Lizenzen ohne Nutzungsvorbehalt (z. B. CC BY, CC BY-SA, CC0, Public Domain). Gib 'Nein – KI-Nutzung untersagt' zurück, wenn ein Vorbehalt gegen Text- und Data-Mining oder KI-Training ausdrücklich erklärt wird, oder wenn die Lizenz die Nutzung auf nicht-kommerzielle oder unveränderte Weitergabe beschränkt und damit KI-Training ausschließt. Wenn im Text keine Lizenz und kein Vorbehalt erkennbar ist, lass das Feld leer — rate nicht.",
-     "en": "Derive from the licence whether the content may be used for AI training or text and data mining. Return 'Yes – AI usage permitted' for open licences without a reservation (e.g. CC BY, CC BY-SA, CC0, public domain). Return 'No – AI usage not permitted' if a reservation against text and data mining or AI training is stated, or if the licence restricts usage to non-commercial or unmodified redistribution and thereby rules out AI training. If neither a licence nor a reservation is discernible in the text, leave the field empty — do not guess."
-    }
+     "de": "Ob die Seite ausdrücklich etwas über die Nutzung für KI-Training oder Text und Data Mining sagt. 'Ja – KI-Nutzung erlaubt', wenn sie diese Nutzung erlaubt; 'Nein – KI-Nutzung untersagt', wenn sie sich diese Nutzung vorbehält oder sie untersagt. Aus der Lizenz allein folgt nichts. Sagt die Seite nichts dazu, bleibt das Feld leer.",
+     "en": "Whether the page explicitly says something about use for AI training or text and data mining. 'Yes – AI usage permitted' if it allows this use; 'No – AI usage not permitted' if it reserves or forbids this use. The licence alone says nothing about it. If the page says nothing about it, the field stays empty."
+    },
+    "quote": true
    },
    {
     "key": "ccm:commonlicense_ai_generated",
@@ -1163,7 +1164,7 @@
        "de": "Bearbeitungsaufwand als Kürzel, z. B. 'PT45M' (45 Min.), 'PT2H' (2 Std.), 'P2D' (2 Tage).",
        "en": "Time required as a short code, e.g. 'PT45M' (45 min.), 'PT2H' (2 hrs.), 'P2D' (2 days)."
       },
-      "pattern": "^P(T(?=.)(\\d+H)?(\\d+M)?(\\d+S)?)$|^P(\\d+W)$|^P(\\d+Y)?(\\d+M)?(\\d+D)?(T(\\d+H)?(\\d+M)?(\\d+S)?)?$"
+      "pattern": "P(\\d+W|(\\d+Y(\\d+M)?(\\d+D)?|\\d+M(\\d+D)?|\\d+D)(T(\\d+H(\\d+M)?(\\d+S)?|\\d+M(\\d+S)?|\\d+S))?|T(\\d+H(\\d+M)?(\\d+S)?|\\d+M(\\d+S)?|\\d+S))"
      },
      {
       "key": "ccm:educationaltypicalagerange_from",
@@ -1174,8 +1175,8 @@
       "type": "integer",
       "group": "learning_material:didactics",
       "instruction": {
-       "de": "Unteres typisches Alter der Zielgruppe in Jahren (ganze Zahl), z. B. 6, 10, 14, 18.",
-       "en": "Lower typical age of the target group in years (integer), e.g. 6, 10, 14, 18."
+       "de": "Das untere Alter der Zielgruppe in Jahren, z. B. 6, 10 oder 14. Nur, wenn die Seite ein Alter nennt; aus einer Klassenstufe oder Schulform wird keines abgeleitet.",
+       "en": "The lower age of the target group in years, e.g. 6, 10 or 14. Only if the page names an age; none is derived from a grade or a type of school."
       }
      },
      {
@@ -1187,8 +1188,8 @@
       "type": "integer",
       "group": "learning_material:didactics",
       "instruction": {
-       "de": "Oberes typisches Alter der Zielgruppe in Jahren (ganze Zahl), z. B. 10, 16, 99.",
-       "en": "Upper typical age of the target group in years (integer), e.g. 10, 16, 99."
+       "de": "Das obere Alter der Zielgruppe in Jahren, z. B. 10 oder 16. Nur, wenn die Seite ein Alter nennt; aus einer Klassenstufe oder Schulform wird keines abgeleitet.",
+       "en": "The upper age of the target group in years, e.g. 10 or 16. Only if the page names an age; none is derived from a grade or a type of school."
       }
      },
      {
@@ -1288,8 +1289,8 @@
       "type": "boolean",
       "group": "learning_material:assessment",
       "instruction": {
-       "de": "Gibt es ein Zertifikat? Ja oder nein.",
-       "en": "Is there a certificate? Yes or no."
+       "de": "Gibt es ein Zertifikat? Ja oder nein, wenn die Seite es sagt. Sagt die Seite nichts dazu, bleibt das Feld leer.",
+       "en": "Is there a certificate? Yes or no, if the page says so. If the page says nothing about it, the field stays empty."
       }
      },
      {
@@ -1359,8 +1360,8 @@
       "group": "learning_material:costs",
       "vocabulary": "wlo:price",
       "instruction": {
-       "de": "Bestimme den Kostenstatus. Wähle genau einen Eintrag: 'nein (kostenfrei)' wenn kostenlos zugänglich (free, gratis, Open Access, CC-lizenziert); 'ja (kostenpflichtig)' wenn ein Preis, Abo oder Lizenzkosten genannt werden; 'zusätzliche Inhalte / Features per Kauf möglich' wenn ein Basisangebot frei ist, aber kostenpflichtige Erweiterungen existieren (Freemium). Falls keine Angabe: Feld leer lassen.",
-       "en": "Determine the cost status. Choose exactly one entry: 'no (free of charge)' if freely accessible (free, open access, CC-licensed); 'yes (paid)' if a price, subscription or license fee is mentioned; 'additional content / features purchasable' if a free base offering exists but paid add-ons are available (freemium). If unknown: leave field empty."
+       "de": "Ob die Nutzung kostet. 'nein (kostenfrei)' nur, wenn die Seite ausdrücklich sagt, dass sie kostenlos ist (kostenlos, kostenfrei, gratis, 0 €); 'ja (kostenpflichtig)', wenn ein Preis, ein Abo oder Lizenzkosten genannt werden; 'zusätzliche Inhalte / Features per Kauf möglich', wenn ein Basisangebot frei ist, aber Erweiterungen kosten. Eine freie Lizenz (CC, OER) sagt nichts über die Kosten. Sagt die Seite nichts dazu, bleibt das Feld leer.",
+       "en": "Whether the use costs money. 'no (free of charge)' only if the page says explicitly that it is free (free, free of charge, no fee, €0); 'yes (paid)' if a price, a subscription or a licence fee is mentioned; 'additional content / features purchasable' if a basic offer is free but extras cost money. A free licence (CC, OER) says nothing about the cost. If the page says nothing about it, the field stays empty."
       }
      },
      {
@@ -1535,7 +1536,7 @@
        "de": "Regelstudienzeit als Kürzel, z. B. 'P6M' (6 Monate), 'P3Y' (3 Jahre).",
        "en": "Standard duration as a short code, e.g. 'P6M' (6 months), 'P3Y' (3 years)."
       },
-      "pattern": "^P(T?\\d+[YMWDHS].*)?$"
+      "pattern": "P(\\d+W|(\\d+Y(\\d+M)?(\\d+D)?|\\d+M(\\d+D)?|\\d+D)(T(\\d+H(\\d+M)?(\\d+S)?|\\d+M(\\d+S)?|\\d+S))?|T(\\d+H(\\d+M)?(\\d+S)?|\\d+M(\\d+S)?|\\d+S))"
      },
      {
       "key": "schema:duration",
@@ -1549,7 +1550,7 @@
        "de": "Dauer der Veranstaltung als Kürzel, z. B. 'PT2H' (2 Stunden), 'PT90M' (90 Minuten), 'P3D' (3 Tage), 'P4W' (4 Wochen).",
        "en": "Duration of the event as a short code, e.g. 'PT2H' (2 hours), 'PT90M' (90 minutes), 'P3D' (3 days), 'P4W' (4 weeks)."
       },
-      "pattern": "^P(T?\\d+[YMWDHS].*)?$"
+      "pattern": "P(\\d+W|(\\d+Y(\\d+M)?(\\d+D)?|\\d+M(\\d+D)?|\\d+D)(T(\\d+H(\\d+M)?(\\d+S)?|\\d+M(\\d+S)?|\\d+S))?|T(\\d+H(\\d+M)?(\\d+S)?|\\d+M(\\d+S)?|\\d+S))"
      },
      {
       "key": "schema:numberOfCredits",
@@ -2092,7 +2093,7 @@
        "de": "Extrahiere die Dauer der Veranstaltung und schreibe sie als Kürzel. Umrechnungen: Minuten → PTxM, Stunden → PTxH, Tage → PxD, Wochen → PxW. Kombinationen möglich: PT1H30M. Beispiele: 'PT90M' (bei '90 Minuten' oder '1,5 Stunden'), 'PT2H' (bei '2 Stunden'), 'P3D' (bei '3-tägig').",
        "en": "Extract the event duration and write it as a short code. Conversions: minutes → PTxM, hours → PTxH, days → PxD, weeks → PxW. Combinations allowed: PT1H30M. Examples: 'PT90M' (for '90 minutes'), 'PT2H' (for '2 hours'), 'P3D' (for '3-day event')."
       },
-      "pattern": "^P(T(?=\\d)(\\d+H)?(\\d+M)?(\\d+S)?)?(\\d+D)?$|^P\\d+W$|^P\\d+M$|^P\\d+Y$"
+      "pattern": "P(\\d+W|(\\d+Y(\\d+M)?(\\d+D)?|\\d+M(\\d+D)?|\\d+D)(T(\\d+H(\\d+M)?(\\d+S)?|\\d+M(\\d+S)?|\\d+S))?|T(\\d+H(\\d+M)?(\\d+S)?|\\d+M(\\d+S)?|\\d+S))"
      },
      {
       "key": "schema:recordedIn",
@@ -3138,8 +3139,8 @@
       "group": "organization:classification",
       "vocabulary": "wlo:isnonprofit",
       "instruction": {
-       "de": "Ist die Organisation gemeinnützig? Wähle 'gemeinnützig' wenn e.V., gGmbH, Stiftung, gemeinnütziger Verein o.ä. erwähnt wird. Wähle 'nicht gemeinnützig' bei GmbH, AG, GbR ohne gemeinnützigen Zusatz. Leer lassen wenn unbekannt.",
-       "en": "Is the organisation non-profit? Choose 'non-profit' for registered charities, gGmbH, foundations. Choose 'for-profit' for commercial entities. Leave empty if unknown."
+       "de": "Ist die Organisation gemeinnützig? 'gemeinnützig' oder 'nicht gemeinnützig' nur, wenn die Seite es sagt, z. B. mit 'gemeinnützig anerkannt' oder 'gGmbH'. Aus einer Rechtsform wie e. V., Stiftung oder GmbH allein folgt nichts. Sagt die Seite nichts dazu, bleibt das Feld leer.",
+       "en": "Is the organisation non-profit? Only if the page says so, e.g. with 'registered charity' or 'non-profit'. A legal form such as an association, a foundation or a limited company alone says nothing about it. If the page says nothing about it, the field stays empty."
       }
      },
      {
@@ -3983,8 +3984,8 @@
       "group": "tool_service:pricing",
       "vocabulary": "wlo:price",
       "instruction": {
-       "de": "Bestimme den Kostenstatus. Wähle genau einen Eintrag: 'nein (kostenfrei)' wenn kostenlos zugänglich (free, gratis, Open Access, CC-lizenziert); 'ja (kostenpflichtig)' wenn ein Preis, Abo oder Lizenzkosten genannt werden; 'zusätzliche Inhalte / Features per Kauf möglich' wenn ein Basisangebot frei ist, aber kostenpflichtige Erweiterungen existieren (Freemium). Falls keine Angabe: Feld leer lassen.",
-       "en": "Determine the cost status. Choose exactly one entry: 'no (free of charge)' if freely accessible (free, open access, CC-licensed); 'yes (paid)' if a price, subscription or license fee is mentioned; 'additional content / features purchasable' if a free base offering exists but paid add-ons are available (freemium). If unknown: leave field empty."
+       "de": "Ob die Nutzung kostet. 'nein (kostenfrei)' nur, wenn die Seite ausdrücklich sagt, dass sie kostenlos ist (kostenlos, kostenfrei, gratis, 0 €); 'ja (kostenpflichtig)', wenn ein Preis, ein Abo oder Lizenzkosten genannt werden; 'zusätzliche Inhalte / Features per Kauf möglich', wenn ein Basisangebot frei ist, aber Erweiterungen kosten. Eine freie Lizenz (CC, OER) sagt nichts über die Kosten. Sagt die Seite nichts dazu, bleibt das Feld leer.",
+       "en": "Whether the use costs money. 'no (free of charge)' only if the page says explicitly that it is free (free, free of charge, no fee, €0); 'yes (paid)' if a price, a subscription or a licence fee is mentioned; 'additional content / features purchasable' if a basic offer is free but extras cost money. A free licence (CC, OER) says nothing about the cost. If the page says nothing about it, the field stays empty."
       }
      },
      {
@@ -3996,8 +3997,8 @@
       "type": "long_text",
       "group": "tool_service:compliance",
       "instruction": {
-       "de": "Datenschutz- und DSGVO-Angaben als Freitext, z. B. 'DSGVO-konform (Selbstauskunft)', 'AV-Vertrag vorhanden', 'Datenverarbeitung in EU/EWR', 'Datenverarbeitung in USA – Privacy Shield'. Sofern bekannt, bitte angeben.",
-       "en": "GDPR and data protection information as free text, e.g. 'GDPR-compliant (self-declaration)', 'DPA available', 'Data processing in EU/EEA', 'Data processing in USA – Privacy Shield'. Please state if known."
+       "de": "Was die Seite selbst zum Datenschutz sagt, z. B. 'DSGVO-konform (Selbstauskunft)', 'AV-Vertrag vorhanden' oder 'Datenverarbeitung in EU/EWR'. Sagt die Seite nichts dazu, bleibt das Feld leer.",
+       "en": "What the page itself says about data protection, e.g. 'GDPR-compliant (self-declaration)', 'DPA available' or 'Data processing in EU/EEA'. If the page says nothing about it, the field stays empty."
       }
      },
      {
@@ -4107,8 +4108,8 @@
       "type": "boolean",
       "group": "tool_service:technical",
       "instruction": {
-       "de": "Ist der Quelltext offen? Ja oder nein.",
-       "en": "Is the source code open? Yes or no."
+       "de": "Ist der Quelltext offen? Ja, wenn die Seite das sagt oder eine Open-Source-Lizenz nennt, z. B. 'MIT' oder 'GPL'; nein, wenn sie sagt, dass er nicht offen ist. Sagt die Seite nichts dazu, bleibt das Feld leer.",
+       "en": "Is the source code open? Yes, if the page says so or names an open source licence, e.g. 'MIT' or 'GPL'; no, if it says that the code is not open. If the page says nothing about it, the field stays empty."
       }
      },
      {
@@ -4147,8 +4148,8 @@
       "group": "occupation:occupation",
       "vocabulary": "wlo:occupationalcategory",
       "instruction": {
-       "de": "Ordne den Beruf einer oder mehreren Kategorien aus der KldB-Klassifikation zu. Wähle aus der Liste. Mehrfachauswahl möglich. Wähle die passendste spezifische Ebene (4-Steller bevorzugt). Beispiele: Ein Softwareentwickler → 'Berufe in der Softwareentwicklung'; ein Grundschullehrer → 'Lehrtätigkeit an allgemeinbild. Schulen'.",
-       "en": "Map the occupation to one or more categories from the KldB classification. Choose from the list. Multiple selection possible. Choose the most specific level (4-digit preferred). Examples: A software developer → 'Berufe in der Softwareentwicklung'; a primary school teacher → 'Lehrtätigkeit an allgemeinbild. Schulen'."
+       "de": "Ordne den Beruf einer oder mehreren Kategorien aus der KldB-Klassifikation zu. Wähle aus der Liste. Mehrfachauswahl möglich. Beispiele: Ein Softwareentwickler → 'Berufe in der Softwareentwicklung'; ein Grundschullehrer → 'Lehrtätigkeit an allgemeinbild. Schulen'.",
+       "en": "Map the occupation to one or more categories from the KldB classification. Choose from the list. Multiple selection possible. Examples: A software developer → 'Berufe in der Softwareentwicklung'; a primary school teacher → 'Lehrtätigkeit an allgemeinbild. Schulen'."
       }
      },
      {
@@ -4855,7 +4856,13 @@
       "instruction": {
        "de": "Erschließungsform. Wähle aus der Liste.",
        "en": "Access method. Choose from the list."
-      }
+      },
+      "origins": [
+       "import",
+       "fixed",
+       "page",
+       "selector"
+      ]
      },
      {
       "key": "harv:status",
@@ -4869,7 +4876,13 @@
       "instruction": {
        "de": "Erschließungsstatus. Wähle aus der Liste.",
        "en": "Access status. Choose from the list."
-      }
+      },
+      "origins": [
+       "import",
+       "fixed",
+       "page",
+       "selector"
+      ]
      },
      {
       "key": "harv:last_run",
@@ -4882,7 +4895,13 @@
       "instruction": {
        "de": "Zeitpunkt des letzten Crawl/Imports, z. B. '2026-01-15T10:30:00Z'.",
        "en": "Timestamp of the last crawl/import, e.g. '2026-01-15T10:30:00Z'."
-      }
+      },
+      "origins": [
+       "import",
+       "fixed",
+       "page",
+       "selector"
+      ]
      },
      {
       "key": "harv:next_run",
@@ -4895,7 +4914,13 @@
       "instruction": {
        "de": "Geplanter nächster Lauf, z. B. '2026-02-01T06:00:00Z'.",
        "en": "Scheduled next run, e.g. '2026-02-01T06:00:00Z'."
-      }
+      },
+      "origins": [
+       "import",
+       "fixed",
+       "page",
+       "selector"
+      ]
      },
      {
       "key": "harv:scope",
@@ -4909,7 +4934,13 @@
       "instruction": {
        "de": "Erschließungsumfang. Wähle aus der Liste.",
        "en": "Scope of indexing. Choose from the list."
-      }
+      },
+      "origins": [
+       "import",
+       "fixed",
+       "page",
+       "selector"
+      ]
      },
      {
       "key": "harv:storage_context",
@@ -4922,7 +4953,13 @@
       "instruction": {
        "de": "Speicherort/Kontext der erschlossenen Daten, z. B. '/sources/wlo/oer'.",
        "en": "Storage location/context of the indexed data, e.g. '/sources/wlo/oer'."
-      }
+      },
+      "origins": [
+       "import",
+       "fixed",
+       "page",
+       "selector"
+      ]
      },
      {
       "key": "harv:api_type",
@@ -4979,7 +5016,13 @@
       "instruction": {
        "de": "Felder für Top-Down-Vererbung. Wähle aus der Liste.",
        "en": "Fields for top-down inheritance. Choose from the list."
-      }
+      },
+      "origins": [
+       "import",
+       "fixed",
+       "page",
+       "selector"
+      ]
      },
      {
       "key": "inherit:bottomup_facets",
@@ -4994,7 +5037,13 @@
       "instruction": {
        "de": "Facetten für Bottom-Up-Aggregation. Wähle aus der Liste.",
        "en": "Facets for bottom-up aggregation. Choose from the list."
-      }
+      },
+      "origins": [
+       "import",
+       "fixed",
+       "page",
+       "selector"
+      ]
      },
      {
       "key": "ccm:editorial_owner",
@@ -5007,7 +5056,13 @@
       "instruction": {
        "de": "Verantwortliche Redaktion oder Gruppe, z. B. 'Fachredaktion MINT', 'Team Qualitätssicherung'.",
        "en": "Responsible editorial team or group, e.g. 'STEM Editorial Team', 'Quality Assurance Team'."
-      }
+      },
+      "origins": [
+       "import",
+       "fixed",
+       "page",
+       "selector"
+      ]
      }
     ]
    },

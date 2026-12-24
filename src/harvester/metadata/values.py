@@ -2,6 +2,7 @@
 note; nothing is cut, completed or guessed."""
 
 import json
+import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -9,6 +10,7 @@ from datetime import datetime, time
 from typing import Any, Final
 
 from harvester.metadata.definition import FieldDef
+from harvester.metadata.patterns import fits
 from harvester.metadata.vocabulary import Matcher
 from harvester.sources.urls import clean_url
 
@@ -21,6 +23,7 @@ _GERMAN_DATE: Final = re.compile(
 )
 _TIME: Final = re.compile(r"(\d{1,2})[:.](\d{2})(?::(\d{2}))?(?: Uhr)?|(\d{1,2}) Uhr")
 _NUMBER: Final = re.compile(r"[+-]?\d{1,15}(\.\d{1,15})?")
+_MAX_INTEGER: Final = 2**63 - 1  # as databases and most programs have them
 _THOUSANDS: Final = (  # with their decimal sign, German and English
     (re.compile(r"[+-]?\d{1,3}(\.\d{3})+(,\d+)?"), "."),
     (re.compile(r"[+-]?\d{1,3}(,\d{3})+(\.\d+)?"), ","),
@@ -50,10 +53,13 @@ def normalize(
 
     A field with one value takes the first usable one; the others go into the note."""
     values: list[Any] = []
+    seen = set()
     left: list[str] = []
     for part in _parts(field, raw, matchers, imported=imported):
         value, unused = _one(field, part, matchers)
-        if value is not None and value not in values:
+        same = json.dumps(value, sort_keys=True) if isinstance(value, dict) else value
+        if value is not None and same not in seen:
+            seen.add(same)
             if values and not field.multiple:
                 unused = _shown(part)
             else:
@@ -123,6 +129,8 @@ def _one(field: FieldDef, raw: Any, matchers: Mapping[str, Matcher]) -> tuple[An
     value: Any = None
     if isinstance(raw, bool):
         value = raw if field.type == "boolean" else None
+    elif field.type in ("number", "integer") and isinstance(raw, int | float):
+        value = _of_number(raw, whole=field.type == "integer")
     elif isinstance(raw, str | int | float):
         text = _clean(str(raw)).strip()
         if field.vocabulary:
@@ -157,9 +165,20 @@ def _object(field: FieldDef, raw: Any, matchers: Mapping[str, Matcher]) -> tuple
 def _fitting(field: FieldDef, text: str) -> str | None:
     if field.max_length is not None and len(text) > field.max_length:
         return None
-    if field.pattern and (len(text) > _MAX_MATCHED or re.fullmatch(field.pattern, text) is None):
+    if field.pattern and (len(text) > _MAX_MATCHED or not fits(field.pattern, text)):
         return None
     return text
+
+
+def _of_number(raw: float, *, whole: bool) -> float | None:
+    """A number that is one already, as in JSON: "1.234" may be a text with thousands, 1.234 not."""
+    if isinstance(raw, int):
+        return raw if abs(raw) <= _MAX_INTEGER else None
+    if not math.isfinite(raw):
+        return None
+    if raw.is_integer() and abs(raw) <= _MAX_INTEGER:
+        return int(raw)
+    return None if whole else raw
 
 
 def _number(text: str) -> float | None:

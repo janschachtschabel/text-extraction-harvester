@@ -88,6 +88,7 @@ class SetView:
     description: str
     builtin_key: str | None  # one of `TEMPLATES`, which are read-only
     version: int
+    edits: int  # for `MetadataService.save`
     definition: SetDefinition
     created_by: int | None
     created_at: datetime
@@ -101,6 +102,7 @@ class VocabularyView:
     vocabulary: Vocabulary
     builtin: bool
     fingerprint: str
+    edits: int  # for `MetadataService.save_vocabulary`
     updated_at: datetime
     used_by: Sequence[str]  # the names of the sets
 
@@ -180,18 +182,20 @@ class MetadataService:
         name: str,
         description: str,
         *,
-        expected_version: int,
+        expected_edits: int,
     ) -> int:
         """Another definition makes a new version, which this returns; another name does not.
-        `SetChangedError` if the version is no longer the ``expected_version``."""
+        `SetChangedError` if somebody has saved it since it had the ``expected_edits``."""
         definition = parse_definition(definition)
         with self._database.write() as session:
             row = _set(session, set_id)
             if row.builtin_key is not None:
                 raise BuiltinError
-            if row.version != expected_version:
+            if row.edits != expected_edits:
                 raise SetChangedError
-            refuse(_unknown_in(definition, _vocabularies(session, definition)))
+            old = SetDefinition.model_validate(row.definition)
+            lost = _lost_types(old, _vocabularies(session, old))
+            refuse(_unknown_in(definition, _vocabularies(session, definition), lost=lost))
             row.name, row.description = _checked_names(session, name, description, row.id)
             self._change(session, row, definition.dump())
             version = row.version
@@ -324,6 +328,7 @@ class MetadataService:
         """Give the set this definition, as a new version if it is another one."""
         now = self._now()
         row.updated_at = now
+        row.edits = (row.edits or 0) + 1
         if row.definition != definition or row.version == 0:
             row.version += 1
             row.definition = definition
@@ -352,6 +357,7 @@ class MetadataService:
         self, name: Label, entries: Sequence[Entry] = (), *, closed: bool = True, key: str = ""
     ) -> int:
         """Without a ``key`` it gets one that is made from the name."""
+        key = key.strip()  # as it is stored
         with self._database.write() as session:
             taken = set(session.scalars(select(VocabularyRow.key)))
             if key.startswith(PACKAGE_PREFIX):
@@ -371,20 +377,25 @@ class MetadataService:
         entries: Sequence[Entry],
         *,
         closed: bool,
-        expected_fingerprint: str,
+        expected_edits: int,
     ) -> None:
-        """The key stays, so the sets keep it. `VocabularyChangedError` if the entries are no
-        longer those with the ``expected_fingerprint``."""
+        """The key stays, so the sets keep it. `VocabularyChangedError` if somebody has saved it
+        since it had the ``expected_edits``. `InUseError` with the names of the sets that have an
+        extension for a value that would be gone."""
         with self._database.write() as session:
             row = _vocabulary(session, vocabulary_id)
             if row.builtin:
                 raise BuiltinError
-            if row.fingerprint != expected_fingerprint:
+            if row.edits != expected_edits:
                 raise VocabularyChangedError
             vocabulary = Vocabulary.model_construct(
                 key=row.key, name=name, closed=closed, entries=tuple(entries)
             )
-            self._fill(row, parse_vocabulary(vocabulary))
+            vocabulary = parse_vocabulary(vocabulary)
+            gone = _values(_from_row(row)) - _values(vocabulary)
+            if gone and (names := _sets_with_types(session, row.key, gone)):
+                raise InUseError(names)
+            self._fill(row, vocabulary)
         _log.info("vocabulary_saved", vocabulary_id=vocabulary_id, entries=len(entries))
 
     def copy_vocabulary(self, vocabulary_id: int, name: Label) -> int:
@@ -434,18 +445,19 @@ class MetadataService:
         row.closed = vocabulary.closed
         row.entries = vocabulary.dump_entries()
         row.fingerprint = vocabulary.fingerprint
+        row.edits = (row.edits or 0) + 1
         row.updated_at = self._now()
 
     def _take(self, session: Session, vocabulary: Vocabulary) -> str:
         """The key under which this vocabulary of a file is here now."""
-        first = key = vocabulary.key.removeprefix(PACKAGE_PREFIX).lstrip("_:.-") or "x"
         rows = session.execute(select(VocabularyRow.key, VocabularyRow.fingerprint))
         known = {row.key: row.fingerprint for row in rows}
         if known.get(vocabulary.key) == vocabulary.fingerprint:
             return vocabulary.key
-        number = 2
-        while key in known and known[key] != vocabulary.fingerprint:
-            key, number = f"{first[:90]}-{number}", number + 1
+        others = {
+            one for one, fingerprint in known.items() if fingerprint != vocabulary.fingerprint
+        }
+        key = _users_key(vocabulary.key, others)
         if key not in known:
             self._add_vocabulary(session, vocabulary.model_copy(update={"key": key}))
         return key
@@ -455,20 +467,25 @@ class MetadataService:
     def sync_builtin(self) -> None:
         """Bring the templates and their vocabularies to the state of the package. Their ids stay,
         and a set of a user that has the name of a new template gets another one. What the
-        package no longer has belongs to the users from then on."""
+        package no longer has belongs to the users from then on. If it comes back and they have
+        changed it, theirs stays as a list of its own, which their sets use."""
         sets, vocabularies = _package()
         with self._database.write() as session:
             rows = {one.key: one for one in session.scalars(select(VocabularyRow))}
+            moved: dict[str, str] = {}
             for key, row in rows.items():
-                row.builtin = key in vocabularies
+                back = vocabularies.get(key)
+                if back is not None and not row.builtin and not _is_same(row, back):
+                    moved[key] = _users_key(key, rows.keys() | moved.values())
+                    # A new row for theirs: the one of the package keeps its id.
+                    theirs = _from_row(row).model_copy(update={"key": moved[key]})
+                    self._add_vocabulary(session, theirs)
+                row.builtin = back is not None
             for key, vocabulary in vocabularies.items():
                 known = rows.get(key)
                 if known is None:
                     self._add_vocabulary(session, vocabulary, builtin=True)
-                elif (known.fingerprint, known.name) != (
-                    vocabulary.fingerprint,
-                    vocabulary.name.model_dump(exclude_defaults=True),
-                ):
+                elif not _is_same(known, vocabulary):
                     self._fill(known, vocabulary)
             templates = {
                 one.builtin_key: one
@@ -487,6 +504,7 @@ class MetadataService:
                 other = session.scalar(select(MetadataSet).where(MetadataSet.name == name))
                 if other is not None:
                     other.name = _free_name(session, name)
+                    other.edits += 1
                     session.flush()
                 now = self._now()
                 template = template or MetadataSet(
@@ -494,6 +512,15 @@ class MetadataService:
                 )
                 template.name = name
                 self._change(session, template, definition)
+            if moved:
+                self._use_other_lists(session, moved)
+
+    def _use_other_lists(self, session: Session, keys: Mapping[str, str]) -> None:
+        """Have the sets of the users name these vocabularies by their new keys."""
+        for row in session.scalars(select(MetadataSet).where(MetadataSet.builtin_key.is_(None))):
+            definition = SetDefinition.model_validate(row.definition)
+            if not keys.keys().isdisjoint(_keys_in(definition)):
+                self._change(session, row, _with_keys(definition, keys).dump())
 
 
 @lru_cache(maxsize=1)
@@ -566,6 +593,7 @@ def _vocabulary_views(session: Session, rows: Iterable[VocabularyRow]) -> list[V
             vocabulary=_from_row(row),
             builtin=row.builtin,
             fingerprint=row.fingerprint,
+            edits=row.edits,
             updated_at=row.updated_at,
             used_by=users.get(row.key, []),
         )
@@ -576,6 +604,11 @@ def _vocabulary_views(session: Session, rows: Iterable[VocabularyRow]) -> list[V
 def _from_row(row: VocabularyRow) -> Vocabulary:
     names = ("key", "name", "closed", "entries")
     return Vocabulary.model_validate({name: getattr(row, name) for name in names})
+
+
+def _is_same(row: VocabularyRow, vocabulary: Vocabulary) -> bool:
+    name = vocabulary.name.model_dump(exclude_defaults=True)
+    return (row.fingerprint, row.name) == (vocabulary.fingerprint, name)
 
 
 def _vocabularies(session: Session, definition: SetDefinition) -> dict[str, Vocabulary]:
@@ -619,19 +652,62 @@ def _keys_in(definition: SetDefinition) -> list[str]:
 
 
 def _unknown_in(
-    definition: SetDefinition, vocabularies: Mapping[str, Vocabulary], path: str = ""
+    definition: SetDefinition,
+    vocabularies: Mapping[str, Vocabulary],
+    path: str = "",
+    *,
+    lost: Collection[str] = (),
 ) -> Iterator[Problem]:
-    """The vocabularies and types of content that the definition names and nobody has."""
+    """The vocabularies and types of content that the definition names and nobody has. A type that
+    is ``lost`` already may stay."""
     for where, field in definition.walk():
         if field.vocabulary and field.vocabulary not in vocabularies:
             yield Problem(f"{path}{where}.vocabulary", "unknown")
-    types = next((one for one in definition.fields if one.key == definition.type_field), None)
-    listed = vocabularies.get((types and types.vocabulary) or "")
-    if listed is not None:
-        values = {entry.value for entry in listed.entries}
-        for number, extension in enumerate(definition.extensions):
-            if extension.type_value is not None and extension.type_value not in values:
-                yield Problem(f"{path}extensions.{number}.type_value", "unknown")
+    unknown = _lost_types(definition, vocabularies) - set(lost)
+    for number, extension in enumerate(definition.extensions):
+        if extension.type_value in unknown:
+            yield Problem(f"{path}extensions.{number}.type_value", "unknown")
+
+
+def _types_in(definition: SetDefinition) -> tuple[str, set[str]]:
+    """The key of the vocabulary with the types of content, and the values with an extension."""
+    field = next((one for one in definition.fields if one.key == definition.type_field), None)
+    types = {one.type_value for one in definition.extensions if one.type_value is not None}
+    return (field and field.vocabulary) or "", types
+
+
+def _lost_types(definition: SetDefinition, vocabularies: Mapping[str, Vocabulary]) -> set[str]:
+    """The types with an extension that their vocabulary does not have, as when a new package
+    has left one out."""
+    key, types = _types_in(definition)
+    return types - _values(vocabularies[key]) if key in vocabularies else set()
+
+
+def _sets_with_types(session: Session, key: str, values: Collection[str]) -> list[str]:
+    """The names of the sets with an extension for one of these values of a vocabulary."""
+    query = select(MetadataSet.name, MetadataSet.definition).order_by(func.lower(MetadataSet.name))
+    return [
+        name
+        for name, definition in session.execute(query)
+        for used, types in [_types_in(SetDefinition.model_validate(definition))]
+        if used == key and not types.isdisjoint(values)
+    ]
+
+
+def _values(vocabulary: Vocabulary) -> set[str]:
+    return {one.value for one in vocabulary.entries}
+
+
+def _users_key(key: str, taken: Collection[str]) -> str:
+    """A key like this one that is not taken and does not look like one of the package."""
+    first = key
+    while first.startswith(PACKAGE_PREFIX) or first[:1] in {*"_:.-"}:
+        first = first.removeprefix(PACKAGE_PREFIX).lstrip("_:.-")
+    first = key = first or "x"
+    number = 2
+    while key in taken:
+        key, number = f"{first[:90]}-{number}", number + 1
+    return key
 
 
 def _with_keys(definition: SetDefinition, keys: Mapping[str, str]) -> SetDefinition:
@@ -675,13 +751,27 @@ def _json(content: bytes) -> object:
         raise MetadataFileError("too_large")
     try:
         # Half characters are allowed in JSON, but not in the database.
-        text = json.dumps(json.loads(content.decode("utf-8-sig")), ensure_ascii=False)
+        text = json.dumps(
+            json.loads(content.decode("utf-8-sig"), object_pairs_hook=_object), ensure_ascii=False
+        )
         return json.loads(text.encode("utf-8", "replace"))
     except (ValueError, RecursionError):
         raise MetadataFileError("unreadable") from None
 
 
+def _object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    """`json` itself would keep only the last one of two parts with the same name."""
+    found: dict[str, Any] = {}
+    for name, value in pairs:
+        if name in found:
+            raise DefinitionError([Problem(name, "twice")])
+        found[name] = value
+    return found
+
+
 def _problems_in(file: _SetFile) -> Iterator[Problem]:
+    if not file.name.isprintable():
+        yield Problem("name", "invalid")
     for one in definition_problems(file.definition):
         yield replace(one, path=f"definition.{one.path}")
     yield from twice("vocabularies", "key", (one.key for one in file.vocabularies))
@@ -697,6 +787,8 @@ def _json_or_none(file_name: str, content: bytes) -> object:
 def _vocabulary_in(data: dict[str, Any]) -> Vocabulary:
     if data.get("format") != _VOCABULARY_FORMAT:
         raise MetadataFileError("unknown_format")
+    if type(data.get("version")) is not int or data["version"] != 1:
+        raise DefinitionError([Problem("version", "invalid" if "version" in data else "missing")])
     return parse_vocabulary({k: one for k, one in data.items() if k not in ("format", "version")})
 
 

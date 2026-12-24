@@ -13,6 +13,7 @@ from typing import Annotated, Any, Final, Literal, get_args
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 from harvester.metadata.errors import DefinitionError, Problem, ProblemCode
+from harvester.metadata.patterns import is_pattern
 
 type FieldType = Literal[
     "text",
@@ -52,6 +53,7 @@ type PageSource = Literal[
 ]
 
 MAX_FIELDS: Final = 200  # that one record can have: those of the set and of one extension
+MAX_ALL_FIELDS: Final = 1000  # of a set with all extensions and sub-fields
 MAX_EXTENSIONS: Final = 50
 MAX_INSTRUCTION: Final = 4000
 MAX_LEVELS: Final = 2  # of sub-fields
@@ -59,7 +61,6 @@ ORIGINS: Final[tuple[Origin, ...]] = get_args(Origin.__value__)
 _MAX_PATTERN: Final = 500
 _MAX_PROBLEMS: Final = 50
 KEY: Final = r"^[A-Za-z0-9@][A-Za-z0-9_:.@-]*$"
-_CLASS_OR_ESCAPE: Final = re.compile(r"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]", re.DOTALL)
 _CODES: Final[dict[str, ProblemCode]] = {
     "missing": "missing",
     "extra_forbidden": "unknown",
@@ -206,6 +207,9 @@ def twice(path: str, name: str, values: Iterable[str]) -> Iterator[Problem]:
 
 def definition_problems(definition: SetDefinition) -> Iterator[Problem]:
     """What does not fit together, apart from the vocabularies, which are not here."""
+    if sum(1 for _ in definition.walk()) > MAX_ALL_FIELDS:
+        yield Problem("fields", "too_many")
+        return
     base = [field.key for field in definition.fields]
     groups = {group.id for group in definition.groups}
     yield from twice("groups", "id", (group.id for group in definition.groups))
@@ -275,16 +279,8 @@ def _field_problems(path: str, field: FieldDef, groups: Collection[str]) -> Iter
     for name in ("pattern", "max_length"):
         if getattr(field, name) and field.type not in ("text", "long_text"):
             yield Problem(f"{path}.{name}", "not_for_type")
-    if field.pattern:
-        try:
-            re.compile(field.pattern)
-        except (re.error, RecursionError, OverflowError):
-            yield Problem(f"{path}.pattern", "invalid")
-        else:
-            # A repeated group, like `(a+)+`, can keep Python busy for years with a short text,
-            # and nothing can stop it. An optional one is harmless.
-            if re.search(r"\)[*+{]", _CLASS_OR_ESCAPE.sub("x", field.pattern)):
-                yield Problem(f"{path}.pattern", "unsafe")
+    if field.pattern and not is_pattern(field.pattern):
+        yield Problem(f"{path}.pattern", "invalid")
 
 
 def make_key(name: str, taken: Collection[str]) -> str:
