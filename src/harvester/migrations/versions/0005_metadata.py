@@ -69,6 +69,7 @@ def upgrade() -> None:
         "record_metadata",
         sa.Column("record_id", sa.Integer(), nullable=False),
         sa.Column("state", sa.String(), nullable=False),
+        sa.Column("revision", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("set_id", sa.Integer(), nullable=True),
         sa.Column("set_version", sa.Integer(), nullable=True),
         sa.Column("fingerprint", sa.String(), nullable=True),

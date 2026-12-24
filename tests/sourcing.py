@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from harvester.accounts.models import User
 from harvester.db import Database
+from harvester.metadata.models import RecordMetadata
 from harvester.records.models import Record, RecordText
 
 
@@ -41,4 +42,7 @@ def insert_records(session: Session, rows: Sequence[dict[str, Any]]) -> None:
     session.execute(
         insert(RecordText),
         [{"record_id": one, "content": texts[page_id]} for one, page_id in stored],
+    )
+    session.execute(
+        insert(RecordMetadata), [{"record_id": one, "state": "due"} for one, _ in stored]
     )

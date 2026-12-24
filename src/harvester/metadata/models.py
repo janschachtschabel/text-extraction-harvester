@@ -3,8 +3,8 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, CheckConstraint, ForeignKey, String
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy import JSON, CheckConstraint, ForeignKey, Select, String, update
+from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from harvester.db import Base, UtcDateTime
 
@@ -66,12 +66,25 @@ class RecordMetadata(Base):
         ForeignKey("records.id", ondelete="CASCADE"), primary_key=True
     )
     state: Mapped[str] = mapped_column(String, index=True)
+    # Grows with everything that makes older results wrong, so that a late one is not stored.
+    revision: Mapped[int] = mapped_column(default=0, server_default="0")
     set_id: Mapped[int | None] = mapped_column(ForeignKey("metadata_sets.id", ondelete="SET NULL"))
     set_version: Mapped[int | None]
-    fingerprint: Mapped[str | None] = mapped_column(String)
-    values: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    fingerprint: Mapped[str | None] = mapped_column(String)  # `Recipe.fingerprint`
+    values: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # `Value.dump` by key
     notes: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)
     computed_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+
+
+def mark_due(session: Session, record_ids: Select[int]) -> None:
+    """Have the metadata of these records computed again."""
+    row = RecordMetadata
+    session.execute(
+        update(row)
+        .where(row.record_id.in_(record_ids))
+        .values(state="due", revision=row.revision + 1),
+        execution_options={"synchronize_session": False},
+    )
 
 
 class ManualValue(Base):
@@ -83,6 +96,6 @@ class ManualValue(Base):
         ForeignKey("records.id", ondelete="CASCADE"), primary_key=True
     )
     key: Mapped[str] = mapped_column(String, primary_key=True)
-    value: Mapped[Any] = mapped_column(JSON)
+    value: Mapped[Any] = mapped_column(JSON)  # None: the field stays empty
     by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     at: Mapped[datetime] = mapped_column(UtcDateTime)

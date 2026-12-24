@@ -58,7 +58,7 @@ MAX_LEVELS: Final = 2  # of sub-fields
 ORIGINS: Final[tuple[Origin, ...]] = get_args(Origin.__value__)
 _MAX_PATTERN: Final = 500
 _MAX_PROBLEMS: Final = 50
-_KEY: Final = r"^[A-Za-z0-9@][A-Za-z0-9_:.@-]*$"
+KEY: Final = r"^[A-Za-z0-9@][A-Za-z0-9_:.@-]*$"
 _CLASS_OR_ESCAPE: Final = re.compile(r"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]", re.DOTALL)
 _CODES: Final[dict[str, ProblemCode]] = {
     "missing": "missing",
@@ -68,7 +68,7 @@ _CODES: Final[dict[str, ProblemCode]] = {
     "recursion_loop": "too_deep",
 }
 
-type Key = Annotated[str, StringConstraints(max_length=100, pattern=_KEY)]
+type Key = Annotated[str, StringConstraints(max_length=100, pattern=KEY)]
 
 
 class Strict(BaseModel):

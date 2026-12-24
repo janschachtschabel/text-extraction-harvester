@@ -1,0 +1,244 @@
+"""Computes the metadata of the records that are due, in a thread of its own.
+
+    runner.start()      # after the migration
+    runner.stop()       # what is due stays due for the next start
+
+It takes a portion of one source at a time, in turn, and holds no transaction while it computes.
+A result is stored only if the settings of the source and the record are still those it was made
+of; else the record stays due. So a result may also come late, and in any order.
+
+The other methods use the database and block, so async code calls them in a thread.
+"""
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from threading import Event, Thread
+from typing import Any, Final
+
+import structlog
+from sqlalchemy import bindparam, func, select, update
+from sqlalchemy.orm import Session
+
+from harvester.db import Database
+from harvester.metadata.engine import Computed, compute
+from harvester.metadata.models import ManualValue, RecordMetadata, mark_due
+from harvester.metadata.page_values import Facts
+from harvester.metadata.service import MetadataService, Recipe
+from harvester.records.models import Record
+from harvester.records.service import is_stale
+from harvester.sources.errors import SourceNotFoundError
+from harvester.sources.models import Page, Source
+
+LOOK_EVERY: Final = 1.0  # seconds; a run stores results without a word to this thread
+TRY_AGAIN: Final = 60.0  # seconds after an error, such as a locked database
+_PORTION: Final = 500  # records between two transactions
+_MARKED: Final = 2000  # records in one transaction
+
+_log = structlog.get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class _Job:
+    record_id: int
+    revision: int
+    facts: Facts
+    manual: Mapping[str, Any]
+
+
+class MetadataRunner:
+    """Safe to use from several threads."""
+
+    def __init__(
+        self, database: Database, metadata: MetadataService, now: Callable[[], datetime]
+    ) -> None:
+        self._database = database
+        self._metadata = metadata
+        self._now = now
+        self._last_source = 0
+        self._wake = Event()
+        self._stopping = Event()
+        # A daemon, so that it never holds up the end of the process.
+        self._thread = Thread(target=self._work, name="metadata", daemon=True)
+
+    # For the server
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stopping.set()
+        self._wake.set()
+        if self._thread.is_alive():
+            self._thread.join(timeout=5)
+
+    # For the pages
+
+    def wake(self) -> None:
+        """Look for records that are due now and not only in a second."""
+        self._wake.set()
+
+    def recompute(self, source_id: int) -> int:
+        """Have the records that are out of date (`RecordService.stale_count`) computed again;
+        returns their number."""
+        with self._database.read() as session:
+            source = session.get(Source, source_id)
+            if source is None:
+                raise SourceNotFoundError
+            stale = is_stale(self._metadata.recipe(session, source))
+        query = select(RecordMetadata.record_id).join(Record)
+        query = query.where(Record.source_id == source_id, stale)
+        count = last = 0
+        while True:
+            with self._database.write() as session:
+                # In order: the thread may have computed the first ones with even newer settings.
+                some = query.where(RecordMetadata.record_id > last)
+                some = some.order_by(RecordMetadata.record_id).limit(_MARKED)
+                ids = session.scalars(some).all()
+                if not ids:
+                    break
+                of_these = Record.id.between(ids[0], ids[-1])
+                mark_due(session, query.where(of_these))
+            count, last = count + len(ids), ids[-1]
+            self.wake()
+        _log.info("metadata_recompute", source_id=source_id, records=count)
+        return count
+
+    # The thread
+
+    def _work(self) -> None:
+        while not self._stopping.is_set():
+            self._wake.clear()
+            pause = LOOK_EVERY
+            try:
+                while not self._stopping.is_set() and self._compute_some():
+                    pass
+            except Exception:
+                _log.exception("metadata_failed", again_in_seconds=TRY_AGAIN)
+                pause = TRY_AGAIN
+            if not self._stopping.is_set():
+                self._wake.wait(pause)
+
+    def _compute_some(self) -> bool:
+        """One portion; False if nothing is due."""
+        with self._database.read() as session:
+            source = self._next_source(session)
+            if source is None:
+                return False
+            self._last_source = source.id
+            recipe = self._metadata.recipe(session, source)
+            jobs = _jobs(session, source.id, recipe)
+        results: list[tuple[_Job, Computed | None]] = []
+        for job in jobs:
+            if self._stopping.is_set():
+                break
+            results.append((job, _computed(recipe, job)))
+        self._store(source.id, recipe, results)
+        return True
+
+    def _next_source(self, session: Session) -> Source | None:
+        """The one after the last one, so that a large source does not hold up the others."""
+        query = select(func.min(Record.source_id)).select_from(RecordMetadata).join(Record)
+        query = query.where(RecordMetadata.state == "due")
+        found = session.scalar(query.where(Record.source_id > self._last_source))
+        found = found or session.scalar(query)
+        return None if found is None else session.get(Source, found)
+
+    def _store(
+        self, source_id: int, recipe: Recipe, results: Sequence[tuple[_Job, Computed | None]]
+    ) -> None:
+        done = [
+            {
+                **{"record": job.record_id, "seen": job.revision, "new_set": recipe.set_id},
+                **{"new_version": recipe.set_version, "new_fingerprint": recipe.fingerprint},
+                "new_values": {key: value.dump() for key, value in computed.values.items()},
+                "new_notes": computed.notes,
+                "now": self._now(),
+            }
+            for job, computed in results
+            if computed is not None
+        ]
+        broken = [
+            {"record": job.record_id, "seen": job.revision}
+            for job, computed in results
+            if computed is None
+        ]
+        with self._database.write() as session:
+            source = session.get(Source, source_id)
+            if source is None:
+                return
+            if self._metadata.recipe(session, source).fingerprint != recipe.fingerprint:
+                return
+            if done:
+                session.connection().execute(_DONE, done)
+            if broken:
+                session.connection().execute(_BROKEN, broken)
+
+
+_ROW: Final = RecordMetadata.__table__.c
+_STILL: Final = (
+    update(RecordMetadata)
+    .where(_ROW.record_id == bindparam("record"), _ROW.revision == bindparam("seen"))
+    .where(_ROW.state == "due")
+)
+_DONE: Final = _STILL.values(
+    state="done",
+    set_id=bindparam("new_set"),
+    set_version=bindparam("new_version"),
+    fingerprint=bindparam("new_fingerprint"),
+    values=bindparam("new_values", type_=_ROW["values"].type),
+    notes=bindparam("new_notes", type_=_ROW.notes.type),
+    computed_at=bindparam("now", type_=_ROW.computed_at.type),
+)
+# It keeps what it had, and without a fingerprint it counts as out of date.
+_BROKEN: Final = _STILL.values(state="done", fingerprint=None)
+
+
+def _jobs(session: Session, source_id: int, recipe: Recipe) -> list[_Job]:
+    rows = session.execute(
+        select(
+            *(Record.id, RecordMetadata.revision, Page.url, Page.extra, Record.final_url),
+            *(Record.title, Record.language, Record.page_data, Record.selected_values),
+        )
+        .select_from(RecordMetadata)
+        .join(Record)
+        .join(Page)
+        .where(RecordMetadata.state == "due", Record.source_id == source_id)
+        .order_by(RecordMetadata.record_id)
+        .limit(_PORTION)
+    ).all()
+    manual: dict[int, dict[str, Any]] = {row.id: {} for row in rows}
+    for one in session.scalars(select(ManualValue).where(ManualValue.record_id.in_(manual))):
+        manual[one.record_id][one.key] = one.value
+    jobs = []
+    for row in rows:
+        imported: dict[str, dict[str, str]] = {}
+        for column, key in recipe.import_map.items():
+            if cell := (row.extra or {}).get(column):
+                imported.setdefault(key, {})[column] = cell
+        # A document has no title of its own, but the worker finds one, as it does for the language.
+        page_data = dict(row.page_data)
+        for name in ("title", "language"):
+            page_data[name] = page_data.get(name) or getattr(row, name)
+        facts = Facts(
+            url=row.url,
+            final_url=row.final_url,
+            page_data=page_data,
+            imported=imported,
+            selected={
+                key: value for key, value in row.selected_values.items() if key in recipe.selected
+            },
+            fixed=recipe.fixed_values,
+        )
+        jobs.append(_Job(row.id, row.revision, facts, manual[row.id]))
+    return jobs
+
+
+def _computed(recipe: Recipe, job: _Job) -> Computed | None:
+    """None after an error, which must not hold up the other records."""
+    tools = recipe.tools
+    try:
+        return compute(tools.definition, recipe.extension, job.facts, job.manual, tools.matchers)
+    except Exception:
+        _log.exception("record_metadata_failed", record_id=job.record_id)
+        return None

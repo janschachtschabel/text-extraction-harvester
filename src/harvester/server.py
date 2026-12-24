@@ -9,7 +9,8 @@ the secret key before a port opens. ``/ready``
 2. the public server stops accepting connections and gives requests in flight
    ``GRACEFUL_SHUTDOWN_SECONDS`` to finish; at the same time the discoveries stop (some 2 s at
    most) and then the dispatcher of the queue (at most 8 s), and the jobs at the workers are taken
-   up again at the next start. An export in work is broken off and begins again at the next start;
+   up again at the next start. An export in work is broken off and begins again at the next start,
+   and metadata that wait to be computed go on waiting;
 3. the internal server stops, so ``/health`` and ``/metrics`` answer until the end.
 
 The compose files give this 30 s (``stop_grace_period``) before Docker kills the container; a
@@ -40,6 +41,7 @@ from harvester.db import (
 from harvester.exports.service import ExportService
 from harvester.internal import Readiness, create_internal_app
 from harvester.logging import configure_logging
+from harvester.metadata.runner import MetadataRunner
 from harvester.queue.dispatcher import Dispatcher
 from harvester.secrets import SecretBox, SecretKeyError
 from harvester.settings import ConfigError, Settings, load_settings
@@ -156,6 +158,7 @@ async def _run(settings: Settings, database: Database, secrets: SecretBox) -> No
     app = create_public_app(settings, database, secrets)
     dispatcher: Dispatcher = app.state.dispatcher
     exports: ExportService = app.state.exports
+    metadata: MetadataRunner = app.state.metadata_runner
     readiness = Readiness(lambda: dispatcher.healthy)
     public = _server(app, settings.public_host, settings.public_port, readiness)
     internal = _server(
@@ -166,6 +169,7 @@ async def _run(settings: Settings, database: Database, secrets: SecretBox) -> No
         settings.internal_port,
     )
     exports.start()
+    metadata.start()
     try:
         await _serve(
             public,
@@ -176,7 +180,8 @@ async def _run(settings: Settings, database: Database, secrets: SecretBox) -> No
             drain_seconds=settings.shutdown_drain_seconds,
         )
     finally:
-        exports.stop()  # nothing else runs any more, so it may block
+        metadata.stop()  # nothing else runs any more, so these may block
+        exports.stop()
 
 
 def main() -> None:

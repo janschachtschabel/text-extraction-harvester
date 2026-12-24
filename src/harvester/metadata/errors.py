@@ -22,6 +22,13 @@ type InputProblem = Literal[
     "description_too_long",
     "key_invalid",
     "key_taken",
+    "too_many_selectors",  # more than a worker takes
+]
+type ValueProblem = Literal[
+    "not_in_list",
+    "too_long",
+    "wrong_form",  # the field has a pattern
+    "invalid",  # no number, date, address or whatever the type of the field is
 ]
 type FileProblem = Literal["too_large", "unreadable", "unknown_format"]
 
@@ -47,11 +54,20 @@ class DefinitionError(MetadataError):
 
 
 class MetadataInputError(MetadataError):
-    """A name, a key or a description is not usable."""
+    """A name, a key, a description or a list of selectors is not usable."""
 
     def __init__(self, problem: InputProblem) -> None:
         super().__init__(problem)
         self.problem: InputProblem = problem
+
+
+class MetadataValueError(MetadataError):
+    """What a user enters for a field does not fit; ``left`` is the part, at most 500 characters."""
+
+    def __init__(self, problem: ValueProblem, left: str) -> None:
+        super().__init__(problem)
+        self.problem: ValueProblem = problem
+        self.left = left
 
 
 class MetadataFileError(MetadataError):
@@ -70,6 +86,11 @@ class SetNotFoundError(MetadataError):
 class ExtensionNotFoundError(MetadataError):
     def __init__(self) -> None:
         super().__init__("the metadata set has no such extension")
+
+
+class FieldNotFoundError(MetadataError):
+    def __init__(self) -> None:
+        super().__init__("the record has no such field")
 
 
 class VocabularyNotFoundError(MetadataError):

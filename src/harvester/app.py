@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from harvester.accounts.service import AccountService
 from harvester.db import Database, utcnow
 from harvester.exports.service import ExportService
+from harvester.metadata.runner import MetadataRunner
 from harvester.metadata.service import MetadataService
 from harvester.queue.dispatcher import Dispatcher
 from harvester.queue.store import QueueStore
@@ -48,8 +49,8 @@ def create_public_app(
     )
     workers = app.state.workers = WorkerService(database, secrets, now)
     queue = app.state.queue = QueueStore(database, now)
-    # The server starts and stops the dispatcher, the discoveries and the exports. Where they do not
-    # run, work only waits.
+    # The server starts and stops the dispatcher, the discoveries, the exports and the runner of the
+    # metadata. Where they do not run, work only waits.
     dispatcher = app.state.dispatcher = Dispatcher(database, workers, queue, store_result, now=now)
     exports = app.state.exports = ExportService(
         database, settings.data_dir, now, keep=timedelta(days=settings.export_days)
@@ -57,7 +58,8 @@ def create_public_app(
     sources = app.state.sources = SourceService(database, now, queue=queue, on_removed=exports.wake)
     metadata = app.state.metadata = MetadataService(database, now)
     metadata.sync_builtin()
-    app.state.records = RecordService(database)
+    app.state.records = RecordService(database, metadata, now)
+    app.state.metadata_runner = MetadataRunner(database, metadata, now)
     app.state.discoveries = DiscoveryService(database, sources, dispatcher, now=now)
     app.state.kept_keys = KeptKeys(now)
     app.state.uploads = Uploads(settings.data_dir)

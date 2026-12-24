@@ -20,7 +20,7 @@ from threading import Event, Thread
 from typing import Any, BinaryIO, Final, Literal
 
 import structlog
-from sqlalchemy import ColumnElement, delete, func, literal, select, update
+from sqlalchemy import ColumnElement, delete, func, literal, select, true, update
 from sqlalchemy.orm import Session
 
 from harvester.db import Database
@@ -35,6 +35,10 @@ from harvester.exports.writers import (
     write_jsonl,
     write_zip,
 )
+from harvester.metadata.definition import SetDefinition
+from harvester.metadata.engine import Value
+from harvester.metadata.models import MetadataSet, RecordMetadata
+from harvester.metadata.service import is_set_of
 from harvester.queue.models import Run
 from harvester.records.models import Record, RecordText
 from harvester.records.service import TITLE, page_fields
@@ -278,11 +282,14 @@ class ExportService:
                 raise SourceNotFoundError
             query = select(Page.id).join(Record).where(*wanted).order_by(Page.id)
             page_ids = session.scalars(query).all()
+            chosen = session.scalars(select(MetadataSet).where(is_set_of(source))).one()
             head = ExportHead(
                 source=source.name,
                 run=session.scalar(select(func.max(Run.id)).where(Run.source_id == source.id)),
                 exported_at=now,
+                set=f"{chosen.name} v{chosen.version}",
                 count=len(page_ids),
+                fields=_fields(session, wanted, chosen, source.extension),
                 columns=_columns(session, wanted),
             )
             records = self._records(session, page_ids, with_text=options.content)
@@ -294,18 +301,27 @@ class ExportService:
         self, session: Session, page_ids: Sequence[int], *, with_text: bool
     ) -> Iterator[ExportRecord]:
         content = RecordText.content if with_text else literal("")
+        found = RecordMetadata
+        sets = {
+            one.id: one.name for one in session.execute(select(MetadataSet.id, MetadataSet.name))
+        }
         for start in range(0, len(page_ids), _CHUNK):
             if self._stopping.is_set():
                 raise _StoppedError
             query = (
-                select(Record, TITLE, Page.url, Page.first_seen_at, Page.extra, content)
+                select(
+                    *(Record, TITLE, Page.url, Page.first_seen_at, Page.extra, content),
+                    *(found.values, found.set_id, found.set_version),
+                )
                 .join_from(Record, Page)
+                .join(found, found.record_id == Record.id)
                 .join(RecordText, RecordText.record_id == Record.id)
                 .where(Page.id.in_(page_ids[start : start + _CHUNK]))
                 .order_by(Page.id)
                 .execution_options(yield_per=20)  # a text can be large
             )
-            for record, title, url, first_seen_at, extra, text in session.execute(query):
+            for row in session.execute(query):
+                record, title, url, first_seen_at, extra, text, values, set_id, version = row
                 if shutil.disk_usage(self._folder).free < _KEEP_FREE:  # a text can be large
                     raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
                 yield ExportRecord(
@@ -321,6 +337,8 @@ class ExportService:
                     content=text,
                     language=record.language,
                     word_count=record.word_count,
+                    metadata_set=f"{sets[set_id]} v{version}" if set_id in sets else None,
+                    metadata={key: Value.load(one) for key, one in values.items()},
                     page=page_fields(record.page_data),
                     imported=extra or {},
                 )
@@ -333,6 +351,24 @@ def _view(export: Export, source_name: str) -> ExportView:
         if name not in ("source_name", "options")
     }
     return ExportView(**values, source_name=source_name, options=ExportOptions(**export.options))
+
+
+def _fields(
+    session: Session,
+    wanted: Sequence[ColumnElement[bool]],
+    chosen: MetadataSet,
+    extension: str | None,
+) -> list[str]:
+    """The keys of the fields that all pages have, and of others with a value, such as those for a
+    type of content. In the order of the set, and at the end what only an older version had."""
+    definition = SetDefinition.model_validate(chosen.definition)
+    entry = func.json_each(RecordMetadata.values).table_valued("key")
+    query = select(entry.c.key).distinct().select_from(RecordMetadata).join(Record).join(Page)
+    found = set(session.scalars(query.join(entry, true()).where(*wanted)))
+    always = {one.key for one in definition.fields_for(extension)}
+    every = (*definition.fields, *(one for more in definition.extensions for one in more.fields))
+    known = dict.fromkeys(one.key for one in every if one.key in found | always)
+    return [*known, *sorted(found - known.keys())]
 
 
 def _columns(session: Session, wanted: Sequence[ColumnElement[bool]]) -> list[str]:
