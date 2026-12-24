@@ -8,7 +8,8 @@ the secret key before a port opens. ``/ready``
    (a second signal ends this wait early);
 2. the public server stops accepting connections and gives requests in flight
    ``GRACEFUL_SHUTDOWN_SECONDS`` to finish; at the same time the dispatcher of the queue stops
-   (at most 8 s), and the batches at the workers are taken up again at the next start;
+   (at most 8 s), and the batches at the workers are taken up again at the next start. An export
+   in work is broken off and begins again at the next start;
 3. the internal server stops, so ``/health`` and ``/metrics`` answer until the end.
 
 The compose files give this 30 s (``stop_grace_period``) before Docker kills the container; a
@@ -36,6 +37,7 @@ from harvester.db import (
     migrate,
     prepare_data_dir,
 )
+from harvester.exports.service import ExportService
 from harvester.internal import Readiness, create_internal_app
 from harvester.logging import configure_logging
 from harvester.queue.dispatcher import Dispatcher
@@ -145,6 +147,7 @@ async def _serve(
 async def _run(settings: Settings, database: Database, secrets: SecretBox) -> None:
     app = create_public_app(settings, database, secrets)
     dispatcher: Dispatcher = app.state.dispatcher
+    exports: ExportService = app.state.exports
     readiness = Readiness(lambda: dispatcher.healthy)
     public = _server(app, settings.public_host, settings.public_port, readiness)
     internal = _server(
@@ -154,9 +157,13 @@ async def _run(settings: Settings, database: Database, secrets: SecretBox) -> No
         settings.internal_host,
         settings.internal_port,
     )
-    await _serve(
-        public, internal, readiness, dispatcher, drain_seconds=settings.shutdown_drain_seconds
-    )
+    exports.start()
+    try:
+        await _serve(
+            public, internal, readiness, dispatcher, drain_seconds=settings.shutdown_drain_seconds
+        )
+    finally:
+        exports.stop()  # nothing else runs any more, so it may block
 
 
 def main() -> None:

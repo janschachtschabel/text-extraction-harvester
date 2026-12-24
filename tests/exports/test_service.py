@@ -1,0 +1,464 @@
+"""Exports from the order to the file, with the real thread."""
+
+import csv
+import errno
+import json
+import shutil
+import subprocess
+import sys
+import time
+import zipfile
+from collections.abc import Callable, Iterator
+from datetime import timedelta
+from pathlib import Path
+from typing import Any, NamedTuple
+
+import pytest
+from sqlalchemy import insert, update
+
+from conftest import Clock
+from harvester.app import create_public_app
+from harvester.db import Database
+from harvester.exports import service as module
+from harvester.exports.service import ExportNotFoundError, ExportService, ExportView
+from harvester.exports.writers import ExportOptions
+from harvester.queue.models import Run, Task
+from harvester.records.models import Record
+from harvester.records.service import store_result
+from harvester.secrets import SecretBox
+from harvester.settings import Settings
+from harvester.sources.errors import SourceNotFoundError
+from harvester.sources.service import FoundPage, SourceDraft, SourceService
+from processes import environment, running
+from queue_tools import bad, good
+from sourcing import add_users
+
+SITE = "https://example.org/"
+type MakeExports = Callable[[], ExportService]
+
+
+@pytest.fixture
+def sources(database: Database, clock: Clock) -> SourceService:
+    add_users(database)
+    return SourceService(database, clock)
+
+
+@pytest.fixture
+def source_id(database: Database, clock: Clock, sources: SourceService) -> int:
+    """The list "Schöne Liste" with the pages 1 to 4, which have records."""
+    source_id = sources.create(SourceDraft("list", name="Schöne Liste"), 1)
+    pages = [FoundPage(f"{SITE}{n}", "file", extra={"Fach": f"F{n}"}) for n in range(1, 5)]
+    sources.replace_list(source_id, pages)
+    add_records(database, clock, source_id, range(1, 5))
+    return source_id
+
+
+def add_records(database: Database, clock: Clock, source_id: int, pages: range) -> None:
+    now = clock()
+    with database.write() as session:
+        session.execute(
+            insert(Record),
+            [
+                {
+                    **{"page_id": page_id, "source_id": source_id, "status": "new"},
+                    **{"state": "success", "title": f"Title {page_id}", "word_count": 1},
+                    **{"format": "markdown", "content_hash": "-", "content": f"Text {page_id}"},
+                    **{"warnings": [], "page_data": {"description": "D"}},
+                    **{"first_read_at": now, "last_changed_at": now, "last_checked_at": now},
+                }
+                for page_id in pages
+            ],
+        )
+
+
+@pytest.fixture
+def make_exports(database: Database, clock: Clock, tmp_path: Path) -> Iterator[MakeExports]:
+    made: list[ExportService] = []
+
+    def make() -> ExportService:
+        made.append(ExportService(database, tmp_path, clock, timedelta(days=30)))
+        return made[-1]
+
+    yield make
+    for exports in made:
+        exports.stop()
+
+
+@pytest.fixture
+def exports(make_exports: MakeExports) -> ExportService:
+    exports = make_exports()
+    exports.start()
+    return exports
+
+
+def until(condition: Callable[[], object]) -> None:
+    deadline = time.monotonic() + 10
+    while not condition():
+        assert time.monotonic() < deadline
+        time.sleep(0.005)
+
+
+def finished(exports: ExportService, export_id: int) -> ExportView:
+    def view() -> ExportView:
+        return next(one for one in exports.list_exports() if one.id == export_id)
+
+    until(lambda: view().state in ("ready", "failed"))
+    return view()
+
+
+def built(exports: ExportService, source_id: int, format: Any = "json", **options: Any) -> Path:
+    export_id = exports.begin(source_id, format, ExportOptions(**options), 1)
+    assert finished(exports, export_id).state == "ready"
+    return exports.file(export_id)[0]
+
+
+def urls(path: Path) -> list[str]:
+    return [one["url"].removeprefix(SITE) for one in json.loads(path.read_bytes())["records"]]
+
+
+def names(tmp_path: Path) -> list[str]:
+    return sorted(path.name for path in (tmp_path / "exports").iterdir())
+
+
+class _Usage(NamedTuple):
+    free: int
+
+
+def on_every_piece(monkeypatch: pytest.MonkeyPatch, action: Callable[[], object]) -> None:
+    """Read one record at a time, and call ``action`` before each."""
+    monkeypatch.setattr(module, "_CHUNK", 1)
+
+    def usage(_: object) -> _Usage:
+        action()
+        return _Usage(10**12)
+
+    monkeypatch.setattr(shutil, "disk_usage", usage)
+
+
+def test_an_export(
+    database: Database, clock: Clock, source_id: int, exports: ExportService
+) -> None:
+    export_id = exports.begin(source_id, "json", ExportOptions(content=False), 2)
+    view = finished(exports, export_id)
+
+    path, name = exports.file(export_id)
+    assert name == view.file_name == "schoene-liste-2026-12-24.json"
+    assert (view.state, view.rows, view.size) == ("ready", 4, path.stat().st_size)
+    assert (view.source_id, view.source_name, view.created_by) == (source_id, "Schöne Liste", 2)
+    assert view.options == ExportOptions(content=False)
+    assert (view.created_at, view.finished_at) == (clock(), clock())
+    assert view.expires_at == clock() + timedelta(days=30)
+    document = json.loads(path.read_bytes())
+    assert (document["source"], document["run"], document["count"]) == ("Schöne Liste", None, 4)
+    first = document["records"][0]
+    assert first["url"] == SITE + "1"
+    assert first["first_seen"] == first["last_checked"] == first["last_changed"] == "2026-12-24"
+    assert first["page"]["description"] == "D"
+    assert first["import"] == {"Fach": "F1"}
+    assert "content" not in first
+
+
+def test_every_format(source_id: int, exports: ExportService) -> None:
+    lines = built(exports, source_id, "jsonl").read_text("utf-8").splitlines()
+    assert [json.loads(line)["content"] for line in lines] == [f"Text {n}" for n in range(1, 5)]
+    with built(exports, source_id, "csv", separator=",").open(
+        newline="", encoding="utf-8-sig"
+    ) as f:
+        assert [row["import.Fach"] for row in csv.DictReader(f)] == ["F1", "F2", "F3", "F4"]
+    with zipfile.ZipFile(built(exports, source_id, "zip")) as archive:
+        assert len(archive.namelist()) == 5
+
+
+def test_a_name_without_letters(
+    sources: SourceService, source_id: int, exports: ExportService
+) -> None:
+    other = sources.create(SourceDraft("list", name="漢字"), 1)
+    export_id = exports.begin(other, "csv", ExportOptions(), 1)
+
+    view = finished(exports, export_id)
+    assert (view.file_name, view.rows) == ("export-2026-12-24.csv", 0)
+
+
+def test_which_records(sources: SourceService, source_id: int, exports: ExportService) -> None:
+    """Selected is what "read" would read: neither unticked pages nor those that are gone."""
+    sources.decide_pages(source_id, [2], take=False)
+    sources.replace_list(source_id, [FoundPage(f"{SITE}{n}", "file") for n in (1, 2, 4)])
+
+    assert urls(built(exports, source_id)) == ["1", "4"]
+    assert urls(built(exports, source_id, only="all")) == ["1", "2", "3", "4"]
+
+
+def test_a_failed_second_reading_keeps_the_record(
+    database: Database, clock: Clock, source_id: int, exports: ExportService
+) -> None:
+    with database.write() as session:
+        run = Run(
+            **{"title": "R", "kind": "harvest", "state": "active", "contract": False},
+            **{"options": {"format": "markdown"}, "pages_per_minute": 1, "pages_at_once": 1},
+            **{"created_at": clock(), "source_id": source_id},
+        )
+        session.add(run)
+        session.flush()
+        clock.advance(days=1)
+        for page_id, result in ((1, good()), (2, bad())):
+            task = Task(run_id=run.id, page_id=page_id, finished_at=clock())
+            store_result(session, task, result)
+
+    document = json.loads(built(exports, source_id).read_bytes())
+    first, second, *_ = document["records"]
+    assert document["run"] == 1
+    assert (first["status"], first["last_checked"]) == ("changed", "2026-12-25")
+    assert (second["content"], second["last_checked"]) == ("Text 2", "2026-12-24")
+
+
+def test_an_export_while_a_run_writes(
+    database: Database,
+    clock: Clock,
+    source_id: int,
+    exports: ExportService,
+    sources: SourceService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """It has the state of its beginning, and the writer does not wait."""
+    pages = [FoundPage(f"{SITE}{n}", "file") for n in range(1, 9)]
+    sources.replace_list(source_id, pages)
+    left = iter(range(5, 9))
+
+    def write() -> None:
+        page_id = next(left)
+        add_records(database, clock, source_id, range(page_id, page_id + 1))
+        with database.write() as session:
+            session.execute(update(Record).values(content=f"New {page_id}"))
+
+    on_every_piece(monkeypatch, write)
+    document = json.loads(built(exports, source_id).read_bytes())
+
+    assert document["count"] == len(document["records"]) == 4
+    assert [one["content"] for one in document["records"]] == [f"Text {n}" for n in range(1, 5)]
+
+
+def test_the_disk_is_full(
+    source_id: int, exports: ExportService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It ends before nothing is left, since the database needs some space too."""
+    with monkeypatch.context() as patch:
+        patch.setattr(shutil, "disk_usage", lambda _: _Usage(10**6))
+        view = finished(exports, exports.begin(source_id, "zip", ExportOptions(), 1))
+        assert (view.state, view.error_code, view.file_name) == ("failed", "disk_full", None)
+
+        def full(*_: object) -> None:
+            raise OSError(errno.ENOSPC, "No space left on device")
+
+        patch.setitem(module._WRITERS, "json", full)
+        view = finished(exports, exports.begin(source_id, "json", ExportOptions(), 1))
+        assert view.error_code == "disk_full"
+    assert names(tmp_path) == []
+    with pytest.raises(ExportNotFoundError):
+        exports.file(view.id)
+
+    built(exports, source_id)  # the next one is not affected
+
+
+def test_an_error(
+    source_id: int, exports: ExportService, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(module._WRITERS, "json", lambda *_: 1 / 0)
+
+    view = finished(exports, exports.begin(source_id, "json", ExportOptions(), 1))
+
+    assert (view.state, view.error_code) == ("failed", "internal_error")
+    assert view.expires_at is not None
+    assert names(tmp_path) == []
+
+
+def test_a_restart_begins_again(
+    database: Database,
+    source_id: int,
+    make_exports: MakeExports,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = make_exports()
+    with monkeypatch.context() as patch:
+        on_every_piece(patch, first._stopping.set)
+        broken_off = first.begin(source_id, "json", ExportOptions(), 1)
+        waiting = first.begin(source_id, "csv", ExportOptions(), 1)
+        first.start()
+        until(lambda: not first.running)
+    assert names(tmp_path) == []
+    assert [one.state for one in first.list_exports()] == ["waiting", "running"]
+    (tmp_path / "exports" / f"{broken_off}.part").touch()  # as after a crash
+
+    second = make_exports()
+    second.start()
+
+    assert finished(second, broken_off).state == "ready"
+    assert finished(second, waiting).state == "ready"
+    assert names(tmp_path) == [f"{broken_off}.json", f"{waiting}.csv"]
+
+
+def test_expired_exports_go(
+    clock: Clock, source_id: int, exports: ExportService, tmp_path: Path
+) -> None:
+    export_id = exports.begin(source_id, "json", ExportOptions(), 1)
+    finished(exports, export_id)
+    clock.advance(days=30)
+
+    with pytest.raises(ExportNotFoundError):  # at once, not only after the next sweep
+        exports.file(export_id)
+    exports.wake()
+    until(lambda: not exports.list_exports())
+    until(lambda: not names(tmp_path))
+
+
+def test_files_and_rows_belong_together(
+    database: Database, source_id: int, make_exports: MakeExports, tmp_path: Path
+) -> None:
+    """After a crash, or a restore, which brings back the rows of exports but no files."""
+    first = make_exports()
+    first.start()
+    kept, lost, other = (built(first, source_id) for _ in range(3))
+    first.stop()
+    lost.unlink()
+    other.write_bytes(b"of another installation")
+    (tmp_path / "exports" / "99.json").touch()
+
+    second = make_exports()
+    second.start()
+
+    until(lambda: names(tmp_path) == [kept.name])
+    until(lambda: len(second.list_exports()) == 1)
+
+
+def test_removing_an_export(source_id: int, exports: ExportService, tmp_path: Path) -> None:
+    export_id = exports.begin(source_id, "json", ExportOptions(), 1)
+    finished(exports, export_id)
+
+    exports.remove(export_id)
+
+    assert names(tmp_path) == []
+    assert exports.list_exports() == []
+    for call in (exports.file, exports.remove):
+        with pytest.raises(ExportNotFoundError):
+            call(export_id)
+
+
+def test_removing_an_export_in_work(
+    source_id: int, make_exports: MakeExports, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    exports = make_exports()
+    export_id = exports.begin(source_id, "json", ExportOptions(), 1)
+    removed: list[int] = []
+
+    def remove() -> None:
+        if not removed:
+            removed.append(export_id)
+            exports.remove(export_id)
+
+    on_every_piece(monkeypatch, remove)
+    exports.start()
+    built(exports, source_id)
+
+    assert removed
+    assert names(tmp_path) == [f"{export_id + 1}.json"]
+
+
+def test_the_list(
+    clock: Clock, sources: SourceService, source_id: int, exports: ExportService
+) -> None:
+    other = sources.create(SourceDraft("list", name="Other"), 1)
+    first, second, third = (
+        exports.begin(one, "json", ExportOptions(), 1) for one in (source_id, other, source_id)
+    )
+
+    assert [one.id for one in exports.list_exports()] == [third, second, first]
+    assert [one.id for one in exports.list_exports(source_id)] == [third, first]
+
+
+def test_a_source_that_does_not_exist(source_id: int, exports: ExportService) -> None:
+    with pytest.raises(SourceNotFoundError):
+        exports.begin(99, "json", ExportOptions(), 1)
+
+
+def test_the_files_go_with_the_source(
+    database: Database, secrets: SecretBox, clock: Clock, source_id: int, tmp_path: Path
+) -> None:
+    """As the app wires both services."""
+    settings = Settings(data_dir=tmp_path, export_days=2)
+    state = create_public_app(settings, database, secrets, now=clock).state
+    exports: ExportService = state.exports
+    exports.start()
+    try:
+        path = built(exports, source_id)
+        assert exports.list_exports()[0].expires_at == clock() + timedelta(days=2)
+        state.sources.remove(source_id)
+        until(lambda: not path.exists())
+    finally:
+        exports.stop()
+
+
+def test_the_server_runs_it(
+    database: Database, source_id: int, make_exports: MakeExports, tmp_path: Path
+) -> None:
+    exports = make_exports()  # never started here, so only the server can build the file
+    export_id = exports.begin(source_id, "json", ExportOptions(), 1)
+    env = environment(DATA_DIR=str(tmp_path), EXPORT_DAYS="365")
+
+    with running(env) as process:
+        assert finished(exports, export_id).state == "ready"
+        process.terminate()
+        assert process.wait(10) == 0
+
+
+_LARGE = """
+import sys
+from datetime import timedelta
+from pathlib import Path
+import harvester.app
+from harvester.db import Database, create_db_engine, utcnow
+from harvester.exports.service import ExportService
+from harvester.exports.writers import ExportOptions
+
+def peak():
+    status = Path("/proc/self/status").read_text()
+    return int(status.split("VmHWM:")[1].split()[0]) / 1024
+
+folder = Path(sys.argv[1])
+exports = ExportService(Database(create_db_engine(folder / "harvester.db")), folder, utcnow,
+                        timedelta(days=1))
+exports.list_exports()
+before = peak()
+for format in ("json", "jsonl", "csv", "zip"):
+    exports.begin(1, format, ExportOptions(), 1)
+exports.start()
+while any(one.state in ("waiting", "running") for one in exports.list_exports()):
+    exports._stopping.wait(0.05)
+exports.stop()
+assert [one.rows for one in exports.list_exports()] == [20_000] * 4, exports.list_exports()
+print(peak() - before)
+"""
+
+
+def test_the_memory_for_20_000_records(
+    database: Database, clock: Clock, source_id: int, sources: SourceService, tmp_path: Path
+) -> None:
+    pages = [FoundPage(f"{SITE}{n}", "file") for n in range(1, 20_001)]
+    sources.replace_list(source_id, pages)
+    add_records(database, clock, source_id, range(5, 20_001))
+    with database.write() as session:
+        text = "".join(f"word{n} " for n in range(600))[:5000]
+        session.execute(update(Record).values(content=Record.title + text))
+    database.engine.dispose()
+
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", _LARGE, tmp_path],
+        capture_output=True,
+        text=True,
+        timeout=100,
+        check=False,
+    )
+
+    assert done.returncode == 0, done.stderr
+    more = float(done.stdout.splitlines()[-1])
+    assert (tmp_path / "exports" / "1.json").stat().st_size > 100_000_000
+    assert more < 100, more

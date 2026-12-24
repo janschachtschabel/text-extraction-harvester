@@ -41,6 +41,7 @@ class Settings(BaseSettings):
     # The first setup is open this long after a start, while no account exists.
     setup_window_minutes: int = Field(default=60, ge=1, le=1440)
     session_days: int = Field(default=14, ge=1, le=90)  # a login lasts this long
+    export_days: int = Field(default=30, ge=1, le=365)  # then a built file is deleted
     ui_default_language: Literal["de", "en"] = "de"
 
     @field_validator("log_level", mode="before")

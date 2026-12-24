@@ -22,6 +22,7 @@ def test_defaults() -> None:
         "setup_code": None,
         "setup_window_minutes": 60,
         "session_days": 14,
+        "export_days": 30,
         "ui_default_language": "de",
     }
     assert settings.database_path == Path("data/harvester.db")
@@ -70,6 +71,8 @@ def test_blanks_around_the_setup_code_do_not_count(
         ("SETUP_WINDOW_MINUTES", "1441"),
         ("SESSION_DAYS", "0"),
         ("SESSION_DAYS", "91"),
+        ("EXPORT_DAYS", "0"),
+        ("EXPORT_DAYS", "366"),
         ("PUBLIC_PORT", "70000"),
         ("LOG_LEVEL", "LOUD"),
         ("LOG_FORMAT", "xml"),

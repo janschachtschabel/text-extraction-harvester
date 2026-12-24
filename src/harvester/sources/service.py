@@ -357,9 +357,17 @@ _REFRESH: Final = (
 class SourceService:
     """All rules about sources. Safe to use from several threads."""
 
-    def __init__(self, database: Database, now: Callable[[], datetime]) -> None:
+    def __init__(
+        self,
+        database: Database,
+        now: Callable[[], datetime],
+        *,
+        on_removed: Callable[[], None] = lambda: None,
+    ) -> None:
+        """``on_removed`` is called after a source is gone, for what lies outside the database."""
         self._database = database
         self._now = now
+        self._on_removed = on_removed
         self._queue = QueueStore(database, now)
 
     # Sources
@@ -422,6 +430,7 @@ class SourceService:
                     execution_options={"synchronize_session": False},
                 )
         _log.info("source_removed", source_id=source_id)
+        self._on_removed()
 
     # Pages
 

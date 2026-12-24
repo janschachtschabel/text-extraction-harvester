@@ -103,6 +103,7 @@ Du kannst alles lassen, wie es ist. Um eine Einstellung zu ändern, trage sie al
 | `SETUP_CODE` | leer | Geheim. Der Code, nach dem die erste Seite fragt |
 | `SETUP_WINDOW_MINUTES` | `60` | Wie viele Minuten nach einem Start sich der Hauptadmin anlegen lässt (1 bis 1440) |
 | `SESSION_DAYS` | `14` | Wie viele Tage eine Anmeldung gilt (1 bis 90) |
+| `EXPORT_DAYS` | `30` | Wie viele Tage eine Datei zum Herunterladen auf dem Server bleibt (1 bis 365) |
 | `UI_DEFAULT_LANGUAGE` | `de` | `de` oder `en`, für Browser, die keins von beiden wünschen |
 | `LOG_LEVEL` | `INFO` | Wie viel im Log steht: `DEBUG`, `INFO`, `WARNING`, `ERROR` oder `CRITICAL` |
 | `LOG_FORMAT` | `json` | `json` oder `text` |
@@ -143,8 +144,9 @@ ersetze ihren Text im Docker Manager durch den [aktuellen](../../../docker-compo
 ## Sicherung
 
 Alle Daten liegen in einem Docker-Volume. Wer das Projekt samt Volume löscht, löscht die Daten. Eine
-Sicherung ist eine einzige Datei, in der alles steckt. Die folgenden Befehle laufen im Ordner des
-Projekts. Öffne bei Hostinger die Webkonsole des VPS und wechsle zuerst dorthin:
+Sicherung ist eine einzige Datei, in der alles steckt, außer den Dateien zum Herunterladen: Die
+kannst du jederzeit neu erstellen. Die folgenden Befehle laufen im Ordner des Projekts. Öffne bei
+Hostinger die Webkonsole des VPS und wechsle zuerst dorthin:
 
 ```bash
 cd /docker/text-extraction-harvester

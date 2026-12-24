@@ -1,0 +1,344 @@
+"""Builds the files that users download, one after the other in a thread of its own.
+
+A file is built under another name, renamed when it is whole, and only then is its row ``ready``.
+After a crash the next start therefore finds rows to begin again and files that belong to no row.
+
+    exports.start()     # after the migration
+    exports.stop()      # what is in work begins again at the next start
+
+The other methods use the database and block, so async code calls them in a thread.
+"""
+
+import errno
+import os
+import shutil
+from collections.abc import Callable, Iterator, Sequence
+from dataclasses import asdict, dataclass
+from datetime import datetime, timedelta
+from pathlib import Path
+from threading import Event, Thread
+from typing import Any, BinaryIO, Final, Literal
+
+import structlog
+from sqlalchemy import ColumnElement, delete, func, select, update
+from sqlalchemy.orm import Session
+
+from harvester.db import Database
+from harvester.exports.models import Export
+from harvester.exports.writers import (
+    ExportHead,
+    ExportOptions,
+    ExportRecord,
+    slug,
+    write_csv,
+    write_json,
+    write_jsonl,
+    write_zip,
+)
+from harvester.queue.models import Run
+from harvester.records.models import Record
+from harvester.records.service import TITLE, page_fields
+from harvester.sources.errors import SourceNotFoundError
+from harvester.sources.models import Page, Source
+
+type ExportFormat = Literal["json", "jsonl", "csv", "zip"]
+type ExportState = Literal["waiting", "running", "ready", "failed"]
+type ExportProblem = Literal["disk_full", "internal_error"]
+
+TIDY_EVERY: Final = 3600.0  # seconds
+TRY_AGAIN: Final = 60.0  # seconds after an error outside of an export, such as a locked database
+_KEEP_FREE: Final = 100_000_000  # bytes on the disk, for the database
+_CHUNK: Final = 200  # records; between two of them it looks at the disk and for a stop
+_WRITERS: Final = {
+    "json": write_json,
+    "jsonl": write_jsonl,
+    "csv": write_csv,
+    "zip": write_zip,
+}
+
+_log = structlog.get_logger(__name__)
+
+
+class ExportNotFoundError(Exception):
+    """There is no such export, or it has no file (yet, or any more)."""
+
+    def __init__(self) -> None:
+        super().__init__("no such export")
+
+
+class _StoppedError(Exception):
+    """The service stops while an export is in work."""
+
+
+@dataclass(frozen=True)
+class ExportView:
+    id: int
+    source_id: int
+    source_name: str
+    format: ExportFormat
+    options: ExportOptions
+    state: ExportState
+    file_name: str | None  # for the user, once it is ready, as are the next two
+    size: int | None  # bytes
+    rows: int | None
+    error_code: ExportProblem | None
+    created_by: int | None
+    created_at: datetime
+    finished_at: datetime | None
+    expires_at: datetime | None  # then it is deleted, also a failed one
+
+
+class ExportService:
+    """Safe to use from several threads."""
+
+    def __init__(
+        self, database: Database, data_dir: Path, now: Callable[[], datetime], keep: timedelta
+    ) -> None:
+        self._database = database
+        self._folder = data_dir / "exports"
+        self._now = now
+        self._keep = keep
+        self._wake = Event()
+        self._stopping = Event()
+        # A daemon, so that it never holds up the end of the process.
+        self._thread = Thread(target=self._work, name="exports", daemon=True)
+
+    # For the server
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stopping.set()
+        self._wake.set()
+        if self.running:
+            self._thread.join(timeout=5)
+
+    @property
+    def running(self) -> bool:
+        return self._thread.is_alive()
+
+    # For the pages
+
+    def begin(self, source_id: int, format: ExportFormat, options: ExportOptions, by: int) -> int:
+        """Order a file; the state in ``list_exports`` says when it is ready."""
+        with self._database.write() as session:
+            if session.get(Source, source_id) is None:
+                raise SourceNotFoundError
+            export = Export(
+                source_id=source_id,
+                format=format,
+                options=asdict(options),
+                state="waiting",
+                created_by=by,
+                created_at=self._now(),
+            )
+            session.add(export)
+        _log.info("export_ordered", export_id=export.id, source_id=source_id, format=format)
+        self.wake()
+        return export.id
+
+    def list_exports(self, source_id: int | None = None) -> list[ExportView]:
+        """The newest first."""
+        query = select(Export, Source.name).join(Source).order_by(Export.id.desc())
+        if source_id is not None:
+            query = query.where(Export.source_id == source_id)
+        with self._database.read() as session:
+            return [_view(export, name) for export, name in session.execute(query)]
+
+    def file(self, export_id: int) -> tuple[Path, str]:
+        """The file, and the name under which the user gets it."""
+        with self._database.read() as session:
+            export = session.get(Export, export_id)
+        if (
+            export is None
+            or export.file_name is None
+            or export.expires_at is None
+            or export.expires_at <= self._now()
+        ):
+            raise ExportNotFoundError
+        path = self._path(export)
+        if not path.is_file():
+            raise ExportNotFoundError
+        return path, export.file_name
+
+    def remove(self, export_id: int) -> None:
+        """Delete an export and its file, in any state."""
+        with self._database.write() as session:
+            export = session.get(Export, export_id)
+            if export is None:
+                raise ExportNotFoundError
+            session.delete(export)
+        self._path(export).unlink(missing_ok=True)
+        _log.info("export_removed", export_id=export_id)
+
+    def wake(self) -> None:
+        """Look for orders, and for files that are not needed any more."""
+        self._wake.set()
+
+    def _path(self, export: Export) -> Path:
+        return self._folder / f"{export.id}.{export.format}"
+
+    # The thread
+
+    def _work(self) -> None:
+        while not self._stopping.is_set():
+            self._wake.clear()
+            pause = TIDY_EVERY
+            try:
+                self._tidy()
+                while not self._stopping.is_set() and (export := self._next()) is not None:
+                    self._build(export)
+            except Exception:
+                _log.exception("exports_failed", again_in_seconds=TRY_AGAIN)
+                pause = TRY_AGAIN
+            if not self._stopping.is_set():
+                self._wake.wait(pause)
+
+    def _tidy(self) -> None:
+        """Make rows and files agree. Nothing is in work meanwhile, since the same thread builds
+        the files."""
+        self._folder.mkdir(mode=0o700, exist_ok=True)
+        with self._database.write() as session:
+            session.execute(delete(Export).where(Export.expires_at <= self._now()))
+            ready = session.scalars(select(Export).where(Export.state == "ready")).all()
+            wanted = set()
+            for export in ready:
+                path = self._path(export)
+                # A restored backup brings rows without a file, or with that of another export.
+                if path.is_file() and path.stat().st_size == export.size:
+                    wanted.add(path)
+                else:
+                    session.delete(export)
+        for path in self._folder.iterdir():
+            if path not in wanted and path.is_file():
+                path.unlink()
+                _log.info("export_file_removed", file=path.name)
+
+    def _next(self) -> Export | None:
+        """The oldest order. One that is ``running`` was broken off."""
+        with self._database.write() as session:
+            export = session.scalars(
+                select(Export)
+                .where(Export.state.in_(("waiting", "running")))
+                .order_by(Export.id)
+                .limit(1)
+            ).one_or_none()
+            if export is not None:
+                export.state = "running"
+        return export
+
+    def _build(self, export: Export) -> None:
+        part, path = self._folder / f"{export.id}.part", self._path(export)
+        try:
+            with part.open("wb") as target:
+                values = self._write(export, target)
+                target.flush()
+                os.fsync(target.fileno())
+            part.rename(path)
+            values |= {"state": "ready", "size": path.stat().st_size}
+        except _StoppedError:
+            part.unlink()
+            return
+        except Exception as error:
+            part.unlink(missing_ok=True)  # first, since the database may need the space
+            full = isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT)
+            code: ExportProblem = "disk_full" if full else "internal_error"
+            _log.error("export_failed", export_id=export.id, code=code, exc_info=not full)
+            values = {"state": "failed", "error_code": code}
+        now = self._now()
+        with self._database.write() as session:
+            known = session.scalar(
+                update(Export)
+                .where(Export.id == export.id)
+                .values(values | {"finished_at": now, "expires_at": now + self._keep})
+                .returning(Export.id)
+            )
+        if known is None:  # removed meanwhile, alone or with its source
+            path.unlink(missing_ok=True)
+        elif values["state"] == "ready":
+            _log.info("export_ready", export_id=export.id, rows=values["rows"], size=values["size"])
+
+    def _write(self, export: Export, target: BinaryIO) -> dict[str, Any]:
+        """Write the file from one state of the database, whatever is stored meanwhile."""
+        options, now = ExportOptions(**export.options), self._now()
+        wanted = [Page.source_id == export.source_id]
+        if options.only == "selected":
+            wanted += [Page.decision == "selected", Page.gone_at.is_(None)]
+        with self._database.read() as session:
+            source = session.get(Source, export.source_id)
+            if source is None:
+                raise SourceNotFoundError
+            query = select(Page.id).join(Record).where(*wanted).order_by(Page.id)
+            page_ids = session.scalars(query).all()
+            head = ExportHead(
+                source=source.name,
+                run=session.scalar(select(func.max(Run.id)).where(Run.source_id == source.id)),
+                exported_at=now,
+                count=len(page_ids),
+                columns=_columns(session, wanted),
+            )
+            records = self._records(session, page_ids)
+            _WRITERS[export.format](records, head, target, options)
+        name = f"{slug(source.name) or 'export'}-{now:%Y-%m-%d}.{export.format}"
+        return {"rows": len(page_ids), "file_name": name}
+
+    def _records(self, session: Session, page_ids: Sequence[int]) -> Iterator[ExportRecord]:
+        for start in range(0, len(page_ids), _CHUNK):
+            if self._stopping.is_set():
+                raise _StoppedError
+            if shutil.disk_usage(self._folder).free < _KEEP_FREE:
+                raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+            query = (
+                select(Record, TITLE, Page.url, Page.first_seen_at, Page.extra)
+                .join_from(Record, Page)
+                .where(Page.id.in_(page_ids[start : start + _CHUNK]))
+                .order_by(Page.id)
+                .execution_options(yield_per=20)  # a text can be large
+            )
+            for record, title, url, first_seen_at, extra in session.execute(query):
+                yield ExportRecord(
+                    url=url,
+                    final_url=record.final_url,
+                    title=title,
+                    status=record.status,
+                    state=record.state,
+                    first_seen=_day(first_seen_at),
+                    last_checked=_day(record.last_checked_at),
+                    last_changed=_day(record.last_changed_at),
+                    content_format=record.format,
+                    content=record.content,
+                    language=record.language,
+                    word_count=record.word_count,
+                    page=page_fields(record.page_data),
+                    imported=extra or {},
+                )
+
+
+def _view(export: Export, source_name: str) -> ExportView:
+    values = {
+        name: getattr(export, name)
+        for name in ExportView.__dataclass_fields__
+        if name not in ("source_name", "options")
+    }
+    return ExportView(**values, source_name=source_name, options=ExportOptions(**export.options))
+
+
+def _columns(session: Session, wanted: Sequence[ColumnElement[bool]]) -> list[str]:
+    """The columns of the uploaded files, about in the order they have there: a page brings
+    only those that are filled for it."""
+    cell = func.json_each(Page.extra).table_valued("key", "id")
+    query = (
+        select(cell.c.key)
+        .select_from(Page)
+        .join(Record)
+        .join(cell, Page.extra.is_not(None))
+        .where(*wanted)
+        .group_by(cell.c.key)
+        .order_by(func.max(cell.c.id), func.min(Page.id))
+    )
+    return list(session.scalars(query))
+
+
+def _day(moment: datetime) -> str:
+    return f"{moment:%Y-%m-%d}"

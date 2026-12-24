@@ -7,8 +7,10 @@ from fastapi import FastAPI
 
 from harvester.accounts.service import AccountService
 from harvester.db import Database, utcnow
+from harvester.exports.service import ExportService
 from harvester.queue.dispatcher import Dispatcher
 from harvester.queue.store import QueueStore
+from harvester.records.service import RecordService, store_result
 from harvester.secrets import SecretBox
 from harvester.settings import Settings
 from harvester.sources.service import SourceService
@@ -44,8 +46,13 @@ def create_public_app(
     workers = app.state.workers = WorkerService(database, secrets, now)
     queue = app.state.queue = QueueStore(database, now)
     # The server starts and stops it. Where it does not run, runs only wait.
-    app.state.dispatcher = Dispatcher(database, workers, queue, now=now)
-    app.state.sources = SourceService(database, now)
+    app.state.dispatcher = Dispatcher(database, workers, queue, store_result, now=now)
+    # The server starts and stops this one, too.
+    exports = app.state.exports = ExportService(
+        database, settings.data_dir, now, keep=timedelta(days=settings.export_days)
+    )
+    app.state.sources = SourceService(database, now, on_removed=exports.wake)
+    app.state.records = RecordService(database)
     app.state.kept_keys = KeptKeys(now)
 
     add_ui(app)
