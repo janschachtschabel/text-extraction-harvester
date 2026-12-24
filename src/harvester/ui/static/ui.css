@@ -2207,6 +2207,10 @@ form:has(#take-all:checked) .only-fitting {
   white-space: nowrap;
 }
 
+.tiles h3 + p:has(> .pill) {
+  margin-bottom: 8px;
+}
+
 .tiles .holds {
   margin-bottom: 20px;
 }
@@ -2220,7 +2224,7 @@ form:has(#take-all:checked) .only-fitting {
   gap: 12px 24px;
 }
 
-.set-card > div,
+.set-card > div:first-child,
 .set-head > div:first-child {
   flex: 1 1 320px;
   min-width: 0;
@@ -2470,6 +2474,13 @@ form:has(#take-all:checked) .only-fitting {
 /* The metadata of a source and of a page */
 .set-choices .choice {
   padding: 10px 0;
+}
+
+.choice-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 10px;
 }
 
 .set-choices .choice label {

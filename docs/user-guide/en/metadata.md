@@ -8,13 +8,16 @@ shows how you say which ones you get, and how you check and improve them.
 ## Choose a set
 
 A set is a collection of fields. You choose it in the third step of a new source, and later at the
-source under "Metadata".
+source under "Metadata". The harvester brings three templates; your own sets stand before them in the choice.
 
 | Set | What for |
 |---|---|
-| Page data only | What a page says itself, such as title, description and licence. Good to begin with |
+| Page data only | What a page says itself, such as title, description and licence |
 | WLO Basic | Also subject, type of content and more, as WirLernenOnline needs them. Good for learning resources |
 | WLO Basic with extensions | Also fields of their own for events, persons, organisations and more |
+
+A new source has the default set already, and you can choose another one. At first the default is "WLO
+Basic". An admin [can change that](#what-admins-decide).
 
 What a page does not say stays empty. AI can fill such fields; you switch it on at the source. How that
 works and what it costs is in [Fill empty fields with AI](llm.md).
@@ -94,6 +97,16 @@ into the list.
 
 Sets belong to everybody: whoever is logged in can use and change them.
 
+### What admins decide
+
+On the page "Metadata" admins have two more buttons:
+
+- **Use as the default for new sources:** every new source gets this set. Sources that are already there keep
+  theirs. The AI stays switched off, so this costs nothing. If the default set is deleted, "Page data
+  only" takes its place.
+- **Hide:** nobody can choose this template for a source any more, not even in the chat. Sources that use it
+  keep it. "Show again" brings it back. The default cannot be hidden.
+
 ### When something changes
 
 When you change a set or the metadata of a source, the results stay as they are at first. The source
@@ -103,7 +116,7 @@ pages are not read again for that.
 ## Lists of your own
 
 Fields such as the subject take only values from a list. Under "Metadata" and "Lists" you see all of
-them. You can copy and change the lists of WLO, or make one of your own, also from a file. Enter other
+them. You can copy and change the lists of the templates, or make one of your own, also from a file. Enter other
 ways to write an entry, such as "Maths" for "Mathematics". Then the Harvester knows these, too.
 
 ## Metadata in the files
@@ -113,5 +126,5 @@ for example "Subject" and "Subject (origin)". If two fields have the same name, 
 number: "Subject 2".
 
 Under "More settings" you leave the origins out, or take the evidence of AI in. For another program you choose identifiers instead of
-words there, and "Technical names" for the columns: then they are called `ccm:taxonid` and
-`ccm:taxonid__origin`, for example. The JSON files always have the technical names.
+words there, and "Technical names" for the columns: then they are called as in the set, with the template
+"WLO Basic" for example `ccm:taxonid` and `ccm:taxonid__origin`. The JSON files always have the technical names.

@@ -1,5 +1,6 @@
 """The chat in the pages, by forms alone: whom it belongs to, what it shows, and its cards."""
 
+import html
 import re
 from collections.abc import Iterator
 from decimal import Decimal
@@ -19,13 +20,13 @@ from harvester.chat.service import EventCode
 from harvester.chat.specs import BY_NAME
 from harvester.db import Database
 from harvester.llm.caller import Cap
-from harvester.metadata.definition import SetDefinition
+from harvester.metadata.definition import SetDefinition, parse_definition
 from harvester.proposals.kinds import Kind
 from harvester.queue.models import Task
 from harvester.queue.store import finish_idle_runs
 from harvester.selection import service as selection_service
 from harvester.sources.models import Page
-from harvester.sources.service import SourceDraft
+from harvester.sources.service import SourceDraft, SourceMetadata
 from harvester.ui import chat_words
 from harvester.ui.i18n import CATALOGUES, LANGUAGES
 from selection.cases import CASES
@@ -435,6 +436,27 @@ def test_the_first_questions_fit_the_source(
     assert questions()[0] == "Warum sind Seiten fehlgeschlagen?"
     assert len(questions()) <= 3
 
+    def about_sets() -> list[str]:
+        return [html.unescape(one) for one in questions() if "Metadaten-Set" in one]
+
+    with database.write() as session:
+        session.execute(update(Page).values(read_state=None))
+    sets = app.state.metadata
+    assert about_sets() == []  # it has the default
+    sources_of(app).change_metadata(source_id, SourceMetadata(None), 1)
+    assert about_sets() == ["Nimm das Metadaten-Set „WLO Basis“"]
+    own = {"fields": [{"key": "a", "label": {"de": "A"}, "type": "text", "origins": ["llm"]}]}
+    mine = sets.create(parse_definition(own), "Rezepte & mehr", "", 1)
+    sets.make_default(mine)
+    assert about_sets() == ["Nimm das Metadaten-Set „Rezepte & mehr“"]
+    sources_of(app).change_metadata(source_id, SourceMetadata(mine), 1)
+    assert about_sets() == []
+    empty = sets.create(SetDefinition(), "Leer", "", 1)
+    sets.make_default(empty)
+    assert about_sets() == []  # it has the one that would be named
+    sources_of(app).change_metadata(source_id, SourceMetadata(empty), 1)
+    assert about_sets() == []  # it has the default
+
     page = german.get("/chats").text
     assert 'data-fill="Erschließe alle Artikel von "' in page
     filled = german.get("/chats?text=Hallo+Welt").text
@@ -454,8 +476,8 @@ def cards(source_id: int) -> dict[Kind, tuple[dict[str, Any], list[str], str]]:
             "/sources/new?start_url=https%3A%2F%2Fneu.example%2Fblog%2F",
         ),
         "metadata": (
-            {"set_id": 2, "extension": None, "llm": True, "cap": "2.5"},
-            ["WLO Basis", "2,50 USD", "KI"],
+            {"set_id": 3, "extension": None, "llm": True, "cap": "2.5"},
+            ["WLO Basis mit Erweiterungen", "2,50 USD", "KI"],
             f"{page}/metadata",
         ),
         "set": (SET_CARD, ["Rezepte", "2 Felder", "Dauer", "Zutaten"], "/metadata"),

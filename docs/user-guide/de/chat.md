@@ -17,7 +17,9 @@ Solange es keine gibt, siehst du den Chat nicht; Admins sehen auf der Startseite
    Du musst nicht warten: Es geht auch weiter, wenn du die Seite verlässt.
 4. Eine Karte zeigt, welche Bereiche der Website dabei sind und welche nicht. Ändere, was nicht stimmt, und
    drücke „Übernehmen“.
-5. Schreib „Nimm WLO Basis und fang an“. Du bekommst eine Karte für die Metadaten und dann eine, die das Lesen startet.
+5. Schreib „Fang an“. Du bekommst eine Karte, die das Lesen startet. Die Quelle hat das Standard-Set für die
+   Metadaten; willst du ein anderes, nenne es, zum Beispiel „Nimm das Set Rezepte und fang an“. Dann kommt zuerst eine
+   Karte für die Metadaten.
 6. Ist alles gelesen, sagt es der Chat. Drücke „Ergebnisse ansehen“. Dort findest du die Texte und kannst sie als
    Datei herunterladen.
 

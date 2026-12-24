@@ -46,7 +46,7 @@ def start(request: Request, user: CurrentUser) -> Response:
     sources = {one.source.id: one.source.name for one in sources_of(request).list_sources()}
     jobs = open_jobs(request, sources)
     # Without a worker nothing that somebody asks for could be done.
-    questions = first_questions(language_of(request))
+    questions = first_questions(request)
     talk = new_talk(request, questions)
     return render(
         request,

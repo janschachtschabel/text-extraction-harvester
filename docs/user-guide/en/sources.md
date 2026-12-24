@@ -62,8 +62,8 @@ says what this costs at most and to which address the titles go.
 ### 3. Choose the metadata
 
 1. Press "Continue with … pages".
-2. Choose a set. It says what you learn about every page. "Page data only" is chosen already and is
-   enough to begin with. For learning resources "WLO Basic" fits.
+2. Choose a set. It says what you learn about every page. The one marked "Default" is chosen already
+   and is enough to begin with.
 3. Press "Continue". You can skip all else on this page and come back to it later.
 
 The guide [Metadata](metadata.md) says more.

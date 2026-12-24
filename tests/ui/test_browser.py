@@ -38,6 +38,7 @@ from harvester.db import Database, create_db_engine, utcnow
 from harvester.llm.models import LlmJob
 from harvester.llm.profiles import ProfileData
 from harvester.llm.runner import LlmRunner
+from harvester.metadata.definition import SetDefinition
 from harvester.previews.models import Preview
 from harvester.queue.dispatcher import Dispatcher
 from harvester.queue.models import Run, Task
@@ -1683,7 +1684,7 @@ def test_a_set_from_a_template(
         page.goto(f"{origin}/metadata/sets/3/field?at=event/schema:location")
         look(page, "field-template")
         page.goto(f"{origin}/metadata")
-        page.locator("#set-3 button").click()
+        page.locator("#set-3 form[action$=copy] button").click()
         expect(page.locator("h1")).to_have_text(
             text("sets.copy_name", name=text("set_template.wlo_full.name"))
         )
@@ -1769,7 +1770,7 @@ def test_a_set_without_a_script(chromium: Browser, sets: tuple[FastAPI, str]) ->
     with browsing(chromium, "en", java_script_enabled=False) as page:
         enter(page, app, origin)
         page.goto(f"{origin}/metadata")
-        page.locator("#set-3 button").click()
+        page.locator("#set-3 form[action$=copy] button").click()
         subject = page.locator('[id="field---ccm:taxonid"]')
         subject.get_by_role("checkbox").click()
         expect(subject.get_by_role("checkbox")).to_have_attribute("aria-checked", "false")
@@ -1792,6 +1793,45 @@ def test_a_set_without_a_script(chromium: Browser, sets: tuple[FastAPI, str]) ->
         yes()
         expect(page.locator("#set-3")).to_be_visible()
         assert len(app.state.metadata.list_sets()) == 3
+
+
+@pytest.mark.parametrize("script", [True, False])
+@pytest.mark.parametrize("width", [1440, 390, 320])
+def test_the_set_for_new_sources(
+    chromium: Browser, sets: tuple[FastAPI, str], width: int, script: bool
+) -> None:
+    """An admin chooses it and hides a template; then a source with few sets and with many."""
+    app, origin = sets
+    app.state.accounts.set_language(1, "de")
+    service = app.state.metadata
+    recipes = service.copy(2, "Rezepte für die Schulküche", 1)
+    service.copy(3, "Veranstaltungskalender", 1)
+    with browsing(chromium, "de", width, java_script_enabled=script) as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/metadata")
+        page.locator(f"#set-{recipes}-default").click()
+        expect(page.locator(".notice-good")).to_contain_text("Neue Quellen bekommen jetzt")
+        expect(page.locator(f"#set-{recipes} .pill")).to_have_text("Standard für neue Quellen")
+        page.locator("#set-3-hidden").click()
+        expect(page.locator("#set-3 .pill")).to_have_text("Ausgeblendet")
+        if script:  # axe needs one
+            look(page, "sets-default")
+        new = add_list(app, ["https://a.example/1"])
+        page.goto(f"{origin}/sources/{new}/metadata")
+        expect(page.locator(".set-choices label")).to_have_count(4)
+        expect(page.get_by_label("Rezepte für die Schulküche")).to_be_checked()
+        if script:
+            look(page, "source-sets")
+        for number in range(1, 5):
+            service.create(SetDefinition(), f"Set {number}", "", 1)
+        page.reload()
+        expect(page.get_by_label("Veranstaltungskalender")).to_be_hidden()
+        page.locator("#more-sets summary").click()
+        if script:
+            look(page, "source-sets-many")
+        page.get_by_label("Veranstaltungskalender").check()
+        page.locator("#metadata-save").click()
+        expect(page.locator("#start-submit")).to_be_visible()
 
 
 # Language models

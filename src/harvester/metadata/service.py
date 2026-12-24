@@ -20,7 +20,7 @@ from weakref import WeakValueDictionary
 import structlog
 from openpyxl.utils import get_column_letter
 from pydantic import Field
-from sqlalchemy import delete, exists, func, select
+from sqlalchemy import ColumnElement, delete, exists, func, select, update
 from sqlalchemy.orm import Session
 
 from harvester.db import Database
@@ -49,7 +49,7 @@ from harvester.metadata.errors import (
     VocabularyNotFoundError,
 )
 from harvester.metadata.models import (
-    DEFAULT_SET,
+    PAGE_DATA,
     MetadataSet,
     MetadataSetVersion,
     RecordMetadata,
@@ -70,7 +70,8 @@ from harvester.sources.files import Table, read_table
 from harvester.sources.models import Source
 
 MAX_FILE: Final = 5_000_000
-TEMPLATES: Final = (DEFAULT_SET, "wlo_base", "wlo_full")
+TEMPLATES: Final = (PAGE_DATA, "wlo_base", "wlo_full")
+FIRST_DEFAULT: Final = "wlo_base"  # the set for new sources until an admin chooses another one
 PACKAGE_PREFIX: Final = "wlo:"  # of the keys of the package's vocabularies
 # Another number makes all records out of date, for a release that computes in another way.
 _RULES: Final = 1
@@ -102,6 +103,8 @@ class SetView:
     created_by: int | None
     created_at: datetime
     updated_at: datetime
+    is_default: bool  # as in `MetadataSet`, as is the next one
+    hidden: bool
     used_by: Sequence[str]  # the names of the sources
 
 
@@ -149,6 +152,13 @@ class _SetFile(Strict):
     vocabularies: tuple[Vocabulary, ...] = Field(default=(), max_length=500)
 
 
+def offered(sets: Iterable[SetView], keep: Collection[int] = ()) -> list[SetView]:
+    """What a source can choose from: the sets of the users, then the templates that are not
+    hidden. Those in ``keep`` are there in any case."""
+    found = [one for one in sets if not one.hidden or one.id in keep]
+    return sorted(found, key=lambda one: one.builtin_key is not None)
+
+
 class MetadataService:
     """Safe to use from several threads."""
 
@@ -173,7 +183,7 @@ class MetadataService:
         """None: the set of the sources that have chosen none."""
         with self._database.read() as session:
             if set_id is None:
-                query = select(MetadataSet).where(MetadataSet.builtin_key == DEFAULT_SET)
+                query = select(MetadataSet).where(MetadataSet.builtin_key == PAGE_DATA)
                 row = session.scalars(query).one()
             else:
                 row = _set(session, set_id)
@@ -228,7 +238,8 @@ class MetadataService:
             return self._add_set(session, definition, name, row.description, by)
 
     def remove(self, set_id: int) -> None:
-        """`InUseError` with the names of the sources while there are any."""
+        """`InUseError` with the names of the sources while there are any. The place of the default
+        set is taken by the page data."""
         with self._database.write() as session:
             row = _set(session, set_id)
             if row.builtin_key is not None:
@@ -236,8 +247,29 @@ class MetadataService:
             (view,) = _set_views(session, [row])
             if view.used_by:
                 raise InUseError(view.used_by)
+            if row.is_default:
+                _make_default(session, MetadataSet.builtin_key == PAGE_DATA)
             session.delete(row)
         _log.info("metadata_set_removed", set_id=set_id)
+
+    def make_default(self, set_id: int) -> None:
+        """Every source that is created from now on gets this set. The others keep theirs."""
+        with self._database.write() as session:
+            _set(session, set_id)
+            _make_default(session, MetadataSet.id == set_id)
+        _log.info("metadata_set_made_default", set_id=set_id)
+
+    def hide(self, set_id: int, hidden: bool) -> None:
+        """Offer a template no more, or again. `MetadataInputError` for the default set and for
+        one that is no template."""
+        with self._database.write() as session:
+            row = _set(session, set_id)
+            if row.builtin_key is None:
+                raise MetadataInputError("own_hidden")
+            if hidden and row.is_default:
+                raise MetadataInputError("default_hidden")
+            row.hidden = hidden
+        _log.info("metadata_set_hidden", set_id=set_id, hidden=hidden)
 
     def export_file(self, set_id: int) -> bytes:
         """The set with its vocabularies, for `import_file` here or elsewhere."""
@@ -552,6 +584,7 @@ class MetadataService:
             }
             for old in templates.keys() - sets.keys():
                 templates[old].builtin_key = None
+                templates[old].hidden = False  # which only a template can be
             for key, (name, definition) in sets.items():
                 template = templates.get(key)
                 if template is not None and template.name == name:
@@ -571,6 +604,10 @@ class MetadataService:
                 self._change(session, template, definition)
             if moved:
                 self._use_other_lists(session, moved)
+            session.flush()
+            if session.scalar(select(MetadataSet.id).where(MetadataSet.is_default)) is None:
+                first = FIRST_DEFAULT if FIRST_DEFAULT in sets else PAGE_DATA
+                _make_default(session, MetadataSet.builtin_key == first)
 
     def _use_other_lists(self, session: Session, keys: Mapping[str, str]) -> None:
         """Have the sets of the users name these vocabularies by their new keys."""
@@ -607,6 +644,13 @@ def _set(session: Session, set_id: int) -> MetadataSet:
     return row
 
 
+def _make_default(session: Session, chosen: ColumnElement[bool]) -> None:
+    """This one set and no other; a hidden one can be seen again."""
+    row = session.scalars(select(MetadataSet).where(chosen)).one()
+    session.execute(update(MetadataSet).values(is_default=MetadataSet.id == row.id))
+    row.hidden = False
+
+
 def _vocabulary(session: Session, vocabulary_id: int) -> VocabularyRow:
     row = session.get(VocabularyRow, vocabulary_id)
     if row is None:
@@ -625,7 +669,7 @@ def _set_views(session: Session, rows: Iterable[MetadataSet]) -> list[SetView]:
             **{name: getattr(row, name) for name in names},
             definition=SetDefinition.model_validate(row.definition),
             used_by=users.get(row.id, [])
-            + (users.get(None, []) if row.builtin_key == DEFAULT_SET else []),
+            + (users.get(None, []) if row.builtin_key == PAGE_DATA else []),
         )
         for row in rows
     ]

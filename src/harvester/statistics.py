@@ -24,7 +24,7 @@ from harvester.db import Database
 from harvester.llm.models import LlmJob, LlmUsage
 from harvester.metadata.definition import Extension, Label, SetDefinition
 from harvester.metadata.engine import ValueOrigin
-from harvester.metadata.models import DEFAULT_SET, MetadataSet, RecordMetadata
+from harvester.metadata.models import PAGE_DATA, MetadataSet, RecordMetadata
 from harvester.queue.models import Run, Task
 from harvester.records.models import Record
 from harvester.sources.errors import SourceNotFoundError
@@ -293,7 +293,7 @@ def _fields(session: Session, source_id: int | None) -> list[FieldFigure]:
         MetadataSet,
         or_(
             MetadataSet.id == Source.metadata_set_id,
-            and_(Source.metadata_set_id.is_(None), MetadataSet.builtin_key == DEFAULT_SET),
+            and_(Source.metadata_set_id.is_(None), MetadataSet.builtin_key == PAGE_DATA),
         ),
     )
     if source_id is not None:

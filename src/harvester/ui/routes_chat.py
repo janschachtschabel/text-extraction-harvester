@@ -70,7 +70,7 @@ def _chats_page(
         lambda page: f"/chats?page={page}" if page > 1 else "/chats",
         *("own-chats", ""),
     )
-    talk = new_talk(request, first_questions(language_of(request)))
+    talk = new_talk(request, first_questions(request))
     values = chat_values(talk, text=text, chat_problem=problem.text if problem else "")
     return render(
         request,
@@ -112,7 +112,7 @@ def _source_page(
     values = values_beside(request, source_id)
     before = _number(request, "before")
     if chat_id is None:
-        questions = first_questions(language_of(request), values["card"])
+        questions = first_questions(request, values["card"])
         talk = new_talk(request, questions, beside=source_id)
     else:
         talk = talk_of(request, user, chat_id, beside=source_id, before=before)

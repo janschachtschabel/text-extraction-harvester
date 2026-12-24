@@ -56,8 +56,8 @@ from harvester.metadata.errors import (
     MetadataInputError,
     SetNotFoundError,
 )
-from harvester.metadata.models import DEFAULT_SET
-from harvester.metadata.service import MetadataService, SetView
+from harvester.metadata.models import PAGE_DATA
+from harvester.metadata.service import MetadataService, SetView, offered
 from harvester.proposals.kinds import (
     MAX_WISH,
     Among,
@@ -619,9 +619,7 @@ class Toolbox:
             words = one.vocabulary
             name = line(words.name.get(context.language), 60)
             lists.add(f"- {words.key}: {name}, {len(words.entries)} values")
-        sets = self._metadata.list_sets()
-        # Those of the users come first, if there is no room for all.
-        sets.sort(key=lambda one: one.builtin_key is not None)
+        sets = offered(self._metadata.list_sets())  # those of the users first, if room is short
         room = _ROOM - len(str(lists)) - 200
         lines = _Lines(room)
         for number, view in enumerate(sets):
@@ -949,7 +947,8 @@ def _page_lines(pages: Sequence[PageView]) -> list[str]:
 def _described(view: SetView, number: int, language: Literal["de", "en"], room: int) -> str:
     """A set on one line, with as many fields as there is room for."""
     note = " (template)" if view.builtin_key else ""
-    note += " (what the pages say themselves)" if view.builtin_key == DEFAULT_SET else ""
+    note += " (what the pages say themselves)" if view.builtin_key == PAGE_DATA else ""
+    note += " (the default of new sources)" if view.is_default else ""
     text = f"{number}. {line(view.name, 100)}{note}"
     kinds = [
         f"{one.key} = {line(one.label.get(language), 40)}" for one in view.definition.extensions

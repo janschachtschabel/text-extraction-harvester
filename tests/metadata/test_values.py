@@ -26,6 +26,25 @@ MATCHERS = {
 }
 
 
+LICENSES = Matcher(
+    parse_vocabulary(
+        {
+            "key": "licences",
+            "name": {"de": "L"},
+            "entries": [{"value": "by-sa", "label": {"de": "CC BY-SA"}}],
+        }
+    )
+)
+
+
+def test_a_licence_fits_a_list_that_names_it_as_people_do() -> None:
+    """The pages and the language model bring the key that the lists of the templates have."""
+    data = {"key": "k", "label": {"de": "K"}, "type": "vocabulary", "vocabulary": "licences"}
+    field = FieldDef.model_validate(data)
+    assert normalize(field, "CC_BY_SA", {"licences": LICENSES}).value == "by-sa"
+    assert normalize(field, "CC_BY", {"licences": LICENSES}).value is None
+
+
 def one(type_: str, raw: object, *, imported: bool = False, **values: Any) -> Normalized:
     data = {"key": "k", "label": {"de": "K"}, "type": type_} | values
     return normalize(FieldDef.model_validate(data), raw, MATCHERS, imported=imported)

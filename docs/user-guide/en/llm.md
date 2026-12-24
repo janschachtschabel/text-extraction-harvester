@@ -12,7 +12,8 @@ An admin does this, once for everybody. You need a key from OpenAI or from anoth
 same interface. A server of your own works, too.
 
 1. Open "AI" at the top and press "Connect an AI".
-2. Enter the key and press "Test the connection".
+2. Enter the key. OpenAI and one of its models are filled in already; for another provider or model change the
+   address, the model and the prices, too. Press "Test the connection".
 3. If the test works, press "Save".
 
 The prices of the model are under "Prices". Check them at the provider: only with the right prices are
@@ -29,7 +30,8 @@ selection".
 
 ## Switch it on
 
-1. At the source, under "Metadata", choose the set "WLO Basic" or one of your own.
+1. At the source, under "Metadata", choose a set with fields for the AI, such as "WLO Basic" or one
+   of your own. "Page data only" has none.
 2. Tick "Fill empty fields with AI". Beside it you see what it costs, more or less, and to which
    address the texts of the pages are sent.
 3. Enter the most that you want to spend. 5 USD are suggested. An empty field means that there is no

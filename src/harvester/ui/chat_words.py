@@ -22,10 +22,12 @@ from harvester.llm.errors import AskReason
 from harvester.proposals.errors import ProposalNotFoundError
 from harvester.selection.service import JudgementView
 from harvester.sources.errors import SourceNotFoundError
-from harvester.sources.service import SourceCard
+from harvester.sources.service import SourceCard, SourceView
 from harvester.ui.change_cards import chats_of
 from harvester.ui.i18n import format_number, translate, translate_count
 from harvester.ui.judgements import progress_of
+from harvester.ui.llm_words import set_for_ai
+from harvester.ui.metadata_words import metadata_of, set_name
 from harvester.ui.proposal_cards import (
     ProposalCard,
     caller_of,
@@ -44,6 +46,7 @@ _READ: Final = 200  # messages that are looked through for them
 _BEFORE: Final = 60  # messages: more than one answer has
 _MOST_SAID: Final = 300  # characters of an answer for a screen reader
 _MOST_TERMS: Final = 80
+_MOST_QUESTIONS: Final = 3
 # What a card says itself, or a button that the user has just pressed.
 SILENT: Final[frozenset[EventCode]] = frozenset(
     {"proposal_accepted", "proposal_declined", "proposal_expired", "again", "cap_raised"}
@@ -484,8 +487,9 @@ def _raise(language: Language, state: ChatState) -> str:
 # The first questions
 
 
-def first_questions(language: Language, card: SourceCard | None = None) -> Sequence[Question]:
+def first_questions(request: Request, card: SourceCard | None = None) -> Sequence[Question]:
     """At most three, by what the source needs next; ``card`` None: there is no source yet."""
+    language = language_of(request)
     if card is None:
         return (
             Question(
@@ -496,22 +500,33 @@ def first_questions(language: Language, card: SourceCard | None = None) -> Seque
             _question(language, "needs"),
         )
     is_search = card.source.kind == "search"
-    names = []
+    found = []
     if card.failed:
-        names.append("failed")
+        found.append(_question(language, "failed"))
     if card.selected:
-        names.append("misfits")
+        found.append(_question(language, "misfits"))
     else:
-        names += ["hits"] if is_search else ["articles", "areas"]
-    if card.source.metadata_set_id is None:
-        names.append("wlo_base")
+        names = ["hits"] if is_search else ["articles", "areas"]
+        found += [_question(language, one) for one in names]
+    if len(found) < _MOST_QUESTIONS and (name := _other_set(request, card.source)):
+        found.append(_question(language, "set", name=name))
     if card.selected and not is_search:
-        names.append("areas")
-    return [_question(language, one) for one in names[:3]]
+        found.append(_question(language, "areas"))
+    return found[:_MOST_QUESTIONS]
 
 
-def _question(language: Language, name: str) -> Question:
-    return Question(translate(language, f"chat_first.{name}"))
+def _other_set(request: Request, source: SourceView) -> str:
+    """The name of a set that this source could have instead of its own; empty: it has the default
+    already, or there is none with fields for an AI."""
+    one, set_id = set_for_ai(request), source.metadata_set_id
+    has_default = set_id is not None and metadata_of(request).get_set(set_id).is_default
+    if one is None or has_default or set_id == one.id:
+        return ""
+    return set_name(language_of(request), one.name)
+
+
+def _question(language: Language, key: str, **values: str) -> Question:
+    return Question(translate(language, f"chat_first.{key}", **values))
 
 
 def chat_values(talk: Talk | None, **more: Any) -> dict[str, Any]:

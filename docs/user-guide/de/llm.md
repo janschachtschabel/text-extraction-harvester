@@ -12,7 +12,8 @@ Das macht ein Admin, einmal für alle. Du brauchst einen Schlüssel von OpenAI o
 Anbieter mit der gleichen Schnittstelle. Auch ein eigener Server geht.
 
 1. Öffne oben „KI“ und drücke „KI verbinden“.
-2. Trage den Schlüssel ein und drücke „Verbindung testen“.
+2. Trage den Schlüssel ein. OpenAI und eins seiner Modelle sind schon eingetragen; bei einem anderen Anbieter
+   oder Modell änderst du auch Adresse, Modell und Preise. Drücke „Verbindung testen“.
 3. Klappt der Test, drücke „Speichern“.
 
 Die Preise des Modells stehen unter „Preise“. Prüfe sie beim Anbieter: Nur mit richtigen Preisen
@@ -27,7 +28,8 @@ War die KI schon vor dem Chat verbunden, benutzt er sie erst, wenn du „Für Ch
 
 ## Einschalten
 
-1. Wähle bei der Quelle unter „Metadaten“ das Set „WLO Basis“ oder ein eigenes.
+1. Wähle bei der Quelle unter „Metadaten“ ein Set mit Feldern für die KI, zum Beispiel „WLO Basis“ oder
+   ein eigenes. „Nur Seitendaten“ hat keine.
 2. Setze den Haken bei „Leere Felder mit KI füllen“. Daneben steht, was es etwa kostet und an welche
    Adresse die Texte der Seiten gehen.
 3. Trage ein, was du höchstens ausgeben willst. Vorgegeben sind 5 USD. Ein leeres Feld heißt: Es gibt

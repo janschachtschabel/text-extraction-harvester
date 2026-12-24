@@ -28,6 +28,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   connected. The page "AI" says what a chat and a suggestion cost at most; there is no limit over all chats.
   After an update nothing new costs money by itself: an AI that was connected before is used for the chat only
   after an admin has pressed "Use for chat and selection", and "Do not use for chat and selection" ends it.
+- An admin chooses the metadata set that new sources get, on the page "Metadata"; at first it is the template
+  WLO Basic, and not page data only as before. Sources that are already there keep theirs, and the AI stays
+  off until somebody switches it on. If the default is deleted, page data only takes its place.
+- An admin can hide a template, so that nobody is offered it any more. In the choice of a source your own sets
+  come first, the default is marked, and of more than six sets the rest is folded.
+- A licence that a page names is also found in a list of your own that has it as people write it, such as
+  "CC BY-SA".
 - A [guide](docs/user-guide/en/chat.md) to the chat, in English and German, with a command that measures how
   well a model of your own does.
 - Updates: "Update" looks for pages again and reads only what is new or may have changed. A report in

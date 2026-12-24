@@ -45,7 +45,7 @@ class Source(Base):
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime)
     # When its removal began. It goes on from there after a crash; nothing else begins any more.
     removing_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
-    # None: the template "Nur Seitendaten" (`metadata.service.DEFAULT_SET`).
+    # None: the template "Nur Seitendaten" (`metadata.models.PAGE_DATA`).
     metadata_set_id: Mapped[int | None] = mapped_column(ForeignKey("metadata_sets.id"))
     extension: Mapped[str | None] = mapped_column(String)  # the key of one, for all pages
     # By the keys of fields: a value for all pages, and `workers.client.Selector` as JSON.

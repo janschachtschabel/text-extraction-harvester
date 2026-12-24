@@ -11,6 +11,7 @@ from decimal import Decimal
 from typing import Any, Final, Self
 
 from harvester.metadata.definition import FieldDef
+from harvester.metadata.licenses import read_license
 from harvester.metadata.patterns import fits
 from harvester.metadata.vocabulary import Matcher
 from harvester.sources.urls import clean_url
@@ -157,6 +158,9 @@ def _one(field: FieldDef, raw: Any, matchers: Mapping[str, Matcher]) -> tuple[An
         if field.vocabulary:
             matcher = matchers[field.vocabulary]
             others = raw.others if isinstance(raw, Word) else ()
+            # The key of a licence is that of our templates; other lists have it as people write it.
+            if (known := read_license(text)) and known.key == text:
+                others = (*others, known.name)
             # An address says more than a name, which another list may have, too.
             words = sorted((text, *others), key=lambda one: not one.startswith("http"))
             entry = next(filter(None, map(matcher.match, words)), None)

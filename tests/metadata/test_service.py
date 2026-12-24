@@ -29,7 +29,13 @@ from harvester.metadata.models import (
     RecordMetadata,
     VocabularyRow,
 )
-from harvester.metadata.service import MAX_FILE, TEMPLATES, MetadataService, read_entries
+from harvester.metadata.service import (
+    MAX_FILE,
+    TEMPLATES,
+    MetadataService,
+    offered,
+    read_entries,
+)
 from harvester.metadata.vocabulary import Entry
 from harvester.records.models import Record
 from harvester.sources.models import Page, Source
@@ -652,7 +658,9 @@ def test_the_sources_without_a_set_use_the_first_template(
 ) -> None:
     metadata.sync_builtin()
     draft = SourceDraft("website", name="Quelle", start_url="https://a.example")
-    SourceService(database, clock).create(draft, ANNA)
+    source_id = SourceService(database, clock).create(draft, ANNA)
+    with database.write() as session:  # as those from before there was a default
+        session.get_one(Source, source_id).metadata_set_id = None
     assert [list(one.used_by) for one in metadata.list_sets()] == [["Quelle"], [], []]
 
 
@@ -737,3 +745,99 @@ def test_no_log_line_has_a_name(
     printed = capsys.readouterr().out
     assert "metadata_set_created" in printed
     assert "Geheim" not in printed
+
+
+# The set for new sources, and hidden templates
+
+
+def named(metadata: MetadataService, key: str) -> int:
+    return next(one.id for one in metadata.list_sets() if one.builtin_key == key)
+
+
+def default_of(metadata: MetadataService) -> str:
+    (one,) = [one for one in metadata.list_sets() if one.is_default]
+    return one.builtin_key or one.name
+
+
+def new_source(database: Database, clock: Clock, name: str = "Quelle") -> int | None:
+    sources = SourceService(database, clock)
+    draft = SourceDraft("website", name=name, start_url="https://a.example")
+    view = sources.get(sources.create(draft, ANNA))
+    assert not view.llm_enabled
+    return view.metadata_set_id
+
+
+def test_a_new_source_gets_the_default_set(
+    metadata: MetadataService, database: Database, clock: Clock
+) -> None:
+    metadata.sync_builtin()
+    assert default_of(metadata) == "wlo_base"
+    assert new_source(database, clock) == named(metadata, "wlo_base")
+    mine = metadata.create(fields(TEXT), "Meins", "", ANNA)
+    metadata.make_default(mine)
+    assert default_of(metadata) == "Meins"
+    assert new_source(database, clock, "Neu") == mine
+    assert list(metadata.get_set(named(metadata, "wlo_base")).used_by) == ["Quelle"]
+    metadata.sync_builtin()  # another start keeps the choice
+    assert default_of(metadata) == "Meins"
+    with pytest.raises(SetNotFoundError):
+        metadata.make_default(99)
+    assert default_of(metadata) == "Meins"
+
+
+def test_the_page_data_take_the_place_of_a_removed_default(metadata: MetadataService) -> None:
+    metadata.sync_builtin()
+    metadata.hide(named(metadata, "page_data"), True)
+    mine = metadata.create(fields(TEXT), "Meins", "", ANNA)
+    metadata.make_default(mine)
+    metadata.remove(mine)
+    assert default_of(metadata) == "page_data"
+    assert not metadata.get_set(None).hidden  # nobody could choose it otherwise
+    metadata.sync_builtin()
+    assert default_of(metadata) == "page_data"
+
+
+def test_a_hidden_template_is_not_offered(metadata: MetadataService) -> None:
+    metadata.sync_builtin()
+    full = named(metadata, "wlo_full")
+    mine = metadata.create(fields(TEXT), "Meins", "", ANNA)
+
+    def names(*keep: int) -> list[str]:
+        return [one.builtin_key or one.name for one in offered(metadata.list_sets(), keep)]
+
+    assert names() == ["Meins", *TEMPLATES]
+    metadata.hide(full, True)
+    metadata.sync_builtin()
+    assert metadata.get_set(full).hidden
+    assert names() == ["Meins", "page_data", "wlo_base"]
+    assert names(full) == ["Meins", *TEMPLATES]
+    metadata.hide(full, False)
+    assert names() == ["Meins", *TEMPLATES]
+
+    assert problem(lambda: metadata.hide(named(metadata, "wlo_base"), True)) == "default_hidden"
+    assert problem(lambda: metadata.hide(mine, True)) == "own_hidden"
+    metadata.hide(full, True)
+    metadata.make_default(full)
+    assert not metadata.get_set(full).hidden
+
+
+def test_a_template_that_leaves_the_package_is_not_hidden(
+    metadata: MetadataService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    metadata.sync_builtin()
+    full = named(metadata, "wlo_full")
+    metadata.hide(full, True)
+    sets, vocabularies = module._package()
+    fewer = {key: one for key, one in sets.items() if key != "wlo_full"}
+    monkeypatch.setattr(module, "_package", lambda: (fewer, vocabularies))
+    metadata.sync_builtin()
+    assert not metadata.get_set(full).hidden
+
+
+def test_a_package_without_the_first_default(
+    metadata: MetadataService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    package = {"page_data": module._package()[0]["page_data"]}, module._package()[1]
+    monkeypatch.setattr(module, "_package", lambda: package)
+    metadata.sync_builtin()
+    assert default_of(metadata) == "page_data"

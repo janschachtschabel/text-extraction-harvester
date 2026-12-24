@@ -516,3 +516,27 @@ def test_the_migration_to_the_chat_keeps_the_rules(engine: Engine) -> None:
         assert not {"proposals", "chats", "llm_usage"} & set(inspect(connection).get_table_names())
     assert rows(rules) == known  # one that asks cannot be told any more
     assert rows("SELECT id FROM updates") == [(6,)]
+
+
+def test_the_migration_to_the_default_set_marks_none(engine: Engine) -> None:
+    """The next start does that, and the sources keep what they have."""
+    config = Config()
+    config.set_main_option("script_location", "harvester:migrations")
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0012")
+        connection.execute(
+            text(
+                "INSERT INTO metadata_sets (id, name, description, version, edits, definition, "
+                "created_at, updated_at) VALUES (1, 'S', '', 1, 1, '{}', :t, :t)"
+            ),
+            {"t": T},
+        )
+    migrate(engine)
+    with engine.begin() as connection:
+        rows = connection.execute(text("SELECT id, is_default, hidden FROM metadata_sets")).all()
+        assert [tuple(row) for row in rows] == [(1, 0, 0)]
+        config.attributes["connection"] = connection
+        command.downgrade(config, "0012")
+        names = {one["name"] for one in inspect(connection).get_columns("metadata_sets")}
+        assert not {"is_default", "hidden"} & names

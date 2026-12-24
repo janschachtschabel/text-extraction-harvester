@@ -673,7 +673,7 @@ def test_it_waits_for_the_metadata(
     view = finished(exports, waiting)
     assert (view.state, view.outdated) == ("ready", 0)
     (first, *_) = json.loads(exports.file(waiting)[0].read_bytes())["records"]
-    assert first["metadata_set"] == "Nur Seitendaten v1"
+    assert first["metadata_set"] == "WLO Basis v1"
 
     with database.write() as session:
         session.execute(

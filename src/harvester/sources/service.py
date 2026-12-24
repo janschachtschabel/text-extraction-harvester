@@ -650,13 +650,21 @@ class SourceService:
 
     def create(self, draft: SourceDraft, by: int, *, wish: str | None = None) -> int:
         """A list gets its pages afterwards, with ``replace_list``. ``wish``: which pages the user
-        wants, in own words; empty is none."""
+        wants, in own words; empty is none. It gets the default set for its metadata, with the
+        language model switched off."""
         values, now = _checked(draft), self._now()
         with self._database.write() as session:
             if draft.contract:
                 _require_admin(session, by)
             source = Source(
-                **values, wish=wish or None, created_by=by, created_at=now, updated_at=now
+                **values,
+                metadata_set_id=session.scalar(
+                    select(MetadataSet.id).where(MetadataSet.is_default)
+                ),
+                wish=wish or None,
+                created_by=by,
+                created_at=now,
+                updated_at=now,
             )
             session.add(source)
         _log.info("source_created", source_id=source.id, kind=draft.kind, contract=draft.contract)

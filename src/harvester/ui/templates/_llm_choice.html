@@ -4,7 +4,7 @@
 {% set wrong_cap = wrong and wrong.field == "llm_cap" %}
 <div class="llm-choice" id="ai">
   {% if offer.state == "no_fields" %}
-  <p class="muted">{{ t("llm_choice.no_fields") }}</p>
+  {% if set_for_ai %}<p class="muted">{{ t("llm_choice.no_fields", name=set_for_ai) }}</p>{% endif %}
   {% elif offer.state == "no_profile" and not llm.enabled and not offer.profiles %}
   <p class="muted">{{ t("llm_choice.not_connected") }} {% if user.role == "admin" %}<a id="llm-connect" href="/llm/new">{{ t("llm.add") }}</a>{% else %}{{ t("llm_choice.admins_connect") }}{% endif %}</p>
   {% else %}

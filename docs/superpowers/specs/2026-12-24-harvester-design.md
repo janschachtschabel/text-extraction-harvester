@@ -275,6 +275,8 @@ page field; for the LLM the model and set version) and, where asked for, the evi
   for the LLM. Its quality and legal checks come as fields, switched off.
   Short title, image licence and preview origin do not exist there and are added here.
 - **Nur Seitendaten**: only what the page says itself, no LLM.
+- The templates are defaults, not rules: an admin marks one set, of whatever origin, as the one for new
+  sources (at first WLO Basis) and may hide templates. No text or logic names a certain set.
 
 Sets can be copied, edited, imported and exported as JSON. "Neu berechnen" applies a changed set
 to stored texts and stored page data without fetching the pages again. Only a new selector or a

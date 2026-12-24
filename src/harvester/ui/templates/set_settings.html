@@ -21,9 +21,10 @@
   {% if used_by %}
   <p>{{ t("sets.in_use", names=used_by) }}</p>
   {% else %}
-  <p>{{ t("sets.remove_text") }}</p>
-  <form method="post" action="/metadata/sets/{{ view.id }}/remove" data-confirm-title="{{ t('source.remove_title', name=view.name) }}" data-confirm-text="{{ t('sets.remove_text') }}" data-confirm-yes="{{ t('source.remove_yes') }}">
+  <p>{{ remove_text }}</p>
+  <form method="post" action="/metadata/sets/{{ view.id }}/remove" data-confirm-title="{{ t('source.remove_title', name=view.name) }}" data-confirm-text="{{ remove_text }}" data-confirm-yes="{{ t('source.remove_yes') }}">
     <input type="hidden" name="sure" value="">
+    <input type="hidden" name="default" value="{{ 'yes' if view.is_default }}">
     <button class="secondary" id="remove">{{ t("sets.remove") }}</button>
   </form>
   {% endif %}

@@ -13,6 +13,7 @@ from fakes.chat import Sent, Step, say, together, use
 from fakes.worker import done, failed
 from harvester.chat.specs import SPECS
 from harvester.chat.tools import MAX_RESULT, READS, SEARCHES
+from harvester.metadata.definition import SetDefinition
 from harvester.sources.models import Page, Source
 from harvester.sources.service import SourceDraft
 
@@ -450,3 +451,17 @@ def test_the_largest_results(stage: Stage) -> None:
     assert max(map(len, results)) <= MAX_RESULT
     assert sum(one[:1].isdigit() for one in pages.splitlines()[2:]) == 50
     assert Counter(type(one) for one in results) == {str: 5}
+
+
+def test_the_sets_that_a_source_can_get(live: LiveStage) -> None:
+    metadata = live.app.state.metadata
+    ids = {one.builtin_key: one.id for one in metadata.list_sets()}
+    metadata.create(SetDefinition(), "Rezepte", "", BEN)
+    metadata.hide(ids["wlo_full"], True)
+    live.talk(use("list_sets"), say("Gut."))
+    lines = live.results()[0].splitlines()
+    sets = [one for one in lines if " fields: " in one]
+    assert len(sets) == 3
+    assert "Rezepte" in sets[0]
+    assert "(what the pages say themselves)" in sets[1]
+    assert "(the default of new sources)" in sets[2]

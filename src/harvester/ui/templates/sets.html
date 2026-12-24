@@ -1,26 +1,49 @@
 {#- The metadata sets: the templates and what each is good for, then the own ones. -#}
 {% extends "frame.html" %}
 {% from "_metadata_tabs.html" import metadata_tabs %}
+{% from "fields.html" import form_problem %}
 {% block title %}{{ t("nav.metadata") }}{% endblock %}
 {% block heading %}{{ t("nav.metadata") }}{% endblock %}
 {% macro holds(card) %}
 <p class="muted holds"><span>{{ tn("sets.fields", card.fields) }}</span>{% if card.switched_off %} · <span>{{ t("sets.switched_off", count=card.switched_off) }}</span>{% endif %}{% if card.extensions %} · <span>{{ tn("sets.extensions", card.extensions) }}</span>{% endif %}{% if card.used_by %}<br>{{ t("sets.used_by", names=card.used_by) }}{% endif %}</p>
 {% endmacro %}
+{% macro title(card) %}
+<h3 id="set-{{ card.id }}-title"><a href="/metadata/sets/{{ card.id }}">{{ card.name }}</a></h3>
+{% if card.is_default %}<p><span class="pill pill-good">{{ t("sets.default") }}</span></p>{% elif card.hidden %}<p><span class="pill">{{ t("sets.hidden") }}</span></p>{% endif %}
+{% endmacro %}
+{#- What only admins decide: what new sources get, and which templates are offered. -#}
+{% macro admin_buttons(card) %}
+{% if user.role == "admin" and not card.is_default %}
+{% if not card.hidden %}
+<form method="post" action="/metadata/sets/{{ card.id }}/default"><button class="secondary small" id="set-{{ card.id }}-default">{{ t("sets.make_default") }}<span class="visually-hidden">: {{ card.name }}</span></button></form>
+{% endif %}
+{% if card.builtin %}
+<form method="post" action="/metadata/sets/{{ card.id }}/hidden">
+  <input type="hidden" name="hidden" value="{{ 'no' if card.hidden else 'yes' }}">
+  <button class="secondary small" id="set-{{ card.id }}-hidden">{{ t("sets.show") if card.hidden else t("sets.hide") }}<span class="visually-hidden">: {{ card.name }}</span></button>
+</form>
+{% endif %}
+{% endif %}
+{% endmacro %}
 {% block content %}
 <p class="lead">{{ t("sets.intro") }}</p>
 {{ metadata_tabs(t, "sets") }}
 {% if note %}<p class="notice notice-good" role="status">{{ t("sets.note." ~ note) }}</p>{% endif %}
+{{ form_problem(problem) }}
 {% set own = cards | rejectattr("builtin") | list %}
 {% if own %}
 <h2>{{ t("sets.own") }}</h2>
 {% for card in own %}
 <article class="card source-card set-card" id="set-{{ card.id }}" aria-labelledby="set-{{ card.id }}-title">
   <div>
-    <h3 id="set-{{ card.id }}-title"><a href="/metadata/sets/{{ card.id }}">{{ card.name }}</a></h3>
+    {{ title(card) }}
     {% if card.description %}<p>{{ card.description }}</p>{% endif %}
     {{ holds(card) }}
   </div>
-  <form method="post" action="/metadata/sets/{{ card.id }}/copy"><button class="secondary small">{{ t("sets.copy") }}<span class="visually-hidden"> {{ card.name }}</span></button></form>
+  <div class="row">
+    <form method="post" action="/metadata/sets/{{ card.id }}/copy"><button class="secondary small">{{ t("sets.copy") }}<span class="visually-hidden"> {{ card.name }}</span></button></form>
+    {{ admin_buttons(card) }}
+  </div>
 </article>
 {% endfor %}
 {% endif %}
@@ -29,10 +52,13 @@
 <div class="tiles">
   {% for card in cards if card.builtin %}
   <article class="card" id="set-{{ card.id }}" aria-labelledby="set-{{ card.id }}-title">
-    <h3 id="set-{{ card.id }}-title"><a href="/metadata/sets/{{ card.id }}">{{ card.name }}</a></h3>
+    {{ title(card) }}
     <p>{{ card.description }}</p>
     {{ holds(card) }}
-    <form class="card-action" method="post" action="/metadata/sets/{{ card.id }}/copy"><button>{{ t("sets.copy_and_change") }}<span class="visually-hidden"> {{ card.name }}</span></button></form>
+    <div class="row card-action">
+      <form method="post" action="/metadata/sets/{{ card.id }}/copy"><button>{{ t("sets.copy_and_change") }}<span class="visually-hidden"> {{ card.name }}</span></button></form>
+      {{ admin_buttons(card) }}
+    </div>
   </article>
   {% endfor %}
 </div>

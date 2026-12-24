@@ -64,8 +64,8 @@ was das höchstens kostet und an welche Adresse die Titel gehen.
 ### 3. Metadaten wählen
 
 1. Drücke „Weiter mit … Seiten“.
-2. Wähle ein Set. Es legt fest, was du über jede Seite erfährst. „Nur Seitendaten“ ist schon gewählt
-   und reicht für den Anfang. Für Lernmaterial passt „WLO Basis“.
+2. Wähle ein Set. Es legt fest, was du über jede Seite erfährst. Das mit der Marke „Standard“ ist
+   schon gewählt und reicht für den Anfang.
 3. Drücke „Weiter“. Alles Übrige auf dieser Seite kannst du auslassen und später nachholen.
 
 Mehr dazu steht in der Anleitung [Metadaten](metadata.md).

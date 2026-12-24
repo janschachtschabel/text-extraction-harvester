@@ -107,7 +107,8 @@ def test_the_templates_and_what_they_are_good_for(app: FastAPI, ben: TestClient)
     assert re.search(r'href="/metadata" aria-current="page"', page)
     assert words.count("Copy and adapt") == 3
     assert "Page data only Takes only what a page says about itself" in words
-    assert "17 fields Used by: My list." in words
+    assert "17 fields" in words
+    assert "Used by: My list." in text_of(card_of(page, 2))  # the default
     assert "21 fields · 16 switched off · 10 extensions" in words
     assert "Own sets" not in words
     words = text_of(german(app, ben).get("/metadata").text)
@@ -613,3 +614,82 @@ def test_the_name_and_the_end(app: FastAPI, ben: TestClient, database: Database)
         go(ben, ben.post(f"{base}/remove", data={"sure": "yes"}))
     )
     assert len(service_of(app).list_sets()) == 3
+
+
+# The set for new sources, and hidden templates
+
+
+def card_of(page: str, set_id: int) -> str:
+    """What the list says about one set."""
+    found = re.search(rf'<article[^>]*id="set-{set_id}".*?</article>', page, re.S)
+    assert found
+    return found[0]
+
+
+def test_an_admin_chooses_the_set_for_new_sources(
+    app: FastAPI, anna: TestClient, ben: TestClient
+) -> None:
+    mine = add_set(app, text("a"))
+    page = anna.get("/metadata").text
+    assert "Default for new sources" in text_of(card_of(page, 2))
+    assert "Use as the default" not in text_of(card_of(page, 2))
+    assert page.count("Use as the default for new sources") == 3
+    answer = anna.post(f"/metadata/sets/{mine}/default")
+    assert answer.headers["location"] == f"/metadata?note=default#set-{mine}"
+    page = go(anna, answer)
+    assert "New sources get this set now." in text_of(page)
+    assert "Default for new sources" in text_of(card_of(page, mine))
+    assert "Default for new sources" not in text_of(card_of(page, 2))
+    source_id = add_list(app, ["https://a.example/1"])
+    assert app.state.sources.get(source_id).metadata_set_id == mine
+    assert anna.post("/metadata/sets/99/default").status_code == 404
+
+    # The others see the mark, and no button.
+    page = ben.get("/metadata").text
+    assert "Default for new sources" in text_of(card_of(page, mine))
+    assert "/default" not in page
+    assert "/hidden" not in page
+    assert ben.post("/metadata/sets/2/default").status_code == 403
+    assert ben.post("/metadata/sets/2/hidden", data={"hidden": "yes"}).status_code == 403
+    assert service_of(app).get_set(mine).is_default
+
+
+def test_an_admin_hides_a_template(app: FastAPI, anna: TestClient, ben: TestClient) -> None:
+    mine = add_set(app, text("a"))
+    page = anna.get("/metadata").text
+    assert 'action="/metadata/sets/2/hidden"' not in page  # the default
+    assert f'action="/metadata/sets/{mine}/hidden"' not in page
+    form = form_in(page, "/metadata/sets/3/hidden")
+    page = go(anna, anna.post("/metadata/sets/3/hidden", data=form))
+    assert "The template is hidden." in text_of(page)
+    assert "Hidden" in text_of(card_of(ben.get("/metadata").text, 3))
+    page = go(anna, anna.post("/metadata/sets/3/hidden", data=form_in(page, "3/hidden")))
+    assert "The template can be chosen again." in text_of(page)
+    assert not service_of(app).get_set(3).hidden
+
+    answer = anna.post("/metadata/sets/2/hidden", data={"hidden": "yes"})
+    assert answer.status_code == 409
+    assert "Choose another default first." in text_of(answer.text)
+    assert anna.post(f"/metadata/sets/{mine}/hidden", data={"hidden": "yes"}).status_code == 409
+    assert anna.post("/metadata/sets/3/hidden", data={"hidden": "x"}).status_code == 422
+
+
+def test_the_removal_of_the_default_says_what_takes_its_place(
+    app: FastAPI, anna: TestClient
+) -> None:
+    mine = add_set(app, text("a"))
+    path = f"/metadata/sets/{mine}/remove"
+    before = form_in(anna.get(f"/metadata/sets/{mine}/settings").text, "/remove")
+    assert "They get" not in text_of(anna.post(path, data=before).text)
+    service_of(app).make_default(mine)
+    said = "They get “Page data only” then."
+    page = anna.get(f"/metadata/sets/{mine}/settings").text
+    assert said in text_of(page)
+    assert said in html.unescape(page.split("data-confirm-text=")[1])
+    # Whoever has said yes before it became the default is asked again.
+    answer = anna.post(path, data=before | YES)
+    assert answer.status_code == 409
+    assert said in text_of(answer.text)
+    answer = anna.post(path, data=form_in(answer.text, "/remove"))
+    assert answer.headers["location"] == "/metadata?note=removed"
+    assert service_of(app).get_set(None).is_default

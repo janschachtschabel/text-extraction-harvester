@@ -17,7 +17,8 @@ As long as there is none, you do not see the chat; admins see "Set up the chat" 
    You need not wait: it goes on when you leave the page.
 4. A card shows which parts of the website are taken and which are not. Change what is not right, and
    press "Take over".
-5. Write "Use WLO Basic and begin". You get a card for the metadata and then one that starts the reading.
+5. Write "Begin". You get a card that starts the reading. The source has the default metadata set; for another
+   one name it, for example "Use the set Recipes and begin". Then a card for the metadata comes first.
 6. When everything is read, the chat says so. Press "Show the results". There you find the texts and can
    download them as a file.
 

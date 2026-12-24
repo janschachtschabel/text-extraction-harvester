@@ -26,6 +26,7 @@ from harvester.llm.jobs import JobService, JobView
 from harvester.llm.models import LlmJob, LlmTask
 from harvester.llm.profiles import ProfileData, ProfileService
 from harvester.llm.runner import LlmRunner
+from harvester.metadata.definition import SetDefinition, parse_definition
 from harvester.metadata.service import MetadataService
 from harvester.records.models import Record, RecordText
 from harvester.sources.models import Page, Source
@@ -237,6 +238,27 @@ def test_a_set_that_asks_nothing(
     page = ben.get(f"/sources/{new}/metadata").text
     assert 'id="llm"' not in page
     assert "choose “WLO Basic”" in text_of(page)
+
+    # The name is that of the default, or of another set with fields for an AI.
+    sets = app.state.metadata
+    empty = sets.create(SetDefinition(), "Leer", "", 1)
+    sets.make_default(empty)
+    assert "choose “WLO Basic”" in text_of(ben.get(f"/sources/{new}/metadata").text)
+    question = {"key": "a", "label": {"de": "A"}, "type": "text", "origins": ["llm"]}
+    mine = sets.create(parse_definition({"fields": [question]}), "Rezepte", "", 1)
+    assert "choose “Rezepte”" in text_of(ben.get(f"/sources/{new}/metadata").text)
+    sets.make_default(mine)
+    assert "choose “Rezepte”" in text_of(ben.get(f"/sources/{new}/metadata").text)
+
+    # Without such a set there is nothing to name.
+    sets.make_default(empty)
+    sets.remove(mine)
+    for view in sets.list_sets():
+        if view.builtin_key:
+            sets.hide(view.id, True)
+    words = text_of(ben.get(f"/sources/{new}/metadata").text)
+    assert "This set only takes" not in words
+    assert "If AI should fill" not in words
 
 
 def test_unknown_prices(app: FastAPI, ben: TestClient, new: int, profiles: ProfileService) -> None:

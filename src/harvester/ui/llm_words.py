@@ -16,6 +16,7 @@ from harvester.llm.estimate import Estimate, Estimator
 from harvester.llm.figures import Draft, LlmFigures, fills
 from harvester.llm.jobs import OPEN, JobService, JobView
 from harvester.llm.profiles import ProfileView
+from harvester.metadata.service import SetView, offered
 from harvester.queue.store import RunState
 from harvester.sources.service import SourceView
 from harvester.ui.i18n import CATALOGUES, format_number, translate, translate_count
@@ -119,6 +120,14 @@ def offer_for(request: Request, source_id: int, draft: Draft, pages: int) -> Off
         except NoProfileError:  # its key cannot be read any more
             return Offer("no_profile", pages, profiles=usable)
     return Offer("ready", pages, profile, usable, estimate)
+
+
+def set_for_ai(request: Request, *, but: int | None = None) -> SetView | None:
+    """The set to name to somebody who wants AI to fill fields: the default for new sources, or
+    if it has none for an AI, the first one that has."""
+    sets = offered(metadata_of(request).list_sets())
+    sets.sort(key=lambda one: not one.is_default)
+    return next((one for one in sets if one.id != but and fills(one.definition, None)), None)
 
 
 def offer_of(request: Request, source: SourceView, pages: int) -> Offer:

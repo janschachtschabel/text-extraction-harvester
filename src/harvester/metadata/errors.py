@@ -22,6 +22,8 @@ type InputProblem = Literal[
     "key_invalid",
     "key_taken",
     "too_many_selectors",  # more than a worker takes
+    "default_hidden",  # the set for new sources has to be there
+    "own_hidden",  # only a template can be hidden
 ]
 type ValueProblem = Literal[
     "not_in_list",
@@ -53,7 +55,8 @@ class DefinitionError(MetadataError):
 
 
 class MetadataInputError(MetadataError):
-    """A name, a key, a description or a list of selectors is not usable."""
+    """A name, a key, a description or a list of selectors is not usable, or a set cannot be
+    hidden."""
 
     def __init__(self, problem: InputProblem) -> None:
         super().__init__(problem)
