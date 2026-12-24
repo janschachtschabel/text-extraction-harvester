@@ -388,6 +388,27 @@ def test_what_a_stop_or_a_crash_leaves_goes_on(
     assert setting.values(3) == {"u": "T"}
 
 
+def test_nothing_is_computed_while_the_disk_is_full(
+    setting: Setting, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(module, "TRY_AGAIN", 0.01)
+    looks = iter([False] * 5)
+    due = []
+
+    def has_room() -> bool:
+        due.append(len(setting.due()))
+        return next(looks, True)
+
+    runner = MetadataRunner(setting.database, setting.metadata, setting.clock, has_room=has_room)
+    runner.start()
+    try:
+        until(lambda: not setting.due())
+    finally:
+        runner.stop()
+    assert due[:6] == [3] * 6
+    assert capsys.readouterr().out.count("metadata_disk_full") == 1
+
+
 def test_a_trouble_with_the_database_passes(
     setting: Setting, started: Callable[[], MetadataRunner], monkeypatch: pytest.MonkeyPatch
 ) -> None:

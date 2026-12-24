@@ -6,7 +6,12 @@ from fastapi import APIRouter
 from starlette.requests import Request
 from starlette.responses import Response
 
-from harvester.accounts.errors import AccountError, LastAdminError
+from harvester.accounts.errors import (
+    AccountError,
+    LastAdminError,
+    StillActiveError,
+    UserNotFoundError,
+)
 from harvester.accounts.service import Role, UserView
 from harvester.ui.forms import Form, Problem, RowId, SentForm, explain, incomplete, missing
 from harvester.ui.i18n import translate
@@ -29,6 +34,7 @@ def _users_page(request: Request, form: Form, problem: Problem | None = None) ->
         name=form["name"].strip(),
         role=form["role"],
         saved=problem is None and "saved" in request.query_params,
+        removed=problem is None and "removed" in request.query_params,
     )
 
 
@@ -98,3 +104,28 @@ def set_active(request: Request, admin: AdminUser, user_id: RowId, form: SentFor
         return _users_page(request, Form(), explain(request, error))
     # A deactivation has ended the sessions, also the own one.
     return see_other("/login" if user_id == admin.id and not active else _SAVED)
+
+
+@router.post("/users/{user_id}/remove")
+def remove_user(request: Request, admin: AdminUser, user_id: RowId, form: SentForm) -> Response:
+    accounts, language = accounts_of(request), language_of(request)
+    user = next((one for one in accounts.list_users() if one.id == user_id), None)
+    if user is None:
+        raise UserNotFoundError
+    if user.active:
+        return _users_page(request, Form(), explain(request, StillActiveError()))
+    if form["sure"] != "yes":
+        return render(
+            request,
+            "confirm.html",
+            question=translate(language, "users.remove_title", name=user.name),
+            consequence=translate(language, "users.remove_text", name=user.name),
+            yes=translate(language, "users.remove_yes"),
+            action=f"/users/{user_id}/remove",
+            return_to="/users",
+        )
+    try:
+        accounts.remove_user(user_id, admin.id)
+    except AccountError as error:
+        return _users_page(request, Form(), explain(request, error))
+    return see_other("/users?removed=1")

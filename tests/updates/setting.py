@@ -69,6 +69,7 @@ class Updates(Harness):
         self.fake_llm = fake_llm
         if fake_llm is not None:
             self.profiles.create(ProfileData("One", base_url=fake_llm.url), fake_llm.key)
+        self.has_room: Callable[[], bool] = lambda: True  # on the disk
         self.keep: dict[str, Any] = {}  # `keep_tasks` and `keep_changes`
         self._build()
 
@@ -83,6 +84,7 @@ class Updates(Harness):
             sleep=self.time.sleep,
             on_run=self.dispatcher.wake,
             **self.keep,
+            has_room=lambda: self.has_room(),
         )
         self.caller = Caller(self.database, self.profiles, **named)
         self.proposals = ProposalService(

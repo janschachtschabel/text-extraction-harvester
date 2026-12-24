@@ -1,7 +1,7 @@
 """The table of the proposals."""
 
-from datetime import datetime
-from typing import Any
+from datetime import datetime, timedelta
+from typing import Any, Final
 
 from sqlalchemy import JSON, CheckConstraint, ForeignKey, Index, String
 from sqlalchemy.orm import Mapped, mapped_column
@@ -10,6 +10,8 @@ from sqlalchemy.orm import Mapped, mapped_column
 from harvester.chat import models as _chat  # noqa: F401
 from harvester.db import Base, UtcDateTime
 from harvester.selection import models as _selection  # noqa: F401
+
+KEPT_OPEN: Final = timedelta(days=7)  # then an open one cannot be accepted any more
 
 
 class Proposal(Base):

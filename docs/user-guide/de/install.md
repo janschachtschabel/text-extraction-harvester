@@ -64,6 +64,9 @@ Lösche dann das Projekt samt seinen Daten (dem Volume), stelle es neu bereit un
    es.
 3. Gib es weiter. Bei der ersten Anmeldung wird es durch ein eigenes Passwort ersetzt.
 
+Wer aufhört, wird dort zuerst deaktiviert. Danach kannst du das Konto auch löschen: Die Chats gehen
+mit, und Quellen, Zeitpläne und Ergebnisse bleiben.
+
 ### 5. Wie es weitergeht
 
 Damit der Harvester Seiten lesen kann, braucht er mindestens einen Worker. Das ist der Dienst
@@ -112,8 +115,9 @@ Du kannst alles lassen, wie es ist. Um eine Einstellung zu ändern, trage sie al
 | `SETUP_WINDOW_MINUTES` | `60` | Wie viele Minuten nach einem Start sich der Hauptadmin anlegen lässt (1 bis 1440) |
 | `SESSION_DAYS` | `14` | Wie viele Tage eine Anmeldung gilt (1 bis 90) |
 | `EXPORT_DAYS` | `30` | Wie viele Tage eine Datei zum Herunterladen auf dem Server bleibt (1 bis 365) |
-| `KEEP_TASKS_DAYS` | `90` | Wie viele Tage die Liste der Seiten eines fertigen Laufs bleibt (0 bis 3650, 0 für immer). Seine Zahlen und deine Ergebnisse bleiben in jedem Fall. Unter 30 reicht die Statistik pro Tag und pro Worker nur so weit zurück |
+| `KEEP_TASKS_DAYS` | `90` | Wie viele Tage die Liste der Seiten eines fertigen Laufs bleibt, ebenso die erledigten Vorschläge der KI (0 bis 3650, 0 für immer). Zahlen, Kosten und deine Ergebnisse bleiben in jedem Fall. Unter 30 reicht die Statistik pro Tag und pro Worker nur so weit zurück |
 | `KEEP_CHANGES_DAYS` | `365` | Wie viele Tage der Verlauf der Ergebnisse bleibt: was eine Aktualisierung geändert hat (0 bis 3650, 0 für immer) |
+| `HARVESTER_MEMORY` | `1g` | Wie viel Arbeitsspeicher der Harvester nehmen darf, etwa `2g`. Braucht er mehr, startet nur er neu, und die anderen Programme auf dem Server laufen weiter |
 | `TIME_ZONE` | `Europe/Berlin` | Die Zeitzone der Uhrzeiten, zu denen Quellen aktualisiert werden, und der Tage bei „Geändert seit einem bestimmten Tag“, etwa `Europe/Vienna` |
 | `UI_DEFAULT_LANGUAGE` | `de` | `de` oder `en`, für Browser, die keins von beiden wünschen |
 | `LOG_LEVEL` | `INFO` | Wie viel im Log steht: `DEBUG`, `INFO`, `WARNING`, `ERROR` oder `CRITICAL` |
@@ -140,7 +144,10 @@ auf andere Weise startest.
 ## Aktualisieren
 
 Stelle das Projekt im Docker Manager noch einmal bereit. Dabei wird die neueste Version geholt, und
-deine Daten bleiben. Schreibe vorher eine [Sicherung](#sicherung).
+deine Daten bleiben. Wenn die neue Version die Datenbank ändert, schreibt der Harvester vorher von
+selbst eine Sicherung namens `before-update-DATE.tar.gz` und behält die letzten drei davon. [Kopiere
+sie trotzdem auf deinen eigenen Computer](#sicherung), denn der Server könnte ausfallen. Fehlt der
+Platz dafür, wird nichts aktualisiert, und im Log steht, wie viel fehlt.
 
 Auf der Befehlszeile:
 
@@ -151,6 +158,10 @@ docker compose pull && docker compose up -d --wait
 Hostinger behält die `docker-compose.yml` deiner ersten Installation. Wenn in der
 [Liste der Änderungen](../../../CHANGELOG.md) (Englisch) steht, dass sich diese Datei geändert hat,
 ersetze ihren Text im Docker Manager durch den [aktuellen](../../../docker-compose.yml).
+
+Um zur Version von vorher zurückzukehren, trage ihre Nummer bei `HARVESTER_VERSION` ein, halte den
+Harvester an, [spiele die Datei](#eine-sicherung-zurückspielen) `before-update-DATE.tar.gz` zurück
+und starte ihn erst dann wieder. Eine ältere Version kann die Daten einer neueren nicht benutzen.
 
 ## Sicherung
 
@@ -256,6 +267,21 @@ docker compose up -d --wait
 
 Alles andere bleibt. Gib danach den Schlüssel jedes Workers und jedes Sprachmodells neu ein.
 
+## Platz schaffen
+
+Wenn der Speicher knapp wird, sehen Admins auf der Startseite, was ihn belegt. Unter 100 MB wird
+nichts mehr gelesen und keine Datei gebaut, bis wieder Platz ist. Dann geht alles von allein weiter.
+Diese Befehle zeigen die Sicherungen und löschen eine davon, sobald du sie
+[auf deinem eigenen Computer](#eine-sicherung-herunterladen) hast:
+
+```bash
+cd /docker/text-extraction-harvester
+docker compose run --rm harvester ls -lh /data/backups
+docker compose run --rm harvester rm /data/backups/harvester-DATE.tar.gz
+```
+
+Alte Images von Docker können viel mehr belegen: `docker image prune` löscht die, die nichts benutzt.
+
 ## Wenn etwas nicht klappt
 
 | Was du siehst | Was hilft |
@@ -267,6 +293,9 @@ Alles andere bleibt. Gib danach den Schlüssel jedes Workers und jedes Sprachmod
 | Der Harvester startet immer wieder neu, und im Log steht `secret.key` | Diese Datei fehlt oder ist beschädigt, und ohne sie sind die gespeicherten Schlüssel nicht lesbar. [Spiele eine Sicherung zurück](#eine-sicherung-zurückspielen) oder [gib die gespeicherten Schlüssel auf](#geheimer-schlüssel-verloren) |
 | Der Harvester startet immer wieder neu, und im Log steht `restore_unfinished` | Das Zurückspielen einer Sicherung wurde unterbrochen. Halte den Harvester an und [spiele die Sicherung](#eine-sicherung-zurückspielen) noch einmal zurück |
 | Der Harvester startet immer wieder neu, und im Log steht `data_folder_in_use` | Ein zweiter Harvester benutzt dieselben Daten. Halte einen der beiden an |
+| Der Harvester startet immer wieder neu, und im Log steht `backup_before_update_failed` | Für die Sicherung vor einer Aktualisierung fehlt der Platz. Im Log steht, wie viel. Geändert wurde nichts: [Schaffe Platz](#platz-schaffen), dann geht es von allein weiter |
+| „Der Speicher ist voll“ oder ein Hinweis dazu auf der Startseite | [Schaffe Platz](#platz-schaffen). Danach geht alles von allein weiter |
+| Der Harvester startet ab und zu mitten in der Arbeit neu | Vielleicht braucht er mehr Arbeitsspeicher, als er darf: Trage bei `HARVESTER_MEMORY` den Wert `2g` ein, wenn der Server so viel hat |
 | Eine Warnung zum Zertifikat | Warte eine Minute. Zeigt der A-Eintrag deiner Domain auf den VPS? |
 | Unter `http://<deine Domain>:8090` kommt nach dem Anmelden wieder die Anmeldeseite | Du warst dort schon einmal über HTTPS angemeldet, und der Browser behält das sichere Cookie. Nimm `https://<deine Domain>` |
 | „Die Zeit zum Einrichten ist abgelaufen“ | Starte das Projekt neu und lege das Konto innerhalb von 60 Minuten an |

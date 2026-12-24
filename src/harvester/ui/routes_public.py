@@ -8,6 +8,7 @@ from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import Response
 
+from harvester import disk
 from harvester.accounts import passwords
 from harvester.accounts.errors import AccountError, SetupClosedError
 from harvester.ui.chat_words import chat_values, first_questions, new_talk
@@ -54,6 +55,7 @@ def start(request: Request, user: CurrentUser) -> Response:
         user_count=len(accounts_of(request).list_users()) if is_admin else 0,
         has_worker=bool(summary),
         workers_down=sum(count for state, count in summary if state in _DOWN) if is_admin else 0,
+        space=disk.low(settings_of(request).data_dir) if is_admin else None,
         open_jobs=jobs,
         failed=queue_of(request).failed_pages(),
         asks_for_model=is_admin and talk.state.problem == "no_profile",

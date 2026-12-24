@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 
 from fastapi import FastAPI
 
+from harvester import disk
 from harvester.accounts.service import AccountService
 from harvester.chat.service import ChatService
 from harvester.db import Database, utcnow
@@ -64,11 +65,14 @@ def create_public_app(
         now=now,
     )
     workers = app.state.workers = WorkerService(database, secrets, now)
-    queue = app.state.queue = QueueStore(database, now)
+    has_room = disk.room_in(settings.data_dir)
+    queue = app.state.queue = QueueStore(database, now, has_room=has_room)
     # The server starts and stops the dispatcher, the discoveries, the judgements, the chats, the
     # updates, the exports, the stable links, and the runners of the metadata, of the language
     # models and of the previews. Where they do not run, work only waits.
-    dispatcher = app.state.dispatcher = Dispatcher(database, workers, queue, store_result, now=now)
+    dispatcher = app.state.dispatcher = Dispatcher(
+        database, workers, queue, store_result, now=now, has_room=has_room
+    )
     exports = app.state.exports = ExportService(
         database, settings.data_dir, now, keep=timedelta(days=settings.export_days)
     )
@@ -86,8 +90,12 @@ def create_public_app(
     metadata.sync_builtin()
     profiles = app.state.llm_profiles = ProfileService(database, secrets, now)
     app.state.records = RecordService(database, metadata, now)
-    metadata_runner = app.state.metadata_runner = MetadataRunner(database, metadata, now)
-    llm_runner = app.state.llm_runner = LlmRunner(database, profiles, metadata_runner, now=now)
+    metadata_runner = app.state.metadata_runner = MetadataRunner(
+        database, metadata, now, has_room=has_room
+    )
+    llm_runner = app.state.llm_runner = LlmRunner(
+        database, profiles, metadata_runner, now=now, has_room=has_room
+    )
     llm_jobs = app.state.llm_jobs = JobService(database, now, on_change=llm_runner.wake)
     app.state.llm_estimates = Estimator(database, metadata, profiles)
     app.state.llm_figures = LlmFigures(database, metadata, profiles)
@@ -109,8 +117,9 @@ def create_public_app(
         keep_tasks=timedelta(days=settings.keep_tasks_days) or None,
         keep_changes=timedelta(days=settings.keep_changes_days) or None,
         on_run=dispatcher.wake,
+        has_room=has_room,
     )
-    caller = app.state.llm_caller = Caller(database, profiles, now)
+    caller = app.state.llm_caller = Caller(database, profiles, now, has_room=has_room)
     proposals = app.state.proposals = ProposalService(
         *(database, now, sources, discoveries, metadata, updates), on_run=dispatcher.wake
     )

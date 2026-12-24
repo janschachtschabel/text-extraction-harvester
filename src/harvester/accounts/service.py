@@ -16,7 +16,7 @@ from datetime import datetime, timedelta
 from typing import Literal, cast
 
 import structlog
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session
 
 from harvester.accounts import passwords
@@ -25,15 +25,20 @@ from harvester.accounts.errors import (
     LoginFailedError,
     NameInvalidError,
     NameTakenError,
+    OwnAccountError,
     PasswordUnchangedError,
     SetupClosedError,
     SetupCodeError,
+    StillActiveError,
     TooManyAttemptsError,
     UserNotFoundError,
 )
 from harvester.accounts.limits import AttemptLimiter
 from harvester.accounts.models import LoginSession, User
+from harvester.chat.models import Chat
 from harvester.db import Database
+from harvester.selection.models import Judgement
+from harvester.sources.models import Source
 
 type Role = Literal["admin", "user"]
 type Language = Literal["de", "en"]
@@ -427,3 +432,28 @@ class AccountService:
                 _end_sessions(session, user)
             user.active = active
         _log.info("user_active_set", user_id=user_id, active=active)
+
+    def remove_user(self, user_id: int, by: int) -> None:
+        """Remove a deactivated user with the chats and the open cards in them. What the user has
+        made for all stays, without a name, and so do the schedules. Raises ``LastAdminError``,
+        ``OwnAccountError`` or ``StillActiveError``."""
+        with self._database.write() as session:
+            user = _user(session, user_id)
+            _require_other_admin(session, user)
+            if user.id == by:
+                raise OwnAccountError
+            if user.active:
+                raise StillActiveError
+            chats = select(Chat.id).where(Chat.user_id == user_id).scalar_subquery()
+            for change in (
+                # The only column that no rule of the database empties.
+                update(Source).where(Source.schedule_by == user_id).values(schedule_by=None),
+                # Without its chat a judgement would end in a card for the whole team.
+                update(Judgement)
+                .where(Judgement.chat_id.in_(chats), Judgement.finished_at.is_(None))
+                .values(state="cancelled", finished_at=self._now()),
+                delete(User).where(User.id == user_id),
+            ):
+                session.execute(change, execution_options={"synchronize_session": False})
+        self._change_attempts.reset(user_id)  # a new user may get the same id
+        _log.info("user_removed", user_id=user_id, by=by)

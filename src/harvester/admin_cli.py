@@ -16,6 +16,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from harvester.accounts.errors import AccountError
 from harvester.accounts.service import recover_access
 from harvester.backup import (
+    BACKUPS,
     NotABackupError,
     UnfinishedRestoreError,
     file_stamp,
@@ -48,7 +49,7 @@ def _reset_password(database_path: Path, name: str) -> str:
 def _backup(data_dir: Path, output: Path | None) -> Path:
     """Write a backup to ``output`` or, without it, to a new file in ``DATA_DIR/backups``."""
     if output is None:
-        folder = data_dir / "backups"
+        folder = data_dir / BACKUPS
         folder.mkdir(mode=0o700, exist_ok=True)
         output = folder / f"harvester-{file_stamp(utcnow())}.tar.gz"
     write_backup(data_dir, output)

@@ -61,6 +61,9 @@ was faster. Then delete the project together with its data (the volume), deploy 
 2. Press "Add user". You see a start password. It is shown only now, so copy it.
 3. Pass it on. At the first login it is replaced by a password of the user's own.
 
+Who leaves is first deactivated there. After that you can also delete the account: the chats go with
+it, and sources, schedules and results stay.
+
 ### 5. What comes next
 
 To read pages, the harvester needs at least one worker. That is the service
@@ -109,8 +112,9 @@ deploy again (on a command line: `docker compose up -d`).
 | `SETUP_WINDOW_MINUTES` | `60` | How many minutes after a start the main admin can be created (1 to 1440) |
 | `SESSION_DAYS` | `14` | How many days a login lasts (1 to 90) |
 | `EXPORT_DAYS` | `30` | How many days a file built for a download stays on the server (1 to 365) |
-| `KEEP_TASKS_DAYS` | `90` | How many days the list of the pages of a finished run stays (0 to 3650, 0 for ever). Its figures and your results stay in any case. Below 30 the statistics per day and per worker go back only that far |
+| `KEEP_TASKS_DAYS` | `90` | How many days the list of the pages of a finished run stays, and so the suggestions of the AI that are done with (0 to 3650, 0 for ever). Figures, costs and your results stay in any case. Below 30 the statistics per day and per worker go back only that far |
 | `KEEP_CHANGES_DAYS` | `365` | How many days the history of the results stays: what an update has changed (0 to 3650, 0 for ever) |
+| `HARVESTER_MEMORY` | `1g` | How much memory the harvester may take, such as `2g`. When it needs more, only the harvester starts again, and the other programs on the server go on |
 | `TIME_ZONE` | `Europe/Berlin` | The time zone of the times at which sources are updated, and of the days of "Changed since a certain day", such as `Europe/Vienna` |
 | `UI_DEFAULT_LANGUAGE` | `de` | `de` or `en`, for browsers that ask for neither |
 | `LOG_LEVEL` | `INFO` | How much the log says: `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL` |
@@ -137,7 +141,10 @@ another way.
 ## Update
 
 Deploy the project again in the Docker Manager. The newest version is fetched, and your data stays.
-Write a [backup](#backup) first.
+If the new version changes the database, the harvester first writes a backup by itself, as
+`before-update-DATE.tar.gz`, and keeps the last three of these. [Copy it to your own
+computer](#backup) all the same: the server could fail. If there is no room for it, nothing is
+updated, and the log says how much is missing.
 
 On a command line:
 
@@ -148,6 +155,10 @@ docker compose pull && docker compose up -d --wait
 Hostinger keeps the `docker-compose.yml` of your first installation. If the
 [list of changes](../../../CHANGELOG.md) says that this file has changed, replace its text in the
 Docker Manager with the [current one](../../../docker-compose.yml).
+
+To go back to the version from before, enter its number at `HARVESTER_VERSION`, stop the harvester,
+[restore](#restore-a-backup) the file `before-update-DATE.tar.gz` and only then start it again. An
+older version cannot use the data of a newer one.
 
 ## Backup
 
@@ -251,6 +262,21 @@ docker compose up -d --wait
 
 Everything else stays. Then enter the key of each worker and each language model again.
 
+## Make room
+
+When little storage is left, admins see on the start page what takes it. Below 100 MB nothing is
+read, and no file is built, until there is room again. Then everything goes on by itself. These
+commands show the backups and delete one of them, once you have a
+[copy on your own computer](#download-a-backup):
+
+```bash
+cd /docker/text-extraction-harvester
+docker compose run --rm harvester ls -lh /data/backups
+docker compose run --rm harvester rm /data/backups/harvester-DATE.tar.gz
+```
+
+Old images of Docker can take much more: `docker image prune` deletes those that nothing uses.
+
 ## When something does not work
 
 | What you see | What helps |
@@ -262,6 +288,9 @@ Everything else stays. Then enter the key of each worker and each language model
 | The harvester restarts again and again, and the log names `secret.key` | This file is missing or damaged, and the stored keys cannot be read without it. [Restore a backup](#restore-a-backup), or [give the stored keys up](#lost-secret-key) |
 | The harvester restarts again and again, and the log says `restore_unfinished` | A restore was interrupted. Stop the harvester and [restore the backup](#restore-a-backup) once more |
 | The harvester restarts again and again, and the log says `data_folder_in_use` | A second harvester uses the same data. Stop one of the two |
+| The harvester restarts again and again, and the log says `backup_before_update_failed` | There is no room for the backup before an update. The log says how much is missing. Nothing has been changed: [make room](#make-room), and it goes on by itself |
+| "The storage is full", or a note about it on the start page | [Make room](#make-room). Then everything goes on by itself |
+| The harvester restarts now and then in the middle of its work | It may need more memory than it is allowed: enter `2g` at `HARVESTER_MEMORY`, if the server has that much |
 | A warning about the certificate | Wait a minute. Does the A record of your domain point to the VPS? |
 | At `http://<your domain>:8090` the login page comes back after the login | You have logged in there over HTTPS before, and the browser keeps the secure cookie. Use `https://<your domain>` |
 | "The time for the setup is over" | Restart the project, then create the account within 60 minutes |

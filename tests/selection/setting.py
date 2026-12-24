@@ -49,6 +49,7 @@ class Judges:
         **profile: Any,
     ) -> None:
         self.database, self.llm = database, llm
+        self.has_room: Callable[[], bool] = lambda: True  # on the disk
         self.time = time or FastTime(100)
         add_users(database)
         app = create_public_app(Settings(data_dir=folder), database, secrets, now=self.time)
@@ -58,7 +59,13 @@ class Judges:
         self.profile_id = self.profiles.create(
             ProfileData("One", base_url=llm.url, **profile), llm.key
         ).id
-        self.caller = Caller(database, self.profiles, self.time, sleep=self.time.sleep)
+        self.caller = Caller(
+            database,
+            self.profiles,
+            self.time,
+            sleep=self.time.sleep,
+            has_room=lambda: self.has_room(),
+        )
         self.dispatcher: Any = dispatcher or NoWorkers()
         self.service = self.new_service()
 

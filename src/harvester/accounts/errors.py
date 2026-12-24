@@ -66,6 +66,20 @@ class LastAdminError(AccountError):
         super().__init__("the last active admin must stay")
 
 
+class OwnAccountError(AccountError):
+    """Nobody removes the own account."""
+
+    def __init__(self) -> None:
+        super().__init__("the own account cannot be removed")
+
+
+class StillActiveError(AccountError):
+    """Only a deactivated user can be removed."""
+
+    def __init__(self) -> None:
+        super().__init__("the user has to be deactivated first")
+
+
 class UserNotFoundError(AccountError):
     """There is no such user."""
 

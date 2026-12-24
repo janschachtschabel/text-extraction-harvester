@@ -68,6 +68,11 @@ class PageReader:
             except NoWorkerError as error:
                 if avoid:  # those that are left have failed with this page
                     return None
+                if error.reason == "disk_full":  # nobody's fault, and it may take long
+                    await self._sleep(_LOOK_AGAIN)
+                    waited = self._now() - now
+                    began, until = began + waited, until + waited
+                    continue
                 if error.reason != "no_ready_worker" or now >= began + _NOT_READY:
                     raise CannotReadError from None
                 await self._sleep(_LOOK_AGAIN)

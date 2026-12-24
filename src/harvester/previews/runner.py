@@ -32,6 +32,7 @@ from typing import Final
 import structlog
 from sqlalchemy.exc import SQLAlchemyError
 
+from harvester import disk
 from harvester.db import utcnow
 from harvester.previews.service import DiskFullError, PreviewService, Shot
 from harvester.queue.dispatcher import (
@@ -230,10 +231,11 @@ class PreviewRunner:
         async def run() -> None:
             try:
                 await self._take(shot, view)
-            except DiskFullError:
-                _log.warning("previews_disk_full", again_in_seconds=_TRY_AGAIN.total_seconds())
-                self._rests_until = self._now() + _TRY_AGAIN
             except Exception as error:
+                if isinstance(error, DiskFullError) or disk.is_full_error(error):
+                    _log.warning("previews_disk_full", again_in_seconds=_TRY_AGAIN.total_seconds())
+                    self._rests_until = self._now() + _TRY_AGAIN
+                    return
                 # The database may be locked; anything else could go on for ever with this page.
                 _log.exception("preview_failed", record_id=shot.record_id)
                 self._records[shot.record_id] = self._now() + _TRY_AGAIN

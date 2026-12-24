@@ -25,6 +25,7 @@ import structlog
 from sqlalchemy import exists, select
 from sqlalchemy.exc import SQLAlchemyError
 
+from harvester import disk
 from harvester.db import Database, utcnow
 from harvester.queue.ledger import Ledger
 from harvester.queue.limits import RequestBudget, SiteGroup
@@ -47,6 +48,7 @@ AFTER_NOTHING: Final = 0.25  # seconds, so that many events make one round
 RESTART: Final = 5.0  # seconds after a crash; doubled up to the next one
 LONGEST_RESTART: Final = 60.0
 ROUND_AGAIN: Final = 1.0  # seconds, once, after an error of the database such as a lock
+ROOM_AGAIN: Final = timedelta(minutes=1)  # while the disk is full
 TIDY_EVERY: Final = timedelta(hours=1)
 _CHECK_COMES: Final = timedelta(minutes=1)  # after a call that failed
 
@@ -89,14 +91,17 @@ class Dispatcher:
         *,
         now: Clock = utcnow,
         sleep: Sleep = asyncio.sleep,
+        has_room: disk.HasRoom = lambda: True,
     ) -> None:
         self._database = database
+        self._has_room = has_room
         self._workers = workers
         self._store = store
         self._ledger = Ledger(database, handler, now)
         self._now = now
         self._sleep = sleep
         self._healthy = False
+        self._disk_full = False  # it is well, but gives out no work
         self._loop: asyncio.AbstractEventLoop | None = None
         self._main: asyncio.Task[None] | None = None
         self._executor: ThreadPoolExecutor | None = None
@@ -114,7 +119,8 @@ class Dispatcher:
 
     @property
     def healthy(self) -> bool:
-        """Whether it runs and its last round went well."""
+        """Whether it runs and its last round went well. A full disk does not count: the pages
+        are still served, and an admin needs them to make room."""
         return self._healthy and self._main is not None and not self._main.done()
 
     def start(self) -> None:
@@ -216,6 +222,8 @@ class Dispatcher:
         """The ready worker for a call that has the most free requests, or ``NoWorkerError``."""
         if not self.healthy:  # what it knows of the workers is not complete
             raise NoWorkerError("no_ready_worker")
+        if self._disk_full:
+            raise NoWorkerError("disk_full")
         # What a worker can do is not known before its first good check.
         able = [loop for loop in self._loops.values() if loop.view.enabled]
         steps: list[tuple[WaitReason, Callable[[WorkerView], bool]]] = [
@@ -283,8 +291,10 @@ class Dispatcher:
             began = self._now()
             try:
                 await self._work()
-            except Exception:
-                self._healthy = False
+            except Exception as error:
+                full = disk.is_full_error(error)
+                self._healthy = full and not self._stopping
+                self._note_disk(full=full)
                 if self._now() - began > timedelta(seconds=LONGEST_RESTART):
                     pause = RESTART  # it ran for a while
                 _log.exception("dispatcher_crashed", restart_seconds=pause)
@@ -327,7 +337,10 @@ class Dispatcher:
         """A round that fails has changed nothing, or what the next one finds again."""
         try:
             return await self._round(scheduler)
-        except SQLAlchemyError:
+        except SQLAlchemyError as error:
+            if disk.is_full_error(error):
+                self._changed_by_user = True
+                return self._wait_for_room()
             _log.warning("round_failed", exc_info=True)
         await self._sleep(ROUND_AGAIN)
         self._changed_by_user = True  # what the first one may have missed
@@ -346,6 +359,9 @@ class Dispatcher:
         if seen.orphans:
             await self._in_thread(self._ledger.give_back_orphans)
 
+        if not await self._in_thread(self._has_room):
+            return self._wait_for_room()
+        self._note_disk(full=False)
         now = self._now()
         free = {one: at for one, loop in self._loops.items() if (at := loop.ready_at(now))}
         later = [at for at in free.values() if at > now]
@@ -370,6 +386,19 @@ class Dispatcher:
                 self._loops[one].settle()
         times = later if result.next_at is None else [*later, result.next_at]
         return min(times, default=None), AFTER_BATCHES if result.batches else AFTER_NOTHING
+
+    def _wait_for_room(self) -> tuple[datetime | None, float]:
+        """Send nothing that could not be kept. What the workers have done stays there for a day,
+        and is taken over as long as the database can store it."""
+        self._note_disk(full=True)
+        return self._now() + ROOM_AGAIN, AFTER_NOTHING
+
+    def _note_disk(self, *, full: bool) -> None:
+        if full and not self._disk_full:
+            _log.warning("queue_disk_full", again_in_seconds=ROOM_AGAIN.total_seconds())
+        elif self._disk_full and not full:
+            _log.info("queue_goes_on")
+        self._disk_full = full
 
     def _look(self) -> _Overview:
         workers = self._workers.list_workers()

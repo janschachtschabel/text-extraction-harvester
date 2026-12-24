@@ -11,6 +11,8 @@ from pathlib import Path
 import pytest
 
 from conftest import Clock
+from full_disk import no_space_in_the_database
+from harvester import server
 from harvester.db import Database
 from harvester.llm.profiles import ProfileData, ProfileService
 from harvester.secrets import SecretBox
@@ -113,6 +115,24 @@ def test_an_unusable_database_ends_the_start(tmp_path: Path, spoil: Callable[[Pa
     assert (line["event"], line["level"]) == ("database_start_failed", "error")
     assert line["path"] == str(path)
     assert line["exception"]
+
+
+def test_a_full_disk_ends_the_start_with_a_clear_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """What is written before anybody can log in finds no room."""
+
+    def full(*_: object, **__: object) -> None:
+        raise no_space_in_the_database()
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(server, "create_public_app", full)
+    with pytest.raises(SystemExit) as caught:
+        server.main()
+    assert caught.value.code == 1
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    (error,) = [line for line in lines if line["level"] == "error"]
+    assert (error["event"], str(tmp_path) in error["message"]) == ("disk_full", True)
 
 
 def test_a_second_process_on_the_same_data_does_not_start(tmp_path: Path) -> None:

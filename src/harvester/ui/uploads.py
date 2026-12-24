@@ -4,22 +4,24 @@ A list waits on the disk, already read, for an hour at most, and only its user c
 A restart forgets all of them.
 """
 
-import errno
 import json
 import secrets
 import threading
 import time
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
+from itertools import chain
 from pathlib import Path
 from typing import Final
 
+from harvester import disk
 from harvester.sources.errors import FileError
 from harvester.sources.files import Table
 
 LIFETIME: Final = 3600.0  # seconds
 _MOST: Final = 3  # of one user; the oldest one goes
 _FIRST_ROWS: Final = 5
+_LONG: Final = 100  # characters
 
 
 @dataclass(frozen=True)
@@ -39,7 +41,9 @@ class WaitingList:
 
 class Uploads:
     """Safe to use from several threads. ``creating`` is held while a list becomes a source, so
-    that of two clicks the second one finds what the first one has made."""
+    that of two clicks the second one finds what the first one has made. ``reading`` is held as
+    long as a whole list is in memory: two large ones at once would be too much for a small
+    server, so the second one waits."""
 
     def __init__(self, data_dir: Path) -> None:
         self._folder = data_dir / "uploads"
@@ -48,6 +52,7 @@ class Uploads:
         self._timers: dict[str, threading.Timer] = {}
         self._taken: dict[str, tuple[int, int, float]] = {}  # user, source and until when
         self.creating = threading.Lock()
+        self.reading = threading.Lock()  # taken before ``creating``
         if self._folder.is_dir():  # what an earlier process has left
             for path in self._folder.iterdir():
                 path.unlink()
@@ -69,10 +74,12 @@ class Uploads:
         path = self._path(token)
         try:
             self._folder.mkdir(mode=0o700, parents=True, exist_ok=True)
-            path.write_text(json.dumps(asdict(table)), "utf-8")
+            if disk.is_full(self._folder):
+                raise disk.full_error()
+            _write(path, table)
         except OSError as error:
             path.unlink(missing_ok=True)
-            if error.errno in (errno.ENOSPC, errno.EDQUOT):
+            if disk.is_full_error(error):
                 raise FileError("disk_full") from None
             raise
         timer = threading.Timer(LIFETIME, self.drop, [token])
@@ -92,7 +99,7 @@ class Uploads:
     def table(self, waiting: WaitingList) -> Table | None:
         """The whole list; None when it has just gone."""
         try:
-            return Table(**json.loads(self._path(waiting.token).read_text("utf-8")))
+            return _read(self._path(waiting.token))
         except FileNotFoundError:
             return None
 
@@ -121,3 +128,25 @@ class Uploads:
 
     def _path(self, token: str) -> Path:
         return self._folder / f"{token}.json"
+
+
+# Row by row, since one text for all of them would be several times as large as the list.
+
+
+def _write(path: Path, table: Table) -> None:
+    head = [table.columns, table.url_column, table.title_column]
+    with path.open("w", encoding="utf-8") as file:
+        for line in chain([head], table.rows):
+            file.write(json.dumps(line) + "\n")
+
+
+def _read(path: Path) -> Table:
+    known: dict[str, str] = {}  # a long text that many cells share is there once
+
+    def shared(cell: str) -> str:
+        return known.setdefault(cell, cell) if len(cell) >= _LONG else cell
+
+    with path.open(encoding="utf-8") as file:
+        columns, url_column, title_column = json.loads(next(file))
+        rows = [[shared(cell) for cell in json.loads(line)] for line in file]
+    return Table(columns, rows, url_column, title_column)

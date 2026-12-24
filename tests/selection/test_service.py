@@ -17,6 +17,7 @@ from structlog.testing import capture_logs
 
 from fakes.llm import FakeLlm, Reply, failure
 from fakes.worker import done, failed
+from full_disk import no_space_in_the_database
 from harvester.accounts.models import User
 from harvester.chat.models import Chat
 from harvester.db import Database
@@ -781,6 +782,25 @@ def test_a_crash_is_not_the_end(
     crashes = [RuntimeError("a bug") for _ in range(9)]
     view = judges.judge(source_id)
     assert (view.state, view.reason) == ("failed", "internal_error")
+
+
+def test_a_full_disk_is_no_crash(
+    judges: Judges, llm: FakeLlm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source_id = judges.website(many("blog", 3))
+    llm.reply = verdicts(blog="take")
+    left, usual = [5], proposed_lines
+    judges.has_room = lambda: not 0 < left[0] < 5  # it is full after the first error
+
+    def full(*given: Any) -> Any:
+        if left[0]:
+            left[0] -= 1
+            raise no_space_in_the_database()
+        return usual(*given)
+
+    monkeypatch.setattr(module, "proposed_lines", full)
+    view = judges.judge(source_id)
+    assert (view.state, view.calls, left) == ("done", 1, [0])
 
 
 # Search orders and misfits

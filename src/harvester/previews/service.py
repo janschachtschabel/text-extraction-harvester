@@ -8,10 +8,8 @@ A file is written under another name and renamed when it is whole, and only then
 there is a picture. A row that goes, as with its record, leaves its file for the ``sweep``.
 """
 
-import errno
 import os
 import secrets
-import shutil
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -35,6 +33,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
+from harvester import disk
 from harvester.db import Database
 from harvester.metadata.models import mark_due
 from harvester.previews.models import Preview
@@ -49,7 +48,6 @@ from harvester.sources.models import Page, Source
 from harvester.sources.service import is_given_out
 from harvester.workers.client import ScreenshotResult
 
-KEEP_FREE: Final = 100_000_000  # bytes on the disk, for the database
 RETRY_WAITS: Final = (30, 120)  # seconds after the first and the second attempt
 FILE_MISSING: Final = "file_missing"
 _CHUNK: Final = 500  # records in one transaction
@@ -220,7 +218,7 @@ class PreviewService:
         return [shot for shot in chain(*zip_longest(*found)) if shot is not None]
 
     def is_disk_full(self) -> bool:
-        return shutil.disk_usage(self._folder.parent).free < KEEP_FREE
+        return disk.is_full(self._folder.parent)
 
     def keep(self, shot: Shot, content: bytes) -> None:
         """Store the picture. If the page was read again meanwhile and has changed, it is there
@@ -235,7 +233,7 @@ class PreviewService:
             _write(path, content)
         except OSError as error:
             path.with_suffix(".part").unlink(missing_ok=True)
-            if error.errno in (errno.ENOSPC, errno.EDQUOT):
+            if disk.is_full_error(error):
                 raise DiskFullError from None
             raise
         done = {"state": "done", "attempts": 0, "next_attempt": None, "error": None}

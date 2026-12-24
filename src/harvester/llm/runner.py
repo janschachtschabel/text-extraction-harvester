@@ -38,6 +38,7 @@ from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from harvester import disk
 from harvester.db import Database, utcnow
 from harvester.llm.answer import Fit, read, repair_message
 from harvester.llm.client import Completion, LlmClient, Profile, Usage, cost, paid_for
@@ -275,8 +276,10 @@ class LlmRunner:
         now: Clock = utcnow,
         sleep: Sleep = asyncio.sleep,
         client_factory: Callable[[Profile], LlmClient] = LlmClient,
+        has_room: disk.HasRoom = lambda: True,
     ) -> None:
         self._database = database
+        self._has_room = has_room
         self._profiles = profiles
         self._computing = metadata_runner
         self._now = now
@@ -308,6 +311,7 @@ class LlmRunner:
         self._looked_at: datetime | None = None
         self._is_asked = False  # to look at the jobs at once
         self._can_store = True
+        self._has_space = True  # on the disk
         self._went_well = False
 
     # For the server
@@ -393,9 +397,10 @@ class LlmRunner:
         if self._is_asked or self._looked_at is None or now >= self._looked_at + _LOOK_EVERY:
             self._is_asked, self._looked_at = False, now
             self._take_over(await self._in_thread(self._look))
+        await self._look_at_the_disk()
         goes_on = False
         for job in list(self._jobs.values()):
-            if (room := self._room(job)) and self._can_store:
+            if self._can_store and self._has_space and (room := self._room(job)):
                 goes_on |= await self._plan_more(job, room)
         self._begin_some()
         now = self._now()
@@ -407,6 +412,12 @@ class LlmRunner:
             if free_at is not None and free_at > now:
                 moments.append(free_at)
         return min(moments)
+
+    async def _look_at_the_disk(self) -> None:
+        """Without room for the answers nothing is asked, for they are paid."""
+        before, self._has_space = self._has_space, await self._in_thread(self._has_room)
+        if before and not self._has_space:
+            _log.warning("llm_disk_full")
 
     def _room(self, job: _Job) -> int:
         """For how many more calls of the job a plan is needed now."""
@@ -690,7 +701,7 @@ class LlmRunner:
         if self._main is None:  # it stops
             return
         for key, lane in self._lanes.items():
-            while self._can_store:
+            while self._can_store and self._has_space:
                 now = self._now()
                 free_at = lane.free_at(now)
                 if free_at is None or free_at > now or not self._begin_one(key, lane, now):
@@ -911,8 +922,13 @@ class LlmRunner:
                 checked = await self._in_thread(self._settle, results)
                 self._can_store = True
                 return checked
-            except OperationalError:
-                _log.exception("llm_answers_wait", again_in_seconds=_TRY_AGAIN.total_seconds())
+            except OperationalError as error:
+                # Without the trace: a disk may stay full for days, and the log is on it, too.
+                full = disk.is_full_error(error)
+                pause = _TRY_AGAIN.total_seconds()
+                _log.error(
+                    "llm_answers_wait", disk_full=full, again_in_seconds=pause, exc_info=not full
+                )
                 self._can_store = False
                 await self._sleep(_TRY_AGAIN.total_seconds())
 

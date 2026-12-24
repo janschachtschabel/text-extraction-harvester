@@ -71,6 +71,7 @@ class LlmSetting:
         **profile: Any,
     ) -> None:
         self.database, self.fake, self.time = database, fake, clock
+        self.has_room: Callable[[], bool] = lambda: True  # on the disk
         fake.reply = answered(f1="Kurz")
         add_users(database)
         self.metadata = MetadataService(database, clock)
@@ -89,7 +90,10 @@ class LlmSetting:
 
     def new_runner(self) -> LlmRunner:
         return LlmRunner(
-            self.database, self.profiles, self.computing, now=self.time, sleep=self.time.sleep
+            *(self.database, self.profiles, self.computing),
+            now=self.time,
+            sleep=self.time.sleep,
+            has_room=lambda: self.has_room(),
         )
 
     # Sources

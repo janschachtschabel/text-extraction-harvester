@@ -10,8 +10,8 @@ from sqlalchemy import update
 
 from conftest import Clock
 from fakes.worker import PICTURE
+from harvester import disk
 from harvester.db import Database
-from harvester.previews import service as module
 from harvester.previews.paths import path_of
 from harvester.previews.service import DiskFullError, PreviewCounts, Shot
 from harvester.sources.models import Page, Source
@@ -180,7 +180,7 @@ def test_the_room_that_the_database_needs(
     setting: Setting, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     assert not setting.previews.is_disk_full()
-    monkeypatch.setattr(module, "KEEP_FREE", 10**18)
+    monkeypatch.setattr(disk, "KEEP_FREE", 10**18)
     assert setting.previews.is_disk_full()
 
 

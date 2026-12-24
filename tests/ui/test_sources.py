@@ -1,8 +1,8 @@
 """The list of sources, the way to a new one, its start, its settings and its end."""
 
-import errno
 import re
 import threading
+import tracemalloc
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -12,12 +12,14 @@ from fastapi import FastAPI
 from starlette.testclient import TestClient
 
 from conftest import Clock, in_parallel
+from full_disk import no_space, set_free
 from harvester.db import Database
 from harvester.queue.dispatcher import Dispatcher
 from harvester.sources.errors import SourceBusyError
-from harvester.sources.files import read_table
+from harvester.sources.files import Table, read_table
 from harvester.sources.models import Source
 from harvester.sources.service import PageFilter, SourceDraft, SourceService
+from harvester.ui import uploads as uploads_module
 from harvester.ui.i18n import CATALOGUES
 from harvester.ui.uploads import Uploads
 from queue_tools import ready_worker
@@ -283,15 +285,36 @@ def test_only_admins_give_a_contract_source_another_list(
 
 
 def test_a_full_disk(ben: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def full(self: Path, *_: object) -> int:
-        self.write_bytes(b"[")
-        raise OSError(errno.ENOSPC, "No space left on device")
+    def full(path: Path, _: object) -> None:
+        path.write_bytes(b"[")
+        raise no_space()
 
-    monkeypatch.setattr(Path, "write_text", full)
-    answer = ben.post("/sources/upload", files=FILE)
-    assert answer.status_code == 507
-    assert "no space left on the server" in error_at(answer.text, "file")
+    with monkeypatch.context() as patch:
+        patch.setattr(uploads_module, "_write", full)
+        answers = [ben.post("/sources/upload", files=FILE)]
+    set_free(monkeypatch, 10**8 - 1)
+    answers.append(ben.post("/sources/upload", files=FILE))
+    for answer in answers:
+        assert answer.status_code == 507
+        assert "no space left on the server" in error_at(answer.text, "file")
     assert list((tmp_path / "uploads").iterdir()) == []
+
+
+def test_a_text_that_all_rows_share_is_in_memory_only_once(tmp_path: Path) -> None:
+    """A small file can say it for 25,000 rows. As one text these took 300 MB."""
+    note = "ä" * 1900
+    table = Table(["url", "note"], [[f"https://a.example/{n}", note] for n in range(25_000)], 0, 1)
+    uploads = Uploads(tmp_path)
+    tracemalloc.start()
+    try:
+        waiting = uploads.find(1, uploads.keep(1, "a", None, table))
+        assert waiting
+        read = uploads.table(waiting)
+        assert tracemalloc.get_traced_memory()[1] < 30_000_000
+    finally:
+        tracemalloc.stop()
+        uploads.drop(waiting.token if waiting else "")
+    assert read == table
 
 
 def test_a_list_leaves_no_thread(tmp_path: Path) -> None:

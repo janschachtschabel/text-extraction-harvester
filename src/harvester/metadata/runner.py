@@ -21,6 +21,7 @@ import structlog
 from sqlalchemy import and_, bindparam, case, func, select, update
 from sqlalchemy.orm import Session
 
+from harvester import disk
 from harvester.db import Database
 from harvester.llm.models import LlmAnswer
 from harvester.metadata.engine import Computed, compute
@@ -60,9 +61,15 @@ class MetadataRunner:
     """Safe to use from several threads."""
 
     def __init__(
-        self, database: Database, metadata: MetadataService, now: Callable[[], datetime]
+        self,
+        database: Database,
+        metadata: MetadataService,
+        now: Callable[[], datetime],
+        *,
+        has_room: disk.HasRoom = lambda: True,
     ) -> None:
         self._database = database
+        self._has_room = has_room
         self.metadata = metadata
         self._now = now
         self._last_source = 0
@@ -119,8 +126,16 @@ class MetadataRunner:
     # The thread
 
     def _work(self) -> None:
+        was_full = False
         while not self._stopping.is_set():
             self._wake.clear()
+            if not self._has_room():
+                if not was_full:
+                    _log.warning("metadata_disk_full", again_in_seconds=TRY_AGAIN)
+                was_full = True
+                self._wake.wait(TRY_AGAIN)
+                continue
+            was_full = False
             pause = LOOK_EVERY
             try:
                 while not self._stopping.is_set() and self._compute_some():

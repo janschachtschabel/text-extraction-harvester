@@ -37,6 +37,7 @@ import structlog
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
+from harvester import disk
 from harvester.accounts.models import User
 from harvester.chat.caps import cap_of
 from harvester.chat.cards import name_card, name_stop
@@ -486,6 +487,8 @@ class SelectionService:
                 await self._in_thread(self._fail, order, error.reason)
                 return
             except Exception as error:
+                if disk.is_full_error(error) and not self._caller.has_room():
+                    raise  # no fault of the judgement, and a new task takes it up again
                 _log.error(
                     "judgement_crashed", judgement_id=order.id, crash=crash, **place_of(error)
                 )

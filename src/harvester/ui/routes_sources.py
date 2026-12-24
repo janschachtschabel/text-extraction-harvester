@@ -301,6 +301,15 @@ def add_search(request: Request, user: CurrentUser, form: SentForm) -> Response:
     return see_other(f"/sources/{source_id}")
 
 
+def _keep_list(
+    request: Request, user: UserView, upload: Upload, text: str, name: str, source_id: int | None
+) -> str:
+    uploads = uploads_of(request)
+    with uploads.reading:
+        table = read_table(upload.name, upload.content) if upload.name else read_pasted(text)
+        return uploads.keep(user.id, name, source_id, table)
+
+
 def _take_upload(
     request: Request, user: UserView, upload: Upload, source: SourceView | None
 ) -> Response:
@@ -318,8 +327,7 @@ def _take_upload(
     else:
         field = "file" if upload.name else "text"
         try:
-            table = read_table(upload.name, upload.content) if upload.name else read_pasted(text)
-            token = uploads_of(request).keep(user.id, name, source_id, table)
+            token = _keep_list(request, user, upload, text, name, source_id)
         except FileError as error:
             status = _FULL if error.code == "disk_full" else 422
             problem = Problem(status, translate(language, f"file_error.{error.code}"), field)
@@ -389,6 +397,11 @@ def choose_columns(request: Request, user: CurrentUser, token: str) -> Response:
 @router.post("/sources/upload/{token}")
 def take_list(request: Request, user: CurrentUser, token: str, form: SentForm) -> Response:
     """The pages of the list become a new source, or the pages of the one it is for."""
+    with uploads_of(request).reading:
+        return _take_list(request, user, token, form)
+
+
+def _take_list(request: Request, user: UserView, token: str, form: Form) -> Response:
     uploads, service = uploads_of(request), sources_of(request)
     waiting = uploads.find(user.id, token)
     table = None if waiting is None else uploads.table(waiting)

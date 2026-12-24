@@ -869,6 +869,20 @@ def test_an_error_in_one_does_not_stop_the_others(
     run(test)
 
 
+def test_updates_wait_while_the_disk_is_full(tools: Updates, fake: FakeWorker) -> None:
+    async def test() -> None:
+        source_id = tools.list_of("a")
+        tools.has_room = lambda: False
+        async with tools.running():
+            one = tools.updates.begin(source_id, 1)
+            await tools.passes(3600)
+            assert tools.view(one).state == "waiting"
+            tools.has_room = lambda: True
+            assert (await tools.over(one, 200)).state == "done"
+
+    run(test)
+
+
 # Cleaning up
 
 

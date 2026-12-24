@@ -18,6 +18,7 @@ from chat.test_dialog import is_valid
 from conftest import in_parallel
 from fakes.chat import Sent, raw, say, together, use
 from fakes.llm import Reply, failure
+from full_disk import no_space_in_the_database
 from harvester.accounts.models import User
 from harvester.chat.caps import CAP, CAP_TOKENS
 from harvester.chat.errors import ChatBusyError, ChatInputError, ChatNotFoundError
@@ -283,6 +284,24 @@ def test_an_unknown_error(stage: Stage, monkeypatch: pytest.MonkeyPatch) -> None
     (line,) = [one for one in logs if one["event"] == "chat_failed"]
     assert line["error"] == "RuntimeError"
     assert "Geheimnis" not in str(logs)
+
+
+def test_a_full_disk_does_not_end_an_answer(stage: Stage, monkeypatch: pytest.MonkeyPatch) -> None:
+    counts, left, is_full = stage.app.state.records.counts, [4], threading.Event()
+    monkeypatch.setattr(stage.app.state.llm_caller, "has_room", lambda: not is_full.is_set())
+
+    def full(*given: Any) -> Any:
+        if left[0]:
+            left[0] -= 1
+            is_full.set()
+            raise no_space_in_the_database()
+        is_full.clear()
+        return counts(*given)
+
+    monkeypatch.setattr(stage.app.state.records, "counts", full)
+    stage.talk(use("show_source"), say("Bitte."))
+    assert (left, stage.view().ended, stage.messages()[-1].text) == ([0], None, "Bitte.")
+    assert len(stage.llm.bodies) == 2  # nothing is paid twice
 
 
 # Who

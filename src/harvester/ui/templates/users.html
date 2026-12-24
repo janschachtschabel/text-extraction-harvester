@@ -4,6 +4,7 @@
 {% block heading %}{{ t("users.title") }}{% endblock %}
 {% block content %}
 {% if saved %}<p class="notice notice-good" role="status">{{ t("saved.title") }}</p>{% endif %}
+{% if removed %}<p class="notice notice-good" role="status">{{ t("users.removed") }}</p>{% endif %}
 {{ form_problem(problem) }}
 <section class="card" aria-labelledby="list-title">
   <h2 id="list-title">{{ t("users.list_title") }}</h2>
@@ -45,6 +46,12 @@
               <input type="hidden" name="active" value="{{ 'false' if one.active else 'true' }}">
               <button class="secondary">{{ t("users.deactivate") if one.active else t("users.activate") }}{{ named }}</button>
             </form>
+            {% if not one.active and one.id != user.id %}
+            <form method="post" action="/users/{{ one.id }}/remove" data-confirm-title="{{ t('users.remove_title', name=one.name) }}" data-confirm-text="{{ t('users.remove_text', name=one.name) }}" data-confirm-yes="{{ t('users.remove_yes') }}">
+              <input type="hidden" name="sure" value="">
+              <button class="secondary">{{ t("users.remove") }}{{ named }}</button>
+            </form>
+            {% endif %}
           </div>
         </td>
       </tr>

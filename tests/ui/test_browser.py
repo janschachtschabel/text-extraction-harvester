@@ -32,6 +32,7 @@ from fakes import answers
 from fakes.llm import FakeLlm
 from fakes.site import FakePage, FakeSite
 from fakes.worker import FakeWorker, done, failed
+from full_disk import DiskOfDatabase, set_free
 from harvester.accounts.service import Language
 from harvester.app import create_public_app
 from harvester.db import Database, create_db_engine, utcnow
@@ -300,6 +301,69 @@ def test_a_deactivation_asks_first(chromium: Browser, port: str) -> None:
         look(page, "users-deactivated")
         row.get_by_role("button", name="Aktivieren anna").click()  # nothing to confirm
         expect(row.get_by_role("button", name="Deaktivieren anna")).to_be_visible()
+
+
+@pytest.mark.parametrize("width", [1440, 320])
+@pytest.mark.parametrize("script", [True, False])
+def test_a_removal_of_a_user_asks_first(
+    chromium: Browser, port: str, width: int, script: bool
+) -> None:
+    origin = f"http://127.0.0.1:{port}"
+    with browsing(chromium, "de", width) as page:
+        set_up(page, origin)
+        page.goto(f"{origin}/users")
+        page.fill("#name", "anna")
+        page.locator(".new-user button").click()
+        page.goto(f"{origin}/users")
+        row = page.locator("tbody tr", has_text="anna")
+        expect(row.get_by_role("button", name="Löschen anna")).to_have_count(0)
+        row.get_by_role("button", name="Deaktivieren anna").click()
+        page.locator("#confirm").get_by_role("button", name="Deaktivieren").click()
+        expect(row).to_contain_text("Deaktiviert")
+        look(page, "users-can-be-removed")
+        if script:
+            row.get_by_role("button", name="Löschen anna").click()
+            question = page.locator("#confirm")
+        else:
+            row.locator("form[action$='/remove']").evaluate("form => form.submit()")
+            page.wait_for_url("**/remove")
+            question = page.locator("main")
+        expect(question).to_contain_text("anna löschen?" if script else "Chats von anna")
+        look(page, "users-remove" if script else "users-remove-page")
+        question.get_by_role("button", name="Endgültig löschen").click()
+        expect(page.locator("[role=status]")).to_contain_text("Das Konto ist gelöscht")
+        expect(row).to_have_count(0)
+
+
+@pytest.mark.parametrize("width", [1440, 320])
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_full_disk(
+    chromium: Browser,
+    school: tuple[FastAPI, str, int],
+    language: Language,
+    width: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app, origin, _ = school
+    app.state.accounts.set_language(1, language)
+    disk = DiskOfDatabase(app.state.database)
+    with browsing(chromium, language, width, expected="status of 5") as page:
+        enter(page, app, origin)
+        set_free(monkeypatch, 90_000_000, 10**11)
+        page.goto(origin)
+        expect(page.locator("#disk")).to_contain_text("90,0 MB" if language == "de" else "90.0 MB")
+        look(page, "start-disk-full")
+        disk.full = True
+        page.goto(f"{origin}/users")
+        for number in range(200):  # names are short, and the last page has some room left
+            page.fill("#name", f"{'x' * 50}{number}")
+            with page.expect_navigation() as answer:
+                page.locator(".new-user button").click()
+            if answer.value.status == 507:
+                break
+            page.goto(f"{origin}/users")
+        expect(page.locator("h1")).to_have_text(translate(language, "error.507.title"))
+        look(page, "disk-full")
 
 
 def test_plain_http_by_address(chromium: Browser, port: str) -> None:

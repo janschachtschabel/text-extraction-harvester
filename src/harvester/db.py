@@ -5,8 +5,10 @@ send ``BEGIN`` themselves, or ``BEGIN IMMEDIATE`` for a writing transaction. A w
 the write lock before it reads, so what it read is still true when it writes.
 """
 
+import contextlib
 import fcntl
 import os
+import sqlite3
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -17,6 +19,7 @@ from typing import Any
 
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import (
     ColumnElement,
     Connection,
@@ -43,7 +46,9 @@ _PRAGMAS = (
     "PRAGMA journal_mode=WAL",
     "PRAGMA synchronous=NORMAL",
     "PRAGMA foreign_keys=ON",
-    "PRAGMA cache_size=-32000",  # KiB per connection, used only when needed
+    # KiB per connection, and up to 15 are open. The system keeps the file in memory as well, so
+    # more brings no speed here, but took 250 MB of a server with 1 GB.
+    "PRAGMA cache_size=-8000",
 )
 
 
@@ -168,14 +173,42 @@ def contains(
     return func.instr(func.casefold(column), text.casefold()) > 0
 
 
+def _migrations() -> Config:
+    config = Config()
+    config.set_main_option("script_location", "harvester:migrations")
+    return config
+
+
+def pending_migration(path: Path) -> tuple[str, str] | None:
+    """The version of the database at ``path`` and the newest one, if ``migrate`` would change it.
+    None also for a file that is missing, new, broken or from a newer harvester: ``migrate``
+    creates or refuses these."""
+    if not path.is_file():
+        return None
+    try:
+        # "rw", not the default "rwc": a missing database is no new file.
+        address = f"{path.resolve().as_uri()}?mode=rw"
+        with contextlib.closing(sqlite3.connect(address, uri=True)) as db:
+            found = db.execute("SELECT version_num FROM alembic_version").fetchone()
+    except sqlite3.Error:
+        return None
+    if found is None:
+        return None
+    scripts = ScriptDirectory.from_config(_migrations())
+    newest = scripts.get_current_head()
+    known = {one.revision for one in scripts.walk_revisions()}
+    if newest is None or found[0] == newest or found[0] not in known:
+        return None
+    return found[0], newest
+
+
 def migrate(engine: Engine) -> None:
     """Bring the database to the newest schema, in one transaction.
 
     SQLite changes a table by copying and dropping it. With enforced foreign keys the drop would
     delete the rows that refer to the table, so they are off here and checked before the commit.
     """
-    config = Config()
-    config.set_main_option("script_location", "harvester:migrations")
+    config = _migrations()
     with engine.execution_options(immediate=True).connect() as connection:
         # On the driver's connection, since the pragma does nothing inside a transaction.
         driver: Any = connection.connection.driver_connection

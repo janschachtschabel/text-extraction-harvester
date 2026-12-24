@@ -16,6 +16,7 @@ from sqlalchemy import Select, case, delete, exists, func, insert, select, updat
 from sqlalchemy.orm import Session
 
 from harvester.db import Database, contains
+from harvester.disk import HasRoom
 from harvester.queue.models import Run, SitePause, Task
 from harvester.sources.errors import SourceBusyError, SourceNotFoundError
 from harvester.sources.models import Source
@@ -31,6 +32,7 @@ type WaitReason = Literal[
     "no_browser_worker",  # the pages need a browser, and none that could do the rest has one
     "no_search_worker",  # none that is on can search the web; only for single calls
     "no_ready_worker",  # all that could do it are limited, faulty or unreachable
+    "disk_full",  # nothing is read that could not be kept
     # No page may go out yet, and the first one that may
     "sites_paused",  # waits because its website asked for a pause
     "retry_wait",  # waits for its next attempt
@@ -198,8 +200,15 @@ def finish_idle_runs(session: Session, run_ids: Collection[int], now: datetime) 
 class QueueStore:
     """Safe to use from several threads."""
 
-    def __init__(self, database: Database, now: Callable[[], datetime]) -> None:
+    def __init__(
+        self,
+        database: Database,
+        now: Callable[[], datetime],
+        *,
+        has_room: HasRoom = lambda: True,
+    ) -> None:
         self._database = database
+        self._has_room = has_room
         self._now = now
         # The sources that are being removed or get a new list just now. It changes, and is
         # asked, within a writing transaction. In memory, so that a crash locks nothing.
@@ -464,6 +473,8 @@ class QueueStore:
             ]
 
     def _why_it_waits(self, session: Session, run: Run) -> _Wait:
+        if not self._has_room():
+            return _Wait("disk_full")
         now = self._now()
         enabled = session.scalars(select(Worker).where(Worker.enabled)).all()
         if not enabled:

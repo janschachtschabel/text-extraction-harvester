@@ -7,8 +7,9 @@
     )
 
 A call that could cost more than is left of the cap is not made; what the open calls could cost
-counts, too. Trouble that passes is waited out for some seconds. Everything that was paid is
-booked in `LlmUsage` before the answer is given out, also an answer that is no use.
+counts, too. Trouble that passes is waited out for some seconds, a full disk to its end. Everything
+that was paid is booked in `LlmUsage` before the answer is given out, also an answer that is no
+use.
 
 One instance serves one event loop. The other methods block.
 """
@@ -26,8 +27,10 @@ from typing import Any, Final, Literal
 
 import structlog
 from sqlalchemy import func, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from harvester import disk
 from harvester.chat.models import Chat
 from harvester.db import Database
 from harvester.llm.client import (
@@ -57,6 +60,7 @@ _AGAIN_AFTER: Final = 2.0  # seconds, once, after an error of the endpoint
 _PASSES: Final = frozenset({"server", "timeout", "unreachable"})
 _RESTS: Final = 2  # after a 429
 _LONGEST_REST: Final = 20.0  # seconds
+_ROOM_AGAIN: Final = 10.0  # while the disk is full
 _FIRST_REST: Final = 5.0  # without a time from the endpoint; it doubles
 
 _log = structlog.get_logger(__name__)
@@ -117,7 +121,9 @@ class Caller:
         client_factory: Callable[[Profile], LlmClient] = LlmClient,
         *,
         sleep: Sleep = asyncio.sleep,
+        has_room: disk.HasRoom = lambda: True,
     ) -> None:
+        self.has_room = has_room  # to store the answers
         self._database = database
         self._profiles = profiles
         self._now = now
@@ -192,6 +198,8 @@ class Caller:
         carry the chat past this one. ``source_id`` is only for the statistics."""
         if chat_id is None and judgement_id is None:
             raise ValueError("somebody has to have the cap: a chat or a judgement")
+        while not await asyncio.to_thread(self.has_room):
+            await self._sleep(_ROOM_AGAIN)  # an answer that is lost would be paid twice
         async with self._place() as profile:
             size = about_tokens(messages, schema, tools)
             # What is written to the cache costs more than what is only read.
@@ -255,9 +263,7 @@ class Caller:
                 )
                 if usage is not None:
                     # To its end, also when nobody waits for the answer any more: it is paid.
-                    await asyncio.shield(
-                        asyncio.create_task(asyncio.to_thread(self._book, call, usage, price))
-                    )
+                    await asyncio.shield(asyncio.create_task(self._book_surely(call, usage, price)))
                 if answer is not None:
                     return answer
                 assert error is not None  # noqa: S101 - as above
@@ -304,6 +310,18 @@ class Caller:
                     except AskError as error:
                         raise AskError(error.reason, is_of_chat=True) from None
             self._open.append(call)
+
+    async def _book_surely(self, call: _Call, usage: Usage, price: Decimal | None) -> None:
+        """As soon as there is room, for it is paid."""
+        while True:
+            try:
+                await asyncio.to_thread(self._book, call, usage, price)
+                return
+            except SQLAlchemyError as error:
+                if not disk.is_full_error(error):
+                    raise
+                _log.warning("llm_usage_waits", again_in_seconds=_ROOM_AGAIN)
+            await self._sleep(_ROOM_AGAIN)
 
     def _book(self, call: _Call, usage: Usage, price: Decimal | None) -> None:
         """What the call was for may have been removed while it was open; it has cost all the

@@ -35,6 +35,7 @@ import structlog
 from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.orm import Session
 
+from harvester import disk
 from harvester.accounts.models import User
 from harvester.chat import dialog, prompt
 from harvester.chat.caps import CAP, cap_of
@@ -704,6 +705,9 @@ class ChatService:
             await self._give_up(chat_id, "ask_error", reason=error.reason)
         except Exception as error:
             _log.error("chat_failed", chat_id=chat_id, **place_of(error))
+            if disk.is_full_error(error) and not self._caller.has_room():
+                await self._sleep(_TRY_AGAIN)
+                return  # the supervisor begins it once more
             await self._give_up(chat_id, "interrupted")
 
     async def _give_up(self, chat_id: int, code: EventCode, **more: Any) -> None:

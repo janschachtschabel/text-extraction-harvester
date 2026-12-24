@@ -43,7 +43,8 @@ class Settings(BaseSettings):
     setup_window_minutes: int = Field(default=60, ge=1, le=1440)
     session_days: int = Field(default=14, ge=1, le=90)  # a login lasts this long
     export_days: int = Field(default=30, ge=1, le=365)  # then a built file is deleted
-    # Then the pages of a finished run, and the changes of the records, are cleaned up; 0: never.
+    # Then the pages of a finished run with the ended proposals and judgements, and the changes of
+    # the records, are cleaned up; 0: never.
     keep_tasks_days: int = Field(default=90, ge=0, le=3650)
     keep_changes_days: int = Field(default=365, ge=0, le=3650)
     time_zone: str = "Europe/Berlin"  # of the schedules, and of times without a browser

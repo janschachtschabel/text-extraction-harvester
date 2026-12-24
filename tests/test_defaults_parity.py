@@ -15,6 +15,7 @@ ENV_EXAMPLE: Final = (ROOT / ".env.example").read_text("utf-8")
 COMPOSE_ONLY: Final = {
     "HARVESTER_PORT": "8090",
     "HARVESTER_VERSION": "latest",
+    "HARVESTER_MEMORY": "1g",
     "TRAEFIK_NETWORK": "text-extraction-harvester-web",
     "TRAEFIK_ROUTER": "text-extraction-harvester",
     "TRAEFIK_ENTRYPOINT": "websecure",

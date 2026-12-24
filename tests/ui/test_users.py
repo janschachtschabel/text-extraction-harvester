@@ -132,7 +132,7 @@ def test_changes_of_the_own_account(
 
 
 @pytest.mark.parametrize("user_id", ["99", "0", "-1", "x", "1.0", "²", "9" * 30, "9" * 5000])
-@pytest.mark.parametrize("action", ["reset-password", "role", "active"])
+@pytest.mark.parametrize("action", ["reset-password", "role", "active", "remove"])
 def test_a_user_that_does_not_exist(anna: TestClient, user_id: str, action: str) -> None:
     answer = anna.post(f"/users/{user_id}/{action}", data={"role": "admin", "active": "true"})
 
@@ -168,3 +168,40 @@ def test_the_last_login_in_words(
     assert "10 days ago" in seen(days=9)
     anna = browse(app, token=accounts.log_in("Anna", PASSWORD, "a"))
     assert "just now" in seen()
+
+
+def test_remove_a_user(anna: TestClient, ben: TestClient, accounts: AccountService) -> None:
+    path = "/users/2/remove"
+    assert path not in anna.get("/users").text  # first the account is switched off
+    answer = anna.post(path, data={"sure": "yes"})
+    assert answer.status_code == 409
+    assert "Deactivate it first" in text_of(answer.text)
+
+    anna.post("/users/2/active", data={"active": "false"})
+    page = anna.get("/users").text
+    assert f'action="{path}" data-confirm-title="Delete Ben?"' in page
+    assert "/users/1/remove" not in page
+
+    question = anna.post(path, data={"sure": ""})  # without a script
+    assert question.status_code == 200
+    shown = text_of(question.text)
+    for part in ("Delete Ben?", "chats", "schedules", "cannot be undone"):
+        assert part in shown
+    assert len(accounts.list_users()) == 2
+
+    answer = anna.post(path, data={"sure": "yes"})
+    assert (answer.status_code, answer.headers["location"]) == (303, "/users?removed=1")
+    page = text_of(anna.get("/users?removed=1").text)
+    assert "The account is deleted" in page
+    assert "Ben" not in page
+    assert anna.post(path, data={"sure": "yes"}).status_code == 404
+
+
+def test_only_admins_remove_and_nobody_the_own_account(
+    anna: TestClient, ben: TestClient, accounts: AccountService
+) -> None:
+    accounts.create_user("Cleo", "user")
+    accounts.set_active(3, False)
+    assert ben.post("/users/3/remove", data={"sure": "yes"}).status_code == 403
+    assert anna.post("/users/1/remove", data={"sure": "yes"}).status_code == 409
+    assert len(accounts.list_users()) == 3

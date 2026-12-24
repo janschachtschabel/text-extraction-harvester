@@ -105,6 +105,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- Before an update changes the database, the harvester writes a backup by itself and keeps the last three of
+  these. Without room for it nothing is updated.
+- When the storage runs out, admins see on the start page what takes it and what helps. Below 100 MB reading,
+  updates and the AI pause and go on by themselves, and a change that finds no room says so on a page of its
+  own.
+- `docker-compose.yml` has changed: the harvester may take 1 GB of memory, or what you enter at
+  `HARVESTER_MEMORY`. It also needs less, above all for large lists. All cells of an uploaded table together
+  may have at most 50 million characters.
+- Once a day the suggestions of the AI that are done with go after `KEEP_TASKS_DAYS`, and the searches for
+  pages except the last ten of a source. Costs stay.
+- Admins can delete a user who is deactivated. The chats of this user go; sources, schedules and results stay.
 - A file with all pages leaves out the pages that no longer exist. Tick "With pages that no longer
   exist" to have them, as before.
 - The first update after the upgrade reads every selected page once, since no date of an earlier

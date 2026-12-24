@@ -9,9 +9,7 @@ After a crash the next start therefore finds rows to begin again and files that 
 The other methods use the database and block, so async code calls them in a thread.
 """
 
-import errno
 import os
-import shutil
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
@@ -23,6 +21,7 @@ import structlog
 from sqlalchemy import ColumnElement, and_, delete, exists, func, literal, or_, select, true, update
 from sqlalchemy.orm import Session, aliased
 
+from harvester import disk
 from harvester.db import Database
 from harvester.exports.models import Export
 from harvester.exports.writers import (
@@ -58,7 +57,6 @@ TRY_AGAIN: Final = 60.0  # seconds after an error outside of an export, such as 
 # What was read just before a file was made may have been stored only after it: a writer waits up
 # to 15 s for its turn. So a file promises to be complete only up to so long before.
 SETTLED: Final = timedelta(minutes=2)
-_KEEP_FREE: Final = 100_000_000  # bytes on the disk, for the database
 _CHUNK: Final = 200  # records in one query; between two of these it looks for a stop
 _WRITERS: Final = {
     "json": write_json,
@@ -79,10 +77,6 @@ class ExportNotFoundError(Exception):
 
 class StoppedError(Exception):
     """The service stops while a file is in work."""
-
-
-def is_disk_full(error: Exception) -> bool:
-    return isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT)
 
 
 @dataclass(frozen=True)
@@ -289,7 +283,7 @@ class ExportService:
             return
         except Exception as error:
             part.unlink(missing_ok=True)  # first, since the database may need the space
-            full = is_disk_full(error)
+            full = disk.is_full_error(error)
             code: ExportProblem = "disk_full" if full else "internal_error"
             _log.error("export_failed", export_id=export.id, code=code, exc_info=not full)
             values = {"state": "failed", "error_code": code}
@@ -420,8 +414,8 @@ class RecordFiles:
                 extra, text, changed_at, values, set_id, version, token = rest
                 moments = (record.last_changed_at, changed_at, gone_at, moved_at)
                 changed_at = max(filter(None, moments))
-                if shutil.disk_usage(self._folder).free < _KEEP_FREE:  # a text can be large
-                    raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+                if disk.is_full(self._folder):  # a text can be large
+                    raise disk.full_error()
                 is_left_out = options.only == "selected" and not is_selected
                 if is_left_out or (gone_at is not None and not options.gone):
                     # Perhaps for its rights, so nothing of the page itself.

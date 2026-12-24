@@ -22,9 +22,11 @@ from harvester.accounts.errors import (
     LoginFailedError,
     NameInvalidError,
     NameTakenError,
+    OwnAccountError,
     PasswordRuleError,
     PasswordUnchangedError,
     SetupCodeError,
+    StillActiveError,
     TooManyAttemptsError,
 )
 from harvester.sources.files import MAX_BYTES
@@ -180,6 +182,8 @@ _ANSWERS: Final[Mapping[type[AccountError], tuple[int, str | None, str]]] = {
     PasswordUnchangedError: (422, "new_password", "problem.password_unchanged"),
     LoginFailedError: (401, None, "problem.login_failed"),
     LastAdminError: (409, None, "problem.last_admin"),
+    OwnAccountError: (409, None, "problem.own_account"),
+    StillActiveError: (409, None, "problem.still_active"),
 }
 
 

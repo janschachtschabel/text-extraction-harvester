@@ -15,6 +15,10 @@
 {% block title %}{{ t("nav.start") }}{% endblock %}
 {% block heading %}{{ t("greeting.hello", name=user.name) }}{% endblock %}
 {% block content %}
+{% if space %}
+{% set parts = {"free": size(space.free), "total": size(space.total), "database": size(space.database), "previews": size(space.previews), "files": size(space.files), "backups": size(space.backups)} %}
+<p class="notice notice-warn" id="disk">{{ t("start.disk_full", **parts) if space.is_full else t("start.disk_low", **parts) }} {{ t("start.disk_help") }}</p>
+{% endif %}
 {% if not has_worker %}
 <section class="card first-step" aria-labelledby="first-step-title">
   <h2 id="first-step-title">{{ t("start.first_title") if user.role == "admin" else t("start.wait_title") }}</h2>

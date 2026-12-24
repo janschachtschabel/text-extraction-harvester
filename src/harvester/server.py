@@ -1,7 +1,7 @@
 """Entry point: run the public and the internal app on two ports in one process.
 
-The start creates ``DATA_DIR``, takes it for this process alone, migrates the database and opens
-the secret key before a port opens. ``/ready``
+The start creates ``DATA_DIR``, takes it for this process alone, migrates the database (after a
+backup, if that changes anything) and opens the secret key before a port opens. ``/ready``
 (internal app) answers 200 only once the public server listens. On SIGTERM or SIGINT:
 
 1. ``/ready`` turns 503 at once, while both servers keep serving for ``SHUTDOWN_DRAIN_SECONDS``
@@ -30,9 +30,16 @@ from collections.abc import Iterator
 import structlog
 import uvicorn
 from fastapi import FastAPI
+from sqlalchemy.exc import SQLAlchemyError
 
+from harvester import disk
 from harvester.app import create_public_app
-from harvester.backup import UnfinishedRestoreError, require_whole_data
+from harvester.backup import (
+    BackupFailedError,
+    UnfinishedRestoreError,
+    back_up_before_update,
+    require_whole_data,
+)
 from harvester.chat.service import ChatService
 from harvester.db import (
     Database,
@@ -41,6 +48,7 @@ from harvester.db import (
     hold_data_dir,
     migrate,
     prepare_data_dir,
+    utcnow,
 )
 from harvester.exports.service import ExportService
 from harvester.feeds.service import FeedService
@@ -221,8 +229,9 @@ async def _run(settings: Settings, database: Database, secrets: SecretBox) -> No
 def main() -> None:
     """Start the service. An invalid configuration is logged and ends the process with
     ``EXIT_CONFIG_ERROR`` (2). ``EXIT_DATA_ERROR`` (1) is for data that cannot be used: the folder
-    belongs to another process, a restore of it was interrupted, the database cannot be opened or
-    migrated, or the secret key is lost."""
+    belongs to another process, a restore of it was interrupted, the disk is full, also
+    for the backup before an update, the database cannot be opened or migrated, or the secret key
+    is lost."""
     configure_logging("INFO", "json")  # until the settings are known
     try:
         settings = load_settings()
@@ -230,6 +239,7 @@ def main() -> None:
         prepare_data_dir(settings.data_dir)
         with hold_data_dir(settings.data_dir):
             require_whole_data(settings.data_dir)
+            back_up_before_update(settings.data_dir, utcnow())
             _start(settings)
     except ConfigError as error:
         _log.error("invalid_configuration", message=str(error))
@@ -239,6 +249,20 @@ def main() -> None:
         sys.exit(EXIT_DATA_ERROR)
     except UnfinishedRestoreError as error:
         _log.error("restore_unfinished", message=str(error))
+        sys.exit(EXIT_DATA_ERROR)
+    except BackupFailedError as error:
+        _log.error(
+            "backup_before_update_failed",
+            **{"message": str(error), "needed_bytes": error.needed, "free_bytes": error.free},
+        )
+        sys.exit(EXIT_DATA_ERROR)
+    except (OSError, SQLAlchemyError) as error:
+        if not disk.is_full_error(error):
+            raise
+        _log.error("disk_full", message=f"there is no space left in {settings.data_dir}")
+        sys.exit(EXIT_DATA_ERROR)
+    except SecretKeyError as error:
+        _log.error("secret_key_unusable", message=str(error))
         sys.exit(EXIT_DATA_ERROR)
 
 
@@ -251,12 +275,8 @@ def _start(settings: Settings) -> None:
             _log.exception("database_start_failed", path=str(settings.database_path))
             sys.exit(EXIT_DATA_ERROR)
         database = Database(engine)
-        try:
-            in_use = workers.stores_keys(database) or llm_profiles.stores_keys(database)
-            secrets = SecretBox.open(settings.data_dir, may_create=not in_use)
-        except SecretKeyError as error:
-            _log.error("secret_key_unusable", message=str(error))
-            sys.exit(EXIT_DATA_ERROR)
+        in_use = workers.stores_keys(database) or llm_profiles.stores_keys(database)
+        secrets = SecretBox.open(settings.data_dir, may_create=not in_use)
         asyncio.run(_run(settings, database, secrets))
     finally:
         engine.dispose()

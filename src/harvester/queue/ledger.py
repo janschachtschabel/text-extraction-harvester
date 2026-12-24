@@ -13,6 +13,7 @@ import structlog
 from sqlalchemy import delete, exists, select, update
 from sqlalchemy.orm import Session
 
+from harvester import disk
 from harvester.db import Database
 from harvester.queue.metrics import PAGES
 from harvester.queue.models import SitePause, Task, WorkerJob
@@ -228,7 +229,9 @@ class Ledger:
                 _finish(task, "done" if result.status == "success" else "partial", result, now)
                 session.flush()
                 self._handler(session, task, result)
-        except Exception:
+        except Exception as error:
+            if disk.is_full_error(error):
+                raise  # it has ended the transaction, and the result is still at the worker
             _log.exception("result_not_stored", task_id=task.id, run_id=task.run_id)
             failed = PageResult(status="failed", data=result.data, error=_NOT_STORED)
             return self._fail(session, task, failed, now, handle=False)
@@ -258,7 +261,9 @@ class Ledger:
             try:
                 with session.begin_nested():  # which writes the finished task before it begins
                     self._handler(session, task, result)
-            except Exception:
+            except Exception as error:
+                if disk.is_full_error(error):
+                    raise  # as above
                 _log.exception("result_not_stored", task_id=task.id, run_id=task.run_id)
         return "failed"
 
