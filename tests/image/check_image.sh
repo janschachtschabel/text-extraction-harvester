@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Check a built image as a new server would run it: check_image.sh IMAGE
 #
-# Without a variable, on a read-only file system and an empty volume: it gets ready, runs as uid
+# Without a variable, with the memory of the compose file, on a read-only file system and an empty volume: it gets ready, runs as uid
 # 10001, creates the main admin and a second user through the pages (http_flow.sh), knows both
 # after a restart, writes a backup and lives on from it, keeps passwords out of its log and stops
 # in time.
@@ -41,7 +41,7 @@ origin() {
 }
 
 hardened=(--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true
-  --volume "$name:/data")
+  --memory 1g --volume "$name:/data")
 docker volume create "$name" > /dev/null
 docker run --detach --name "$name" "${hardened[@]}" --publish 127.0.0.1::8080 "$image" > /dev/null
 wait_until_ready

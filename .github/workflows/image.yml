@@ -1,9 +1,11 @@
 name: image
 
 # Builds ghcr.io/janschachtschabel/text-extraction-harvester and checks it as a new server would
-# run it. A pull request stops there, on amd64. main and release tags check both platforms, each on
-# a machine of its own kind, and only then push: main as `latest` and `sha-<short>`, a tag vX.Y.Z
-# as `X.Y.Z` and `X.Y`. Only the jobs that push may write packages.
+# run it, and as the next version of the one that is published. A pull request stops there, on
+# amd64. main and release tags check both platforms, each on a machine of its own kind, and run every
+# check of the workflow `ci`. Only when all of it is green they push: main as `latest` and
+# `sha-<short>`, a tag vX.Y.Z as `X.Y.Z` and `X.Y`. Only the jobs that push may write packages.
+# In the end a clean machine installs what main has published, as the guide says.
 on:
   push:
     branches: [main]
@@ -21,6 +23,28 @@ env:
   IMAGE: ghcr.io/${{ github.repository }}
 
 jobs:
+  # A pull request runs `ci` by itself.
+  checks:
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/ci.yml
+
+  # Always there for a push, as a job that is skipped would skip those that need it.
+  tag:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check that the tag fits the version, the changelog and main
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: python3 scripts/check_release.py "$TAG"
+
   image:
     name: image (${{ matrix.arch }})
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
@@ -58,6 +82,29 @@ jobs:
           tests/image/http_flow.sh first http://127.0.0.1:8090 "$(mktemp -d)"
           docker compose -f docker-compose.build.yml down --volumes
 
+      # On main this is still the version before: `latest` moves only after this job.
+      - name: Update from the published latest
+        if: github.ref_type != 'tag'
+        run: |
+          docker pull --quiet "$IMAGE:latest"
+          tests/image/upgrade_flow.sh "$IMAGE:latest" "$CHECK_TAG"
+
+      # From 1.0.0 on: the versions before are marked as pre-releases.
+      - name: Update from the newest release
+        if: github.ref_type != 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="$(gh release list --exclude-drafts --exclude-pre-releases \
+            --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')"
+          if [[ -z "$tag" ]]; then
+            echo "no release yet"
+            exit
+          fi
+          docker pull --quiet "$IMAGE:${tag#v}"
+          tests/image/upgrade_flow.sh "$IMAGE:${tag#v}" "$CHECK_TAG"
+
       - name: Image size
         run: |
           size="$(docker image inspect -f '{{.Size}}' "$CHECK_TAG")"
@@ -66,7 +113,7 @@ jobs:
   # Each platform without a tag; the build comes from the cache of the check.
   push:
     name: push (${{ matrix.arch }})
-    needs: image
+    needs: [checks, tag, image]
     if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
@@ -157,3 +204,17 @@ jobs:
           while read -r tag; do tags+=(--tag "$tag"); done <<< "$TAGS"
           docker buildx imagetools create "${tags[@]}" "$IMAGE@$AMD64" "$IMAGE@$ARM64"
           docker buildx imagetools inspect "$(head -n 1 <<< "$TAGS")"
+
+  # What anybody gets who follows the guide now, without a login at the registry.
+  clean-machine:
+    needs: publish
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install it with the commands of the guide, then behind Traefik
+        run: tests/image/clean_machine.sh

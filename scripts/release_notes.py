@@ -79,7 +79,7 @@ Docker Manager: `docker compose up -d --wait`. It follows the newest build of `m
 def release_notes(changelog: str, version: str) -> str:
     """The notes of ``version``. Raises LookupError when the changelog has no section
     ``## [version] - <date>``."""
-    heading = re.compile(rf"^## \[{re.escape(version)}\] - \S")
+    heading = re.compile(rf"^## \[{re.escape(version)}\] - \d{{4}}-\d{{2}}-\d{{2}}$")
     lines = changelog.splitlines()
     start = next((i for i, line in enumerate(lines) if heading.match(line)), None)
     if start is None:

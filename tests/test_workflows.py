@@ -1,20 +1,29 @@
-"""The workflows pin every action to a commit and push an image only after its check."""
+"""The workflows pin every action to a commit and publish only what every check has passed."""
 
 import re
+import subprocess
 from pathlib import Path
 from typing import Any, Final
 
 import yaml
 
-FOLDER: Final = Path(__file__).parents[1] / ".github" / "workflows"
+ROOT: Final = Path(__file__).parents[1]
+FOLDER: Final = ROOT / ".github" / "workflows"
+IMAGE_TESTS: Final = ROOT / "tests" / "image"
 _USES: Final = re.compile(r"^\s*(?:-\s+)?uses:\s*(\S.*?)\s*$", re.MULTILINE)
 _PINNED: Final = re.compile(r"[\w.-]+/[\w./-]+@[0-9a-f]{40} # v\d+\.\d+\.\d+")
 PUSHES: Final = "github.event_name != 'pull_request'"
+ON_MAIN: Final = "github.ref == 'refs/heads/main'"
 
 
 def _load(name: str) -> dict[Any, Any]:
     workflow: dict[Any, Any] = yaml.safe_load((FOLDER / name).read_text("utf-8"))
     return workflow
+
+
+def _triggers(name: str) -> dict[str, Any]:
+    triggers: dict[str, Any] = _load(name)[True]  # YAML reads the key `on` as True
+    return triggers
 
 
 def _commands(job: dict[str, Any]) -> str:
@@ -27,8 +36,9 @@ def test_every_action_is_pinned_to_a_commit() -> None:
         for path in sorted(FOLDER.glob("*.yml"))
         for line in _USES.findall(path.read_text("utf-8"))
     ]
-    assert {name for name, _ in uses} == {"ci.yml", "image.yml", "release.yml"}
-    assert [one for one in uses if not _PINNED.fullmatch(one[1])] == []
+    assert {name for name, _ in uses} == {"ci.yml", "evaluate.yml", "image.yml", "release.yml"}
+    own = ("image.yml", "./.github/workflows/ci.yml")  # of the same commit
+    assert [one for one in uses if not _PINNED.fullmatch(one[1])] == [own]
 
 
 def test_ci_runs_every_check() -> None:
@@ -45,7 +55,7 @@ def test_ci_runs_every_check() -> None:
         "check_licenses.py --lock uv.lock",
     ):
         assert command in jobs["ci"]
-    assert "playwright install --with-deps --only-shell chromium" in jobs["browser"]
+    assert "scripts/install_chromium.sh" in jobs["browser"]
     assert "pytest -m browser -q" in jobs["browser"]
     assert jobs["compose"].count("docker compose config -q") == 2
     assert "cp .env.example .env" in jobs["compose"]
@@ -64,19 +74,127 @@ def test_a_pull_request_builds_and_checks_but_cannot_push() -> None:
         assert workflow["jobs"][name]["permissions"] == {"contents": "read", "packages": "write"}
 
 
-def test_an_image_is_published_only_after_its_check_and_for_both_platforms() -> None:
+def test_the_checks_run_once_for_a_pull_request_and_once_for_a_push() -> None:
+    """On its own for a pull request; for main and tags as a part of ``image``, which needs it."""
+    assert _triggers("ci.yml").keys() == {"pull_request", "workflow_call"}
+    assert _triggers("image.yml") == {
+        "push": {"branches": ["main"], "tags": ["v*.*.*"]},
+        "pull_request": None,
+    }
+    checks = _load("image.yml")["jobs"]["checks"]
+    assert checks == {"if": PUSHES, "uses": "./.github/workflows/ci.yml"}
+
+
+def test_an_image_is_published_only_after_every_check_and_for_both_platforms() -> None:
     jobs = _load("image.yml")["jobs"]
-    assert jobs["push"]["needs"] == "image"
+    # One that fails or is skipped skips what needs it, unless a condition asks for its status.
+    assert set(jobs["push"]["needs"]) == {"checks", "tag", "image"}
     assert jobs["publish"]["needs"] == "push"
+    assert jobs["tag"]["if"] == PUSHES
+    for job in jobs.values():
+        assert "continue-on-error" not in str(job)
+        assert not re.search(r"always\(|failure\(|cancelled\(", str(job))
     matrix = jobs["push"]["strategy"]["matrix"]["include"]
     assert {one["arch"] for one in matrix} == {"amd64", "arm64"}
     assert jobs["push"]["outputs"].keys() == {"amd64", "arm64"}
 
 
+def test_a_tag_is_checked_before_anything_is_pushed() -> None:
+    checkout, check = _load("image.yml")["jobs"]["tag"]["steps"]
+    assert checkout["with"]["fetch-depth"] == 0  # to see whether the commit lies on main
+    assert check["if"] == "github.ref_type == 'tag'"
+    assert check["run"] == 'python3 scripts/check_release.py "$TAG"'
+    assert check["env"] == {"TAG": "${{ github.ref_name }}"}
+
+
+def test_the_update_from_what_is_published_is_tried() -> None:
+    steps = {step.get("name"): step for step in _load("image.yml")["jobs"]["image"]["steps"]}
+    latest = steps["Update from the published latest"]
+    release = steps["Update from the newest release"]
+    for step in (latest, release):
+        assert step["if"] == "github.ref_type != 'tag'"
+        assert "tests/image/upgrade_flow.sh" in step["run"]
+        assert '"$CHECK_TAG"' in step["run"]
+    assert '"$IMAGE:latest"' in latest["run"]
+    assert "--exclude-pre-releases" in release["run"]  # those before 1.0.0
+
+
+def test_a_clean_machine_installs_what_was_published_on_main() -> None:
+    job = _load("image.yml")["jobs"]["clean-machine"]
+    assert job["needs"] == "publish"
+    assert job["if"] == ON_MAIN
+    assert "permissions" not in job
+    assert "login" not in str(job)  # like anybody
+    assert _commands(job).strip() == "tests/image/clean_machine.sh"
+
+
+def test_the_clean_machine_takes_the_commands_of_the_guide() -> None:
+    done = subprocess.run(  # noqa: S603
+        [IMAGE_TESTS / "clean_machine.sh", "commands"], capture_output=True, text=True, check=True
+    )
+    raw = "https://raw.githubusercontent.com/janschachtschabel/text-extraction-harvester/main"
+    assert done.stdout.splitlines() == [
+        "mkdir text-extraction-harvester && cd text-extraction-harvester",
+        f"curl -fsSLO {raw}/docker-compose.yml",
+        f"curl -fsSL {raw}/.env.example -o .env",
+        "docker compose up -d --wait",
+    ]
+
+
+def test_the_image_is_checked_with_the_memory_of_the_compose_file() -> None:
+    given = {
+        found
+        for name in ("check_image.sh", "upgrade_flow.sh")
+        for found in re.findall(r"--memory (\S+)", (IMAGE_TESTS / name).read_text("utf-8"))
+    }
+    assert given == {"1g"}
+    compose = (ROOT / "docker-compose.yml").read_text("utf-8")
+    assert set(re.findall(r"\$\{HARVESTER_MEMORY:-(\w+)\}", compose)) <= given
+
+
+def test_the_scripts_of_the_workflows_are_valid_and_can_be_run() -> None:
+    scripts = [*IMAGE_TESTS.glob("*.sh"), ROOT / "scripts" / "install_chromium.sh"]
+    assert len(scripts) == 5
+    for script in scripts:
+        assert script.stat().st_mode & 0o111, script
+        subprocess.run(["bash", "-n", script], check=True)  # noqa: S603, S607
+
+
+def test_only_the_installation_of_the_browser_is_tried_again() -> None:
+    steps = _load("ci.yml")["jobs"]["browser"]["steps"]
+    (cache,) = [step for step in steps if "actions/cache@" in step.get("uses", "")]
+    assert cache["with"]["path"] == "~/.cache/ms-playwright"
+    assert "hashFiles('uv.lock')" in cache["with"]["key"]
+    names = [step.get("run", step.get("uses")) for step in steps]
+    assert names.index("scripts/install_chromium.sh") > names.index(cache["uses"])
+    (tests,) = [step for step in steps if "pytest" in step.get("run", "")]
+    assert tests["run"] == "uv run pytest -m browser -q"
+    assert tests["timeout-minutes"] == 15
+
+
+def test_a_real_model_is_only_asked_by_hand() -> None:
+    workflow = _load("evaluate.yml")
+    assert _triggers("evaluate.yml").keys() == {"workflow_dispatch"}
+    assert workflow["permissions"] == {"contents": "read"}
+    (job,) = workflow["jobs"].values()
+    assert job["environment"] == "evaluation"
+    assert set(job["strategy"]["matrix"]["what"]) == {"selection", "chat"}
+    assert job["strategy"]["fail-fast"] is False
+    with_key = [step for step in job["steps"] if "secrets.LLM_KEY }}" in str(step)]
+    assert [step["name"] for step in with_key] == ["Evaluate"]
+    commands = _commands(job)
+    assert "${{" not in commands  # what somebody typed never becomes a part of the script
+    assert "scripts/evaluate_selection.py" in commands
+    assert "--chat" in commands
+    assert "secrets.LLM_KEY" not in "".join(
+        path.read_text("utf-8") for path in FOLDER.glob("*.yml") if path.name != "evaluate.yml"
+    )
+
+
 def test_latest_comes_only_from_main() -> None:
     (meta,) = [step for step in _load("image.yml")["jobs"]["publish"]["steps"] if "id" in step]
     assert meta["with"]["flavor"] == "latest=false"
-    on_main = "enable=${{ github.ref == 'refs/heads/main' }}"
+    on_main = f"enable=${{{{ {ON_MAIN} }}}}"
     assert meta["with"]["tags"].split() == [
         *f"type=raw,value=latest,{on_main}".split(),
         *f"type=sha,prefix=sha-,format=short,{on_main}".split(),

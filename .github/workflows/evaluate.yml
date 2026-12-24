@@ -1,0 +1,90 @@
+name: evaluate
+
+# How well a real language model chooses pages and understands users: scripts/evaluate_selection.py,
+# without and with --chat. Only by hand (Actions, "evaluate", "Run workflow"), since it costs what the
+# endpoint asks for. The key is the secret LLM_KEY of the environment `evaluation` (Settings,
+# "Environments"). The page of the run shows the tables; a run is red when a goal is missed.
+on:
+  workflow_dispatch:
+    inputs:
+      base_url:
+        description: The endpoint, compatible with OpenAI
+        required: true
+        type: string
+        default: https://api.openai.com/v1
+      model:
+        description: The model
+        required: true
+        type: string
+        default: gpt-6-luna
+      runs:
+        description: How often each wish and each sentence is tried
+        required: true
+        type: string
+        default: "3"
+      price_input:
+        description: USD per million tokens of input (empty, the table has no cost)
+        type: string
+      price_output:
+        description: USD per million tokens of output
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: evaluate
+
+jobs:
+  evaluate:
+    name: evaluate (${{ matrix.what }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: evaluation
+    strategy:
+      fail-fast: false
+      matrix:
+        what: [selection, chat]
+    steps:
+      - name: Is there a key?
+        env:
+          HAS_KEY: ${{ secrets.LLM_KEY != '' }}
+        run: |
+          if [[ "$HAS_KEY" != true ]]; then
+            echo "::error::Nothing was evaluated: the environment evaluation has no secret LLM_KEY."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+
+      - run: uv sync --locked
+
+      # Of what else the script says only why there is no table.
+      - name: Evaluate
+        env:
+          LLM_KEY: ${{ secrets.LLM_KEY }}
+          WHAT: ${{ matrix.what }}
+          BASE_URL: ${{ inputs.base_url }}
+          MODEL: ${{ inputs.model }}
+          RUNS: ${{ inputs.runs }}
+          PRICE_INPUT: ${{ inputs.price_input }}
+          PRICE_OUTPUT: ${{ inputs.price_output }}
+        run: |
+          set -euo pipefail
+          arguments=("--base-url=$BASE_URL" "--model=$MODEL" "--runs=$RUNS")
+          if [[ "$WHAT" == chat ]]; then arguments+=(--chat); fi
+          if [[ -n "$PRICE_INPUT" ]]; then arguments+=("--price-input=$PRICE_INPUT"); fi
+          if [[ -n "$PRICE_OUTPUT" ]]; then arguments+=("--price-output=$PRICE_OUTPUT"); fi
+          code=0
+          uv run --no-sync python scripts/evaluate_selection.py "${arguments[@]}" \
+            2> "$RUNNER_TEMP/said" | tee "$RUNNER_TEMP/table" || code=$?
+          { echo "### $WHAT, $MODEL"; echo '```'; cat "$RUNNER_TEMP/table"; echo '```'; } \
+            >> "$GITHUB_STEP_SUMMARY"
+          grep -E '^(no answer|evaluate_selection\.py: error): ' "$RUNNER_TEMP/said" || true
+          exit "$code"
