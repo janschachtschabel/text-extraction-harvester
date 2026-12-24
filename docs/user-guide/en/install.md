@@ -139,8 +139,8 @@ Docker Manager with the [current one](../../../docker-compose.yml).
 
 ## Backup
 
-All data is in one Docker volume. Deleting the project with its volume deletes the data. The
-commands below run in the folder of the project. At Hostinger, open the web console of the VPS and
+All data is in one Docker volume. Deleting the project with its volume deletes the data. A backup is
+one file with everything in it. The commands below run in the folder of the project. At Hostinger, open the web console of the VPS and
 go there first:
 
 ```bash
@@ -161,23 +161,28 @@ docker compose cp harvester:/data/backups .
 
 Download the file to your own computer, since losing the server would also lose the backup. Open a
 command line there (on Windows "PowerShell"). Put the IP address of your server in place of `SERVER`
-and the name of the file in place of `harvester-DATE.db`:
+and the name of the file in place of `harvester-DATE.tar.gz`:
 
 ```bash
-scp root@SERVER:/docker/text-extraction-harvester/backups/harvester-DATE.db .
+scp root@SERVER:/docker/text-extraction-harvester/backups/harvester-DATE.tar.gz .
 ```
 
-Keep the file in a safe place. It holds the names of all users and their password hashes.
+Keep the file in a safe place and do not pass it on. It holds the names of all users, their password
+hashes and the keys that you have stored in the harvester.
 
 ### Restore a backup
 
-This replaces the current data with a backup that is still in the volume. Put the name of your backup in place of `harvester-DATE.db`:
+This replaces the current data with a backup that is still in the volume. Put the name of your backup
+in place of `harvester-DATE.tar.gz`:
 
 ```bash
 docker compose stop
-docker compose run --rm harvester sh -c 'rm -f /data/harvester.db-wal /data/harvester.db-shm && cp /data/backups/harvester-DATE.db /data/harvester.db'
+docker compose run --rm harvester harvester-admin restore /data/backups/harvester-DATE.tar.gz
 docker compose up -d --wait
 ```
+
+The harvester has to be stopped for this, else the command refuses. It keeps the replaced files and
+shows their names.
 
 ### Move to a new server
 
@@ -185,16 +190,15 @@ First install the harvester there as above; you need not create an account. Then
 from your computer to the new server:
 
 ```bash
-scp harvester-DATE.db root@SERVER:/docker/text-extraction-harvester/
+scp harvester-DATE.tar.gz root@SERVER:/docker/text-extraction-harvester/
 ```
 
-The next commands run on the new server, in the folder of the project. They stop the harvester,
-remove what is left of the old database and store the backup so that it belongs to the user of the
-container (uid 10001). Do not copy it into the volume by hand: the harvester could not read it then.
+The next commands run on the new server, in the folder of the project. The `-` stands for the file
+after the `<`, which need not be in the volume:
 
 ```bash
 docker compose stop
-docker compose run --rm -T harvester sh -c 'cat > /data/restore.db && rm -f /data/harvester.db-wal /data/harvester.db-shm && mv /data/restore.db /data/harvester.db' < harvester-DATE.db
+docker compose run --rm -T harvester harvester-admin restore - < harvester-DATE.tar.gz
 docker compose up -d --wait
 ```
 
@@ -224,6 +228,8 @@ attempts you may have to wait up to an hour first, or restart the project.
 | That file says `denied` or `unauthorized` | The image is not public, see [below](#the-image-must-be-public) |
 | `404 page not found` at your domain | Does `DOMAIN` hold exactly this name? Deploy again after a change |
 | The harvester restarts again and again, and the log names `DOMAIN` | `DOMAIN` must be the bare name, for example `srv123456.hstgr.cloud`, without `https://`, slash, port or blanks |
+| The harvester restarts again and again, and the log names `secret.key` | This file is missing or damaged, and the stored keys cannot be read without it. [Restore a backup](#restore-a-backup) |
+| The harvester restarts again and again, and the log says `data_folder_in_use` | A second harvester uses the same data. Stop one of the two |
 | A warning about the certificate | Wait a minute. Does the A record of your domain point to the VPS? |
 | At `http://<your domain>:8090` the login page comes back after the login | You have logged in there over HTTPS before, and the browser keeps the secure cookie. Use `https://<your domain>` |
 | "The time for the setup is over" | Restart the project, then create the account within 60 minutes |

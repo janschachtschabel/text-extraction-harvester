@@ -52,6 +52,18 @@ def test_level_filters_events(capsys: pytest.CaptureFixture[str]) -> None:
     assert json.loads(line)["event"] == "kept"
 
 
+@pytest.mark.parametrize("level", ["DEBUG", "WARNING", "ERROR"])
+def test_the_http_client_is_muted(capsys: pytest.CaptureFixture[str], level: str) -> None:
+    """Its lines have the addresses, and at DEBUG the headers, of the calls to the workers."""
+    configure_logging(level, "json")
+
+    for name in ("httpx", "httpcore.connection", "httpcore.http11"):
+        logging.getLogger(name).debug("a header")
+        logging.getLogger(name).info("HTTP Request: GET https://example.org")
+
+    assert stdout_lines(capsys) == []
+
+
 def test_a_traceback_is_one_json_line_without_locals(capsys: pytest.CaptureFixture[str]) -> None:
     configure_logging("INFO", "json")
 

@@ -19,6 +19,7 @@ from harvester.accounts.service import AccountService
 from harvester.app import create_public_app
 from harvester.db import Database
 from harvester.logging import configure_logging
+from harvester.secrets import SecretBox
 from harvester.settings import Settings
 
 PASSWORD = "correct horse"  # noqa: S105
@@ -136,7 +137,7 @@ def test_no_secret_is_logged(make_service: MakeService, capsys: pytest.CaptureFi
 
 
 def test_the_app_builds_the_service_from_the_settings(
-    database: Database, tmp_path: Path, clock: Clock, fast_hashing: None
+    database: Database, secrets: SecretBox, tmp_path: Path, clock: Clock, fast_hashing: None
 ) -> None:
     settings = Settings(
         data_dir=tmp_path,
@@ -144,7 +145,7 @@ def test_the_app_builds_the_service_from_the_settings(
         setup_window_minutes=5,
         session_days=1,
     )
-    app = create_public_app(settings, database, now=clock)
+    app = create_public_app(settings, database, secrets, now=clock)
     service = app.state.accounts
     assert isinstance(service, AccountService)
 
@@ -152,7 +153,7 @@ def test_the_app_builds_the_service_from_the_settings(
         service.complete_setup("Anna", PASSWORD, None)
     clock.advance(minutes=5)
     assert service.setup_state() == "expired"
-    app = create_public_app(settings, database, now=clock)
+    app = create_public_app(settings, database, secrets, now=clock)
     token = app.state.accounts.complete_setup("Anna", PASSWORD, "open sesame")
     clock.advance(hours=23)
     assert app.state.accounts.user_for(token)

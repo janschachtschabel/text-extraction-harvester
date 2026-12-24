@@ -19,6 +19,7 @@ from harvester.accounts.service import AccountService
 from harvester.app import create_public_app
 from harvester.db import Database
 from harvester.logging import configure_logging
+from harvester.secrets import SecretBox
 from harvester.settings import Settings
 from harvester.ui.security import is_local_path
 from harvester.ui.session import admin_user, current_user
@@ -422,12 +423,15 @@ def test_foreign_paths(path: str) -> None:
 
 
 def test_no_secret_is_logged(
-    database: Database, fast_hashing: None, capsys: pytest.CaptureFixture[str]
+    database: Database,
+    secrets: SecretBox,
+    fast_hashing: None,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     """A whole setup, login and password change, at the most talkative level."""
     configure_logging("DEBUG", "json")
     settings = Settings.model_validate({"setup_code": "open sesame"})
-    app = create_public_app(settings, database)
+    app = create_public_app(settings, database, secrets)
     client = browse(app)
     tokens: set[str] = set()
     new = {"name": "Anna", "password": PASSWORD, "password_repeat": PASSWORD}

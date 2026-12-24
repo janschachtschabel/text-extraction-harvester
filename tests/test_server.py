@@ -10,6 +10,10 @@ from pathlib import Path
 
 import pytest
 
+from conftest import Clock
+from harvester.db import Database
+from harvester.secrets import SecretBox
+from harvester.workers.service import WorkerService
 from processes import HARVESTER, environment, running, status_of, wait_for
 
 
@@ -20,6 +24,7 @@ def test_start_ready_and_stop(tmp_path: Path) -> None:
         wait_for(env["INTERNAL_PORT"], "/ready", 200, 15)
         assert status_of(env["PUBLIC_PORT"], "/health") == 404
         assert (tmp_path / "data" / "harvester.db").is_file()
+        assert (tmp_path / "data" / "secret.key").is_file()
 
         process.send_signal(signal.SIGTERM)
         out, _ = process.communicate(timeout=10)
@@ -106,3 +111,48 @@ def test_an_unusable_database_ends_the_start(tmp_path: Path, spoil: Callable[[Pa
     assert (line["event"], line["level"]) == ("database_start_failed", "error")
     assert line["path"] == str(path)
     assert line["exception"]
+
+
+def test_a_second_process_on_the_same_data_does_not_start(tmp_path: Path) -> None:
+    """Two would send every page twice and could replace each other's data."""
+    env = environment(DATA_DIR=str(tmp_path))
+    with running(env):
+        wait_for(env["INTERNAL_PORT"], "/ready", 200, 15)
+        code, line = failed_start(environment(DATA_DIR=str(tmp_path)))
+        assert status_of(env["INTERNAL_PORT"], "/ready") == 200
+
+    assert code == 1
+    assert line["event"] == "data_folder_in_use"
+    assert str(tmp_path) in line["message"]
+
+
+def test_an_unusable_lock_file_ends_the_start(tmp_path: Path) -> None:
+    (tmp_path / "harvester.lock").mkdir()
+
+    code, line = failed_start(environment(DATA_DIR=str(tmp_path)))
+
+    assert (code, line["event"]) == (2, "invalid_configuration")
+    assert str(tmp_path / "harvester.lock") in line["message"]
+
+
+def test_a_lost_secret_key_ends_the_start(
+    database: Database, secrets: SecretBox, clock: Clock, tmp_path: Path
+) -> None:
+    WorkerService(database, secrets, clock).add("One", "https://example.org", "key")
+    (tmp_path / "secret.key").unlink()
+
+    code, line = failed_start(environment(DATA_DIR=str(tmp_path)))
+
+    assert code == 1
+    assert line["event"] == "secret_key_unusable"
+    assert str(tmp_path / "secret.key") in line["message"]
+    assert "harvester-admin restore" in line["message"]
+    assert not (tmp_path / "secret.key").exists()
+
+
+def test_an_unreadable_secret_key_ends_the_start(tmp_path: Path) -> None:
+    (tmp_path / "secret.key").mkdir()
+
+    code, line = failed_start(environment(DATA_DIR=str(tmp_path)))
+
+    assert (code, line["event"]) == (1, "secret_key_unusable")

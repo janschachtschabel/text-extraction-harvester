@@ -15,6 +15,7 @@ from sqlalchemy import Engine
 from harvester.accounts import passwords
 from harvester.accounts.service import AccountService
 from harvester.db import Database, create_db_engine, migrate
+from harvester.secrets import SecretBox
 from harvester.settings import Settings
 
 
@@ -69,6 +70,12 @@ def database(engine: Engine) -> Database:
 
 
 @pytest.fixture
+def secrets(tmp_path: Path) -> SecretBox:
+    """The encryption of the installation in ``tmp_path``, beside its database."""
+    return SecretBox.open(tmp_path)
+
+
+@pytest.fixture
 def clock() -> Clock:
     return Clock()
 
@@ -113,7 +120,8 @@ def restore_logging() -> Iterator[None]:
     Its handler writes to the `sys.stdout` of the moment, which under `capsys` is a capture
     stream that pytest closes after the test.
     """
-    loggers = [logging.getLogger(n) for n in (None, "uvicorn", "uvicorn.error", "uvicorn.access")]
+    names = (None, "uvicorn", "uvicorn.error", "uvicorn.access", "httpx", "httpcore")
+    loggers = [logging.getLogger(name) for name in names]
     saved = [(log, list(log.handlers), log.level, log.propagate, log.disabled) for log in loggers]
     yield
     for log, handlers, level, propagate, disabled in saved:

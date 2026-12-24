@@ -1,23 +1,27 @@
 """``harvester-admin``: maintenance on the command line of the container.
 
-It works on the database file itself, also while the service runs. Results go to stdout, so a
-script can use them; everything else goes to stderr. Exit codes: 0 done, 1 failed, 2 wrong
-arguments or settings.
+It works on the files in ``DATA_DIR``, also while the service runs, except for ``restore``.
+Results go to stdout, so a script can use them; everything else goes to stderr. Exit codes: 0
+done, 1 failed, 2 wrong arguments or settings.
 """
 
 import argparse
-import contextlib
-import os
 import sqlite3
 import sys
-from datetime import datetime
 from pathlib import Path
 
 from sqlalchemy.exc import SQLAlchemyError
 
 from harvester.accounts.errors import AccountError
 from harvester.accounts.service import recover_access
-from harvester.db import Database, create_db_engine, utcnow
+from harvester.backup import NotABackupError, file_stamp, restore_backup, write_backup
+from harvester.db import (
+    Database,
+    DataDirInUseError,
+    create_db_engine,
+    prepare_data_dir,
+    utcnow,
+)
 from harvester.settings import ConfigError, load_settings
 
 
@@ -29,31 +33,28 @@ def _reset_password(database_path: Path, name: str) -> str:
         engine.dispose()
 
 
-def _default_output(data_dir: Path, now: datetime) -> Path:
-    folder = data_dir / "backups"
-    folder.mkdir(mode=0o700, exist_ok=True)
-    return folder / f"harvester-{now:%Y%m%dT%H%M%SZ}.db"
+def _backup(data_dir: Path, output: Path | None) -> Path:
+    """Write a backup to ``output`` or, without it, to a new file in ``DATA_DIR/backups``."""
+    if output is None:
+        folder = data_dir / "backups"
+        folder.mkdir(mode=0o700, exist_ok=True)
+        output = folder / f"harvester-{file_stamp(utcnow())}.tar.gz"
+    write_backup(data_dir, output)
+    return output
 
 
-def _backup(database_path: Path, output: Path) -> None:
-    """Copy the state of the last commit into the new file ``output``, readable only for its
-    owner. SQLite's online backup sees one consistent state while others write."""
-    # O_EXCL: never an existing file, nor the target of a link.
-    os.close(os.open(output, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-    try:
-        with (
-            # "rw", not the default "rwc": a missing database is an error, not a new file.
-            contextlib.closing(
-                sqlite3.connect(f"{database_path.resolve().as_uri()}?mode=rw", uri=True)
-            ) as source,
-            contextlib.closing(sqlite3.connect(output)) as target,
-        ):
-            source.backup(target)
-            # The copy inherits WAL mode, which keeps data in a second file while it is open.
-            target.execute("PRAGMA journal_mode=DELETE")
-    except BaseException:
-        output.unlink()
-        raise
+def _restore(data_dir: Path, file: Path) -> None:
+    prepare_data_dir(data_dir)
+    if str(file) == "-":
+        kept = restore_backup(data_dir, sys.stdin.buffer, utcnow())
+    else:
+        with file.open("rb") as source:
+            kept = restore_backup(data_dir, source, utcnow())
+    print("The backup is restored. Start the harvester again.")
+    if kept:
+        print("The replaced files are kept; delete them when all is well:")
+        for path in kept:
+            print(f"  {path}")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -69,12 +70,32 @@ def _parser() -> argparse.ArgumentParser:
         ),
     )
     reset.add_argument("name")
-    backup = commands.add_parser("backup", help="write the database to one consistent file")
+    backup = commands.add_parser(
+        "backup",
+        help="write the database and the secret key to one file",
+        description=(
+            "Write the database and the secret key to one file. Keep it safe: with it, the keys "
+            "of the workers can be read."
+        ),
+    )
     backup.add_argument(
         "--output",
         type=Path,
         metavar="PATH",
-        help="a file that does not exist yet (default: DATA_DIR/backups/harvester-<UTC time>.db)",
+        help=(
+            "a file that does not exist yet (default: DATA_DIR/backups/harvester-<UTC time>.tar.gz)"
+        ),
+    )
+    restore = commands.add_parser(
+        "restore",
+        help="replace all data with a backup; stop the service first",
+        description=(
+            "Replace all data with a backup. Stop the service first. The replaced files are kept "
+            "beside the new ones as *.before-restore-<UTC time>."
+        ),
+    )
+    restore.add_argument(
+        "file", type=Path, metavar="FILE", help="a file written by backup; - reads standard input"
     )
     return parser
 
@@ -92,19 +113,25 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as error:
         return _fail(str(error), 2)
     path = settings.database_path
-    if not path.is_file():
+    if arguments.command != "restore" and not path.is_file():
         return _fail(f"there is no database {path}; check DATA_DIR")
     try:
-        if arguments.command == "reset-password":
-            print(_reset_password(path, arguments.name))
-        else:
-            output = arguments.output or _default_output(settings.data_dir, utcnow())
-            _backup(path, output)
-            print(output)
-    except AccountError as error:
+        match arguments.command:
+            case "reset-password":
+                print(_reset_password(path, arguments.name))
+            case "backup":
+                print(_backup(settings.data_dir, arguments.output))
+            case "restore":
+                _restore(settings.data_dir, arguments.file)
+    except (AccountError, DataDirInUseError) as error:
         return _fail(str(error))
+    except ConfigError as error:  # a data folder that cannot be used
+        return _fail(str(error), 2)
+    except NotABackupError:
+        return _fail(f"{arguments.file} is not a backup of the harvester, or it is damaged")
     except OSError as error:
-        return _fail(f"{error.filename}: {error.strerror}")
+        where = "" if error.filename is None else f"{error.filename}: "
+        return _fail(f"{where}{error.strerror}")
     except (SQLAlchemyError, sqlite3.Error) as error:
         return _fail(f"{path}: {str(error).splitlines()[0]}")  # further lines: SQL and a link
     return 0

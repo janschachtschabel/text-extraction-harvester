@@ -1,0 +1,160 @@
+"""Write a backup and put one back.
+
+A backup is one ``.tar.gz`` with the database and the secret key, which belong together: without
+the key the stored keys of the workers cannot be read.
+"""
+
+import contextlib
+import errno
+import gzip
+import os
+import sqlite3
+import tarfile
+import tempfile
+import zlib
+from datetime import datetime
+from pathlib import Path
+from typing import IO, Final
+
+from harvester.db import hold_data_dir
+from harvester.secrets import KEY_FILE, is_key
+
+_DATABASE: Final = "harvester.db"
+_MEMBERS: Final = (_DATABASE, KEY_FILE)
+_MAX_KEY_BYTES: Final = 1000
+_PIECE: Final = 1 << 20
+
+
+class NotABackupError(Exception):
+    """The file is not a whole backup of the harvester."""
+
+
+def file_stamp(now: datetime) -> str:
+    """The time as it stands in the names of files."""
+    return f"{now:%Y%m%dT%H%M%SZ}"
+
+
+def write_backup(data_dir: Path, output: Path) -> None:
+    """Write the state of the last commit and the secret key into the new file ``output``,
+    readable only for its owner. This also works while the harvester runs."""
+    # O_EXCL: never an existing file, nor the target of a link.
+    handle = os.open(output, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    try:
+        with (
+            os.fdopen(handle, "wb") as file,
+            # Beside the result, which needs the space there anyway; /tmp may be small.
+            tempfile.TemporaryDirectory(prefix=".backup-", dir=output.parent) as folder,
+        ):
+            copy = Path(folder) / _DATABASE
+            _copy_database(data_dir / _DATABASE, copy)
+            with tarfile.open(fileobj=file, mode="w:gz") as archive:
+                for path in (copy, data_dir / KEY_FILE):
+                    _add(archive, path)
+            file.flush()
+            os.fsync(file.fileno())
+    except BaseException:
+        output.unlink()
+        raise
+
+
+def _copy_database(path: Path, target: Path) -> None:
+    """SQLite's online backup sees one consistent state while others write."""
+    with (
+        # "rw", not the default "rwc": a missing database is an error, not a new file.
+        contextlib.closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=rw", uri=True)) as db,
+        contextlib.closing(sqlite3.connect(target)) as copy,
+    ):
+        db.backup(copy)
+        # The copy inherits WAL mode, which keeps data in a second file while it is open.
+        copy.execute("PRAGMA journal_mode=DELETE")
+
+
+def _add(archive: tarfile.TarFile, path: Path) -> None:
+    """Add a file with nothing of its owner or its folder."""
+    with path.open("rb") as file:
+        member = tarfile.TarInfo(path.name)
+        state = os.fstat(file.fileno())
+        member.size, member.mtime, member.mode = state.st_size, int(state.st_mtime), 0o600
+        archive.addfile(member, file)
+
+
+def restore_backup(data_dir: Path, source: IO[bytes], now: datetime) -> list[Path]:
+    """Replace the data in ``data_dir`` with the backup read from ``source``, and return where
+    the replaced files are kept. Nothing changes unless the whole backup is good. Raises
+    ``NotABackupError``, or ``DataDirInUseError`` while a harvester uses the folder."""
+    with (
+        hold_data_dir(data_dir),
+        # Inside the data folder, so that the files can be moved into place.
+        tempfile.TemporaryDirectory(prefix=".restore-", dir=data_dir) as name,
+    ):
+        folder = Path(name)
+        _unpack(source, folder)
+        _check(folder)
+        kept = _set_aside(data_dir, f".before-restore-{file_stamp(now)}")
+        for member in _MEMBERS:
+            os.replace(folder / member, data_dir / member)
+        return kept
+
+
+def _unpack(source: IO[bytes], folder: Path) -> None:
+    """Write the two files of the archive into ``folder``. Only their content is taken; an entry
+    with another name or of another kind makes the archive a foreign one."""
+    seen: set[str] = set()
+    try:
+        # Both read from front to back, so they take a pipe too. gzip on its own, since tarfile
+        # does not look at the checksum.
+        with (
+            gzip.GzipFile(fileobj=source, mode="rb") as unzipped,
+            tarfile.open(fileobj=unzipped, mode="r|") as archive,
+        ):
+            for member in archive:
+                content = archive.extractfile(member) if member.isreg() else None
+                if content is None or member.name not in _MEMBERS or member.name in seen:
+                    raise NotABackupError
+                if member.name == KEY_FILE and member.size > _MAX_KEY_BYTES:
+                    raise NotABackupError
+                seen.add(member.name)
+                handle = os.open(folder / member.name, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+                with os.fdopen(handle, "wb") as file:
+                    while piece := content.read(_PIECE):
+                        file.write(piece)
+                    file.flush()
+                    os.fsync(file.fileno())
+            while unzipped.read(_PIECE):
+                pass  # the checksum is at the end
+    except (tarfile.TarError, gzip.BadGzipFile, zlib.error, EOFError):
+        raise NotABackupError from None
+    if seen != set(_MEMBERS):
+        raise NotABackupError
+
+
+def _check(folder: Path) -> None:
+    """The database is whole and one of the harvester, and the key is a key."""
+    if not is_key((folder / KEY_FILE).read_bytes()):
+        raise NotABackupError
+    try:
+        with contextlib.closing(sqlite3.connect(folder / _DATABASE)) as db:
+            whole = db.execute("PRAGMA quick_check").fetchall() == [("ok",)]
+            db.execute("SELECT version_num FROM alembic_version").fetchall()
+    except sqlite3.Error:
+        raise NotABackupError from None
+    if not whole:
+        raise NotABackupError
+
+
+def _set_aside(data_dir: Path, suffix: str) -> list[Path]:
+    """Rename the present files, if any. After a crash the -wal file holds the last changes; it
+    keeps to its database, so that SQLite finds it there. The -shm file is only an index of it."""
+    (data_dir / f"{_DATABASE}-shm").unlink(missing_ok=True)
+    moves = {
+        data_dir / f"{_DATABASE}-wal": data_dir / f"{_DATABASE}{suffix}-wal",
+        data_dir / _DATABASE: data_dir / f"{_DATABASE}{suffix}",
+        data_dir / KEY_FILE: data_dir / f"{KEY_FILE}{suffix}",
+    }
+    for kept in moves.values():
+        if kept.exists():  # a second restore in the same second
+            raise FileExistsError(errno.EEXIST, "the file exists already, try again", str(kept))
+    present = {old: kept for old, kept in moves.items() if old.exists()}
+    for old, kept in present.items():
+        os.replace(old, kept)
+    return list(present.values())

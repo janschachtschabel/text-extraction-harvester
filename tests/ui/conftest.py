@@ -13,6 +13,7 @@ from conftest import Clock
 from harvester.accounts.service import AccountService
 from harvester.app import create_public_app
 from harvester.db import Database
+from harvester.secrets import SecretBox
 from harvester.settings import Settings
 
 PASSWORD = "correct horse"  # noqa: S105
@@ -24,9 +25,9 @@ type Browser = Callable[..., TestClient]
 
 
 @pytest.fixture
-def make_app(database: Database, clock: Clock, fast_hashing: None) -> MakeApp:
+def make_app(database: Database, secrets: SecretBox, clock: Clock, fast_hashing: None) -> MakeApp:
     def make(**settings: Any) -> FastAPI:
-        return create_public_app(Settings.model_validate(settings), database, now=clock)
+        return create_public_app(Settings.model_validate(settings), database, secrets, now=clock)
 
     return make
 

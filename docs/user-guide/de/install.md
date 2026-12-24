@@ -142,9 +142,9 @@ ersetze ihren Text im Docker Manager durch den [aktuellen](../../../docker-compo
 
 ## Sicherung
 
-Alle Daten liegen in einem Docker-Volume. Wer das Projekt samt Volume löscht, löscht die Daten. Die
-folgenden Befehle laufen im Ordner des Projekts. Öffne bei Hostinger die Webkonsole des VPS und
-wechsle zuerst dorthin:
+Alle Daten liegen in einem Docker-Volume. Wer das Projekt samt Volume löscht, löscht die Daten. Eine
+Sicherung ist eine einzige Datei, in der alles steckt. Die folgenden Befehle laufen im Ordner des
+Projekts. Öffne bei Hostinger die Webkonsole des VPS und wechsle zuerst dorthin:
 
 ```bash
 cd /docker/text-extraction-harvester
@@ -164,24 +164,28 @@ docker compose cp harvester:/data/backups .
 
 Lade die Datei auf deinen eigenen Computer, denn mit dem Server wäre auch die Sicherung weg. Öffne
 dort eine Befehlszeile (bei Windows „PowerShell“). Setze für `SERVER` die IP-Adresse deines Servers
-ein und für `harvester-DATE.db` den Namen der Datei:
+ein und für `harvester-DATE.tar.gz` den Namen der Datei:
 
 ```bash
-scp root@SERVER:/docker/text-extraction-harvester/backups/harvester-DATE.db .
+scp root@SERVER:/docker/text-extraction-harvester/backups/harvester-DATE.tar.gz .
 ```
 
-Bewahre die Datei sicher auf. Sie enthält die Namen aller Nutzer und die Prüfwerte (Hashes) ihrer
-Passwörter.
+Bewahre die Datei sicher auf und gib sie nicht weiter. Sie enthält die Namen aller Nutzer, die
+Prüfwerte (Hashes) ihrer Passwörter und die Schlüssel, die du im Harvester gespeichert hast.
 
 ### Eine Sicherung zurückspielen
 
-Das ersetzt die jetzigen Daten durch eine Sicherung, die noch im Volume liegt. Setze den Namen deiner Sicherung für `harvester-DATE.db` ein:
+Das ersetzt die jetzigen Daten durch eine Sicherung, die noch im Volume liegt. Setze den Namen
+deiner Sicherung für `harvester-DATE.tar.gz` ein:
 
 ```bash
 docker compose stop
-docker compose run --rm harvester sh -c 'rm -f /data/harvester.db-wal /data/harvester.db-shm && cp /data/backups/harvester-DATE.db /data/harvester.db'
+docker compose run --rm harvester harvester-admin restore /data/backups/harvester-DATE.tar.gz
 docker compose up -d --wait
 ```
+
+Der Harvester muss dafür angehalten sein, sonst weigert sich der Befehl. Er bewahrt die ersetzten
+Dateien auf und zeigt ihre Namen.
 
 ### Auf einem neuen Server weitermachen
 
@@ -189,17 +193,15 @@ Installiere den Harvester dort zuerst wie oben; ein Konto brauchst du nicht anzu
 die Sicherung von deinem Computer auf den neuen Server:
 
 ```bash
-scp harvester-DATE.db root@SERVER:/docker/text-extraction-harvester/
+scp harvester-DATE.tar.gz root@SERVER:/docker/text-extraction-harvester/
 ```
 
-Die nächsten Befehle laufen auf dem neuen Server, im Ordner des Projekts. Sie halten den Harvester
-an, entfernen die Reste der alten Datenbank und legen die Sicherung so ab, dass sie dem Nutzer des
-Containers (uid 10001) gehört. Kopiere sie nicht von Hand ins Volume: Der Harvester könnte sie dann
-nicht lesen.
+Die nächsten Befehle laufen auf dem neuen Server, im Ordner des Projekts. Das `-` steht für die Datei
+hinter dem `<`; sie muss nicht im Volume liegen:
 
 ```bash
 docker compose stop
-docker compose run --rm -T harvester sh -c 'cat > /data/restore.db && rm -f /data/harvester.db-wal /data/harvester.db-shm && mv /data/restore.db /data/harvester.db' < harvester-DATE.db
+docker compose run --rm -T harvester harvester-admin restore - < harvester-DATE.tar.gz
 docker compose up -d --wait
 ```
 
@@ -229,6 +231,8 @@ Fehlversuchen musst du vorher vielleicht bis zu einer Stunde warten oder das Pro
 | In dieser Datei steht `denied` oder `unauthorized` | Das Image ist nicht öffentlich, siehe [unten](#das-image-muss-öffentlich-sein) |
 | `404 page not found` unter deiner Domain | Steht bei `DOMAIN` genau dieser Name? Stelle nach einer Änderung noch einmal bereit |
 | Der Harvester startet immer wieder neu, und im Log steht `DOMAIN` | `DOMAIN` muss der reine Name sein, zum Beispiel `srv123456.hstgr.cloud`, ohne `https://`, Schrägstrich, Port und Leerzeichen |
+| Der Harvester startet immer wieder neu, und im Log steht `secret.key` | Diese Datei fehlt oder ist beschädigt, und ohne sie sind die gespeicherten Schlüssel nicht lesbar. [Spiele eine Sicherung zurück](#eine-sicherung-zurückspielen) |
+| Der Harvester startet immer wieder neu, und im Log steht `data_folder_in_use` | Ein zweiter Harvester benutzt dieselben Daten. Halte einen der beiden an |
 | Eine Warnung zum Zertifikat | Warte eine Minute. Zeigt der A-Eintrag deiner Domain auf den VPS? |
 | Unter `http://<deine Domain>:8090` kommt nach dem Anmelden wieder die Anmeldeseite | Du warst dort schon einmal über HTTPS angemeldet, und der Browser behält das sichere Cookie. Nimm `https://<deine Domain>` |
 | „Die Zeit zum Einrichten ist abgelaufen“ | Starte das Projekt neu und lege das Konto innerhalb von 60 Minuten an |

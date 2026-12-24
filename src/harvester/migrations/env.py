@@ -2,8 +2,10 @@
 
 from alembic import context
 
-from harvester.accounts import models  # noqa: F401 - puts the tables into the metadata
+# The models put their tables into the metadata.
+from harvester.accounts import models as _accounts  # noqa: F401
 from harvester.db import Base
+from harvester.workers import models as _workers  # noqa: F401
 
 context.configure(
     connection=context.config.attributes["connection"],

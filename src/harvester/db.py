@@ -5,6 +5,8 @@ send ``BEGIN`` themselves, or ``BEGIN IMMEDIATE`` for a writing transaction. A w
 the write lock before it reads, so what it read is still true when it writes.
 """
 
+import fcntl
+import os
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -21,6 +23,7 @@ from sqlalchemy.types import TypeDecorator
 
 from harvester.settings import ConfigError
 
+_LOCK_FILE = "harvester.lock"
 _PRAGMAS = (
     "PRAGMA busy_timeout=5000",  # first: the switch to WAL may have to wait for a lock
     "PRAGMA journal_mode=WAL",
@@ -74,6 +77,34 @@ def prepare_data_dir(folder: Path) -> None:
         raise ConfigError(
             f"DATA_DIR {folder}: the folder cannot be created or written to ({error.strerror})"
         ) from None
+
+
+class DataDirInUseError(Exception):
+    """A running harvester uses the data folder; the text names it."""
+
+    def __init__(self, folder: Path) -> None:
+        super().__init__(f"a running harvester uses the data folder {folder}; stop it first")
+
+
+@contextmanager
+def hold_data_dir(folder: Path) -> Iterator[None]:
+    """Be the only process that serves or replaces the data in ``folder``. The system ends the
+    hold with the process, also after a crash; the empty lock file stays."""
+    path = folder / _LOCK_FILE
+    try:
+        handle = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as error:  # for example a file that root has made
+        raise ConfigError(f"{path}: the file cannot be opened ({error.strerror})") from None
+    try:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise DataDirInUseError(folder) from None
+        except OSError as error:
+            raise ConfigError(f"{path}: the file cannot be locked ({error.strerror})") from None
+        yield
+    finally:
+        os.close(handle)
 
 
 def create_db_engine(path: Path) -> Engine:

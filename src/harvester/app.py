@@ -7,13 +7,19 @@ from fastapi import FastAPI
 
 from harvester.accounts.service import AccountService
 from harvester.db import Database, utcnow
+from harvester.secrets import SecretBox
 from harvester.settings import Settings
 from harvester.tracing import TraceMiddleware
 from harvester.ui import add_ui
+from harvester.workers.service import WorkerService
 
 
 def create_public_app(
-    settings: Settings, database: Database, *, now: Callable[[], datetime] = utcnow
+    settings: Settings,
+    database: Database,
+    secrets: SecretBox,
+    *,
+    now: Callable[[], datetime] = utcnow,
 ) -> FastAPI:
     """Build the public app. It has no OpenAPI spec and no docs."""
     # No redirect for a trailing slash: it would name the scheme, which is wrong behind a proxy.
@@ -31,6 +37,7 @@ def create_public_app(
         started_at=app.state.started_at,
         now=now,
     )
+    app.state.workers = WorkerService(database, secrets, now)
 
     add_ui(app)
     # Added last, so it is the outermost middleware and sees every request.

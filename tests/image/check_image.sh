@@ -3,7 +3,8 @@
 #
 # Without a variable, on a read-only file system and an empty volume: it gets ready, runs as uid
 # 10001, creates the main admin and a second user through the pages (http_flow.sh), knows both
-# after a restart, writes a backup, keeps passwords out of its log and stops in time.
+# after a restart, writes a backup and lives on from it, keeps passwords out of its log and stops
+# in time.
 # Its container and volume go afterwards; a folder with the pages it saw stays in /tmp.
 set -euo pipefail
 
@@ -39,15 +40,16 @@ origin() {
   echo "http://$(docker port "$name" 8080/tcp | head -n 1)"
 }
 
+hardened=(--read-only --tmpfs /tmp --cap-drop ALL --security-opt no-new-privileges:true
+  --volume "$name:/data")
 docker volume create "$name" > /dev/null
-docker run --detach --name "$name" --read-only --tmpfs /tmp --cap-drop ALL \
-  --security-opt no-new-privileges:true --volume "$name:/data" --publish 127.0.0.1::8080 \
-  "$image" > /dev/null
+docker run --detach --name "$name" "${hardened[@]}" --publish 127.0.0.1::8080 "$image" > /dev/null
 wait_until_ready
 
 [[ "$(docker exec "$name" id -u)" == 10001 ]] || fail "does not run as uid 10001"
-[[ "$(docker exec "$name" stat -c %u /data /data/harvester.db | sort -u)" == 10001 ]] \
+[[ "$(docker exec "$name" stat -c %u /data /data/harvester.db /data/secret.key | sort -u)" == 10001 ]] \
   || fail "/data does not belong to uid 10001"
+[[ "$(docker exec "$name" stat -c %a /data/secret.key)" == 600 ]] || fail "secret.key is not private"
 [[ "$(docker exec "$name" cat /proc/1/comm)" == tini ]] || fail "tini is not process 1"
 
 "$here/http_flow.sh" first "$(origin)" "$state"
@@ -56,12 +58,14 @@ wait_until_ready
 "$here/http_flow.sh" again "$(origin)" "$state"
 
 backup="$(docker exec "$name" harvester-admin backup)"
-docker exec "$name" python -c '
-import sqlite3, sys
-with sqlite3.connect(f"file:{sys.argv[1]}?mode=ro", uri=True) as copy:
-    (users,) = copy.execute("SELECT count(*) FROM users").fetchone()
-sys.exit(0 if users == 2 else f"the backup holds {users} users, not 2")
-' "$backup"
+if docker exec "$name" harvester-admin restore "$backup" 2> /dev/null; then
+  fail "a backup was restored under the running service"
+fi
+docker stop --time 30 "$name" > /dev/null
+docker run --rm "${hardened[@]}" "$image" harvester-admin restore "$backup" > /dev/null
+docker start "$name" > /dev/null
+wait_until_ready
+"$here/http_flow.sh" again "$(origin)" "$state"
 
 docker logs "$name" > "$state/log" 2>&1
 grep -q '"request"' "$state/log" || fail "no request in the log"

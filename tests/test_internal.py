@@ -12,7 +12,9 @@ from harvester import internal
 from harvester.app import create_public_app
 from harvester.db import Database, create_db_engine
 from harvester.internal import Readiness, create_internal_app
+from harvester.secrets import SecretBox
 from harvester.settings import Settings
+from harvester.workers.service import WorkerService
 
 
 def client_for(database: Database, readiness: Readiness | None = None) -> TestClient:
@@ -79,8 +81,10 @@ def test_metrics(database: Database) -> None:
 
 
 @pytest.mark.parametrize("path", ["/health", "/ready", "/metrics", "/openapi.json", "/docs"])
-def test_the_public_app_has_no_internal_route(database: Database, path: str) -> None:
-    client = TestClient(create_public_app(Settings(), database))
+def test_the_public_app_has_no_internal_route(
+    database: Database, secrets: SecretBox, path: str
+) -> None:
+    client = TestClient(create_public_app(Settings(), database, secrets))
 
     assert client.get(path).status_code == 404
 
@@ -89,13 +93,14 @@ def test_the_internal_app_has_no_openapi(database: Database) -> None:
     assert client_for(database).get("/openapi.json").status_code == 404
 
 
-def test_the_public_app_carries_its_state(database: Database) -> None:
+def test_the_public_app_carries_its_state(database: Database, secrets: SecretBox) -> None:
     settings = Settings()
     moment = datetime(2026, 12, 24, tzinfo=UTC)
 
-    state = create_public_app(settings, database, now=lambda: moment).state
+    state = create_public_app(settings, database, secrets, now=lambda: moment).state
 
     assert state.settings is settings
     assert state.database is database
     assert state.now() == moment
     assert state.started_at == moment
+    assert isinstance(state.workers, WorkerService)

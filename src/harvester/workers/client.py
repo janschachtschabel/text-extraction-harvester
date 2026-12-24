@@ -1,0 +1,372 @@
+"""The client for the API of a text-extraction service, version 1.
+
+Every call either returns a checked answer or raises ``WorkerError``. A new route needs a model of
+its data and a method of one line with `_call`; ``tests/workers/test_contract.py`` compares both
+with the stored API description.
+
+The models have only what the harvester uses, and unknown fields are ignored, so a newer worker
+does not break an older harvester.
+"""
+
+import asyncio
+import re
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
+from importlib.metadata import version
+from typing import Annotated, Any, Final, Literal, Self
+
+import httpx
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+
+from harvester.workers.errors import WorkerError, WorkerErrorKind
+
+MAX_BATCH_URLS: Final = 20
+MAX_ANSWER_BYTES = 100_000_000
+# The wait for one piece of an answer is bounded by the timeout; this bounds the whole call, also
+# for a worker that sends its answer in drops.
+TOTAL_SECONDS: float = 180
+_TIMEOUT: Final = httpx.Timeout(30, connect=5)
+_MAX_RETRY_AFTER: Final = 3600.0
+_USER_AGENT: Final = f"text-extraction-harvester/{version('text-extraction-harvester')}"
+_KINDS: Final[dict[int, WorkerErrorKind]] = {
+    401: "unauthorized",
+    403: "forbidden",
+    429: "limited",
+    502: "unreachable",  # a proxy in front of the worker does not reach it
+    504: "unreachable",
+}
+
+type Mode = Literal["fast", "auto", "browser"]
+type Format = Literal["markdown", "text"]
+
+
+# What is sent
+
+
+class Selector(BaseModel):
+    """Where on a page a field's value is: its text or the attribute ``attr``, of the first
+    match or of all."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    css: str = Field(min_length=1, max_length=500)
+    attr: str | None = Field(default=None, max_length=100)
+    all: bool = False
+
+
+class ExtractOptions(BaseModel):
+    """How pages are read. ``contract``: the site has agreed to a full extraction."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    mode: Mode = "auto"
+    format: Format = "markdown"
+    contract: bool = False
+    links: bool = False
+    languages: tuple[str, ...] = Field(default=(), max_length=5)
+    selectors: dict[
+        Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")], Selector
+    ] = {}
+
+    def payload(self, urls: Sequence[str]) -> dict[str, Any]:
+        """The body of ``POST /v1/batch``."""
+        if not 1 <= len(urls) <= MAX_BATCH_URLS:
+            raise ValueError(f"a batch has 1 to {MAX_BATCH_URLS} pages, not {len(urls)}")
+        body: dict[str, Any] = {
+            "urls": list(urls),
+            "mode": self.mode,
+            "format": self.format,
+            "links": self.links,
+        }
+        if self.languages:
+            body["languages"] = list(self.languages)
+        if self.contract:
+            body |= {"compliance": "ignore", "unblock": True}
+        if self.selectors:
+            text = {"type": "string"}
+            body["structured"] = {
+                "strategy": "selectors",  # never "auto": it could call the worker's own LLM
+                "schema": {
+                    "type": "object",
+                    "properties": {
+                        name: {"type": "array", "items": text} if rule.all else text
+                        for name, rule in self.selectors.items()
+                    },
+                },
+                "selectors": {
+                    name: rule.model_dump(exclude_none=True)
+                    for name, rule in self.selectors.items()
+                },
+            }
+        return body
+
+
+# What comes back
+
+
+class _Answer(BaseModel):
+    model_config = ConfigDict(frozen=True)  # unknown fields are ignored, pydantic's default
+
+
+class WorkerFeatures(_Answer):
+    """What the key may use at the worker. A worker that does not name a feature lacks it."""
+
+    jobs: bool = False
+    browser: bool = False
+    unblock: bool = False
+    ocr: bool = False
+    transcribe: bool = False
+    search: bool = False
+
+
+class WorkerLimits(_Answer):
+    batch_max_urls: int | None = None
+    rate_limit_per_minute: int | None = None  # None: there is no limit
+
+
+class WorkerInfo(_Answer):
+    version: str
+    role: Literal["user", "admin"]
+    features: WorkerFeatures
+    limits: WorkerLimits
+
+
+class PageError(_Answer):
+    """Why a page could not be read. ``code`` is open: a newer worker may know more."""
+
+    code: str
+    message: str
+    retryable: bool = False
+    details: tuple[dict[str, Any], ...] | None = None
+
+    @property
+    def retry_after(self) -> float | None:
+        """The wait in seconds that the worker names in the details."""
+        for detail in self.details or ():
+            seconds = detail.get("retry_after_seconds")
+            if isinstance(seconds, int | float) and not isinstance(seconds, bool):
+                return _bounded(seconds)
+        return None
+
+
+class StructuredValues(_Answer):
+    values: dict[str, Any]
+
+
+class PageData(_Answer):
+    """What was read of a page; after a failure as much as was known."""
+
+    final_url: str | None
+    upstream_status: int | None
+    content_type: str | None
+    mode_used: str | None
+    language: str | None
+    word_count: int
+    title: str | None
+    content: str | None
+    metadata: dict[str, Any] | None
+    links: tuple[dict[str, Any], ...] | None
+    structured: StructuredValues | None = None
+    warnings: tuple[str, ...]
+
+
+class PageResult(_Answer):
+    status: Literal["success", "partial", "failed"]
+    data: PageData | None = None
+    error: PageError | None = None
+
+
+class JobItem(_Answer):
+    """One page of a job; ``result`` is there once ``state`` is ``done``."""
+
+    index: int
+    url: str | None
+    state: Literal["pending", "done"]
+    result: PageResult | None
+
+
+class JobProgress(_Answer):
+    total: int
+    done: int
+    success: int
+    partial: int
+    failed: int
+
+
+# The id becomes part of an address, so it may not lead to another one.
+type JobId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{1,64}$")]
+
+
+class JobPage(_Answer):
+    """A job with some of its items; more follow from ``next_offset``."""
+
+    id: JobId
+    state: Literal["queued", "running", "completed"]
+    progress: JobProgress
+    items: tuple[JobItem, ...]
+    next_offset: int | None
+
+
+class JobAccepted(_Answer):
+    id: JobId
+
+
+class JobDeleted(_Answer):
+    id: JobId
+
+
+class _Envelope[T: BaseModel](BaseModel):
+    """Every answer. Its ``status`` is that of the pages, so ``failed`` may well have data."""
+
+    data: T
+
+
+class _ErrorCode(BaseModel):
+    code: str
+
+
+class _ErrorEnvelope(BaseModel):
+    error: _ErrorCode
+
+
+class WorkerClient:
+    """Calls one worker. It needs a running event loop and is closed with ``aclose()`` or as an
+    async context manager; keep one per worker, so that it reuses its connections."""
+
+    def __init__(
+        self, base_url: str, key: str, *, transport: httpx.AsyncBaseTransport | None = None
+    ) -> None:
+        self._base_url = base_url
+        self._http = httpx.AsyncClient(
+            headers={
+                "Authorization": f"Bearer {key}",
+                "Accept": "application/json",
+                "User-Agent": _USER_AGENT,
+            },
+            timeout=_TIMEOUT,
+            follow_redirects=False,
+            transport=transport,
+            trust_env=False,  # no proxy of the environment: it would see the key
+        )
+
+    async def __aenter__(self) -> Self:
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        await self.aclose()
+
+    async def aclose(self) -> None:
+        await self._http.aclose()
+
+    # The routes
+
+    async def info(self) -> WorkerInfo:
+        return await self._call("GET", "/v1/info", WorkerInfo)
+
+    async def submit(self, urls: Sequence[str], options: ExtractOptions) -> str:
+        """Hand over 1 to 20 pages and return the id of the job. The items of the job have the
+        order of ``urls``."""
+        body = options.payload(urls)
+        return (await self._call("POST", "/v1/batch", JobAccepted, body=body)).id
+
+    async def job(self, job_id: str, offset: int = 0) -> JobPage:
+        return await self._call(
+            "GET", f"/v1/jobs/{job_id}", JobPage, params={"offset": offset}, job=True
+        )
+
+    async def delete_job(self, job_id: str) -> None:
+        """Cancel and delete the job. One that the worker no longer has is no error."""
+        try:
+            await self._call("DELETE", f"/v1/jobs/{job_id}", JobDeleted, job=True)
+        except WorkerError as error:
+            if error.kind != "gone":
+                raise
+
+    # The way there and back
+
+    async def _call[T: BaseModel](
+        self,
+        method: str,
+        path: str,
+        model: type[T],
+        *,
+        body: dict[str, Any] | None = None,
+        params: dict[str, int] | None = None,
+        job: bool = False,
+    ) -> T:
+        """Send one request and return the ``data`` of the answer as ``model``. ``job``: the path
+        names a job, so 404 means that it is gone."""
+        # `from None` everywhere: the errors of httpx carry the request with its key.
+        try:
+            async with (
+                asyncio.timeout(TOTAL_SECONDS),
+                self._http.stream(
+                    method, self._base_url + path, json=body, params=params
+                ) as response,
+            ):
+                content = await _read(response)
+        except (httpx.DecodingError, httpx.InvalidURL):
+            raise WorkerError("invalid_answer") from None
+        except (httpx.TransportError, TimeoutError):
+            raise WorkerError("unreachable") from None
+        if not response.is_success:
+            raise _refusal(response, content, job=job)
+        try:
+            return _Envelope[model].model_validate_json(content).data  # type: ignore[valid-type]
+        except ValidationError:
+            raise WorkerError("invalid_answer", status=response.status_code) from None
+
+
+async def _read(response: httpx.Response) -> bytes:
+    """The body, at most ``MAX_ANSWER_BYTES`` after decompression."""
+    content = bytearray()
+    async for part in response.aiter_bytes():
+        content += part
+        if len(content) > MAX_ANSWER_BYTES:
+            raise WorkerError("invalid_answer", status=response.status_code)
+    return bytes(content)
+
+
+def _refusal(response: httpx.Response, content: bytes, *, job: bool) -> WorkerError:
+    status = response.status_code
+    kind = _KINDS.get(status)
+    if kind is None:
+        if status == 404:
+            # Only the worker itself knows that a job is gone. A proxy answers 404 as well, while
+            # the worker restarts or when the address is wrong.
+            kind = "gone" if job and _error_code(content) == "not_found" else "invalid_answer"
+        elif status >= 500:
+            kind = "overloaded"
+        elif status >= 400:
+            kind = "refused"
+        else:
+            kind = "invalid_answer"  # a redirect, which is not followed
+    return WorkerError(kind, _retry_after(response.headers.get("retry-after")), status=status)
+
+
+def _error_code(content: bytes) -> str | None:
+    try:
+        return _ErrorEnvelope.model_validate_json(content).error.code
+    except ValidationError:
+        return None
+
+
+def _retry_after(header: str | None) -> float | None:
+    """The seconds of a ``Retry-After`` header, which is a number or a date."""
+    if header is None:
+        return None
+    if re.fullmatch(r"[0-9]+", header):
+        return _bounded(float(header))
+    try:
+        moment = parsedate_to_datetime(header)
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return _bounded((moment - datetime.now(UTC)).total_seconds())
+
+
+def _bounded(seconds: float) -> float:
+    """No worker may stop its use for more than an hour with one number."""
+    return min(max(float(seconds), 0.0), _MAX_RETRY_AFTER)

@@ -10,13 +10,15 @@ from structlog.typing import Processor
 _HANDLER_MARK = "_harvester_handler"
 _UVICORN_LOGGERS = ("uvicorn", "uvicorn.error")
 _UVICORN_ACCESS_LOGGER = "uvicorn.access"
+# They log the address of every call to a worker, and at DEBUG the headers of the answers.
+_HTTP_CLIENT_LOGGERS = ("httpx", "httpcore")
 
 
 def configure_logging(level: str, fmt: Literal["json", "text"]) -> None:
     """Route structlog, the root logger and the uvicorn loggers through one formatter.
 
     Safe to call more than once. Uvicorn's own access log is disabled because
-    `TraceMiddleware` writes the access line.
+    `TraceMiddleware` writes the access line; the HTTP client is muted below WARNING.
     """
     shared: list[Processor] = [
         structlog.contextvars.merge_contextvars,
@@ -63,6 +65,9 @@ def configure_logging(level: str, fmt: Literal["json", "text"]) -> None:
         root.removeHandler(existing)
     root.addHandler(handler)
     root.setLevel(level)
+
+    for name in _HTTP_CLIENT_LOGGERS:
+        logging.getLogger(name).setLevel(max(root.level, logging.WARNING))
 
     # Uvicorn installs its own handlers (plain text); drop them and let records reach the root.
     for name in _UVICORN_LOGGERS:

@@ -1,6 +1,7 @@
 """Entry point: run the public and the internal app on two ports in one process.
 
-The start creates ``DATA_DIR`` and migrates the database before a port opens. ``/ready``
+The start creates ``DATA_DIR``, takes it for this process alone, migrates the database and opens
+the secret key before a port opens. ``/ready``
 (internal app) answers 200 only once the public server listens. On SIGTERM or SIGINT:
 
 1. ``/ready`` turns 503 at once, while both servers keep serving for ``SHUTDOWN_DRAIN_SECONDS``
@@ -25,12 +26,21 @@ import uvicorn
 from fastapi import FastAPI
 
 from harvester.app import create_public_app
-from harvester.db import Database, create_db_engine, migrate, prepare_data_dir
+from harvester.db import (
+    Database,
+    DataDirInUseError,
+    create_db_engine,
+    hold_data_dir,
+    migrate,
+    prepare_data_dir,
+)
 from harvester.internal import Readiness, create_internal_app
 from harvester.logging import configure_logging
+from harvester.secrets import SecretBox, SecretKeyError
 from harvester.settings import ConfigError, Settings, load_settings
+from harvester.workers.service import stores_keys
 
-EXIT_DATABASE_ERROR = 1
+EXIT_DATA_ERROR = 1
 EXIT_CONFIG_ERROR = 2
 GRACEFUL_SHUTDOWN_SECONDS = 5
 
@@ -116,10 +126,10 @@ async def _serve(
             loop.remove_signal_handler(sig)
 
 
-async def _run(settings: Settings, database: Database) -> None:
+async def _run(settings: Settings, database: Database, secrets: SecretBox) -> None:
     readiness = Readiness()
     public = _server(
-        create_public_app(settings, database),
+        create_public_app(settings, database, secrets),
         settings.public_host,
         settings.public_port,
         readiness,
@@ -134,23 +144,38 @@ async def _run(settings: Settings, database: Database) -> None:
 
 def main() -> None:
     """Start the service. An invalid configuration is logged and ends the process with
-    ``EXIT_CONFIG_ERROR`` (2), a database that cannot be opened or migrated with
-    ``EXIT_DATABASE_ERROR`` (1)."""
+    ``EXIT_CONFIG_ERROR`` (2). ``EXIT_DATA_ERROR`` (1) is for data that cannot be used: the folder
+    belongs to another process, the database cannot be opened or migrated, or the secret key is
+    lost."""
     configure_logging("INFO", "json")  # until the settings are known
     try:
         settings = load_settings()
         configure_logging(settings.log_level, settings.log_format)
         prepare_data_dir(settings.data_dir)
+        with hold_data_dir(settings.data_dir):
+            _start(settings)
     except ConfigError as error:
         _log.error("invalid_configuration", message=str(error))
         sys.exit(EXIT_CONFIG_ERROR)
+    except DataDirInUseError as error:
+        _log.error("data_folder_in_use", message=str(error))
+        sys.exit(EXIT_DATA_ERROR)
+
+
+def _start(settings: Settings) -> None:
     engine = create_db_engine(settings.database_path)
     try:
         try:
             migrate(engine)
         except Exception:  # corrupt, locked, not writable, disk full, from a newer version
             _log.exception("database_start_failed", path=str(settings.database_path))
-            sys.exit(EXIT_DATABASE_ERROR)
-        asyncio.run(_run(settings, Database(engine)))
+            sys.exit(EXIT_DATA_ERROR)
+        database = Database(engine)
+        try:
+            secrets = SecretBox.open(settings.data_dir, may_create=not stores_keys(database))
+        except SecretKeyError as error:
+            _log.error("secret_key_unusable", message=str(error))
+            sys.exit(EXIT_DATA_ERROR)
+        asyncio.run(_run(settings, database, secrets))
     finally:
         engine.dispose()
