@@ -19,6 +19,27 @@ type LlmErrorKind = Literal[
     "refused",  # the model or a filter does not want to answer
     "cut_off",  # the answer is longer than allowed
 ]
+# Why a job is paused, and with what a user can do about it.
+type PauseReason = Literal[
+    "user",
+    "filling",  # its records are still being collected
+    "cap",
+    "no_profile",  # there is none for the source, or it is switched off
+    "no_key",
+    "key_unreadable",  # it was stored with another secret key
+    "profile_off",
+    "source_off",  # the LLM of the source was switched off
+    # Of `LlmErrorKind`: the first four are for a user to solve; the endpoint had the others again
+    # and again, and nothing else came from it.
+    "auth",
+    "quota",
+    "not_found",
+    "bad_request",
+    "rate_limit",
+    "server",
+    "timeout",
+    "unreachable",
+]
 type CheckProblem = Literal[
     LlmErrorKind,
     "no_json",  # it answers, but not in the form that was asked for
@@ -94,3 +115,39 @@ class ProfileInUseError(Exception):
     def __init__(self, by: Literal["source", "job"]) -> None:
         super().__init__(f"a {by} uses the profile")
         self.by: Literal["source", "job"] = by
+
+
+class JobNotFoundError(Exception):
+    """There is no such job."""
+
+    def __init__(self) -> None:
+        super().__init__("no such job")
+
+
+class JobOpenError(Exception):
+    """The source has a job of this kind that is not over; ``job_id`` names it."""
+
+    def __init__(self, job_id: int) -> None:
+        super().__init__(f"job {job_id} is not over")
+        self.job_id = job_id
+
+
+class CapTooLowError(Exception):
+    """The job has cost as much as this already."""
+
+    def __init__(self) -> None:
+        super().__init__("the cap is not above the cost")
+
+
+class LlmOffError(Exception):
+    """Nobody has switched the LLM on for this source."""
+
+    def __init__(self) -> None:
+        super().__init__("the LLM is off for this source")
+
+
+class NoProfileError(Exception):
+    """There is no profile for the source, or it is switched off."""
+
+    def __init__(self) -> None:
+        super().__init__("no profile for this source")

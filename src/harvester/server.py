@@ -9,8 +9,10 @@ the secret key before a port opens. ``/ready``
 2. the public server stops accepting connections and gives requests in flight
    ``GRACEFUL_SHUTDOWN_SECONDS`` to finish; at the same time the discoveries and the
    previews stop (some 2 s at most) and then the dispatcher of the queue (at most 8 s), and the
-   jobs at the workers are taken up again at the next start. An export in work is broken off and
-   begins again at the next start, and metadata that wait to be computed go on waiting;
+   jobs at the workers are taken up again at the next start. The open calls to language models
+   are broken off (some 4 s at most) and made again at the next start. An export in work is
+   broken off and begins again at the next start, and metadata that wait to be computed go on
+   waiting;
 3. the internal server stops, so ``/health`` and ``/metrics`` answer until the end.
 
 The compose files give this 30 s (``stop_grace_period``) before Docker kills the container; a
@@ -41,6 +43,7 @@ from harvester.db import (
 from harvester.exports.service import ExportService
 from harvester.internal import Readiness, create_internal_app
 from harvester.llm import profiles as llm_profiles
+from harvester.llm.runner import LlmRunner
 from harvester.logging import configure_logging
 from harvester.metadata.runner import MetadataRunner
 from harvester.previews.runner import PreviewRunner
@@ -105,6 +108,7 @@ async def _serve(
     dispatcher: Dispatcher,
     discoveries: DiscoveryService,
     previews: PreviewRunner,
+    models: LlmRunner,
     *,
     drain_seconds: float,
 ) -> None:
@@ -112,8 +116,11 @@ async def _serve(
     order the module describes."""
 
     async def stop_work() -> None:
-        await asyncio.gather(discoveries.stop(), previews.stop())  # they need the dispatcher
-        await dispatcher.stop()
+        async def stop_queue() -> None:
+            await asyncio.gather(discoveries.stop(), previews.stop())  # they need the dispatcher
+            await dispatcher.stop()
+
+        await asyncio.gather(stop_queue(), models.stop())
 
     loop = asyncio.get_running_loop()
     asked = asyncio.Event()  # first signal: begin the shutdown
@@ -129,6 +136,7 @@ async def _serve(
     dispatcher.start()
     discoveries.start()
     previews.start()
+    models.start()
     public_task = asyncio.create_task(public.serve())
     internal_task = asyncio.create_task(internal.serve())
     waiting = asyncio.create_task(asked.wait())
@@ -182,6 +190,7 @@ async def _run(settings: Settings, database: Database, secrets: SecretBox) -> No
             dispatcher,
             app.state.discoveries,
             app.state.preview_runner,
+            app.state.llm_runner,
             drain_seconds=settings.shutdown_drain_seconds,
         )
     finally:

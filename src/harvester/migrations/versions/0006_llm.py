@@ -57,6 +57,8 @@ def upgrade() -> None:
         sa.Column("record_id", sa.Integer(), nullable=False),
         sa.Column("stage", sa.String(), nullable=False),
         sa.Column("request_hash", sa.String(), nullable=False),
+        sa.Column("question_hash", sa.String(), nullable=False),
+        sa.Column("content_hash", sa.String(), nullable=False),
         sa.Column("answer", sa.JSON(), nullable=False),
         sa.Column("model", sa.String(), nullable=False),
         sa.Column("profile_id", sa.Integer(), nullable=True),
@@ -88,13 +90,16 @@ def upgrade() -> None:
         sa.Column("source_id", sa.Integer(), nullable=False),
         sa.Column("run_id", sa.Integer(), nullable=True),
         sa.Column("kind", sa.String(), nullable=False),
+        sa.Column("only", sa.String(), nullable=False),
         sa.Column("state", sa.String(), nullable=False),
         sa.Column("reason", sa.String(), nullable=True),
         sa.Column("profile_id", sa.Integer(), nullable=True),
         sa.Column("cap", sa.Float(), nullable=True),
         _counter("records"),
         _counter("done"),
+        _counter("skipped"),
         _counter("failed"),
+        _counter("calls"),
         _counter("tokens_input"),
         _counter("tokens_cached"),
         _counter("tokens_output"),
@@ -103,6 +108,7 @@ def upgrade() -> None:
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.Column("finished_at", sa.DateTime(), nullable=True),
         sa.CheckConstraint("kind IN ('run', 'recompute')", name=op.f("ck_llm_jobs_kind")),
+        sa.CheckConstraint("only IN ('missing', 'all')", name=op.f("ck_llm_jobs_only")),
         sa.CheckConstraint(
             "state IN ('active', 'paused', 'stopped', 'done')", name=op.f("ck_llm_jobs_state")
         ),
@@ -138,11 +144,11 @@ def upgrade() -> None:
         sa.Column("record_id", sa.Integer(), nullable=False),
         sa.Column("state", sa.String(), nullable=False),
         _counter("attempts"),
+        _counter("limited"),
         sa.Column("next_attempt", sa.DateTime(), nullable=True),
         sa.Column("error", sa.String(), nullable=True),
         sa.CheckConstraint(
-            "state IN ('waiting', 'working', 'done', 'failed', 'skipped')",
-            name=op.f("ck_llm_tasks_state"),
+            "state IN ('waiting', 'done', 'failed', 'skipped')", name=op.f("ck_llm_tasks_state")
         ),
         sa.ForeignKeyConstraint(
             ["job_id"],
@@ -159,7 +165,9 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("job_id", "record_id", name=op.f("pk_llm_tasks")),
     )
     op.create_index(op.f("ix_llm_tasks_record_id"), "llm_tasks", ["record_id"])
-    op.create_index(op.f("ix_llm_tasks_job_id_state"), "llm_tasks", ["job_id", "state"])
+    op.create_index(
+        op.f("ix_llm_tasks_job_id_state_record_id"), "llm_tasks", ["job_id", "state", "record_id"]
+    )
     # Not as a batch, as in 0005: the ids of removed sources stay unused.
     op.add_column(
         "sources", sa.Column("llm_enabled", sa.Boolean(), nullable=False, server_default="0")

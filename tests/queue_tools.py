@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 
 from fakes.worker import FakeWorker
 from harvester.db import Database
+from harvester.llm.client import LlmClient
 from harvester.queue.dispatcher import Dispatcher
 from harvester.queue.models import Task
 from harvester.queue.store import QueueStore, ResultHandler, ignore_result
@@ -136,7 +137,7 @@ class SimulatedTime:
         self._now = START
         self._sleeps: list[tuple[datetime, int, asyncio.Future[None]]] = []
         self._number = count()
-        self._at_work = 0  # calls to a worker and functions in a thread
+        self._at_work = 0  # calls to a worker or a language model, and functions in a thread
 
     def __call__(self) -> datetime:
         return self._now
@@ -153,7 +154,7 @@ class SimulatedTime:
     @contextlib.asynccontextmanager
     async def running(self) -> AsyncIterator[None]:
         loop: Any = asyncio.get_running_loop()
-        in_thread, send = loop.run_in_executor, WorkerClient._exchange
+        in_thread, send, ask = loop.run_in_executor, WorkerClient._exchange, LlmClient.complete
 
         def counted(*given: Any) -> Any:
             self._at_work += 1
@@ -161,15 +162,19 @@ class SimulatedTime:
             work.add_done_callback(self._done)
             return work
 
-        async def sending(*given: Any, **named: Any) -> Any:
-            self._at_work += 1
-            try:
-                return await send(*given, **named)
-            finally:
-                self._done()
+        def at_work(call: Callable[..., Any]) -> Any:
+            async def counting(*given: Any, **named: Any) -> Any:
+                self._at_work += 1
+                try:
+                    return await call(*given, **named)
+                finally:
+                    self._done()
+
+            return counting
 
         loop.run_in_executor = counted
-        WorkerClient._exchange = sending  # type: ignore[method-assign]
+        WorkerClient._exchange = at_work(send)  # type: ignore[method-assign]
+        LlmClient.complete = at_work(ask)  # type: ignore[method-assign]
         jumps = asyncio.create_task(self._jump(loop))
         try:
             yield
@@ -177,6 +182,7 @@ class SimulatedTime:
             jumps.cancel()
             loop.run_in_executor = in_thread
             WorkerClient._exchange = send  # type: ignore[method-assign]
+            LlmClient.complete = ask  # type: ignore[method-assign]
 
     def _done(self, _: object = None) -> None:
         self._at_work -= 1

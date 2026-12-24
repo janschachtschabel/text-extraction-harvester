@@ -26,6 +26,8 @@ from sqlalchemy import (
 from sqlalchemy.orm import Session
 
 from harvester.db import Database, contains
+from harvester.llm.jobs import add_for_run
+from harvester.llm.models import LlmJob, LlmTask
 from harvester.metadata.definition import KEY, FieldDef
 from harvester.metadata.engine import (
     Value,
@@ -147,6 +149,7 @@ def _store(session: Session, page: Page, run_id: int, result: PageResult, now: d
         session.execute(insert(RecordText).values(record_id=record_id, content=content))
         session.execute(insert(RecordMetadata).values(record_id=record_id, state="due"))
         want_preview(session, record_id, now)
+        add_for_run(session, page.source_id, run_id, record_id, now)
         return
     changes = [update(Record).where(Record.id == known.id).values(values)]
     if not is_same:
@@ -158,6 +161,8 @@ def _store(session: Session, page: Page, run_id: int, result: PageResult, now: d
     if not is_same or before != (data.final_url, page_data, selected):
         mark_due(session, select(Record.id).where(Record.id == known.id))
     want_preview(session, known.id, now)
+    if not is_same:
+        add_for_run(session, page.source_id, run_id, known.id, now)
 
 
 def _hash(content: str, title: str | None, page_data: Mapping[str, Any]) -> str:
@@ -182,6 +187,8 @@ class RecordFilter:
     missing: str | None = None  # the key of a field without a value
     origin: ValueOrigin | None = None  # of at least one value
     field_value: tuple[str, str] | None = None  # the key of a field, and one of its values
+    # A call to the LLM for it is still to come, or the last one has failed.
+    llm: Literal["waiting", "failed"] | None = None
 
 
 @dataclass(frozen=True)
@@ -548,6 +555,12 @@ def _matching(source_id: int, filter: RecordFilter) -> list[ColumnElement[bool]]
         wanted.append(exists().where(RecordMetadata.record_id == Record.id, has))
     if filter.field_value is not None:
         wanted.append(_with(filter.field_value[0], _has_value(*filter.field_value)))
+    if filter.llm is not None:
+        task = exists().where(LlmTask.record_id == Record.id, LlmTask.state == filter.llm)
+        if filter.llm == "waiting":  # the tasks of a job that was stopped stay as they are
+            is_open = LlmJob.state.in_(("active", "paused"))
+            task = task.where(LlmJob.id == LlmTask.job_id, is_open)
+        wanted.append(task)
     return wanted
 
 

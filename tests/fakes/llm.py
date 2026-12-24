@@ -149,7 +149,9 @@ class FakeLlm:
         """Listen, on the same port as before."""
         if self._server is not None:
             return
-        listener = socket.socket()
+        # With the protocol, since asyncio sends small answers at once only on a socket that names
+        # it; otherwise each one waits 40 ms.
+        listener = socket.socket(proto=socket.IPPROTO_TCP)
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind(("127.0.0.1", self._port))
         self._port = listener.getsockname()[1]

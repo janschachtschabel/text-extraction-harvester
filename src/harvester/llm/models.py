@@ -59,6 +59,10 @@ class LlmAnswer(Base):
     )
     stage: Mapped[str] = mapped_column(String, primary_key=True)
     request_hash: Mapped[str] = mapped_column(String)  # the same question needs no second call
+    # Of the question without the page: answers with the same one tell what the next will cost.
+    question_hash: Mapped[str] = mapped_column(String)
+    content_hash: Mapped[str] = mapped_column(String)  # of the record that the model has read
+    # By the keys of the fields: "value", "quote", "note" and "model", as `Facts` has them.
     answer: Mapped[dict[str, Any]] = mapped_column(JSON)
     model: Mapped[str] = mapped_column(String)
     profile_id: Mapped[int | None] = mapped_column(
@@ -79,6 +83,7 @@ class LlmJob(Base):
     __tablename__ = "llm_jobs"
     __table_args__ = (
         CheckConstraint("kind IN ('run', 'recompute')", name="kind"),
+        CheckConstraint("only IN ('missing', 'all')", name="only"),
         CheckConstraint("state IN ('active', 'paused', 'stopped', 'done')", name="state"),
         # As for the profiles.
         {"sqlite_autoincrement": True},
@@ -90,8 +95,10 @@ class LlmJob(Base):
         ForeignKey("runs.id", ondelete="SET NULL"), index=True
     )
     kind: Mapped[str] = mapped_column(String)
+    # "missing": an answer to an older question is good enough if it leaves no field empty.
+    only: Mapped[str] = mapped_column(String, default="all")
     state: Mapped[str] = mapped_column(String, default="active", index=True)
-    reason: Mapped[str | None] = mapped_column(String)  # why it is paused
+    reason: Mapped[str | None] = mapped_column(String)  # a `PauseReason`
     # The profile that is really used, so that its cost can be told. None: it was removed.
     profile_id: Mapped[int | None] = mapped_column(
         ForeignKey("llm_profiles.id", ondelete="SET NULL"), index=True
@@ -99,7 +106,9 @@ class LlmJob(Base):
     cap: Mapped[Decimal | None] = mapped_column(Usd)
     records: Mapped[int] = mapped_column(default=0)
     done: Mapped[int] = mapped_column(default=0)
+    skipped: Mapped[int] = mapped_column(default=0)
     failed: Mapped[int] = mapped_column(default=0)
+    calls: Mapped[int] = mapped_column(default=0)  # that were paid
     tokens_input: Mapped[int] = mapped_column(default=0)
     tokens_cached: Mapped[int] = mapped_column(default=0)
     tokens_output: Mapped[int] = mapped_column(default=0)
@@ -110,14 +119,12 @@ class LlmJob(Base):
 
 
 class LlmTask(Base):
-    """One record of a job."""
+    """One record of a job. ``done``: with an answer of this job; ``skipped``: it needed no call."""
 
     __tablename__ = "llm_tasks"
     __table_args__ = (
-        CheckConstraint(
-            "state IN ('waiting', 'working', 'done', 'failed', 'skipped')", name="state"
-        ),
-        Index(None, "job_id", "state"),
+        CheckConstraint("state IN ('waiting', 'done', 'failed', 'skipped')", name="state"),
+        Index(None, "job_id", "state", "record_id"),
     )
 
     job_id: Mapped[int] = mapped_column(
@@ -127,6 +134,8 @@ class LlmTask(Base):
         ForeignKey("records.id", ondelete="CASCADE"), primary_key=True, index=True
     )
     state: Mapped[str] = mapped_column(String, default="waiting")
-    attempts: Mapped[int] = mapped_column(default=0)
+    attempts: Mapped[int] = mapped_column(default=0)  # that an error of the endpoint has ended
+    limited: Mapped[int] = mapped_column(default=0)  # and those that a 429 has
     next_attempt: Mapped[datetime | None] = mapped_column(UtcDateTime)
-    error: Mapped[str | None] = mapped_column(String)  # an `LlmErrorKind`
+    # An `LlmErrorKind`, "no_json" or "internal_error".
+    error: Mapped[str | None] = mapped_column(String)

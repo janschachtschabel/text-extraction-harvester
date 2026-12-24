@@ -8,7 +8,10 @@ from fastapi import FastAPI
 from harvester.accounts.service import AccountService
 from harvester.db import Database, utcnow
 from harvester.exports.service import ExportService
+from harvester.llm.estimate import Estimator
+from harvester.llm.jobs import JobService
 from harvester.llm.profiles import ProfileService
+from harvester.llm.runner import LlmRunner
 from harvester.metadata.runner import MetadataRunner
 from harvester.metadata.service import MetadataService
 from harvester.previews.runner import PreviewRunner
@@ -55,7 +58,8 @@ def create_public_app(
     workers = app.state.workers = WorkerService(database, secrets, now)
     queue = app.state.queue = QueueStore(database, now)
     # The server starts and stops the dispatcher, the discoveries, the exports, and the runners of
-    # the metadata and of the previews. Where they do not run, work only waits.
+    # the metadata, of the language models and of the previews. Where they do not run, work only
+    # waits.
     dispatcher = app.state.dispatcher = Dispatcher(database, workers, queue, store_result, now=now)
     exports = app.state.exports = ExportService(
         database, settings.data_dir, now, keep=timedelta(days=settings.export_days)
@@ -70,9 +74,12 @@ def create_public_app(
     sources = app.state.sources = SourceService(database, now, queue=queue, on_removed=tidy_files)
     metadata = app.state.metadata = MetadataService(database, now)
     metadata.sync_builtin()
-    app.state.llm_profiles = ProfileService(database, secrets, now)
+    profiles = app.state.llm_profiles = ProfileService(database, secrets, now)
     app.state.records = RecordService(database, metadata, now)
-    app.state.metadata_runner = MetadataRunner(database, metadata, now)
+    metadata_runner = app.state.metadata_runner = MetadataRunner(database, metadata, now)
+    llm_runner = app.state.llm_runner = LlmRunner(database, profiles, metadata_runner, now=now)
+    app.state.llm_jobs = JobService(database, now, on_change=llm_runner.wake)
+    app.state.llm_estimates = Estimator(database, metadata, profiles)
     app.state.discoveries = DiscoveryService(database, sources, dispatcher, now=now)
     app.state.kept_keys = KeptKeys[WorkerCheck](now)
     app.state.kept_llm_keys = KeptKeys[LlmCheck](now)
