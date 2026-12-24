@@ -22,6 +22,7 @@ from harvester.secrets import SecretBox
 from harvester.sources.service import FoundPage
 from previews.setting import SITE, Setting
 from queue_tools import OPTIONS, Harness, urls
+from speed import WHOLE
 
 HTML = b"<!doctype html><title>Welcome</title>"
 
@@ -63,7 +64,7 @@ def previews(database: Database, secrets: SecretBox, tmp_path: Path) -> Previews
     return Previews(database, secrets, tmp_path)
 
 
-def run(test: Callable[[], Awaitable[None]], seconds: float = 50) -> None:
+def run(test: Callable[[], Awaitable[None]], seconds: float = WHOLE) -> None:
     async def bounded() -> None:
         async with asyncio.timeout(seconds):
             await test()
@@ -349,7 +350,7 @@ def test_1000_previews_while_a_run_goes_on(previews: Previews) -> None:
                 allowed = 360 + 360 * BURST_SECONDS / 60
                 assert most_in_a_minute(sorted(fake.page_times(host))) <= allowed
 
-    run(test, 100)
+    run(test)
 
 
 def test_two_at_once_at_a_worker(database: Database, secrets: SecretBox, tmp_path: Path) -> None:
@@ -358,7 +359,7 @@ def test_two_at_once_at_a_worker(database: Database, secrets: SecretBox, tmp_pat
 
     async def test() -> None:
         with fast.fake() as fake:
-            fake.shot_seconds = 0.1
+            fake.shot_seconds = 0.5
             fast.register(fake)
             setting.add(8, pages_per_minute=600, pages_at_once=20)
             async with fast.running():

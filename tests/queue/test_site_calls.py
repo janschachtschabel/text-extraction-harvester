@@ -15,6 +15,7 @@ from harvester.queue.models import SitePause
 from harvester.secrets import SecretBox
 from harvester.workers.client import ScreenshotResult, WorkerClient
 from queue_tools import OPTIONS, Harness, urls
+from speed import WHOLE
 
 HOST = "example.org"
 LIMIT = SiteLimit(pages_per_minute=30, pages_at_once=2)
@@ -28,7 +29,7 @@ def harness(database: Database, secrets: SecretBox) -> Harness:
 
 def run(test: Callable[[], Awaitable[None]]) -> None:
     async def bounded() -> None:
-        async with asyncio.timeout(40):
+        async with asyncio.timeout(WHOLE):
             await test()
 
     asyncio.run(bounded())
@@ -127,7 +128,7 @@ def test_visits_at_once(database: Database, secrets: SecretBox) -> None:
 
     async def test() -> None:
         with harness.fake() as fake:
-            fake.shot_seconds = 0.3
+            fake.shot_seconds = 1.5  # really: long beside all that happens meanwhile
             harness.register(fake)
             async with harness.running():
                 with pytest.raises(NoWorkerError):

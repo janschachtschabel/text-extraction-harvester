@@ -7,14 +7,17 @@ from starlette.staticfiles import StaticFiles
 
 from harvester.ui import (
     routes_account,
+    routes_chat,
     routes_feeds,
     routes_llm,
     routes_llm_jobs,
     routes_previews,
+    routes_proposals,
     routes_public,
     routes_queue,
     routes_results,
     routes_selection,
+    routes_selection_ai,
     routes_sets,
     routes_source_metadata,
     routes_sources,
@@ -33,6 +36,7 @@ def add_ui(app: FastAPI) -> None:
     for module in (
         *(routes_public, routes_account, routes_users, routes_workers, routes_llm, routes_queue),
         *(routes_sources, routes_selection),  # "/sources/new" before an id
+        *(routes_selection_ai, routes_proposals, routes_chat),
         routes_updates,
         *(routes_source_metadata, routes_results, routes_previews, routes_feeds, routes_statistics),
         routes_llm_jobs,

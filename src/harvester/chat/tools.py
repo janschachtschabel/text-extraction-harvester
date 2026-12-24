@@ -1,0 +1,1004 @@
+"""What the tools of the chat do: they read, or they say what a proposal would be.
+
+The model names everything by numbers that a result has shown. They are kept in the messages of
+the chat (``more["numbers"]``), so a number that this chat has not shown leads nowhere.
+
+Whatever websites or other people have written stands between marks, one line for each thing. No
+tool opens an address that the model has named.
+"""
+
+import asyncio
+import re
+from collections import Counter
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
+from decimal import Decimal, InvalidOperation
+from functools import partial
+from typing import Any, Final, Literal, Protocol
+
+from pydantic import BaseModel, ValidationError
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from harvester.chat import prompt
+from harvester.chat.dialog import Message
+from harvester.chat.groups import ListedGroups
+from harvester.chat.prompt import MORE_PAGES, explain, line
+from harvester.chat.specs import (
+    BY_NAME,
+    MAX_SEARCH,
+    DraftField,
+    DraftSet,
+    ListGroups,
+    ListPages,
+    ListSets,
+    ListSources,
+    OpenSource,
+    ReadPage,
+    SearchWeb,
+    Show,
+    ShowSource,
+    SuggestMetadata,
+    SuggestReading,
+    SuggestSelection,
+    SuggestSettings,
+    SuggestSource,
+)
+from harvester.db import Database
+from harvester.llm.errors import NoProfileError
+from harvester.llm.estimate import Estimator
+from harvester.metadata.definition import FieldDef, Instruction, Label, SetDefinition, make_key
+from harvester.metadata.errors import (
+    DefinitionError,
+    ExtensionNotFoundError,
+    MetadataError,
+    MetadataInputError,
+    SetNotFoundError,
+)
+from harvester.metadata.models import PAGE_DATA
+from harvester.metadata.service import MetadataService, SetView, offered
+from harvester.proposals.kinds import (
+    MAX_WISH,
+    Among,
+    Kind,
+    MetadataChange,
+    NewSet,
+    NewSource,
+    Reading,
+    ReadingKind,
+    ScheduleValues,
+    Search,
+    SettingsChange,
+)
+from harvester.queue.dispatcher import (
+    Dispatcher,
+    Needs,
+    NoWorkerError,
+    SiteBusyError,
+    SiteVisit,
+    WorkerBusyError,
+)
+from harvester.queue.ledger import note_site
+from harvester.queue.limits import SiteLimit
+from harvester.queue.models import SitePause
+from harvester.queue.store import site_of
+from harvester.queue.timing import Sleep
+from harvester.records.models import Record, RecordText
+from harvester.records.service import RecordService
+from harvester.selection.errors import JudgementOpenError
+from harvester.selection.models import Judgement
+from harvester.sources.discovery import PAGE_LIMIT, DiscoveryService
+from harvester.sources.errors import SourceBusyError, SourceInputError, SourceNotFoundError
+from harvester.sources.hits import is_public
+from harvester.sources.models import Page, Source
+from harvester.sources.reading import least_minutes
+from harvester.sources.service import PageFilter, PageView, SourceCard, SourceService, SourceView
+from harvester.sources.urls import clean_url, url_key, words_of
+from harvester.statistics import Statistics
+from harvester.updates.schedule import ScheduleInputError
+from harvester.updates.service import UpdateService
+from harvester.workers.client import (
+    ExtractOptions,
+    PageResult,
+    WorkerClient,
+    WorkerFeatures,
+    search_payload,
+)
+from harvester.workers.errors import WorkerError
+from harvester.workers.service import WorkerService, WorkerView
+
+MAX_RESULT: Final = 8000  # characters
+MAX_TEXT: Final = 4000  # of a page
+READS: Final = 5  # pages that one turn may read
+SEARCHES: Final = 3
+_ROOM: Final = 7400  # of `MAX_RESULT` for the lines; the rest is for what we say about them
+_MOST_SOURCES: Final = 20
+_MOST_HITS: Final = 10
+_MOST_FIELDS: Final = 50
+SEARCH_LIMITS: Final = ("max_pages_reached", PAGE_LIMIT)  # so there may be more pages
+_MOST_ERRORS: Final = 8
+_PATIENCE: Final = timedelta(seconds=30)  # with a website or a worker that is busy
+_USUAL_CAP: Final = Decimal(5)  # USD, for a source without one, as its page suggests
+_OPEN: Final = ("waiting", "running")
+# What stands between spaces, brackets and quotation marks.
+_ADDRESS: Final = re.compile("[^\\s<>\"'\u201e\u201c\u201d\u201a\u2018\u2019\u00bb\u00ab()\\[\\]]+")
+
+type NumberKind = Literal["source", "group", "page", "set"]
+type Ref = tuple[Any, ...]
+
+
+class SelectionJudge(Protocol):
+    """What the chat needs of `selection.service.SelectionService`."""
+
+    def begin(
+        self,
+        source_id: int,
+        by: int | None,
+        wish: str,
+        *,
+        among: Among = "all",
+        chat_id: int | None = None,
+    ) -> int: ...
+
+    def get(self, judgement_id: int, /) -> "Judged": ...
+
+    def cancel(self, judgement_id: int, /) -> None: ...
+
+
+class Judged(Protocol):
+    @property
+    def reason(self) -> str | None: ...
+
+    @property
+    def proposal_id(self) -> int | None: ...
+
+
+# What a tool gets and gives
+
+
+class Numbers:
+    """What the numbers of a chat stand for. One that was given stays, also for the same thing in
+    a later list."""
+
+    def __init__(self, messages: Sequence[Message]) -> None:
+        self._refs: dict[str, dict[int, Ref]] = {}
+        self._known: dict[tuple[str, Ref], int] = {}
+        self.new: dict[str, dict[str, Ref]] = {}  # given since then, for the next message
+        for message in messages:
+            for kind, given in message.more.get("numbers", {}).items():
+                for number, ref in given.items():
+                    self._add(kind, int(number), tuple(ref))
+
+    def _add(self, kind: str, number: int, ref: Ref) -> None:
+        self._refs.setdefault(kind, {})[number] = ref
+        self._known[kind, ref] = number
+
+    def find(self, kind: NumberKind, number: int) -> Ref:
+        ref = self._refs.get(kind, {}).get(number)
+        if ref is None:
+            raise RefusalError(
+                f"This chat has shown no {kind} with the number {number}. List them."
+            )
+        return ref
+
+    def pages(self) -> dict[int, tuple[int, int]]:
+        """All of the pages: the ids of the source and of the page."""
+        return {number: (ref[0], ref[1]) for number, ref in self._refs.get("page", {}).items()}
+
+    def give(self, kind: NumberKind, *ref: Any) -> int:
+        number = self._known.get((kind, ref))
+        if number is None:
+            number = max(self._refs.get(kind, {}), default=0) + 1
+            self._add(kind, number, ref)
+            self.new.setdefault(kind, {})[str(number)] = ref
+        return number
+
+
+@dataclass(frozen=True)
+class Context:
+    """The chat at the moment of a call."""
+
+    chat_id: int
+    user_id: int
+    is_admin: bool  # as it is now, whatever it was when the chat began
+    language: Literal["de", "en"]
+    source_id: int | None
+    messages: Sequence[Message]
+    used: Counter[str]  # how often each tool was called in this turn
+
+
+@dataclass(frozen=True)
+class Card:
+    """A proposal that nobody has stored yet."""
+
+    kind: Kind
+    payload: BaseModel
+    source_id: int | None = None
+
+
+@dataclass(frozen=True)
+class Result:
+    """``text`` is ours, ``data`` has what others have written. The rest is what the chat stores
+    with it."""
+
+    text: str
+    data: str = ""
+    numbers: Mapping[str, Mapping[str, Ref]] = field(default_factory=dict)
+    card: Card | None = None
+    foreign_address: bool = False  # of the card: no message of the user has it
+    opens: int | None = None  # the source that the chat is about from now on
+    judgement_id: int | None = None  # the result comes when this is over
+    is_misfit: bool = False  # the arguments could not be read
+
+    def whole(self) -> str:
+        return f"{self.text}\n<data>\n{self.data}\n</data>" if self.data else self.text
+
+
+class RefusalError(Exception):
+    """A tool cannot do this; the sentence says why, and is for the model."""
+
+
+class _Lines:
+    """Lines for a result, as many as there is room for."""
+
+    def __init__(self, room: int = _ROOM) -> None:
+        self._room = room
+        self.lines: list[str] = []
+        self.left_out = 0
+
+    def add(self, text: str) -> bool:
+        if self.left_out or len(text) + 1 > self._room:
+            self.left_out += 1
+            return False
+        self._room -= len(text) + 1
+        self.lines.append(text)
+        return True
+
+    def number(self, numbers: "Numbers", kind: NumberKind, ref: Ref, text: str) -> None:
+        """A line with a number, which only something gets that is shown."""
+        if self.left_out or len(text) + 9 > self._room:
+            self.left_out += 1
+        else:
+            self.add(f"{numbers.give(kind, *ref)}. {text}")
+
+    def note(self, what: str) -> str:
+        return f" There was no room for {self.left_out} more {what}." if self.left_out else ""
+
+    def __str__(self) -> str:
+        return "\n".join(self.lines)
+
+
+def problem_of(error: Exception) -> str | None:
+    """What the model can do better about a proposal that nobody could carry out; None: it is not
+    an error of this kind."""
+    match error:
+        case ValidationError():
+            what = _misfits(error)
+        case DefinitionError():
+            what = "; ".join(f"{one.path}: {one.code}" for one in error.problems[:10])
+        case SourceInputError() | MetadataInputError() | ScheduleInputError():
+            what = error.problem
+        case SetNotFoundError() | ExtensionNotFoundError() | SourceNotFoundError():
+            what = str(error)
+        case _:
+            return None
+    return f"There is no card, since this does not fit: {line(what, 1500)}"
+
+
+# The tools
+
+
+class Toolbox:
+    def __init__(
+        self,
+        database: Database,
+        selection: SelectionJudge,
+        sources: SourceService,
+        discoveries: DiscoveryService,
+        records: RecordService,
+        metadata: MetadataService,
+        updates: UpdateService,
+        statistics: Statistics,
+        dispatcher: Dispatcher,
+        estimates: Estimator,
+        workers: WorkerService,
+        groups: ListedGroups,
+        now: Callable[[], datetime],
+        sleep: Sleep,
+    ) -> None:
+        self._database = database
+        self._selection = selection
+        self._sources = sources
+        self._discoveries = discoveries
+        self._records = records
+        self._metadata = metadata
+        self._updates = updates
+        self._statistics = statistics
+        self._dispatcher = dispatcher
+        self._estimates = estimates
+        self._workers = workers
+        self._groups = groups
+        self._now = now
+        self._sleep = sleep
+        # Those that wait for a worker are coroutines, the others use the database and block.
+        self._waiting: dict[str, Callable[[Any, Context], Awaitable[Result]]] = {
+            "read_page": self._read_page,
+            "search_web": self._search_web,
+        }
+        self._blocking: dict[str, Callable[[Any, Context], Result]] = {
+            "show_source": self._show_source,
+            "list_sources": self._list_sources,
+            "open_source": self._open_source,
+            "list_groups": self._list_groups,
+            "list_pages": self._list_pages,
+            "list_sets": self._list_sets,
+            "suggest_selection": self._suggest_selection,
+            "suggest_source": self._suggest_source,
+            "suggest_metadata": self._suggest_metadata,
+            "suggest_settings": self._suggest_settings,
+            "draft_set": self._draft_set,
+            "suggest_reading": self._suggest_reading,
+        }
+
+    async def run(
+        self,
+        name: str,
+        arguments: str,
+        context: Context,
+        in_thread: Callable[[Callable[[], Result]], Awaitable[Result]],
+    ) -> Result:
+        """What the call gives. Whatever is wrong with it is a result, too."""
+        spec = BY_NAME.get(name)
+        if spec is None:
+            return Result("There is no such tool.", is_misfit=True)
+        try:
+            given = spec.model.model_validate_json(arguments or "{}")
+        except ValidationError as error:
+            text = f"The arguments do not fit. {_misfits(error)}"
+            return Result(f"{text} Send the call again with all arguments.", is_misfit=True)
+        try:
+            if name in self._waiting:
+                return await self._waiting[name](given, context)
+            return await in_thread(partial(self._blocking[name], given, context))
+        except RefusalError as refusal:
+            return Result(str(refusal))
+        except (SourceNotFoundError, SourceBusyError):  # it was there a moment ago
+            return Result("This source is not there any more, or is being removed.")
+        except (ValidationError, MetadataError) as error:  # of a card
+            return Result(problem_of(error) or "There is no card.")
+
+    # What they share
+
+    def _subject(self, context: Context) -> int:
+        if context.source_id is None:
+            raise RefusalError(
+                "This chat is about no source yet. Use list_sources and open_source, or "
+                "suggest_source for a new one."
+            )
+        return context.source_id
+
+    def _changeable(self, context: Context) -> SourceCard:
+        """The source for a card that changes it."""
+        card = self._sources.card(self._subject(context))
+        if card.source.removing_at is not None:
+            raise RefusalError("This source is being removed.")
+        if card.source.contract and not context.is_admin:
+            raise RefusalError(
+                "There is an agreement with the website of this source, so only an admin can "
+                "change this. The user is no admin and can ask one."
+            )
+        return card
+
+    # Reading
+
+    def _show_source(self, _: ShowSource, context: Context) -> Result:
+        source_id = self._subject(context)
+        card, lines = self._sources.card(source_id), _Lines()
+        source = card.source
+        counts = self._records.counts(source_id)
+        chosen = self._metadata.get_set(source.metadata_set_id)
+        search = self._discoveries.latest(source_id)
+        update = next(iter(self._updates.list(source_id, limit=1)), None)
+        lines.add(f"Name: {line(source.name)}")
+        lines.add(f"Kind: {source.kind}. {_place(source)}")
+        if source.wish:
+            lines.add(f"Wish for its pages: {line(source.wish, 500)}")
+        lines.add(f"State: {_state(card)}")
+        lines.add(
+            f"Pages: {card.found} found, {card.selected} selected, {card.read} read, "
+            f"{card.failed} failed, {card.unread} selected but not read, {card.news} new ones "
+            "wait for a decision"
+        )
+        lines.add(
+            f"Texts: {counts.total}, of these {counts.changed} changed in the last reading, "
+            f"{counts.partial} only in part, {counts.outdated} from an earlier reading"
+        )
+        ai = "off"
+        if source.llm_enabled:
+            cap = "no limit" if source.llm_cap is None else f"at most {source.llm_cap} USD per job"
+            ai = f"on, {cap}" + (", and waits for somebody" if card.ai_paused else "")
+        lines.add(
+            f"Metadata set: {line(chosen.name)}. Type of content for all pages: "
+            f"{line(source.extension or 'as each page says')}. AI for empty fields: {ai}"
+        )
+        lines.add(
+            f"Reading: format {source.format}, mode {source.mode}, languages "
+            f"{', '.join(source.languages) or 'any'}, {source.pages_per_minute} pages per "
+            f"minute, preview images {source.preview}"
+        )
+        lines.add(f"Schedule: {_schedule(source)}")
+        if card.last_run is not None:
+            run = card.last_run
+            lines.add(f"Last run: {run.state}, begun {run.created_at:%Y-%m-%d %H:%M} UTC")
+        if search is not None:
+            text = f"Last search for pages: {search.state}, {search.found} found"
+            if search.error_code:
+                text += f". {explain(search.error_code)}"
+            elif any(one in SEARCH_LIMITS for one in search.warnings):
+                text += f". {MORE_PAGES}"
+            lines.add(text)
+        if update is not None:
+            text = f"Last update: {update.state}"
+            if update.error_code:
+                text += f". {explain(update.error_code)}"
+            lines.add(text)
+        if source.contract:
+            lines.add("There is an agreement with the website: only admins change this source")
+        figures = self._statistics.figures(source_id) if card.failed else None
+        for code, count in figures.errors[:_MOST_ERRORS] if figures else ():
+            lines.add(f"Failed, {count} pages: {explain(code)}")
+        return Result("The source of this chat:", str(lines))
+
+    def _list_sources(self, arguments: ListSources, context: Context) -> Result:
+        wanted = (arguments.text or "").casefold()
+        cards = [
+            one
+            for one in self._sources.list_sources()
+            if one.source.removing_at is None
+            and wanted in f"{one.source.name} {_place(one.source)}".casefold()
+        ]
+        numbers, lines = Numbers(context.messages), _Lines()
+        for card in cards[:_MOST_SOURCES]:
+            text = (
+                f"{line(card.source.name, 150)} | {card.source.kind} | "
+                f"{line(_place(card.source), 150)} | {_state(card)}, {card.found} pages, "
+                f"{card.selected} selected, {card.read} read, {card.failed} failed, "
+                f"{card.news} wait for a decision"
+            )
+            lines.number(numbers, "source", (card.source.id,), text)
+        if not cards:
+            return Result("There is no such source.")
+        text = f"{len(cards)} sources" + (
+            f", the first {_MOST_SOURCES} of them:" if len(cards) > _MOST_SOURCES else ":"
+        )
+        return Result(text, str(lines), numbers.new)
+
+    def _open_source(self, arguments: OpenSource, context: Context) -> Result:
+        (source_id,) = Numbers(context.messages).find("source", arguments.number)
+        shown = self._show_source(ShowSource(), replace(context, source_id=source_id))
+        return replace(shown, text="This chat is about this source now:", opens=source_id)
+
+    def _list_groups(self, arguments: ListGroups, context: Context) -> Result:
+        source_id = self._subject(context)
+        numbers, lines = Numbers(context.messages), _Lines()
+        node: str | None = None
+        if arguments.folder is not None:
+            node, origin, is_rest = self._group(numbers, source_id, arguments.folder)
+            if origin or is_rest:
+                raise RefusalError("This group is no folder. list_pages shows its pages.")
+        found = self._groups(source_id, node)
+        if not found:
+            raise RefusalError(
+                "There are no groups below this folder. list_pages shows its pages."
+                if node
+                else "This source has no pages yet."
+            )
+        for one in found:
+            name = line(one.node or "all other websites", 150) + (
+                f" ({line(one.origin, 80)})" if one.origin else ""
+            )
+            if one.is_rest and one.node:
+                name += " (the rest of this folder)"
+            samples = "; ".join(line(text, 80) for text in one.samples)
+            text = f"{name} | {one.pages} pages, {one.now} selected"
+            if one.folders:
+                etc = ", ..." if one.folders > len(one.names) else ""
+                names = ", ".join(line(text, 40) for text in one.names)
+                text += f", with {one.folders} folders in it: {names}{etc}"
+            text += f" | such as: {samples}"
+            ref = (source_id, one.node, one.origin, one.is_rest)
+            lines.number(numbers, "group", ref, text)
+        text = "Groups, each with its folder, where its pages were found, and examples:"
+        return Result(text + lines.note("groups"), str(lines), numbers.new)
+
+    def _group(self, numbers: Numbers, source_id: int, number: int) -> tuple[str, str, bool]:
+        of, node, origin, is_rest = numbers.find("group", number)
+        if of != source_id:
+            raise RefusalError(f"The group {number} is of another source. Open that one first.")
+        return node, origin, is_rest
+
+    def _list_pages(self, arguments: ListPages, context: Context) -> Result:
+        source_id = self._subject(context)
+        numbers, lines = Numbers(context.messages), _Lines()
+        wanted, note = PageFilter(text=arguments.text or None), ""
+        if arguments.group is not None:
+            node, origin, is_rest = self._group(numbers, source_id, arguments.group)
+            wanted = replace(wanted, node=node, below=not origin, origin=origin or None)
+            if is_rest:
+                note = " These are all pages of the folder, also those of its other groups."
+        found = self._sources.pages(source_id, _shown(wanted, arguments.show), arguments.part)
+        if not found.total:
+            return Result("There are no such pages.")
+        for one, text in zip(found.items, _page_lines(found.items), strict=True):
+            lines.number(numbers, "page", (source_id, one.id), text)
+        text = f"{found.total} pages, part {found.page} of {found.pages}:{note}"
+        return Result(text + lines.note("pages of this part"), str(lines), numbers.new)
+
+    async def _read_page(self, arguments: ReadPage, context: Context) -> Result:
+        if context.used["read_page"] >= READS:
+            raise RefusalError(
+                f"No more than {READS} pages in one answer. Go on with what you have."
+            )
+        source_id = self._subject(context)
+        of, page_id = Numbers(context.messages).find("page", arguments.page)
+        if of != source_id:
+            raise RefusalError(f"Page {arguments.page} is of another source. Open that one first.")
+        source, page = await asyncio.to_thread(self._page, source_id, page_id)
+        text = page.text
+        if text is None:
+            text = await self._visit(source, page.url)
+        shown = prompt.untagged(text[:MAX_TEXT].strip())
+        data = f"Title: {line(page.title or '')}\nAddress: {line(page.url)}\n\n{shown}"
+        where = "as it was read" if page.text is not None else "as it is on the website now"
+        return Result(f"The beginning of page {arguments.page}, {where}:", data)
+
+    def _page(self, source_id: int, page_id: int) -> tuple[SourceView, "_Page"]:
+        query = (
+            select(Page.url, Page.title, Record.title, RecordText.content)
+            .outerjoin(Record, Record.page_id == Page.id)
+            .outerjoin(RecordText, RecordText.record_id == Record.id)
+            .where(Page.id == page_id, Page.source_id == source_id)
+        )
+        with self._database.read() as session:
+            row = session.execute(query).one_or_none()
+        if row is None:
+            raise RefusalError("This page is not there any more.")
+        url, found, read, text = row
+        return self._sources.get(source_id), _Page(url, read or found, text)
+
+    async def _visit(self, source: SourceView, url: str) -> str:
+        """The text of a page that nobody has read, with the options of its source. It counts for
+        the rate of the website like the pages of a run."""
+        host = site_of(url)
+        if host is None:
+            raise RefusalError("This page cannot be opened.")
+        options = ExtractOptions(
+            mode=source.mode,
+            format=source.format,
+            languages=tuple(source.languages),
+            contract=source.contract,
+        )
+        needs = Needs(contract=source.contract, browser=source.mode == "browser")
+        site = SiteVisit(host, SiteLimit(source.pages_per_minute, source.pages_at_once))
+        until = self._now() + _PATIENCE
+        while True:
+            try:
+                view = self._dispatcher.pick(needs)
+                sent_at = self._now()
+
+                def read(client: WorkerClient, features: WorkerFeatures = view.features) -> Any:
+                    return client.extract(url, options, enforce=features.compliance_choice)
+
+                result = await self._dispatcher.call(read, worker_id=view.id, site=site)
+                break
+            except (SiteBusyError, WorkerBusyError) as busy:
+                if busy.until > until:
+                    raise RefusalError("The website is busy right now. Try it later.") from None
+                await self._sleep(max((busy.until - self._now()).total_seconds(), 0.1))
+            except (NoWorkerError, WorkerError):
+                raise RefusalError("No worker can read this page right now.") from None
+        await asyncio.to_thread(self._note_visit, host, sent_at, result)
+        if result.status == "failed" or result.data is None:
+            raise RefusalError(f"The page could not be read. {explain(result.error_code)}")
+        return result.data.content or "(no text)"
+
+    def _note_visit(self, host: str, sent_at: datetime, result: PageResult) -> None:
+        """What the website said to it counts for the others, too."""
+        if result.status != "failed":
+            with self._database.read() as session:
+                if session.get(SitePause, host) is None:
+                    return
+        with self._database.write() as session:
+            note_site(session, host, sent_at, result, self._now())
+
+    def _list_sets(self, _: ListSets, context: Context) -> Result:
+        numbers = Numbers(context.messages)
+        lists = _Lines(_ROOM // 3)
+        for one in self._metadata.list_vocabularies():
+            words = one.vocabulary
+            name = line(words.name.get(context.language), 60)
+            lists.add(f"- {words.key}: {name}, {len(words.entries)} values")
+        sets = offered(self._metadata.list_sets())  # those of the users first, if room is short
+        room = _ROOM - len(str(lists)) - 200
+        lines = _Lines(room)
+        for number, view in enumerate(sets):
+            left = (room - len(str(lines))) // (len(sets) - number)
+            if left < 120:
+                lines.left_out += len(sets) - number
+                break
+            lines.add(_described(view, numbers.give("set", view.id), context.language, left - 2))
+        text = "Sets, each with its fields and types of content, then the vocabularies by key."
+        text += lines.note("sets") + lists.note("vocabularies")
+        return Result(text, f"{lines}\n\nVocabularies:\n{lists}", numbers.new)
+
+    async def _search_web(self, arguments: SearchWeb, context: Context) -> Result:
+        if context.used["search_web"] >= SEARCHES:
+            raise RefusalError(f"No more than {SEARCHES} searches in one answer.")
+        if not arguments.terms or len(arguments.terms) > MAX_SEARCH:
+            raise RefusalError(f"The terms need 1 to {MAX_SEARCH} characters.")
+        if await asyncio.to_thread(self._has_contract, context):
+            raise RefusalError(
+                "There is an agreement with the website of a source that this chat is or was "
+                "about, so nothing from this chat goes to a search engine. A new chat can search."
+            )
+        body = search_payload(line(arguments.terms), most=_MOST_HITS)
+        try:
+            found = await self._dispatcher.call(
+                partial(self._discoveries.ask_in_turn, body), needs=Needs(search=True)
+            )
+        except (NoWorkerError, WorkerError):
+            raise RefusalError("No worker can search the web right now.") from None
+        if found.data is None or found.status == "failed":
+            raise RefusalError("The web search did not work. Try again later.")
+        lines = _Lines()
+        for hit in found.data.results[:_MOST_HITS]:
+            url = clean_url(hit.url)
+            if url is not None and is_public(site_of(url) or ""):
+                snippet = line(hit.snippet or "", 300)
+                lines.add(f"- {line(hit.title, 150)} | {line(url)} | {snippet}")
+        if not lines.lines:
+            return Result("Nothing was found.")
+        return Result("What the search engines name:", str(lines))
+
+    def _has_contract(self, context: Context) -> bool:
+        """Of any source whose texts may be in this chat, also if it is about another one now."""
+        messages = context.messages
+        if any(one.more.get("contract") for one in messages):
+            return True
+        ids = {one.more.get("source_id") for one in messages} | {context.source_id}
+        query = select(Source.id).where(
+            Source.id.in_([one for one in ids if one is not None]), Source.contract
+        )
+        with self._database.read() as session:
+            return session.scalar(query.limit(1)) is not None
+
+    # Cards
+
+    def _suggest_selection(self, arguments: SuggestSelection, context: Context) -> Result:
+        source_id = self._subject(context)
+        if not 0 < len(arguments.wish) <= MAX_WISH:
+            raise RefusalError(f"The wish needs 1 to {MAX_WISH} characters.")
+        card = self._sources.card(source_id)
+        if card.source.removing_at is not None:
+            raise RefusalError("This source is being removed.")
+        with self._database.read() as session:
+            begun = _begun(session, context, arguments.wish)
+        if begun is not None:  # before a restart
+            return Result("", judgement_id=begun)
+        search = self._discoveries.latest(source_id)
+        if not card.found and (search is None or search.state not in _OPEN):
+            raise RefusalError(
+                "This source has no pages yet. The user can search for them on its page."
+            )
+        try:
+            judgement_id = self._selection.begin(
+                source_id,
+                context.user_id,
+                arguments.wish,
+                among=arguments.among,
+                chat_id=context.chat_id,
+            )
+        except JudgementOpenError:
+            raise RefusalError(
+                "The pages of this source are being judged already, by somebody else or on the "
+                "page of the source. Wait until that is over."
+            ) from None
+        return Result("", judgement_id=judgement_id)
+
+    def _suggest_source(self, arguments: SuggestSource, context: Context) -> Result:
+        wish = arguments.wish[:MAX_WISH]
+        if arguments.kind == "search":
+            search = Search(terms=tuple(arguments.terms or ()))
+            source = NewSource(kind="search", search=search, wish=wish)
+            return Result(
+                "The user sees a card for the new search order now.", card=Card("source", source)
+            )
+        address = clean_url(arguments.address or "")
+        if address is None:
+            raise RefusalError(
+                "There is no card: this is no address of a website. Ask the user for it."
+            )
+        source = NewSource(kind="website", start_url=address, wish=wish)
+        is_foreign = url_key(address) not in _addresses_of_user(context.messages)
+        text = "The user sees a card for the new source now, with its address."
+        if is_foreign:
+            text += " It says that the address did not come from the user, who has to check it."
+        with self._database.read() as session:
+            query = select(Source.start_url).where(Source.start_url.is_not(None))
+            if any(url_key(one or "") == url_key(address) for one in session.scalars(query)):
+                text += " There is a source with this address already; list_sources finds it."
+        return Result(text, card=Card("source", source), foreign_address=is_foreign)
+
+    def _suggest_metadata(self, arguments: SuggestMetadata, context: Context) -> Result:
+        source = self._changeable(context).source
+        set_id, extension = source.metadata_set_id, source.extension
+        if arguments.set is not None:
+            (set_id,) = Numbers(context.messages).find("set", arguments.set)
+            if set_id != source.metadata_set_id:
+                extension = None
+        extension = arguments.extension or extension
+        uses_ai = source.llm_enabled if arguments.with_ai is None else arguments.with_ai
+        cap = None if arguments.cap is None else _usd(arguments.cap)
+        if cap is not None and cap <= 0:
+            raise RefusalError(
+                "There is no card: the cap has to be at least 0.01 USD. For no cost at all set "
+                "with_ai to false and cap to null."
+            )
+        text = "The user sees a card for the metadata now, with the old and the new values."
+        if uses_ai:
+            cap = cap or source.llm_cap or _USUAL_CAP
+            try:
+                self._estimates.for_records(source.id, 1)
+            except NoProfileError:
+                text += (
+                    " But no AI is ready for metadata. An admin chooses one on the page "
+                    '"KI" ("AI").'
+                )
+        change = MetadataChange(set_id=set_id, extension=extension, llm=uses_ai, cap=cap)
+        return Result(text, card=Card("metadata", change, source.id))
+
+    def _suggest_settings(self, arguments: SuggestSettings, context: Context) -> Result:
+        source = self._changeable(context).source
+        values = arguments.model_dump(exclude={"every", "at", "day"}, exclude_none=True)
+        if arguments.every is not None:
+            values["schedule"] = ScheduleValues(
+                every=arguments.every, at=arguments.at, day=arguments.day
+            )
+        elif arguments.at is not None or arguments.day is not None:
+            raise RefusalError("There is no card: a time or a day needs every, too.")
+        if not values:
+            raise RefusalError("There is no card: no setting was named.")
+        return Result(
+            "The user sees a card for the settings now, with the old and the new values.",
+            card=Card("settings", SettingsChange.model_validate(values), source.id),
+        )
+
+    def _draft_set(self, arguments: DraftSet, context: Context) -> Result:
+        if not 0 < len(arguments.fields) <= _MOST_FIELDS:
+            raise RefusalError(f"There is no card: a set needs 1 to {_MOST_FIELDS} fields.")
+        fields: dict[str, FieldDef] = {}
+        for one in arguments.fields:
+            key = make_key(one.label_de or one.label_en, fields)
+            fields[key] = _field(key, one, context.language)
+        definition = SetDefinition(fields=tuple(fields.values()))
+        return Result(
+            "The user sees a card for the new metadata set now. After the click it can be "
+            "changed in the editor, and suggest_metadata can choose it for a source.",
+            card=Card("set", NewSet(name=arguments.name, definition=definition)),
+        )
+
+    def _suggest_reading(self, arguments: SuggestReading, context: Context) -> Result:
+        source_id = self._subject(context)
+        reading, costs, is_readable = self._reading(source_id, arguments.what)
+        text = f"The user sees a card now that begins it: {reading_text(reading)}, {costs}."
+        if not is_readable:
+            text += " But no worker can read these pages. An admin can add one."
+        return Result(text, card=Card("reading", reading, source_id))
+
+    def reading(self, source_id: int, what: ReadingKind) -> Reading | None:
+        """What a card about reading would say now; None: there could be no such card."""
+        try:
+            return self._reading(source_id, what)[0]
+        except (RefusalError, SourceNotFoundError):
+            return None
+
+    def _reading(self, source_id: int, what: ReadingKind) -> tuple[Reading, str, bool]:
+        """With the cost in words, and whether a worker can read the pages."""
+        card = self._sources.card(source_id)
+        source = card.source
+        if source.removing_at is not None:
+            raise RefusalError("This source is being removed.")
+        if card.running:
+            raise RefusalError(
+                "The harvester is reading this source or looking for its pages right now. Wait "
+                "until that is over."
+            )
+        pages = card.unread if what == "new" else card.selected
+        if not pages:
+            raise RefusalError(
+                "All selected pages have been read already."
+                if card.selected
+                else "No page of this source is selected yet, so there is nothing to read."
+            )
+        workers = _able(self._workers.list_workers(), source)
+        minutes = least_minutes(
+            *(pages, card.selected, self._sources.tree(source.id), workers),
+            per_minute=source.pages_per_minute,
+            at_once=source.pages_at_once,
+        )
+        cost, costs = None, "no AI is asked"
+        if source.llm_enabled:
+            try:
+                cost = self._estimates.for_records(source.id, pages).cost
+                costs = "unknown cost of the AI" if cost is None else f"about {cost:.2f} USD"
+            except NoProfileError:
+                costs = "no AI is ready for the metadata"
+        return Reading(what=what, pages=pages, minutes=minutes, cost=cost), costs, bool(workers)
+
+
+def reading_text(reading: Reading) -> str:
+    most = "" if reading.what == "new" else "at most "
+    return f"{most}{reading.pages} pages, {reading.minutes} minutes or more"
+
+
+@dataclass(frozen=True)
+class _Page:
+    url: str
+    title: str | None
+    text: str | None  # None: nobody has read it
+
+
+def _misfits(error: ValidationError) -> str:
+    return "; ".join(
+        f"{line('.'.join(map(str, one['loc'])), 80) or 'all'}: {line(one['msg'], 150)}"
+        for one in error.errors(include_url=False, include_input=False, include_context=False)[:10]
+    )
+
+
+def _begun(session: Session, context: Context, wish: str) -> int | None:
+    """The judgement that this very call has begun, if the process ended before the chat had
+    noted that."""
+    answers = [one for one in context.messages if one.role == "assistant"]
+    known = [one.more["judgement_id"] for one in context.messages if "judgement_id" in one.more]
+    query = select(Judgement.id).where(
+        Judgement.chat_id == context.chat_id,
+        Judgement.source_id == context.source_id,
+        Judgement.wish == wish,
+        Judgement.created_at >= answers[-1].at,
+        Judgement.id.not_in(known),
+    )
+    return session.scalar(query.order_by(Judgement.id.desc()).limit(1))
+
+
+def _addresses_of_user(messages: Sequence[Message]) -> set[str]:
+    found = set()
+    for message in messages:
+        if message.role == "user":
+            for word in _ADDRESS.findall(message.text):
+                url = clean_url(word.rstrip(".,;:!?*_"))
+                if url is not None:
+                    found.add(url_key(url))
+    return found
+
+
+def _place(source: SourceView) -> str:
+    if source.search is not None:
+        return "Terms: " + ", ".join(source.search.terms)
+    return source.start_url or "a list of addresses"
+
+
+def _state(card: SourceCard) -> str:
+    if card.source.removing_at is not None:
+        return "is being removed"
+    if card.last_run is not None and card.last_run.state in ("active", "paused"):
+        return "is being read" if card.last_run.state == "active" else "reading is paused"
+    if card.running:
+        return "its pages are being looked for"
+    if not card.found:
+        return "has no pages yet"
+    return "no page is selected yet" if not card.selected else "ready"
+
+
+def _schedule(source: SourceView) -> str:
+    if source.schedule == "never":
+        return "never updated by itself"
+    day = "" if source.schedule_day is None else f", day {source.schedule_day}"
+    return f"{source.schedule} at {source.schedule_at}{day}"
+
+
+def _shown(wanted: PageFilter, show: Show) -> PageFilter:
+    match show:
+        case "selected":
+            return replace(wanted, decision="selected")
+        case "open":
+            return replace(wanted, decision="open")
+        case "left_out":
+            return replace(wanted, decision="rejected")
+        case "unread":
+            return replace(wanted, decision="selected", read_state="unread")
+        case "failed":
+            return replace(wanted, read_state="failed")
+    return wanted
+
+
+def _page_lines(pages: Sequence[PageView]) -> list[str]:
+    """One for each, so short that there is room for all."""
+
+    def texts(title: int, address: int) -> list[str]:
+        found = []
+        for one in pages:
+            state = "left out" if one.decision == "rejected" else str(one.decision)
+            if one.read_state is not None:
+                state += f", {one.read_state}"
+            if one.error_code is not None:
+                state += f" ({line(one.error_code, 30)})"
+            name = line(one.title or words_of(one.url), title)
+            found.append(f"{name} | {line(one.url, address)} | {state}")
+        return found
+
+    for widths in ((100, 200), (70, 80)):
+        found = texts(*widths)
+        if sum(len(one) + 9 for one in found) < _ROOM:
+            return found
+    return texts(40, 45)
+
+
+def _described(view: SetView, number: int, language: Literal["de", "en"], room: int) -> str:
+    """A set on one line, with as many fields as there is room for."""
+    note = " (template)" if view.builtin_key else ""
+    note += " (what the pages say themselves)" if view.builtin_key == PAGE_DATA else ""
+    note += " (the default of new sources)" if view.is_default else ""
+    text = f"{number}. {line(view.name, 100)}{note}"
+    kinds = [
+        f"{one.key} = {line(one.label.get(language), 40)}" for one in view.definition.extensions
+    ]
+    if kinds:
+        text += f" | types of content: {', '.join(kinds)}"
+    fields = [one for one in view.definition.fields if one.active]
+    text = f"{text[: max(room // 2, 80)]} | {len(fields)} fields: "
+    names: list[str] = []
+    for one in fields:
+        name = line(one.label.get(language), 60)
+        if len(text) + len(", ".join([*names, name])) > room - 5:
+            names.append("...")
+            break
+        names.append(name)
+    return text + ", ".join(names)
+
+
+def _field(key: str, wanted: DraftField, language: Literal["de", "en"]) -> FieldDef:
+    instruction = {language: wanted.instruction or ""}
+    return FieldDef(
+        key=key,
+        label=Label(de=wanted.label_de, en=wanted.label_en),
+        type=wanted.type,
+        multiple=wanted.several,
+        required=wanted.required,
+        vocabulary=wanted.vocabulary or None,
+        instruction=Instruction(**instruction),
+    )
+
+
+def _usd(amount: float) -> Decimal:
+    try:
+        return round(Decimal(str(amount)), 2)
+    except InvalidOperation:  # too large, or no number at all
+        raise RefusalError("There is no card: the cap is no amount of money.") from None
+
+
+def _able(workers: Sequence[WorkerView], source: SourceView) -> list[WorkerView]:
+    """The workers that can read the pages of the source; what one can do is not known before its
+    first good check."""
+    return [
+        one
+        for one in workers
+        if one.enabled
+        and (
+            one.version is None
+            or (
+                (one.can_unblock or not source.contract)
+                and (one.features.browser or source.mode != "browser")
+            )
+        )
+    ]

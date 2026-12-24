@@ -26,6 +26,7 @@ from harvester.llm.jobs import JobService, JobView
 from harvester.llm.models import LlmJob, LlmTask
 from harvester.llm.profiles import ProfileData, ProfileService
 from harvester.llm.runner import LlmRunner
+from harvester.metadata.definition import SetDefinition, parse_definition
 from harvester.metadata.service import MetadataService
 from harvester.records.models import Record, RecordText
 from harvester.sources.models import Page, Source
@@ -40,6 +41,7 @@ from harvester.ui.llm_words import (
     read_cap,
 )
 from harvester.ui.templating import about_text, limit_text, usd_text
+from speed import WHOLE
 from ui.conftest import error_at, text_of
 from ui.source_data import HTMX, SITE, add_list, add_records, compute, sources_of, until
 
@@ -117,7 +119,7 @@ def work(app: FastAPI, clock: Clock) -> None:
         finally:
             await runner.stop()
 
-    asyncio.run(asyncio.wait_for(test(), 20))
+    asyncio.run(asyncio.wait_for(test(), WHOLE))
     compute(app)
 
 
@@ -236,6 +238,27 @@ def test_a_set_that_asks_nothing(
     page = ben.get(f"/sources/{new}/metadata").text
     assert 'id="llm"' not in page
     assert "choose “WLO Basic”" in text_of(page)
+
+    # The name is that of the default, or of another set with fields for an AI.
+    sets = app.state.metadata
+    empty = sets.create(SetDefinition(), "Leer", "", 1)
+    sets.make_default(empty)
+    assert "choose “WLO Basic”" in text_of(ben.get(f"/sources/{new}/metadata").text)
+    question = {"key": "a", "label": {"de": "A"}, "type": "text", "origins": ["llm"]}
+    mine = sets.create(parse_definition({"fields": [question]}), "Rezepte", "", 1)
+    assert "choose “Rezepte”" in text_of(ben.get(f"/sources/{new}/metadata").text)
+    sets.make_default(mine)
+    assert "choose “Rezepte”" in text_of(ben.get(f"/sources/{new}/metadata").text)
+
+    # Without such a set there is nothing to name.
+    sets.make_default(empty)
+    sets.remove(mine)
+    for view in sets.list_sets():
+        if view.builtin_key:
+            sets.hide(view.id, True)
+    words = text_of(ben.get(f"/sources/{new}/metadata").text)
+    assert "This set only takes" not in words
+    assert "If AI should fill" not in words
 
 
 def test_unknown_prices(app: FastAPI, ben: TestClient, new: int, profiles: ProfileService) -> None:

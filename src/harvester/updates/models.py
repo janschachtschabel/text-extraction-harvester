@@ -8,6 +8,9 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from harvester.db import Base, UtcDateTime
 
+# Its rows are named here, so its table is known wherever this one is.
+from harvester.selection import models as _selection  # noqa: F401
+
 
 class Update(Base):
     """One update of a source, which leads through its steps: a discovery, a run, and the job for
@@ -42,6 +45,9 @@ class Update(Base):
     )
     llm_job_id: Mapped[int | None] = mapped_column(
         ForeignKey("llm_jobs.id", ondelete="SET NULL"), index=True
+    )
+    judgement_id: Mapped[int | None] = mapped_column(  # of the hits that it has found
+        ForeignKey("judgements.id", ondelete="SET NULL"), index=True
     )
     counts: Mapped[dict[str, int]] = mapped_column(JSON, default=dict)  # `report.Figures`
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))

@@ -14,9 +14,10 @@ from harvester.secrets import SecretBox
 from harvester.workers.service import WorkerService
 from processes import environment, running, status_of, wait_for
 from queue_tools import OPTIONS, tasks_of
+from speed import WAIT
 
 
-def until(condition: Callable[[], bool], seconds: float = 25) -> None:
+def until(condition: Callable[[], bool], seconds: float = WAIT) -> None:
     deadline = time.monotonic() + seconds
     while not condition():
         assert time.monotonic() < deadline, "it did not happen in time"
@@ -38,17 +39,17 @@ def test_a_killed_server_loses_no_page(
             fake.hold()
             until(lambda: store.runs(run_id=run_id)[0].counts["sent"] > 0)
             process.kill()
-            process.wait(10)
+            process.wait(WAIT)
         before = store.runs(run_id=run_id)[0]
         assert before.state == "active"
         assert before.counts["sent"] > 0
 
         fake.release()
         with (tmp_path / "second.log").open("w") as log, running(env, log) as process:
-            wait_for(env["INTERNAL_PORT"], "/ready", 200, 15)
+            wait_for(env["INTERNAL_PORT"], "/ready", 200)
             until(lambda: store.runs(run_id=run_id)[0].state == "finished")
             process.terminate()
-            assert process.wait(10) == 0
+            assert process.wait(WAIT) == 0
 
     after = store.runs(run_id=run_id)[0]
     assert after.counts["done"] == 60
@@ -72,9 +73,9 @@ def test_a_dispatcher_that_does_not_run_is_seen(
         session.connection().exec_driver_sql("DROP TABLE site_pauses")
         session.connection().exec_driver_sql("ALTER TABLE worker_jobs RENAME TO gone")
     with (tmp_path / "log").open("w") as log, running(env, log) as process:
-        wait_for(env["PUBLIC_PORT"], "/", 200, 15)
+        wait_for(env["PUBLIC_PORT"], "/", 200)
         until(lambda: "dispatcher_crashed" in (tmp_path / "log").read_text())
         assert status_of(env["INTERNAL_PORT"], "/ready") == 503
         assert status_of(env["INTERNAL_PORT"], "/health") == 200
         process.terminate()
-        assert process.wait(10) == 0
+        assert process.wait(WAIT) == 0

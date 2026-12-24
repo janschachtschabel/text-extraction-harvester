@@ -8,6 +8,7 @@ from argon2 import PasswordHasher
 from conftest import in_parallel
 from harvester.accounts import passwords
 from harvester.accounts.errors import AccountError, BusyError, PasswordRuleError
+from speed import WAIT
 
 
 def test_a_password_matches_only_its_own_hash() -> None:
@@ -128,7 +129,7 @@ def test_only_eight_wait_for_a_slot(monkeypatch: pytest.MonkeyPatch) -> None:
 
     class Slow:
         def verify(self, _hash: str, _password: bytes) -> bool:
-            assert finish.wait(10)
+            assert finish.wait(WAIT)
             return True
 
     monkeypatch.setattr(passwords, "_HASHER", Slow())
@@ -143,7 +144,7 @@ def test_only_eight_wait_for_a_slot(monkeypatch: pytest.MonkeyPatch) -> None:
 
     def finish_after_the_refusals() -> None:
         for _ in range(5):
-            assert refused.acquire(timeout=5), "a call waits that should be refused at once"
+            assert refused.acquire(timeout=WAIT), "a call waits that should be refused at once"
         finish.set()
 
     try:

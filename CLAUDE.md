@@ -62,6 +62,9 @@ uv run ruff check .          # lint
 uv run ruff format .         # format
 uv run mypy                  # type-check (strict)
 uv run python scripts/check_licenses.py --lock uv.lock  # licence gate
+LLM_KEY=... uv run python scripts/evaluate_selection.py --base-url <url> --model <name>
+                             # how well a real model chooses pages; with --chat, how well it
+                             # understands users. Costs money, so it is no part of CI
 uv run pre-commit install    # install the git hooks
 docker compose -f docker-compose.build.yml up -d --wait --build  # build and run the image
 tests/image/check_image.sh text-extraction-harvester:dev         # check it as a new server runs it

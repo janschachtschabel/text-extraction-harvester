@@ -1,4 +1,4 @@
-"""The tables of the language models: profiles, answers and jobs."""
+"""The tables of the language models: profiles, answers, jobs, and the calls outside of jobs."""
 
 from datetime import datetime
 from decimal import Decimal
@@ -7,7 +7,10 @@ from typing import Any
 from sqlalchemy import JSON, CheckConstraint, ForeignKey, Index, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
+# Their rows are named here, so their tables are known wherever this one is.
+from harvester.chat import models as _chat  # noqa: F401
 from harvester.db import Base, Usd, UtcDateTime
+from harvester.selection import models as _selection  # noqa: F401
 
 
 class LlmProfile(Base):
@@ -142,3 +145,35 @@ class LlmTask(Base):
     # A `RecordError`. While it is waiting: the endpoint has refused it, so it stands behind the
     # others. With "done": only the second question got no answer.
     error: Mapped[str | None] = mapped_column(String)
+
+
+class LlmUsage(Base):
+    """One paid call for a chat or a selection. It stays when what it was for is removed, since
+    it has cost all the same."""
+
+    __tablename__ = "llm_usage"
+    __table_args__ = (
+        CheckConstraint("purpose IN ('chat', 'selection')", name="purpose"),
+        # As for the profiles.
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    profile_id: Mapped[int | None] = mapped_column(
+        ForeignKey("llm_profiles.id", ondelete="SET NULL"), index=True
+    )
+    purpose: Mapped[str] = mapped_column(String)
+    chat_id: Mapped[int | None] = mapped_column(
+        ForeignKey("chats.id", ondelete="SET NULL"), index=True
+    )
+    judgement_id: Mapped[int | None] = mapped_column(
+        ForeignKey("judgements.id", ondelete="SET NULL"), index=True
+    )
+    source_id: Mapped[int | None] = mapped_column(
+        ForeignKey("sources.id", ondelete="SET NULL"), index=True
+    )
+    tokens_input: Mapped[int]
+    tokens_cached: Mapped[int]
+    tokens_output: Mapped[int]
+    cost: Mapped[Decimal | None] = mapped_column(Usd)  # None: there were no prices
+    at: Mapped[datetime] = mapped_column(UtcDateTime, index=True)

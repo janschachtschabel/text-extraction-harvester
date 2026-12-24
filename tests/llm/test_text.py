@@ -1,11 +1,10 @@
 """A page cut to the budget of a profile."""
 
-import time
-
 import pytest
 
 from harvester.llm.text import fit
 from llm.tools import PAGES, text_of
+from speed import cost_of
 
 
 @pytest.mark.parametrize("name", PAGES)
@@ -46,9 +45,8 @@ def test_a_long_page_without_headings_has_one_gap() -> None:
 @pytest.mark.parametrize("piece", ["x", "wort ", "Zeile\n", "# Überschrift\n", "\n\n", "](", "#"])
 def test_two_million_characters_of_anything(piece: str) -> None:
     text = piece * (2_000_000 // len(piece))
-    start = time.monotonic()
     cut = fit(text, 8000)
-    assert time.monotonic() - start < 5
+    assert cost_of(lambda: fit(text, 8000), 5) < 5
     assert 28_000 * 0.6 < len(cut) <= 28_000
 
 

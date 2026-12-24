@@ -1,0 +1,37 @@
+{#- The field for a new chat, and below it the own ones. -#}
+{% extends "frame.html" %}
+{% from "_pager.html" import pager_bar %}
+{% block title %}{{ t("nav.chats") }}{% endblock %}
+{% block heading %}{{ t("nav.chats") }}{% endblock %}
+{% block width %}column medium{% endblock %}
+{% block content %}
+{% if talk.state.problem == "no_profile" and not found.total %}
+<section class="card">
+  <p>{{ t("chat.what_it_is") }}</p>
+  {% if user.role == "admin" %}
+  <p>{{ t("chat.needs_ai") }}</p>
+  <p class="card-action"><a class="button" href="/llm">{{ t("chat.set_up") }}</a></p>
+  {% else %}
+  <p>{{ t("chat.ask_admin") }}</p>
+  {% endif %}
+</section>
+{% else %}
+{% include "_chat.html" %}
+{% endif %}
+{% if found.total %}
+<section class="card" id="own-chats" aria-labelledby="own-chats-title">
+  <h2 id="own-chats-title">{{ t("chat.own") }}</h2>
+  <ul class="plain-list chat-list">
+    {% for one in found.items %}
+    <li>
+      <div><a href="/chats/{{ one.id }}">{{ one.title or t("chat.title") }}</a>
+        <span class="aside-line">{% if one.source_name %}{{ one.source_name }} · {% endif %}{{ when(one.active_at) }}</span></div>
+      <form method="post" action="/chats/{{ one.id }}/remove" data-confirm-title="{{ t('chat.remove_title') }}" data-confirm-text="{{ t('chat.remove_text') }}" data-confirm-yes="{{ t('chat.remove_yes') }}"><input type="hidden" name="sure" value=""><button class="secondary small" id="chat-{{ one.id }}-remove">{{ t("chat.remove") }}<span class="visually-hidden"> {{ one.title }}</span></button></form>
+    </li>
+    {% endfor %}
+  </ul>
+  {{ pager_bar(t, num, pager) }}
+</section>
+{% endif %}
+{% include "_confirm.html" %}
+{% endblock %}

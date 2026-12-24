@@ -3,7 +3,8 @@
 English: [Harvest websites](../en/sources.md)
 
 Diese Anleitung bringt dich von der Adresse einer Website bis zur fertigen Datei auf deinem
-Computer. Wer nur seine Adressen in einer Liste hat, kommt genauso ans Ziel.
+Computer. Wer nur seine Adressen in einer Liste hat, kommt genauso ans Ziel. Ist eine KI verbunden, kannst
+du auch [im Chat sagen](chat.md), was du willst.
 
 ## Bevor du anfängst
 
@@ -46,11 +47,25 @@ Ein Strich statt eines Hakens heißt: Von diesem Bereich ist nur ein Teil ausgew
 merkt sich deine Haken. Findet er später neue Seiten in einem Bereich mit Haken, sind sie dabei.
 Zu Seiten in ganz neuen Bereichen fragt er dich: „Neu, bitte entscheiden“.
 
+#### Seiten von der KI vorschlagen lassen
+
+Ist eine KI verbunden, kann sie für dich auswählen. Sie urteilt nach den Titeln und den Adressen und öffnet
+ein paar Seiten, wenn das nicht reicht.
+
+1. Schreib unter „Vorschlag der KI“, was du haben möchtest, zum Beispiel „Alle Artikel“, und drücke „Seiten
+   vorschlagen lassen“.
+2. Die Karte zeigt, was dabei ist, was nicht und wo du entscheiden musst. Drücke auf die Zahl hinter einem
+   Bereich, um seine Seiten zu sehen.
+3. Drücke „Übernehmen“. Vorher ändert sich nichts, und was du von Hand angehakt hast, bleibt.
+
+Hast du schon Seiten ausgewählt, sucht „Unpassende suchen“ darunter die, die nicht dazugehören. Daneben steht,
+was das höchstens kostet und an welche Adresse die Titel gehen.
+
 ### 3. Metadaten wählen
 
 1. Drücke „Weiter mit … Seiten“.
-2. Wähle ein Set. Es legt fest, was du über jede Seite erfährst. „Nur Seitendaten“ ist schon gewählt
-   und reicht für den Anfang. Für Lernmaterial passt „WLO Basis“.
+2. Wähle ein Set. Es legt fest, was du über jede Seite erfährst. Das mit der Marke „Standard“ ist
+   schon gewählt und reicht für den Anfang.
 3. Drücke „Weiter“. Alles Übrige auf dieser Seite kannst du auslassen und später nachholen.
 
 Mehr dazu steht in der Anleitung [Metadaten](metadata.md).
@@ -207,7 +222,8 @@ kommt nicht wieder. Eine Suche bringt höchstens 50 neue Treffer.
 - Bringt sie immer wieder Gutes, drücke auf ihren Namen und dann auf „Als eigene Quelle anlegen“. So
   bekommst du alle ihre Seiten.
 - Unter „Weitere Einstellungen“ legst du fest, wie neu die Treffer sein sollen, in welcher Sprache und
-  wie viele es höchstens sind. Dort lässt du auch alle neuen Treffer gleich auswählen.
+  wie viele es höchstens sind. Dort lässt du auch alle neuen Treffer gleich auswählen, oder nur die, die
+  nach Meinung der KI passen. Die übrigen bleiben offen, und du entscheidest.
 
 Viele Treffer haben kein Datum. Wählst du einen Zeitraum, können darum auch ältere Seiten dabei sein.
 

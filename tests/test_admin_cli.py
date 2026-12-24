@@ -27,6 +27,7 @@ from harvester.llm.profiles import ProfileData, ProfileService
 from harvester.secrets import SecretBox
 from harvester.workers.service import WorkerService
 from processes import HARVESTER, environment, running, wait_for
+from speed import WAIT
 
 PASSWORD = "correct horse"  # noqa: S105
 WORKER_KEY = "the-key-of-the-worker"
@@ -287,7 +288,7 @@ def test_restore_from_standard_input(archive: Path, tmp_path: Path) -> None:
             stdin=file,
             capture_output=True,
             text=True,
-            timeout=15,
+            timeout=WAIT,
             check=False,
         )
 
@@ -379,7 +380,7 @@ def test_restore_beside_a_running_server_is_refused(
     engine.dispose()
     env = environment(DATA_DIR=str(data_dir))
     with running(env) as process:
-        wait_for(env["INTERNAL_PORT"], "/ready", 200, 15)
+        wait_for(env["INTERNAL_PORT"], "/ready", 200)
         capsys.readouterr()
 
         assert main(["restore", str(archive)]) == 1
@@ -388,7 +389,7 @@ def test_restore_beside_a_running_server_is_refused(
         assert not list(data_dir.glob("*.before-restore-*"))
         assert main(["backup"]) == 0  # that is possible
         process.kill()
-        process.wait(10)
+        process.wait(WAIT)
         assert main(["restore", str(archive)]) == 0  # the lock ends with the process
 
 
@@ -469,13 +470,13 @@ def test_after_a_killed_restore_nothing_starts(
     )
     env = environment(DATA_DIR=str(data_dir))
     killed = subprocess.run(  # noqa: S603
-        [sys.executable, "-c", code, archive], env=env, timeout=15, check=False
+        [sys.executable, "-c", code, archive], env=env, timeout=WAIT, check=False
     )
     assert killed.returncode == -9
     assert not (data_dir / "harvester.db").exists()
 
     start = subprocess.run(  # noqa: S603
-        [HARVESTER], env=env, capture_output=True, text=True, timeout=15, check=False
+        [HARVESTER], env=env, capture_output=True, text=True, timeout=WAIT, check=False
     )
     assert start.returncode == 1
     assert '"restore_unfinished"' in start.stdout
@@ -487,7 +488,7 @@ def test_after_a_killed_restore_nothing_starts(
     assert main(["restore", str(archive)]) == 0
     assert names_in(data_dir / "harvester.db") == ["Anna"]
     with running(env):
-        wait_for(env["INTERNAL_PORT"], "/ready", 200, 15)
+        wait_for(env["INTERNAL_PORT"], "/ready", 200)
 
 
 def test_forget_worker_keys(
@@ -508,7 +509,7 @@ def test_forget_worker_keys(
     assert stat.S_IMODE((data_dir / "secret.key").stat().st_mode) == 0o600
     env = environment(DATA_DIR=str(data_dir))
     with running(env):
-        wait_for(env["INTERNAL_PORT"], "/ready", 200, 15)
+        wait_for(env["INTERNAL_PORT"], "/ready", 200)
         assert main(["forget-worker-keys", "--yes"]) == 1  # the server holds the key in memory
         assert "stop it first" in capsys.readouterr().err
     assert (data_dir / "secret.key").read_bytes() == first
@@ -573,7 +574,7 @@ def test_the_installed_command(token: str, data_dir: Path) -> None:
             env={**os.environ, "DATA_DIR": str(data_dir)},
             capture_output=True,
             text=True,
-            timeout=15,
+            timeout=WAIT,
             check=False,
         )
 

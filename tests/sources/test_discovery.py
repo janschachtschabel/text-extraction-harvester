@@ -24,8 +24,9 @@ from harvester.sources.service import (
     SourceDraft,
     SourceService,
 )
-from queue_tools import OPTIONS, FastTime, Harness, urls
+from queue_tools import OPTIONS, Harness, SimulatedTime, urls
 from sourcing import add_users
+from speed import WHOLE
 
 HOME = "https://example.org/"
 SITEMAP = f"{HOME}sitemap.xml"
@@ -48,7 +49,7 @@ class Tools(Harness):
     """The harness of the queue with sources and discoveries."""
 
     def __init__(self, database: Database, secrets: SecretBox) -> None:
-        super().__init__(database, secrets)
+        super().__init__(database, secrets, simulated=True)
         add_users(database)
         self.sources = SourceService(database, self.time)
         self.discoveries = self._discoveries()
@@ -106,7 +107,7 @@ def tools(database: Database, secrets: SecretBox) -> Tools:
 
 def run(test: Callable[[], Awaitable[None]]) -> None:
     async def bounded() -> None:
-        async with asyncio.timeout(40):
+        async with asyncio.timeout(WHOLE):
             await test()
 
     asyncio.run(bounded())
@@ -166,7 +167,7 @@ def test_the_pages_come_as_they_are_found(tools: Tools) -> None:
                 tools.discoveries.begin(source_id, 1)
                 while not tools.over(source_id):
                     seen.add(tools.latest(source_id).found)
-                    await asyncio.sleep(0.005)
+                    await tools.time.sleep(0.5)
             assert len(seen) > 2
             assert set(tools.pages(source_id)) == FOUND
             assert tools.latest(source_id).warnings == []
@@ -184,13 +185,15 @@ def test_many_pages_go_into_the_database_in_portions(
         portions.append(len(pages.rows))
         return add_found(self, session, source_id, pages)
 
-    async def sleep(self: FastTime, seconds: float) -> None:
+    real_sleep = SimulatedTime.sleep
+
+    async def sleep(self: SimulatedTime, seconds: float) -> None:
         if seconds == discovery_module._PAUSE:
             portions.append(0)
-        await asyncio.sleep(seconds / self.scale)
+        await real_sleep(self, seconds)
 
     monkeypatch.setattr(SourceService, "add_found", watched)
-    monkeypatch.setattr(FastTime, "sleep", sleep)
+    monkeypatch.setattr(SimulatedTime, "sleep", sleep)
     entries: list[Entry] = [f"{HOME}{n}" for n in range(11_000)]
 
     async def test() -> None:
@@ -779,7 +782,7 @@ def test_a_small_budget_is_respected(tools: Tools) -> None:
                 view = await tools.discover(source_id)
             assert view.state == "finished"
             times = [call.at for call in fake.calls]
-            assert max(sum(at <= one < at + 60 for one in times) for at in times) <= 8
+            assert max(sum(at <= one < at + 60 for one in times) for at in times) <= 7
 
     run(test)
 

@@ -12,15 +12,24 @@ Das macht ein Admin, einmal für alle. Du brauchst einen Schlüssel von OpenAI o
 Anbieter mit der gleichen Schnittstelle. Auch ein eigener Server geht.
 
 1. Öffne oben „KI“ und drücke „KI verbinden“.
-2. Trage den Schlüssel ein und drücke „Verbindung testen“.
+2. Trage den Schlüssel ein. OpenAI und eins seiner Modelle sind schon eingetragen; bei einem anderen Anbieter
+   oder Modell änderst du auch Adresse, Modell und Preise. Drücke „Verbindung testen“.
 3. Klappt der Test, drücke „Speichern“.
 
 Die Preise des Modells stehen unter „Preise“. Prüfe sie beim Anbieter: Nur mit richtigen Preisen
 stimmen die Schätzung und die Grenze.
 
+Dieselbe KI antwortet auch im [Chat](chat.md) und schlägt Seiten vor. Hast du mehrere verbunden, wählst du,
+welche was macht. Den Chat dürfen alle benutzen, die sich anmelden können. Ein Chat kostet höchstens 0,50 USD
+und eine Prüfung der Seiten höchstens 0,25 USD, aber jeder kann in seinem Chat mehr erlauben. Eine Grenze für
+alle Chats zusammen setzt du beim Anbieter. Willst du keinen Chat, drücke „Nicht für Chat und Auswahl benutzen“.
+
+War die KI schon vor dem Chat verbunden, benutzt er sie erst, wenn du „Für Chat und Auswahl benutzen“ drückst.
+
 ## Einschalten
 
-1. Wähle bei der Quelle unter „Metadaten“ das Set „WLO Basis“ oder ein eigenes.
+1. Wähle bei der Quelle unter „Metadaten“ ein Set mit Feldern für die KI, zum Beispiel „WLO Basis“ oder
+   ein eigenes. „Nur Seitendaten“ hat keine.
 2. Setze den Haken bei „Leere Felder mit KI füllen“. Daneben steht, was es etwa kostet und an welche
    Adresse die Texte der Seiten gehen.
 3. Trage ein, was du höchstens ausgeben willst. Vorgegeben sind 5 USD. Ein leeres Feld heißt: Es gibt
@@ -35,6 +44,12 @@ den schon gelesenen“ oder später „Neu berechnen“.
 - Bei Feldern mit einer Liste wählt sie nur daraus.
 - Lizenz und Autor übernimmt der Harvester nur mit einem Beleg: dem Satz der Seite, in dem es steht.
   Drücke bei der Seite „Im Text zeigen“, um ihn zu lesen.
+
+Wenn sie für die Felder liest, kann sie auch prüfen, ob eine Seite zu dem passt, was du willst. Setze dafür auf
+der Karte mit den vorgeschlagenen Seiten den Haken bei „Beim Lesen prüfen, ob jede Seite passt“, bevor du
+„Übernehmen“ drückst. Was vielleicht nicht passt, zeigt sie dir, und es fehlt in den Ergebnissen, bis du
+entscheidest. Sie prüft Seiten, die neu sind oder sich geändert haben, aber nicht die, die du einzeln
+genommen hast. Änderst du, was du haben willst, verschwinden ihre Zweifel.
 
 KI kann sich irren. Alle ihre Werte haben die Herkunft „KI“, und du findest sie unter „Ergebnisse“ mit
 „Weitere Filter“. Sieh dir einige an und korrigiere, was nicht stimmt.
@@ -87,4 +102,4 @@ beim Ergebnis „Mit KI neu lesen“.
 Der Text und die Angaben jeder Seite gehen an die Adresse, die beim Haken steht, und nirgends sonst
 hin. Schalte KI nicht ein, wenn die Seiten nicht dorthin dürfen, etwa weil sie persönliche Daten
 enthalten. Der Schlüssel ist verschlüsselt gespeichert und erscheint auf keiner Seite und in keiner
-Datei.
+Datei. Was der Chat verschickt, steht in [seiner Anleitung](chat.md#was-an-die-ki-geht).

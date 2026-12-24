@@ -1,0 +1,34 @@
+{#- The pages of a line that the model has judged one by one: see routes_proposals.py. -#}
+{% from "_list.html" import both_ends, rows_box %}
+{% from "_pager.html" import pager_bar %}
+<div class="card-head">
+  <h2 id="pages-title">{{ name }}</h2>
+  <p class="muted">{{ tn("queue.found", sheet.total) }}</p>
+</div>
+<p class="muted">{{ t("proposal_pages.help_misfits") if is_misfits else t("proposal_pages.help") }}</p>
+{{ pager_bar(t, num, pager, above=true) }}
+<form method="post" action="/proposals/{{ proposal.id }}/choose">
+  <input type="hidden" name="line" value="{{ line.number }}">
+  <input type="hidden" name="at" value="{{ sheet.page }}">
+  {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
+
+  {% call rows_box(t, sheet.page) %}
+  <table class="page-table" aria-labelledby="pages-title">
+    <thead class="visually-hidden"><tr><th scope="col">{{ t("pages.choice") }}</th><th scope="col">{{ t("queue.page") }}</th></tr></thead>
+    <tbody>
+      {% for row in rows %}
+      {% set page = row.page %}
+      {% set shown_url = address(page.url) %}
+      {% set title = title_of(page) %}
+      <tr>
+        <td><button class="tick" role="checkbox" aria-checked="{{ row.tick }}" id="single-{{ page.id }}" name="page" value="{{ page.id }} {{ row.next }}" hx-post="/proposals/{{ proposal.id }}/choose"><span class="visually-hidden">{{ t("proposal_card.stays" if is_misfits else "tree.read", name=title) }}</span></button></td>
+        <th scope="row"><span class="page-title">{{ title }}</span>
+          {% if shown_url.link %}<a id="single-{{ page.id }}-link" href="{{ shown_url.link }}" target="_blank" rel="noopener noreferrer">{{ both_ends(shown_url.text) }}</a>{% else %}{{ shown_url.text }}{% endif %}
+          {% if row.reason %}<span class="reason">{{ row.reason }}</span>{% endif %}</th>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endcall %}
+</form>
+{{ pager_bar(t, num, pager) }}

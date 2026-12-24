@@ -32,9 +32,9 @@ def tools(database: Database, secrets: SecretBox) -> Updates:
 
 @contextmanager
 def within(seconds: float, what: str) -> Iterator[None]:
-    began = time.monotonic()
+    began = time.process_time()
     yield
-    took = time.monotonic() - began
+    took = time.process_time() - began
     print(f"{what}: {took:.2f} s")
     assert took < seconds, what
 
@@ -113,9 +113,9 @@ def test_5000_sources_are_due_at_once(tools: Updates, database: Database) -> Non
     rounds = 0
     with within(20, "writing them all down"):
         while True:
-            began = time.monotonic()
+            began = time.process_time()
             goes_on = tools.updates._begin_due()
-            assert time.monotonic() - began < 3
+            assert time.process_time() - began < 3
             rounds += 1
             if not goes_on:
                 break

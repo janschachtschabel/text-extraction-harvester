@@ -5,9 +5,9 @@ Every template gets ``t`` and ``tn`` (texts), ``when`` (a moment), ``num``, ``si
 ``usd`` (an amount of money), ``about`` (an estimated one),
 ``error`` (what a page failed with), ``warning`` (of a worker), ``address`` (a foreign address as it
 can be shown), ``is_picture`` (whether a text is the address of a screenshot here), ``lang``,
-``user`` (None before the login), ``navigation``, ``here`` (the page to come back to) and
-``problem`` (what is wrong with the form that was sent, or None). A page may set ``return_to`` when
-``here`` is not enough, since it lacks the query.
+``user`` (None before the login), ``navigation`` (a function, since only whole pages need it),
+``here`` (the page to come back to) and ``problem`` (what is wrong with the form that was sent, or
+None). A page may set ``return_to`` when ``here`` is not enough, since it lacks the query.
 """
 
 from collections.abc import Mapping
@@ -22,10 +22,13 @@ from zoneinfo import ZoneInfo
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from markupsafe import Markup
+from sqlalchemy.exc import SQLAlchemyError
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 
 from harvester.accounts.service import Language, UserView
+from harvester.chat.service import ChatService
+from harvester.llm.caller import Caller
 from harvester.previews.paths import is_path
 from harvester.ui.forms import Problem
 from harvester.ui.i18n import CATALOGUES, LANGUAGES, format_number, translate, translate_count
@@ -43,6 +46,7 @@ class NavigationItem:
 
 NAVIGATION: Final = (
     NavigationItem("start", "/"),
+    NavigationItem("chats", "/chats"),
     NavigationItem("sources", "/sources"),
     NavigationItem("metadata", "/metadata"),
     NavigationItem("queue", "/queue"),
@@ -63,11 +67,31 @@ _ENVIRONMENT: Final = Environment(
 )
 
 
-def _navigation(user: UserView | None) -> list[NavigationItem]:
+def has_chat(request: Request, user: UserView) -> bool:
+    """Whether the user sees anything of the chat: there is a model, or there are old chats.
+    Asked once for each request, also for the page of an error of the database."""
+    found: bool | None = getattr(request.state, "has_chat", None)
+    if found is None:
+        caller: Caller = request.app.state.llm_caller
+        chats: ChatService = request.app.state.chats
+        try:
+            found = caller.state().ready or chats.list(user.id).total > 0
+        except SQLAlchemyError:
+            found = False
+        request.state.has_chat = found
+    return found
+
+
+def _navigation(request: Request, user: UserView | None) -> list[NavigationItem]:
     """What ``user`` can open now; with a start password that is only the own account."""
     if user is None or user.must_change_password:
         return []
-    return [item for item in NAVIGATION if user.role == "admin" or not item.admin_only]
+    return [
+        item
+        for item in NAVIGATION
+        if (user.role == "admin" or not item.admin_only)
+        and (item.key != "chats" or has_chat(request, user))
+    ]
 
 
 type Relation = Literal["ago", "ahead", "since"]
@@ -272,7 +296,7 @@ def render(
         "lang": language,
         "languages": LANGUAGES,
         "user": user,
-        "navigation": _navigation(user),
+        "navigation": partial(_navigation, request, user),
         "here": page_path(request),
         "problem": problem,
         **context,

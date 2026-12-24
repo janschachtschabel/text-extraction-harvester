@@ -4,7 +4,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import JSON, CheckConstraint, ForeignKey, Index, String, UniqueConstraint
+from sqlalchemy import JSON, CheckConstraint, ForeignKey, Index, String, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from harvester.db import Base, Usd, UtcDateTime
@@ -45,7 +45,7 @@ class Source(Base):
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime)
     # When its removal began. It goes on from there after a crash; nothing else begins any more.
     removing_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
-    # None: the template "Nur Seitendaten" (`metadata.service.DEFAULT_SET`).
+    # None: the template "Nur Seitendaten" (`metadata.models.PAGE_DATA`).
     metadata_set_id: Mapped[int | None] = mapped_column(ForeignKey("metadata_sets.id"))
     extension: Mapped[str | None] = mapped_column(String)  # the key of one, for all pages
     # By the keys of fields: a value for all pages, and `workers.client.Selector` as JSON.
@@ -71,11 +71,15 @@ class Source(Base):
     schedule_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     # `search.SearchOrder` as JSON; only a search order has it.
     search: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
+    wish: Mapped[str | None] = mapped_column(String)  # which pages a user wants, in own words
+    # Whether the language model also says of each page that it reads if it fits the wish.
+    check_fit: Mapped[bool | None]  # None: nobody has chosen yet
 
 
 class Page(Base):
     """An address of a source. ``decision`` always agrees with the rules, unless a user has
-    decided about this page (``decided_by``)."""
+    decided about this page (``decided_by``). An open one with "rule" lies below a rule that asks;
+    without a rule it is None."""
 
     __tablename__ = "pages"
     __table_args__ = (
@@ -85,8 +89,12 @@ class Page(Base):
         CheckConstraint("gone_by IN ('answer', 'missing', 'list')", name="gone_by"),
         UniqueConstraint("source_id", "url_key"),
         Index(None, "source_id", "node"),
+        Index(None, "source_id", "origin", "decided_by"),  # their counts, for `selection_mark`
         # Begins with (source_id, decision); the rest counts the pages without reading the rows.
         Index(None, "source_id", "decision", "gone_at", "read_state"),
+        Index(None, "source_id", "moved_at"),  # the last move, for `selection_mark`
+        # Few pages have a doubt, so this finds them without a look at all the others.
+        Index("ix_pages_doubt", "source_id", "decision", sqlite_where=text("doubt IS NOT NULL")),
         # As for the sources.
         {"sqlite_autoincrement": True},
     )
@@ -121,11 +129,14 @@ class Page(Base):
     # When it last joined or left the pages that others get: it was selected or left out, or came
     # back after it was gone. ``gone_at`` says when it went. For whoever asks what has changed.
     moved_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    # Why the language model thinks that it does not fit the wish, which may be empty, until a user
+    # has decided. A selected page with one is kept back from others.
+    doubt: Mapped[str | None] = mapped_column(String)
 
 
 class SelectionRule(Base):
-    """Take or leave the pages of a node and below; with an ``origin`` only those of this origin
-    that lie directly in the node. The most specific rule wins."""
+    """Take or leave the pages of a node and below, or ask about each of them; with an ``origin``
+    only those of this origin that lie directly in the node. The most specific rule wins."""
 
     __tablename__ = "selection_rules"
     __table_args__ = (UniqueConstraint("source_id", "node", "origin"),)
@@ -134,7 +145,7 @@ class SelectionRule(Base):
     source_id: Mapped[int] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"))
     node: Mapped[str] = mapped_column(String)
     origin: Mapped[str] = mapped_column(String, default="")
-    take: Mapped[bool]
+    take: Mapped[bool | None]  # None: they stay open, whatever a rule above says
 
 
 class Discovery(Base):

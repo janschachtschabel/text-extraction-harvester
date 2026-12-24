@@ -21,6 +21,7 @@ from harvester.updates.report import Difference, content_difference, store_diffe
 from llm.setting import page_of
 from llm.tools import field
 from sourcing import insert_records
+from speed import WHOLE
 from updates.setting import Updates, text
 
 URL = "https://list.example/{}".format
@@ -53,7 +54,7 @@ def fake(tools: Updates) -> Iterator[FakeWorker]:
 
 def run(test: Any) -> None:
     async def bounded() -> None:
-        async with asyncio.timeout(40):
+        async with asyncio.timeout(WHOLE):
             await test()
 
     asyncio.run(bounded())

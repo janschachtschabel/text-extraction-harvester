@@ -10,6 +10,7 @@ from cryptography.fernet import Fernet
 
 from conftest import in_parallel
 from harvester.secrets import SecretBox, SecretKeyError, SecretUnreadableError
+from speed import WAIT
 
 RAW = "sk-Ünsafe key"
 
@@ -60,7 +61,7 @@ def test_two_processes_share_one_key(tmp_path: Path) -> None:
         process.stdin.write("go\n")
         process.stdin.flush()
     for process in processes:
-        sealed, _ = process.communicate(timeout=20)
+        sealed, _ = process.communicate(timeout=WAIT)
         assert SecretBox.open(tmp_path).reveal(sealed.strip()) == "raw"
 
 

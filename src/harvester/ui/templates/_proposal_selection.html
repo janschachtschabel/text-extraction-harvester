@@ -1,0 +1,83 @@
+{#- A proposal for the selection: its lines, what is unsure first. Each press is stored at once. -#}
+{% set selection = card.selection %}
+{% macro tick(row, stays) %}
+<button class="tick" id="line-{{ proposal.id }}-{{ row.number }}" role="checkbox" aria-checked="{{ row.tick }}" name="choice" value="{{ row.number }} {{ row.next }}" hx-post="{{ base }}/choose"><span class="visually-hidden">{{ t("proposal_card.stays" if stays else "tree.read", name=row.name) }}</span></button>
+{% endmacro %}
+{% macro choices(row, options) %}
+<div class="choices-row" role="group" aria-label="{{ row.name }}">
+  {% for value, key in options %}
+  <button class="secondary small" id="line-{{ proposal.id }}-{{ row.number }}-{{ value }}" name="choice" value="{{ row.number }} {{ value }}" aria-pressed="{{ 'true' if row.choice == value else 'false' }}" hx-post="{{ base }}/choose">{{ t("proposal_choice." ~ key) }}</button>
+  {% endfor %}
+</div>
+{% endmacro %}
+{% macro line(row, part) %}
+{% set has_tick = row.has_choice and not row.asks %}
+<li class="proposal-line{{ ' has-tick' if has_tick }}">
+  {% if has_tick %}{{ tick(row, selection.is_misfits) }}{% endif %}
+  <div class="proposal-text">
+    <p class="proposal-name"><span class="node-name">{% for part in row.name.split("/") %}{% if not loop.first %}/<wbr>{% endif %}{{ part }}{% endfor %}</span>
+      {% if row.link %}<a id="line-{{ proposal.id }}-{{ row.number }}-pages" href="{{ row.link }}">{{ row.count }}<span class="visually-hidden"> {{ row.name }}</span></a>{% else %}<span class="muted">{{ row.count }}</span>{% endif %}</p>
+    {% if row.note or row.reason %}<p class="reason">{{ row.note or row.reason }}</p>{% endif %}
+    {% if row.folders %}<p class="reason">{{ row.folders }}</p>{% endif %}
+    {% if row.samples %}<p class="samples">{{ row.samples | join(" · ") }}</p>{% endif %}
+    {% if row.asks %}{{ choices(row, [("ask", "stay"), ("leave", "leave")] if part == "misfits_unsure" else [("take", "take"), ("leave", "leave"), ("ask", "later")]) }}{% endif %}
+  </div>
+</li>
+{% endmacro %}
+{% macro part_id(part) %}part-{{ proposal.id }}-{{ part.key }}{% endmacro %}
+{% macro lines_of(part) %}
+<ul class="plain-list">{% for row in part.rows %}{{ line(row, part.key) }}{% endfor %}</ul>
+{% if part.more %}
+<details id="{{ part_id(part) }}-more">
+  <summary id="{{ part_id(part) }}-more-summary">{{ t("proposal_card.more", count=num(part.more | length)) }}</summary>
+  <ul class="plain-list">{% for row in part.more %}{{ line(row, part.key) }}{% endfor %}</ul>
+</details>
+{% endif %}
+{% if part.beyond %}<p class="muted">{{ t("proposal_card.beyond", count=num(part.beyond)) }}</p>{% endif %}
+{% endmacro %}
+<form class="proposal-lines" method="post" action="{{ base }}/choose">
+  {{ back() }}
+  <h2 id="proposal-{{ proposal.id }}-title" class="proposal-heading">{{ selection.heading }}</h2>
+  {% if selection.wish %}<p class="muted one-line">{{ t("proposal_card.wish", wish=selection.wish) }}</p>{% endif %}
+  {% if card.text %}<p class="notice notice-warn">{{ card.text }}</p>{% endif %}
+  {% for part in selection.parts %}
+  {% if part.is_folded %}
+  <details class="proposal-part" id="{{ part_id(part) }}">
+    <summary id="{{ part_id(part) }}-summary">{{ t("proposal_part." ~ part.key) }} ({{ num(part.count) }})</summary>
+    {{ lines_of(part) }}
+  </details>
+  {% else %}
+  <div class="proposal-part">
+    <h3>{{ t("proposal_part." ~ part.key) }}</h3>
+    {{ lines_of(part) }}
+  </div>
+  {% endif %}
+  {% endfor %}
+</form>
+{% if selection.goes_on %}
+<form class="proposal-more" method="post" action="/sources/{{ card.source.id }}/suggest">
+  <input type="hidden" name="goes_on" value="{{ selection.goes_on }}">
+  {% if card.in_chat %}<input type="hidden" name="chat_id" value="{{ proposal.chat_id }}">{{ back() }}{% endif %}
+
+  <span>{{ t("suggest.not_all") }}</span> <button class="secondary small" id="proposal-{{ proposal.id }}-goes-on">{{ t("suggest.go_on") }}</button>
+</form>
+{% endif %}
+<div class="proposal-end">
+  <form id="proposal-{{ proposal.id }}-confirm-form" method="post" action="{{ base }}/confirm"{{ live("confirm") }}>
+    {{ back() }}
+    {% if selection.may_check_fit %}
+    <input type="hidden" name="asks_fit" value="1">
+    <div class="choice">
+      <input type="checkbox" id="check-fit-{{ proposal.id }}" name="check_fit" value="on" data-keep{% if selection.checks_fit %} checked{% endif %} aria-describedby="check-fit-{{ proposal.id }}-hint">
+      <label for="check-fit-{{ proposal.id }}">{{ t("fit.check") }}</label>
+      <p class="hint" id="check-fit-{{ proposal.id }}-hint">{{ t("fit.check_hint") }}{% if not card.has_llm %} {{ t("fit.needs_llm") }}{% endif %}</p>
+    </div>
+    {% endif %}
+  </form>
+  <div class="row">
+    <button form="proposal-{{ proposal.id }}-confirm-form" id="proposal-{{ proposal.id }}-confirm">{{ t("proposal_card.confirm") }}</button>
+    <form method="post" action="{{ base }}/decline"{{ live("decline") }}>{{ back() }}<button class="secondary" id="proposal-{{ proposal.id }}-decline">{{ t("proposal_card.decline") }}</button></form>
+    {% if card.in_chat %}{{ hand() }}{% endif %}
+
+  </div>
+</div>

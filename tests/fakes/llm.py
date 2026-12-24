@@ -6,7 +6,8 @@
 
 Without more it answers like OpenAI: 401 for another key, 404 for another model, and a strict
 schema gets an answer that fits it (`example`). A strict schema that OpenAI would refuse, since a
-property is not required or others are allowed, is a 400 here, too.
+property is not required or others are allowed, is a 400 here, too. With ``tools`` the answer is a
+call of the first one.
 
 **What a test can change at any time** (plain attributes):
 
@@ -14,7 +15,8 @@ property is not required or others are allowed, is a 400 here, too.
 - ``refused``: what an older server does not know, with a 400: parameters by name, and the kinds of
   ``response_format``, for example ``{"json_schema", "reasoning_effort"}``. ``names_it = False``:
   the 400 does not say which one it was;
-- ``ignored``: the same, but without a word: a kind in it gets ``prose`` as the answer;
+- ``ignored``: the same, but without a word: a kind in it gets ``prose`` as the answer, and with
+  ``tools`` in it no tool is called;
 - ``reply``: a function from the body of a request to a `Reply`, instead of the example;
 - ``failures``: raw answers for the next calls, one after the other;
 - ``latency``: seconds before each answer.
@@ -36,7 +38,9 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-_WAIT_SECONDS: Final = 10
+from speed import WAIT
+
+_WAIT_SECONDS: Final = WAIT
 
 
 @dataclass(frozen=True)
@@ -50,7 +54,15 @@ class Reply:
     output: int = 30
     finish_reason: str = "stop"
     refusal: str | None = None
+    tells_usage: bool = True  # some compatible servers do not
     tool_calls: tuple[dict[str, Any], ...] = ()
+
+
+def called(name: str, call_id: str = "call_1", /, **arguments: Any) -> Reply:
+    """An answer that only calls a tool."""
+    function = {"name": name, "arguments": json.dumps(arguments, ensure_ascii=False)}
+    call = {"id": call_id, "type": "function", "function": function}
+    return Reply(tool_calls=(call,), finish_reason="tool_calls")
 
 
 def failure(
@@ -206,6 +218,9 @@ class FakeLlm:
     def _reply(self, body: dict[str, Any], form: dict[str, Any]) -> Reply:
         if self.reply is not None:
             return self.reply(body)
+        if body.get("tools") and "tools" not in self.ignored:
+            wanted = body["tools"][0]["function"]
+            return called(wanted["name"], **example(wanted["parameters"]))
         if form["type"] in self.ignored:
             return Reply(self.prose)
         if form["type"] == "json_schema":
@@ -222,6 +237,15 @@ class FakeLlm:
         message = {"role": "assistant", "content": reply.content, "refusal": reply.refusal}
         if reply.tool_calls:
             message["tool_calls"] = list(reply.tool_calls)  # type: ignore[assignment]
+        usage = {
+            "prompt_tokens": reply.input,
+            "completion_tokens": reply.output,
+            "total_tokens": reply.input + reply.output,
+            "prompt_tokens_details": {
+                "cached_tokens": reply.cached,
+                "cache_write_tokens": reply.written,
+            },
+        }
         return JSONResponse(
             {
                 "id": "chatcmpl-1",
@@ -229,14 +253,6 @@ class FakeLlm:
                 "created": 1_800_000_000,
                 "model": f"{self.model}-2026-11-01",
                 "choices": [{"index": 0, "message": message, "finish_reason": reply.finish_reason}],
-                "usage": {
-                    "prompt_tokens": reply.input,
-                    "completion_tokens": reply.output,
-                    "total_tokens": reply.input + reply.output,
-                    "prompt_tokens_details": {
-                        "cached_tokens": reply.cached,
-                        "cache_write_tokens": reply.written,
-                    },
-                },
+                **({"usage": usage} if reply.tells_usage else {}),
             }
         )

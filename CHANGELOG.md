@@ -10,6 +10,33 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Chat: say in one sentence what you want, such as "Get all articles of www.example.org". An AI looks at
+  the website and suggests the next step on a card; nothing changes before you press its button. It works
+  on the start page, under "Chat", and beside the pages of a source. With this, all that v0.3 is to
+  bring is there; it was not tried with a real model yet.
+- Cards for a new source, a selection of pages, metadata, a new metadata set, settings and the start of
+  the reading. Each one says what it changes and what it costs, and leads to the page where you can do the
+  same yourself.
+- "Suggest pages" and "Find misfits" at a source: the AI judges all pages by their titles and addresses, and
+  you see the result before it counts. A search of the web can take the new hits that fit by itself.
+- While it reads for the fields, the AI can check whether each page fits. What may not fit stays out of the
+  results until you decide.
+- When everything is read, the chat says so, with the figures and a link to the results.
+- Only you see your chats. Each one says to which address its texts go and what it has cost, and stops at
+  0.50 USD until you allow more.
+- Everybody who can log in may use the chat and "Suggest pages", and so spends through the AI that is
+  connected. The page "AI" says what a chat and a suggestion cost at most; there is no limit over all chats.
+  After an update nothing new costs money by itself: an AI that was connected before is used for the chat only
+  after an admin has pressed "Use for chat and selection", and "Do not use for chat and selection" ends it.
+- An admin chooses the metadata set that new sources get, on the page "Metadata"; at first it is the template
+  WLO Basic, and not page data only as before. Sources that are already there keep theirs, and the AI stays
+  off until somebody switches it on. If the default is deleted, page data only takes its place.
+- An admin can hide a template, so that nobody is offered it any more. In the choice of a source your own sets
+  come first, the default is marked, and of more than six sets the rest is folded.
+- A licence that a page names is also found in a list of your own that has it as people write it, such as
+  "CC BY-SA".
+- A [guide](docs/user-guide/en/chat.md) to the chat, in English and German, with a command that measures how
+  well a model of your own does.
 - Updates: "Update" looks for pages again and reads only what is new or may have changed. A report in
   one line says what is new, changed and gone, and every figure leads to its pages. A schedule does
   this by itself, daily, weekly or monthly, and says what the AI costs at most in a month.

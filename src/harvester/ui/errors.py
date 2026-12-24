@@ -11,6 +11,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from harvester.accounts.errors import BusyError, UserNotFoundError
+from harvester.chat.errors import ChatNotFoundError
 from harvester.exports.service import ExportNotFoundError
 from harvester.feeds.service import FeedNotFoundError
 from harvester.llm.errors import JobNotFoundError, ProfileNotFoundError
@@ -21,8 +22,10 @@ from harvester.metadata.errors import (
     VocabularyChangedError,
     VocabularyNotFoundError,
 )
+from harvester.proposals.errors import ProposalNotFoundError
 from harvester.queue.store import RunNotFoundError
 from harvester.records.service import RecordNotFoundError
+from harvester.selection.errors import JudgementNotFoundError
 from harvester.sources.errors import AdminNeededError, SourceNotFoundError
 from harvester.ui.forms import BUSY_RETRY_SECONDS
 from harvester.ui.i18n import CATALOGUES
@@ -32,7 +35,7 @@ from harvester.updates.service import UpdateNotFoundError
 from harvester.workers.errors import WorkerNotFoundError
 
 # The statuses with a text of their own: `error.<status>.title` and `error.<status>.text`.
-_KNOWN: Final = frozenset({403, 404, 405, 413, 422, 500, 503})
+_KNOWN: Final = frozenset({403, 404, 405, 409, 413, 422, 500, 503})
 _LOCKED: Final = frozenset({sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED})
 
 _log = structlog.get_logger(__name__)
@@ -110,6 +113,7 @@ def add_error_pages(app: FastAPI) -> None:
         *(UserNotFoundError, WorkerNotFoundError, RunNotFoundError),
         *(RecordNotFoundError, ExportNotFoundError, ProfileNotFoundError),
         *(SetNotFoundError, VocabularyNotFoundError, JobNotFoundError, FeedNotFoundError),
-        UpdateNotFoundError,
+        *(UpdateNotFoundError, ProposalNotFoundError, JudgementNotFoundError),
+        ChatNotFoundError,
     ):
         app.add_exception_handler(error, _not_found)

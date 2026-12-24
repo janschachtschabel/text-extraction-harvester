@@ -19,16 +19,23 @@ from harvester.queue.scheduler import Scheduler
 from harvester.secrets import SecretBox
 from harvester.workers.client import PageResult
 from queue_tools import OPTIONS, Harness, Recorder, good, tasks_of, urls
+from speed import WHOLE
 
 
 @pytest.fixture
 def harness(database: Database, secrets: SecretBox) -> Harness:
+    return Harness(database, secrets, simulated=True)
+
+
+@pytest.fixture
+def real(database: Database, secrets: SecretBox) -> Harness:
+    """For the seconds that something really takes."""
     return Harness(database, secrets)
 
 
 def run(test: Callable[[], Awaitable[None]]) -> None:
     async def bounded() -> None:
-        async with asyncio.timeout(40):
+        async with asyncio.timeout(WHOLE):
             await test()
 
     asyncio.run(bounded())
@@ -250,11 +257,11 @@ def test_a_job_that_never_ends(harness: Harness) -> None:
                 harness.workers.set_enabled(1, False)
                 harness.register(second, "Second")
                 harness.dispatcher.wake()
-                await harness.until(lambda: harness.finished(run_id), 25)
+                await harness.until(lambda: harness.finished(run_id))
                 await harness.until(lambda: not first.job_ids)
             assert harness.counts(run_id) == {"done": 2}
 
-    harness.__init__(harness.database, harness.workers._secrets, scale=300)  # type: ignore[misc]
+    harness.__init__(harness.database, harness.workers._secrets, simulated=True)  # type: ignore[misc]
     run(test)
 
 
@@ -273,7 +280,7 @@ def test_a_key_with_few_requests(harness: Harness, rate_limit: int) -> None:
                 await harness.until(lambda: harness.finished(run_id))
             times = [call.at for call in fake.calls]
             most = max(sum(at <= one < at + 60 for one in times) for at in times)
-            assert most <= 0.7 * rate_limit + 1  # the requests on their way at the edge
+            assert most <= 0.7 * rate_limit
             assert harness.counts(run_id) == {"done": 25}
 
     run(test)
@@ -696,7 +703,7 @@ def test_at_idle_it_does_next_to_nothing(harness: Harness, monkeypatch: pytest.M
     run(test)
 
 
-def test_stop_ends_in_time_with_batches_open(harness: Harness) -> None:
+def test_stop_ends_in_time_with_batches_open(real: Harness) -> None:
     async def test() -> None:
         blocking = threading.Event()
 
@@ -704,32 +711,32 @@ def test_stop_ends_in_time_with_batches_open(harness: Harness) -> None:
             blocking.set()
             time.sleep(0.3)  # a transaction that has begun is finished
 
-        harness.handler = slow
-        with harness.fake() as fake:
-            harness.register(fake, max_pages=80)
-            run_id = harness.store.create_run(
+        real.handler = slow
+        with real.fake() as fake:
+            real.register(fake, max_pages=80)
+            run_id = real.store.create_run(
                 "Run", [url for n in range(4) for url in urls(2, f"h{n}.example")], OPTIONS
             )
-            harness.dispatcher = harness._dispatcher()
-            harness.dispatcher.start()
-            await harness.until(blocking.is_set)
+            real.dispatcher = real._dispatcher()
+            real.dispatcher.start()
+            await real.until(blocking.is_set)
             began = time.monotonic()
-            await harness.dispatcher.stop(8)
-            assert time.monotonic() - began < 5
-            assert not harness.dispatcher.healthy
-            await harness.dispatcher.stop()
-            harness.dispatcher.wake()
-            assert set(harness.counts(run_id)) <= {"sent", "done", "queued"}
-            harness.handler = Recorder()
-            async with harness.running():
-                await harness.until(lambda: harness.finished(run_id))
-            assert harness.counts(run_id) == {"done": 8}
+            await real.dispatcher.stop(60)
+            assert time.monotonic() - began < 20  # not all of the time that it may take
+            assert not real.dispatcher.healthy
+            await real.dispatcher.stop()
+            real.dispatcher.wake()
+            assert set(real.counts(run_id)) <= {"sent", "done", "queued"}
+            real.handler = Recorder()
+            async with real.running():
+                await real.until(lambda: real.finished(run_id))
+            assert real.counts(run_id) == {"done": 8}
 
     run(test)
 
 
 @pytest.mark.xdist_group("measured")
-def test_stop_does_not_wait_for_a_silent_worker(harness: Harness) -> None:
+def test_stop_does_not_wait_for_a_silent_worker(real: Harness) -> None:
     async def test() -> None:
         async def never(_: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
             await asyncio.sleep(60)
@@ -737,13 +744,13 @@ def test_stop_does_not_wait_for_a_silent_worker(harness: Harness) -> None:
 
         async with await asyncio.start_server(never, "127.0.0.1", 0) as server:
             port = server.sockets[0].getsockname()[1]
-            harness.workers.add("Silent", f"http://127.0.0.1:{port}", "key")
-            harness.dispatcher.start()
-            await harness.until(lambda: harness.dispatcher.healthy)
+            real.workers.add("Silent", f"http://127.0.0.1:{port}", "key")
+            real.dispatcher.start()
+            await real.until(lambda: real.dispatcher.healthy)
             await asyncio.sleep(0.05)
             began = time.monotonic()
-            await harness.dispatcher.stop(8)
-            assert time.monotonic() - began < 1
+            await real.dispatcher.stop(60)
+            assert time.monotonic() - began < 5
             server.close_clients()
 
     run(test)

@@ -454,3 +454,89 @@ def test_the_migration_to_updates_gives_no_source_a_schedule(engine: Engine) -> 
         assert "gone_by" not in {one["name"] for one in inspect(connection).get_columns("pages")}
         assert connection.scalar(text("SELECT count(*) FROM pages")) == 2
         assert connection.scalar(text("SELECT count(*) FROM records")) == 1
+
+
+def test_the_migration_to_the_chat_keeps_the_rules(engine: Engine) -> None:
+    config = Config()
+    config.set_main_option("script_location", "harvester:migrations")
+    rule = "INSERT INTO selection_rules (id, source_id, node, origin, take) VALUES "
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0004")
+        for name, values in ROWS_OF_0004.items():
+            connection.execute(insert(_table(name)).values(values))
+        command.upgrade(config, "0011")
+        connection.execute(
+            text(f"{rule}(1, 3, 'a.example/', '', 1), (2, 3, 'a.example/x/', '', 0)")
+        )
+        connection.execute(
+            text(
+                'INSERT INTO updates (id, source_id, "trigger", read_all, state, counts, '
+                "created_at) VALUES (6, 3, 'user', 0, 'done', '{}', :t)"
+            ),
+            {"t": T},
+        )
+        # Chosen for a chat when there was none yet, since it was the first one.
+        connection.execute(
+            text(
+                "INSERT INTO llm_profiles (id, name, name_key, base_url, model, calls_at_once, "
+                "text_tokens, enabled, for_metadata, for_chat, created_at, updated_at) VALUES "
+                "(1, 'One', 'one', 'https://a.example', 'm', 8, 8000, 1, 1, 1, :t, :t)"
+            ),
+            {"t": T},
+        )
+        # There were other updates, too.
+        connection.execute(text("UPDATE sqlite_sequence SET seq = 8 WHERE name = 'updates'"))
+    migrate(engine)
+
+    def rows(query: str) -> list[tuple[object, ...]]:
+        with engine.begin() as connection:
+            return [tuple(row) for row in connection.execute(text(query))]
+
+    rules = "SELECT id, node, take FROM selection_rules ORDER BY id"
+    known = [(1, "a.example/", 1), (2, "a.example/x/", 0)]
+    assert rows(rules) == known
+    assert rows("SELECT wish, check_fit FROM sources") == [(None, None)]
+    assert rows("SELECT doubt, title, decision FROM pages") == [(None, None, "open")]
+    assert rows("SELECT id, state, judgement_id FROM updates") == [(6, "done", None)]
+    # After an update nobody can spend anything until an admin has chosen it.
+    assert rows("SELECT for_metadata, for_chat FROM llm_profiles") == [(1, 0)]
+    assert rows("SELECT seq FROM sqlite_sequence WHERE name = 'updates'") == [(8,)]
+    with engine.begin() as connection:
+        connection.execute(text(f"{rule}(3, 3, 'a.example/y/', '', NULL)"))
+        with pytest.raises(IntegrityError):  # there is still only one for a folder
+            connection.execute(text(f"{rule}(4, 3, 'a.example/y/', '', NULL)"))
+
+    with engine.connect() as connection:
+        driver: Any = connection.connection.driver_connection
+        driver.execute("PRAGMA foreign_keys=OFF")
+        config.attributes["connection"] = connection
+        with connection.begin():
+            command.downgrade(config, "0011")
+        assert not {"proposals", "chats", "llm_usage"} & set(inspect(connection).get_table_names())
+    assert rows(rules) == known  # one that asks cannot be told any more
+    assert rows("SELECT id FROM updates") == [(6,)]
+
+
+def test_the_migration_to_the_default_set_marks_none(engine: Engine) -> None:
+    """The next start does that, and the sources keep what they have."""
+    config = Config()
+    config.set_main_option("script_location", "harvester:migrations")
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0012")
+        connection.execute(
+            text(
+                "INSERT INTO metadata_sets (id, name, description, version, edits, definition, "
+                "created_at, updated_at) VALUES (1, 'S', '', 1, 1, '{}', :t, :t)"
+            ),
+            {"t": T},
+        )
+    migrate(engine)
+    with engine.begin() as connection:
+        rows = connection.execute(text("SELECT id, is_default, hidden FROM metadata_sets")).all()
+        assert [tuple(row) for row in rows] == [(1, 0, 0)]
+        config.attributes["connection"] = connection
+        command.downgrade(config, "0012")
+        names = {one["name"] for one in inspect(connection).get_columns("metadata_sets")}
+        assert not {"is_default", "hidden"} & names

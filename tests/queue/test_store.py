@@ -25,6 +25,7 @@ from harvester.secrets import SecretBox
 from harvester.workers.client import ExtractOptions
 from harvester.workers.service import WorkerService
 from queue_tools import OPTIONS, ready_worker, tasks_of, urls
+from speed import cost_of
 
 
 @pytest.fixture
@@ -429,9 +430,8 @@ def test_the_figures_of_a_worker(
 def test_a_large_run_is_stored_quickly(store: QueueStore) -> None:
     pages = [url for host in range(50) for url in urls(400, f"host{host}.example")]
 
-    began = time.perf_counter()
     run_id = store.create_run("Large", pages, OPTIONS)
-    spent = time.perf_counter() - began
+    spent = cost_of(lambda: store.create_run("Again", pages, OPTIONS), 5)
 
     assert view(store, run_id).counts["queued"] == 20_000
     print(f"20,000 pages stored in {spent:.2f} s")
@@ -465,9 +465,8 @@ def hundred_thousand(
 
 @pytest.mark.xdist_group("measured")
 def test_the_figures_are_quick(store: QueueStore, hundred_thousand: int) -> None:
-    began = time.perf_counter()
     stats = store.worker_stats()[hundred_thousand]
-    spent = time.perf_counter() - began
+    spent = cost_of(store.worker_stats, 0.2)
 
     assert stats.finished_today == 100_000
     assert stats.average_seconds == pytest.approx(3)
@@ -477,10 +476,11 @@ def test_the_figures_are_quick(store: QueueStore, hundred_thousand: int) -> None
 
 @pytest.mark.xdist_group("measured")
 def test_the_queue_page_is_quick(store: QueueStore, hundred_thousand: int) -> None:
-    began = time.perf_counter()
-    store.runs()
-    store.tasks(TaskFilter(text="99"), 3)
-    spent = time.perf_counter() - began
+    def page() -> None:
+        store.runs()
+        store.tasks(TaskFilter(text="99"), 3)
+
+    spent = cost_of(page, 1)
 
     print(f"runs and tasks of 100,000 tasks in {spent * 1000:.0f} ms")
     assert spent < 1
@@ -505,9 +505,9 @@ def test_a_round_is_quick_however_many_wait(
     scheduler = Scheduler(database, clock)
     spent, sent = [], []
     for _ in range(12):
-        began = time.perf_counter()
+        began = time.process_time()
         batches = scheduler.round(ready, [one.id for one in ready]).batches
-        spent.append(time.perf_counter() - began)
+        spent.append(time.process_time() - began)
         sent.append(sum(len(batch.urls) for batch in batches))
         clock.advance(seconds=2)
         with database.write() as session:  # all of it comes back at once

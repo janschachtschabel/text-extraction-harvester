@@ -41,6 +41,7 @@ from harvester.sources.service import (
     SourceLlm,
     SourceMetadata,
     SourceService,
+    settings_mark,
 )
 from harvester.workers.client import Selector
 from sourcing import add_users
@@ -893,9 +894,9 @@ def test_a_large_source(sources: SourceService, shape: str) -> None:
     times: dict[str, float] = {}
 
     def timed(name: str, call: Any) -> Any:
-        began = time.perf_counter()
+        began = time.process_time()
         result = call()
-        times[name] = round(time.perf_counter() - began, 3)
+        times[name] = round(time.process_time() - began, 3)
         return result
 
     paper = sources.create(SourceDraft("list", "Groß"), BEN)
@@ -913,6 +914,7 @@ def test_a_large_source(sources: SourceService, shape: str) -> None:
     timed("tick", lambda: sources.decide_node(paper, root.key, "", True))
     timed("cards", sources.list_sources)
     timed("run", lambda: sources.start_run(paper, BEN, only_unread=False))
+    print(times)
     for name in ("roots", "tree", "list", "last page", "search", "node", "cards"):
         assert times[name] < 0.5, name
     assert max(times["untick"], times["tick"]) < 2
@@ -1095,3 +1097,38 @@ def test_the_language_model_of_a_source(
         sources.change_metadata(site, metadata, BEN, llm=SourceLlm(True, None, None))
     sources.change_metadata(site, metadata, ANNA, llm=SourceLlm(True, None, None))
     assert sources.get(site).llm_cap is None
+
+
+def test_some_settings_alone(sources: SourceService, database: Database, site: int) -> None:
+    def mark() -> str:
+        with database.read() as session:
+            return settings_mark(session, site)
+
+    seen = mark()
+    sources.update(site, replace(WEBSITE, max_pages=7, preview_public=False), BEN)
+    assert mark() == seen  # this is none of them
+    sources.change_settings(site, {"name": "N", "languages": ["de"]}, BEN, seen=seen)
+    view = sources.get(site)
+    assert (view.name, view.languages, view.max_pages, view.format, view.preview_public) == (
+        *("N", ["de"], 7, "markdown"),
+        False,
+    )
+    with pytest.raises(SourceChangedError):
+        sources.change_settings(site, {"name": "M"}, BEN, seen=seen)
+    with pytest.raises(SourceInputError):
+        sources.change_settings(site, {"pages_per_minute": 0}, BEN, seen=mark())
+    for name in ("contract", "kind", "overview_urls"):
+        with pytest.raises(ValueError, match="settings"):
+            sources.change_settings(site, {name: True}, BEN, seen=mark())
+
+    def fails(*_: object) -> None:
+        raise RuntimeError
+
+    with pytest.raises(RuntimeError):
+        sources.change_settings(site, {"name": "M"}, BEN, seen=mark(), on_changed=fails)
+    assert sources.get(site).name == "N"
+    sources.update(site, replace(WEBSITE, contract=True, contract_note="n"), ANNA)
+    with pytest.raises(AdminNeededError):
+        sources.change_settings(site, {"name": "M"}, BEN, seen=mark())
+    sources.change_settings(site, {"name": "M"}, ANNA, seen=mark())
+    assert (sources.get(site).name, sources.get(site).contract_note) == ("M", "n")

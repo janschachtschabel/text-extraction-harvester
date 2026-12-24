@@ -17,24 +17,27 @@ from threading import Lock, Thread
 from typing import Any, Final, Literal, cast
 
 import structlog
-from sqlalchemy import ColumnElement, Select, and_, case, func, or_, select, true
+from sqlalchemy import ColumnElement, Select, and_, case, func, literal, or_, select, true
 from sqlalchemy.orm import Session
 
 from harvester.db import Database
-from harvester.llm.models import LlmJob
+from harvester.llm.models import LlmJob, LlmUsage
 from harvester.metadata.definition import Extension, Label, SetDefinition
 from harvester.metadata.engine import ValueOrigin
-from harvester.metadata.models import DEFAULT_SET, MetadataSet, RecordMetadata
+from harvester.metadata.models import PAGE_DATA, MetadataSet, RecordMetadata
 from harvester.queue.models import Run, Task
 from harvester.records.models import Record
 from harvester.sources.errors import SourceNotFoundError
 from harvester.sources.models import Page, Source
+from harvester.sources.service import is_given_out
 from harvester.workers.models import Worker
 
-type PageState = Literal["success", "partial", "failed", "unread", "unselected", "gone"]
+type PageState = Literal[
+    "success", "partial", "failed", "unread", "kept_back", "unselected", "gone"
+]
 
 PAGE_STATES: Final[tuple[PageState, ...]] = (
-    *("success", "partial", "failed", "unread", "unselected", "gone"),
+    *("success", "partial", "failed", "unread", "kept_back", "unselected", "gone"),
 )
 DAYS: Final = 30
 MONTHS: Final = 12
@@ -58,7 +61,8 @@ class FieldFigure:
 
 @dataclass(frozen=True)
 class MonthFigure:
-    """What the language models have cost; a job counts for the month in which it began (UTC)."""
+    """What the language models have cost; a job counts for the month in which it began (UTC), a
+    call of a chat or a selection for its own."""
 
     month: date  # its first day
     calls: int
@@ -185,6 +189,7 @@ def _pages(session: Session, source_id: int | None) -> dict[PageState, int]:
     state = case(
         (Page.gone_at.is_not(None), "gone"),
         (Page.decision != "selected", "unselected"),
+        (~is_given_out(), "kept_back"),
         else_=func.coalesce(Page.read_state, "unread"),
     )
     query = select(state, func.count()).group_by(state)
@@ -199,7 +204,7 @@ def _errors(session: Session, source_id: int | None) -> list[tuple[str, int]]:
     code = func.coalesce(Page.error_code, "unknown")
     query = (
         select(code, number)
-        .where(Page.decision == "selected", Page.gone_at.is_(None), Page.read_state == "failed")
+        .where(is_given_out(), Page.gone_at.is_(None), Page.read_state == "failed")
         .group_by(code)
         .order_by(number.desc(), code)
     )
@@ -242,24 +247,33 @@ def _tasks(
 def _months(session: Session, source_id: int | None, now: datetime) -> list[MonthFigure]:
     months = now.year * 12 + now.month - MONTHS  # since the year 0, and from 0
     first = datetime(months // 12, months % 12 + 1, 1, tzinfo=UTC)
-    month = func.strftime("%Y-%m-01", LlmJob.created_at)
-    used = LlmJob.tokens_input + LlmJob.tokens_output > 0
-    query = (
-        select(
-            *(month, func.sum(LlmJob.calls), func.sum(LlmJob.cost)),
-            func.max(case((and_(LlmJob.cost.is_(None), used), 1), else_=0)),
+    found: dict[str, MonthFigure] = {}
+    for table, moment, calls in (
+        (LlmJob, LlmJob.created_at, LlmJob.calls),
+        (LlmUsage, LlmUsage.at, literal(1)),
+    ):
+        month = func.strftime("%Y-%m-01", moment)
+        used = table.tokens_input + table.tokens_output > 0
+        query = (
+            select(
+                *(month, func.sum(calls), func.sum(table.cost)),
+                func.max(case((and_(table.cost.is_(None), used), 1), else_=0)),
+            )
+            .where(moment >= first)
+            .group_by(month)
+            .having(func.sum(calls) > 0)
         )
-        .where(LlmJob.created_at >= first)
-        .group_by(month)
-        .having(func.sum(LlmJob.calls) > 0)
-        .order_by(month.desc())
-    )
-    if source_id is not None:
-        query = query.where(LlmJob.source_id == source_id)
-    return [
-        MonthFigure(date.fromisoformat(text), calls, cost or Decimal(0), bool(unpriced))
-        for text, calls, cost, unpriced in session.execute(query)
-    ]
+        if source_id is not None:
+            query = query.where(table.source_id == source_id)
+        for text, number, cost, unpriced in session.execute(query):
+            known = found.get(text) or MonthFigure(date.fromisoformat(text), 0, Decimal(0), False)
+            found[text] = MonthFigure(
+                known.month,
+                known.calls + number,
+                known.cost + (cost or Decimal(0)),
+                known.unpriced or bool(unpriced),
+            )
+    return [found[text] for text in sorted(found, reverse=True)]
 
 
 # The fields
@@ -279,7 +293,7 @@ def _fields(session: Session, source_id: int | None) -> list[FieldFigure]:
         MetadataSet,
         or_(
             MetadataSet.id == Source.metadata_set_id,
-            and_(Source.metadata_set_id.is_(None), MetadataSet.builtin_key == DEFAULT_SET),
+            and_(Source.metadata_set_id.is_(None), MetadataSet.builtin_key == PAGE_DATA),
         ),
     )
     if source_id is not None:

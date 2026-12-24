@@ -10,6 +10,7 @@ from starlette.responses import Response
 
 from harvester.accounts import passwords
 from harvester.accounts.errors import AccountError, SetupClosedError
+from harvester.ui.chat_words import chat_values, first_questions, new_talk
 from harvester.ui.forms import Form, Problem, SentForm, explain, missing, not_repeated
 from harvester.ui.i18n import known_language, translate
 from harvester.ui.llm_words import open_jobs
@@ -44,6 +45,9 @@ def start(request: Request, user: CurrentUser) -> Response:
     summary = worker_summary(request)
     sources = {one.source.id: one.source.name for one in sources_of(request).list_sources()}
     jobs = open_jobs(request, sources)
+    # Without a worker nothing that somebody asks for could be done.
+    questions = first_questions(request)
+    talk = new_talk(request, questions)
     return render(
         request,
         "start.html",
@@ -52,6 +56,8 @@ def start(request: Request, user: CurrentUser) -> Response:
         workers_down=sum(count for state, count in summary if state in _DOWN) if is_admin else 0,
         open_jobs=jobs,
         failed=queue_of(request).failed_pages(),
+        asks_for_model=is_admin and talk.state.problem == "no_profile",
+        **chat_values(talk if summary and talk.state.ready else None),
         **start_values(request, jobs),
     )
 

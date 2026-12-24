@@ -12,6 +12,8 @@ from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import IO
 
+from speed import WAIT
+
 HARVESTER = Path(sys.executable).with_name("harvester")
 
 
@@ -35,7 +37,7 @@ def environment(**values: str) -> dict[str, str]:
 def status_of(port: str, path: str) -> int | None:
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     try:
-        with opener.open(f"http://127.0.0.1:{port}{path}", timeout=2) as response:
+        with opener.open(f"http://127.0.0.1:{port}{path}", timeout=10) as response:
             return int(response.status)
     except urllib.error.HTTPError as error:
         return error.code
@@ -43,7 +45,7 @@ def status_of(port: str, path: str) -> int | None:
         return None  # not listening
 
 
-def wait_for(port: str, path: str, status: int, seconds: float) -> None:
+def wait_for(port: str, path: str, status: int, seconds: float = WAIT) -> None:
     deadline = time.monotonic() + seconds
     while (seen := status_of(port, path)) != status:
         assert time.monotonic() < deadline, f"{path} answered {seen}, not {status}"

@@ -54,7 +54,20 @@ type CheckProblem = Literal[
     "no_json",  # it answers, but not in the form that was asked for
     "key_unreadable",  # the stored key cannot be decrypted
 ]
-type Setting = Literal["mode", "effort", "limit"]  # what an older server may not know
+type Setting = Literal["mode", "effort", "limit", "tools"]  # what an older server may not know
+# Why the chat and the selection have no model to ask.
+type ChatProblem = Literal[
+    "no_profile",  # none is chosen for them
+    "no_key",
+    "key_unreadable",  # it was stored with another secret key
+    "profile_off",
+]
+type AskReason = Literal[
+    LlmErrorKind,
+    ChatProblem,
+    "too_large",  # for the model or for the limits of the account; a shorter question may pass
+    "cap",  # the next call might cost more than is left
+]
 type InputProblem = Literal[
     "name_invalid",
     "name_taken",
@@ -167,3 +180,17 @@ class NoProfileError(Exception):
 
     def __init__(self) -> None:
         super().__init__("no profile for this source")
+
+
+class AskError(Exception):
+    """There is no answer for the chat or the selection; ``reason`` says why. ``about``: as in
+    `LlmError`, for example "tools". ``is_of_chat``: with "cap", it is that of the chat which a
+    judgement was begun in, and not its own."""
+
+    def __init__(
+        self, reason: AskReason, about: Setting | None = None, *, is_of_chat: bool = False
+    ) -> None:
+        super().__init__(reason)
+        self.reason: AskReason = reason
+        self.about: Setting | None = about
+        self.is_of_chat = is_of_chat

@@ -145,18 +145,21 @@ class Planner:
         stage: Stage,
         extension: str | None,
         language: Language,
+        wish: str | None = None,
     ) -> Known:
+        """``wish`` for the first question only; see `build`."""
         tools = recipe.tools
         key = (
             *(recipe.set_id, recipe.set_version, tuple(sorted(tools.fingerprints.items()))),
             *(stage, extension, language, profile.text_tokens),
-            *(profile.model, profile.reasoning_effort),
+            *(profile.model, profile.reasoning_effort, wish),
         )
         known = self._questions.pop(key, None)
         if known is None:
             question = build(
                 *(tools.definition, stage, extension, tools.matchers, profile.text_tokens),
                 language,
+                wish,
             )
             schema = json.dumps(question.schema, ensure_ascii=False, separators=(",", ":"))
             parts = question.hash_part, profile.model, profile.reasoning_effort
@@ -167,10 +170,16 @@ class Planner:
         return known
 
     def plan(
-        self, reading: Reading, recipe: Recipe, profile: Profile, only: Only = "all"
+        self,
+        reading: Reading,
+        recipe: Recipe,
+        profile: Profile,
+        only: Only = "all",
+        wish: str | None = None,
     ) -> Ask | Settled:
         """The next question about the record. With ``only`` "missing" an answer to an older
-        question is good enough if no field of this one is empty."""
+        question is good enough if no field of this one is empty. With a ``wish`` a call that is
+        needed also asks if the page fits it; for this alone there is none."""
         definition, matchers = recipe.tools.definition, recipe.tools.matchers
         facts, manual = reading.facts, reading.manual
         values = compute(definition, recipe.extension, facts, manual, matchers).values
@@ -188,7 +197,8 @@ class Planner:
             extension = recipe.extension
             if stage == "extension":
                 extension = extension_of(definition, None, values)
-            known = self.question(recipe, profile, stage, extension, reading.language)
+            of_stage = wish if stage == "base" else None
+            known = self.question(recipe, profile, stage, extension, reading.language, of_stage)
             question = known.question
             of_page = request_hash(question, profile.model, profile.reasoning_effort, reading.text)
             # The title is sent, too, and quotes may be from it.

@@ -115,10 +115,19 @@ function newlyFinished(root) {
 }
 newlyFinished(document);
 
+// What somebody has typed or ticked and not sent yet ([data-keep]) stays when a live part is
+// loaded again.
+function unsent(part) {
+  return [...part.querySelectorAll("[data-keep]")]
+    .filter((one) => one.value !== one.defaultValue || one.checked !== one.defaultChecked)
+    .map(({ id, value, checked }) => ({ id, value, checked }));
+}
+
 function inUse(part) {
   const selection = getSelection();
   return (
     waiting !== null || // its form is in this part
+    (document.activeElement.matches("input[data-keep]") && part.contains(document.activeElement)) ||
     part.matches(":active") || // a button is being pressed
     [...part.querySelectorAll("input[type=search], .jump input, .raise input")].some(
       (one) => one === document.activeElement || one.value !== one.defaultValue,
@@ -129,7 +138,10 @@ function inUse(part) {
 }
 
 document.addEventListener("htmx:beforeRequest", (event) => {
-  if (event.target.matches(ASKING) && document.hidden) {
+  // Beside the chat the pages are not shown on a narrow screen.
+  const beside = event.target.closest("[data-beside]");
+  const isUnseen = document.hidden || beside?.getClientRects().length === 0;
+  if (event.target.matches(ASKING) && isUnseen) {
     event.preventDefault();
   }
 });
@@ -158,6 +170,7 @@ document.addEventListener("htmx:beforeSwap", (event) => {
   const { bottom, height } = part.getBoundingClientRect();
   seen.set(part, {
     open,
+    typed: unsent(part),
     reveal: asking.dataset.reveal, // what a link in it is about
     scrolled: [...part.querySelectorAll("[data-keep-scroll]")].map((one) => [
       one.id,
@@ -179,11 +192,17 @@ document.addEventListener("htmx:afterSwap", (event) => {
   if (event.detail.xhr.status === 286) {
     part.removeAttribute("data-live"); // the first run: from now on its new content is live
   }
-  const { open, reveal, scrolled, focused, next, scroll, above } = seen.get(part);
+  const { open, typed, reveal, scrolled, focused, next, scroll, above } = seen.get(part);
   for (const id of open) {
     const details = document.getElementById(id);
     if (details) {
       details.open = true;
+    }
+  }
+  for (const { id, value, checked } of typed) {
+    const field = document.getElementById(id);
+    if (field) {
+      Object.assign(field, { value, checked });
     }
   }
   // htmx gives the focus back by id, but not to what was folded away until now.
@@ -210,7 +229,7 @@ document.addEventListener("htmx:afterSwap", (event) => {
     }
   }
   const path = part.querySelector("#view-path");
-  if (path) {
+  if (path && !part.matches("[data-beside]")) {
     history.replaceState(null, "", path.value); // so that a reload shows the same
   }
   localTimes(part);
@@ -241,6 +260,134 @@ for (const kind of [
     const old = kind !== "htmx:afterOnLoad" || event.detail.xhr.status >= 400;
     for (const notice of document.querySelectorAll("[data-stale]")) {
       notice.hidden = !old;
+    }
+  });
+}
+
+// The chat. Its field stands outside of the parts that are loaded again.
+const chatField = document.getElementById("chat-text");
+const chatBox = document.getElementById("chat-scroll");
+const chatForm = document.getElementById("chat-form");
+
+chatField?.addEventListener("keydown", (event) => {
+  // Enter also ends the choice of a sign, as in Japanese.
+  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    chatForm.requestSubmit();
+  }
+});
+
+// The beginning of a sentence that the reader completes.
+for (const link of document.querySelectorAll("[data-fill]")) {
+  link.addEventListener("click", (event) => {
+    event.preventDefault();
+    chatField.value = link.dataset.fill;
+    chatField.focus();
+    chatField.setSelectionRange(chatField.value.length, chatField.value.length);
+  });
+}
+if (chatField?.defaultValue) {
+  chatField.focus();
+  chatField.setSelectionRange(chatField.value.length, chatField.value.length);
+}
+
+// What was sent goes; what somebody has written since then stays.
+let chatSent = null;
+chatForm?.addEventListener("htmx:beforeRequest", () => {
+  chatSent = chatField.value;
+});
+chatForm?.addEventListener("chat-sent", () => {
+  if (chatField.value === chatSent) {
+    chatField.value = "";
+  }
+});
+
+// On a wide screen the messages scroll in their box, on a narrow one with the page.
+function chatView() {
+  const box = chatBox.getBoundingClientRect();
+  if (getComputedStyle(chatBox).overflowY === "auto") {
+    return { top: box.top, bottom: box.bottom, scroller: chatBox };
+  }
+  const end = document.getElementById("chat-end").getBoundingClientRect();
+  return { top: 0, bottom: chatForm ? end.top : innerHeight, scroller: window };
+}
+
+function chatEnd() {
+  const { scroller, bottom } = chatView();
+  scroller.scrollBy(0, chatBox.firstElementChild.getBoundingClientRect().bottom - bottom);
+}
+
+if (chatBox) {
+  if (chatForm) {
+    chatEnd();
+  }
+
+  let wasAtEnd = false;
+  let follows = false; // who has confirmed a card waits for what comes of it
+  chatBox.addEventListener("htmx:beforeRequest", (event) => {
+    follows ||= event.detail.requestConfig.path.endsWith("/confirm");
+  });
+  const known = () => new Set([...chatBox.querySelectorAll(".message")].map((one) => one.id));
+  let before = known();
+  document.addEventListener("htmx:beforeSwap", (event) => {
+    if (event.detail.target.id === "chat-now") {
+      const end = chatBox.firstElementChild.getBoundingClientRect().bottom;
+      wasAtEnd = end <= chatView().bottom + 80;
+      before = known();
+    }
+  });
+
+  // Two answers can bring the same message, as when a card is confirmed while the page asks.
+  document.addEventListener("htmx:oobBeforeSwap", (event) => {
+    if (event.detail.target.id === "chat-messages") {
+      for (const message of event.detail.fragment.querySelectorAll(".message")) {
+        if (document.getElementById(message.id)) {
+          message.remove();
+        }
+      }
+    }
+  });
+
+  // The reader sees where the news begin, but only when the end was in sight before, or after a
+  // card was confirmed further up. Not after the swap, when each new element has the place of the
+  // page restored once more.
+  document.addEventListener("htmx:afterSettle", (event) => {
+    if (event.detail.target.id !== "chat-now") {
+      return;
+    }
+    const fresh = [...chatBox.querySelectorAll(".message")].find((one) => !before.has(one.id));
+    if (!fresh) {
+      return;
+    }
+    before = known();
+    if (fresh.matches(".message-user")) {
+      chatEnd();
+    } else if (wasAtEnd || follows) {
+      follows = false;
+      const { top, bottom, scroller } = chatView();
+      const end = chatBox.firstElementChild.getBoundingClientRect().bottom - bottom;
+      const start = fresh.getBoundingClientRect().top - top - 8;
+      scroller.scrollBy(0, Math.min(end, start));
+    }
+  });
+
+  // Older messages come above what the reader sees, which stays where it is.
+  let mark = null;
+  document.addEventListener("htmx:beforeSwap", (event) => {
+    if (event.detail.target.id === "chat-older") {
+      const message = event.detail.target.nextElementSibling;
+      mark = { message, top: message?.getBoundingClientRect().top };
+    }
+  });
+  document.addEventListener("htmx:afterSwap", (event) => {
+    if (event.detail.target.id === "chat-older" && mark?.message) {
+      const { scroller } = chatView();
+      scroller.scrollBy(0, mark.message.getBoundingClientRect().top - mark.top);
+    }
+  });
+  document.addEventListener("htmx:afterSettle", (event) => {
+    if (event.detail.target.id === "chat-older" && document.activeElement === document.body) {
+      chatBox.focus({ preventScroll: true }); // the button is gone: there is nothing older
     }
   });
 }

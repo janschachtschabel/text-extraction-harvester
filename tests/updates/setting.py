@@ -14,14 +14,17 @@ from fakes.llm import FakeLlm
 from fakes.site import Entry, FakePage, FakeSite
 from fakes.worker import Outcome, done
 from harvester.db import Database
+from harvester.llm.caller import Caller
 from harvester.llm.jobs import JobService
 from harvester.llm.profiles import ProfileData, ProfileService
 from harvester.llm.runner import LlmRunner
 from harvester.metadata.definition import parse_definition
 from harvester.metadata.runner import MetadataRunner
 from harvester.metadata.service import MetadataService
+from harvester.proposals.service import ProposalService
 from harvester.records.service import RecordService, store_result
 from harvester.secrets import SecretBox
+from harvester.selection.service import SelectionService
 from harvester.sources.discovery import DiscoveryService
 from harvester.sources.models import Page, Source
 from harvester.sources.service import FoundPage, SourceDraft, SourceMetadata, SourceService
@@ -81,6 +84,16 @@ class Updates(Harness):
             on_run=self.dispatcher.wake,
             **self.keep,
         )
+        self.caller = Caller(self.database, self.profiles, **named)
+        self.proposals = ProposalService(
+            *(self.database, self.time, self.sources, self.discoveries, self.metadata),
+            self.updates,
+        )
+        self.judgements = SelectionService(
+            *(self.database, self.sources, self.dispatcher, self.caller, self.proposals),
+            *(self.time,),
+            sleep=self.time.sleep,
+        )
 
     @contextlib.asynccontextmanager
     async def running(self) -> AsyncIterator[None]:
@@ -91,11 +104,14 @@ class Updates(Harness):
             if self.fake_llm is not None:
                 self.computing.start()
                 self.models.start()
+                self.updates.judges = self.judgements
+                self.judgements.start()
             self.updates.start()
             try:
                 yield
             finally:
                 await self.updates.stop()
+                await self.judgements.stop()
                 await self.discoveries.stop()
                 await self.models.stop()
                 if self.fake_llm is not None:

@@ -73,7 +73,7 @@ from harvester.ui.metadata_words import (
     set_name,
     some_names,
 )
-from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other
+from harvester.ui.session import AdminUser, CurrentUser, for_live_part, language_of, see_other
 from harvester.ui.templating import render
 
 router = APIRouter()
@@ -87,7 +87,9 @@ PAGE_SOURCES: Final[tuple[str, ...]] = get_args(PageSource.__value__)
 _ATTEMPTS: Final = 5  # when others save at the same time
 _NOTES: Final = frozenset(  # texts `sets.note.<key>`
     {"copied", "created", "imported", "saved", "removed", "field_removed", "extension_removed"}
+    | {"default", "hidden", "shown"}
 )
+_HIDDEN: Final = {"yes": True, "no": False}
 _SWITCHES: Final = {"on": True, "off": False}
 _STEPS: Final = {"up": -1, "down": 1}
 _NAME_FIELDS: Final = {"description_too_long": "description"}  # the others belong to the name
@@ -149,6 +151,8 @@ class SetCard:
     switched_off: int
     extensions: int
     used_by: str
+    is_default: bool
+    hidden: bool
 
 
 def _card(language: Language, view: SetView) -> SetCard:
@@ -162,13 +166,41 @@ def _card(language: Language, view: SetView) -> SetCard:
         sum(not one.active for one in fields),
         len(view.definition.extensions),
         some_names(language, view.used_by),
+        view.is_default,
+        view.hidden,
     )
 
 
 @router.get("/metadata")
 def sets(request: Request, _user: CurrentUser) -> Response:
+    return _sets_page(request)
+
+
+def _sets_page(request: Request, problem: Problem | None = None) -> Response:
     cards = [_card(language_of(request), one) for one in metadata_of(request).list_sets()]
-    return render(request, "sets.html", cards=cards, note=_note(request))
+    note = _note(request) if problem is None else None
+    return render(request, "sets.html", cards=cards, note=note, problem=problem)
+
+
+@router.post("/metadata/sets/{set_id}/default")
+def choose_default(request: Request, _admin: AdminUser, set_id: RowId) -> Response:
+    """The set for new sources."""
+    metadata_of(request).make_default(set_id)
+    return see_other(f"/metadata?note=default#set-{set_id}")
+
+
+@router.post("/metadata/sets/{set_id}/hidden")
+def hide_template(request: Request, _admin: AdminUser, set_id: RowId, form: SentForm) -> Response:
+    """Offer a template no more, or again."""
+    hidden = _HIDDEN.get(form["hidden"])
+    if hidden is None:
+        return _sets_page(request, incomplete(request))
+    try:
+        metadata_of(request).hide(set_id, hidden)
+    except MetadataInputError as error:
+        text = translate(language_of(request), f"metadata_input.{error.problem}")
+        return _sets_page(request, Problem(409, text))
+    return see_other(f"/metadata?note={'hidden' if hidden else 'shown'}#set-{set_id}")
 
 
 def _name_problem(request: Request, error: MetadataInputError) -> Problem:
@@ -454,8 +486,20 @@ def _settings_page(
         problem=problem,
         seen=mark(view.name, view.description),
         used_by=some_names(language_of(request), view.used_by),
+        remove_text=_removal(request, view),
         return_to=f"/metadata/sets/{view.id}/settings",
     )
+
+
+def _removal(request: Request, view: SetView) -> str:
+    """What is lost with the set, and what new sources get if they have got this one so far."""
+    language = language_of(request)
+    text = translate(language, "sets.remove_text")
+    if view.is_default:
+        name = _name(language, metadata_of(request).get_set(None))
+        then = translate(language, "sets.remove_default", name=name)
+        text = f"{text} {then}"
+    return text
 
 
 def _own_set(request: Request, set_id: int) -> SetView:
@@ -494,12 +538,14 @@ def change_settings(
 @router.post("/metadata/sets/{set_id}/remove")
 def remove_set(request: Request, _user: CurrentUser, set_id: RowId, form: SentForm) -> Response:
     view, language = _own_set(request, set_id), language_of(request)
-    if form["sure"] != "yes":
-        return render(
+    became_default = view.is_default and not form["default"]  # since the question was asked
+    if form["sure"] != "yes" or became_default:
+        return ask(
             request,
-            "confirm.html",
+            changed=form["sure"] == "yes",
             question=translate(language, "source.remove_title", name=view.name),
-            consequence=translate(language, "sets.remove_text"),
+            consequence=_removal(request, view),
+            kept={"default": "yes" if view.is_default else ""},
             yes=translate(language, "source.remove_yes"),
             action=f"/metadata/sets/{set_id}/remove",
             return_to=f"/metadata/sets/{set_id}/settings",

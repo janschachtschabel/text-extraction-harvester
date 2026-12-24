@@ -7,10 +7,11 @@
 
 An update is a row that is led through its steps: it waits until the source is free, looks for
 pages (``finding``; a list has them already), has them read (``reading``) and waits for the
-language model, if the source has one (``describing``). Each step is a discovery, a run and a job
-of their own, which survive a restart by themselves. This service only looks how far they are and
-begins the next one, in the transaction that also moves the update on. So a restart finds every
-update where it was, and no step begins twice.
+language model, if the source has one (``describing``). A search order may take only the hits that
+the language model finds to fit; then ``finding`` ends with a judgement. Each step is a discovery,
+a judgement, a run and a job of their own, which survive a restart by themselves. This service only
+looks how far they are and begins the next one, in the transaction that also moves the update on.
+So a restart finds every update where it was, and no step begins twice.
 
 A source has one update at a time that is not over. A schedule leaves one out while another one
 is open, and makes up what a stopped server has missed once.
@@ -24,7 +25,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta
 from functools import partial
-from typing import Any, Final, Literal, cast
+from typing import Any, Final, Literal, Protocol, cast
 from zoneinfo import ZoneInfo
 
 import structlog
@@ -51,6 +52,7 @@ from harvester.llm.models import LlmJob
 from harvester.queue.models import Run
 from harvester.queue.store import RunNotFoundError
 from harvester.queue.timing import Alarm, Clock, Sleep
+from harvester.selection.models import Judgement
 from harvester.sources.discovery import DiscoveryService
 from harvester.sources.errors import AdminNeededError, SourceBusyError, SourceNotFoundError
 from harvester.sources.models import Discovery, Source
@@ -114,6 +116,10 @@ class UpdateView:
     waits: UpdateWait | None  # only while ``state`` is "waiting"
     error_code: str | None  # why it has failed, as of a page or a discovery
     ai_note: AiNote | None  # it is done, but the language model has not finished
+    # Not all new hits were judged: why, as of a judgement, or "no_answer" or "cancelled"; those
+    # are still open.
+    hits_note: str | None
+    is_judging: bool  # which of the new hits fit
     figures: Figures  # at the end; before that only what is known already
     discovery_id: int | None
     run_id: int | None
@@ -149,6 +155,14 @@ class _OverError(Exception):
     """The update is not where it was: it has been cancelled, or removed with its source."""
 
 
+class Judges(Protocol):
+    """Decides which new hits of a search order fit: `selection.service.SelectionService`."""
+
+    def begin_automatic(self, session: Session, source_id: int, by: int | None) -> int | None: ...
+    def cancel(self, judgement_id: int) -> None: ...
+    def wake(self) -> None: ...
+
+
 class UpdateService:
     def __init__(
         self,
@@ -176,6 +190,7 @@ class UpdateService:
         self._keep_tasks = keep_tasks
         self._keep_changes = keep_changes
         self._on_run = on_run
+        self.judges: Judges | None = None  # without it all new hits wait for a user
         self._alarm = Alarm(now, sleep)
         self._loop: asyncio.AbstractEventLoop | None = None
         self._tasks: list[asyncio.Task[None]] = []
@@ -210,7 +225,8 @@ class UpdateService:
         await self._in_thread(lambda: None)
         self._executor.shutdown(wait=False, cancel_futures=True)
 
-    def _wake(self) -> None:
+    def wake(self) -> None:
+        """Look at once at what there is to do."""
         if self._loop is not None and self._tasks:
             with contextlib.suppress(RuntimeError):  # the loop has just been closed
                 self._loop.call_soon_threadsafe(self._alarm.ring)
@@ -241,7 +257,7 @@ class UpdateService:
             )
             session.add(row)
         _log.info("update_begun", update_id=row.id, source_id=source_id, trigger="user")
-        self._wake()
+        self.wake()
         return row.id
 
     def cancel(self, update_id: int) -> None:
@@ -265,6 +281,8 @@ class UpdateService:
                         self._llm_jobs.stop(job_id)
             if before.discovery_id is not None:
                 self._discovery.cancel(before.discovery_id)
+            if before.judgement_id is not None and self.judges is not None:
+                self.judges.cancel(before.judgement_id)
             counts = None
             if before.state in ("finding", "reading"):  # later it has them already
                 with contextlib.suppress(_OverError):
@@ -277,7 +295,7 @@ class UpdateService:
                         row.counts = counts or row.counts
                         _end(session, row, "cancelled", None, self._now())
                     break
-        self._wake()
+        self.wake()
 
     def set_schedule(
         self, source_id: int, schedule: Every, at: str | None, day: int | None, by: int
@@ -290,18 +308,22 @@ class UpdateService:
             source = session.get(Source, source_id)
             if source is None:
                 raise SourceNotFoundError
-            if source.removing_at is not None:
-                raise SourceBusyError
-            if source.contract:
-                user = session.get(User, by)
-                if user is None or user.role != "admin":
-                    raise AdminNeededError
-            source.schedule, source.schedule_at = wanted.every, wanted.at
-            source.schedule_day = wanted.day
-            source.next_update_at = next_after(wanted, self._now(), self._zone)
-            source.schedule_by = None if wanted.every == "never" else by
+            self.change_schedule(session, source, wanted, by)
         _log.info("source_schedule_changed", source_id=source_id, schedule=wanted.every)
-        self._wake()
+        self.wake()
+
+    def change_schedule(self, session: Session, source: Source, wanted: Schedule, by: int) -> None:
+        """The same in the transaction of the caller, who calls ``wake`` after it."""
+        if source.removing_at is not None:
+            raise SourceBusyError
+        if source.contract:
+            user = session.get(User, by)
+            if user is None or user.role != "admin":
+                raise AdminNeededError
+        source.schedule, source.schedule_at = wanted.every, wanted.at
+        source.schedule_day = wanted.day
+        source.next_update_at = next_after(wanted, self._now(), self._zone)
+        source.schedule_by = None if wanted.every == "never" else by
 
     def next_after(self, schedule: Schedule) -> datetime | None:
         """When an update with this schedule would come next, to show it before it is saved."""
@@ -448,6 +470,7 @@ class UpdateService:
             going_on = session.scalars(
                 select(Update.id)
                 .outerjoin(Discovery, Discovery.id == Update.discovery_id)
+                .outerjoin(Judgement, Judgement.id == Update.judgement_id)
                 .outerjoin(Run, Run.id == Update.run_id)
                 .outerjoin(LlmJob, LlmJob.id == Update.llm_job_id)
                 .where(
@@ -455,6 +478,7 @@ class UpdateService:
                         and_(
                             Update.state == "finding",
                             func.coalesce(Discovery.state, "").not_in(("waiting", "running")),
+                            func.coalesce(Judgement.state, "").not_in(("waiting", "judging")),
                         ),
                         and_(
                             Update.state == "reading",
@@ -555,12 +579,24 @@ class UpdateService:
         if found is None:
             self._finish(row.id, ("finding",), "failed", INTERNAL_ERROR)
         elif found.state == "finished":
-            self._read(row, found)
+            if row.judgement_id is not None or not self._judge(row):
+                self._read(row, found)
         elif found.state == "cancelled":
             self._finish(row.id, ("finding",), "cancelled")
         elif found.state == "failed":
             # Nothing was found, as when the website is down: a reading would only fail as well.
             self._finish(row.id, ("finding",), "failed", found.error_code or INTERNAL_ERROR)
+
+    def _judge(self, row: Update) -> bool:
+        """Have the new hits judged, if the source wants it and there are any."""
+        if self.judges is None:
+            return False
+        with self._database.write() as session:
+            fresh = _still(session, row.id, ("finding",))
+            judgement_id = self.judges.begin_automatic(session, row.source_id, row.created_by)
+            fresh.judgement_id = judgement_id
+        self.judges.wake()
+        return judgement_id is not None
 
     def _read(self, row: Update, found: Discovery | None) -> None:
         def begin(session: Session, left_out: int) -> Update:
@@ -708,7 +744,15 @@ _IS_BUSY: Final = and_(
         ),
     ),
 )
-_VIEW: Final = select(Update, Source.name, _IS_BUSY).join(Source, Source.id == Update.source_id)
+_VIEW: Final = (
+    select(
+        *(Update, Source.name, _IS_BUSY, Judgement.state, Judgement.reason),
+        func.json_extract(Judgement.progress, "$.is_limited"),
+        func.json_extract(Judgement.progress, "$.has_gaps"),
+    )
+    .join(Source, Source.id == Update.source_id)
+    .outerjoin(Judgement, Judgement.id == Update.judgement_id)
+)
 _SCHEDULE: Final = (Source.schedule, Source.schedule_at, Source.schedule_day)
 _TABLE: Final = Source.__table__.c
 _SET_NEXT: Final = (
@@ -739,7 +783,7 @@ def _still(session: Session, update_id: int, states: Collection[str]) -> Update:
 
 
 def _steps(row: Update) -> tuple[int | None, ...]:
-    return row.discovery_id, row.run_id, row.llm_job_id
+    return row.discovery_id, row.judgement_id, row.run_id, row.llm_job_id
 
 
 def _job_of(session: Session, run_id: int | None) -> int | None:
@@ -757,8 +801,20 @@ def _end(
     _log.info("update_over", update_id=row.id, state=state, reason=reason, **row.counts)
 
 
-def _view(row: Update, source_name: str, is_busy: bool) -> UpdateView:
+def _view(
+    row: Update,
+    source_name: str,
+    is_busy: bool,
+    judged: str | None,
+    why_not: str | None,
+    is_limited: bool | None,
+    has_gaps: bool | None,
+) -> UpdateView:
     reason = row.reason
+    if judged == "done":
+        why_not = "cap" if is_limited else "no_answer" if has_gaps else None
+    elif judged == "cancelled" and row.state != "cancelled":
+        why_not = "cancelled"
     waits: UpdateWait | None = None
     if row.state == "waiting":
         waits = "source_busy" if is_busy else "other_updates"
@@ -773,6 +829,8 @@ def _view(row: Update, source_name: str, is_busy: bool) -> UpdateView:
         waits=waits,
         error_code=None if is_note else reason,
         ai_note=cast(AiNote, reason.removeprefix(_AI)) if reason and is_note else None,
+        hits_note=why_not,
+        is_judging=row.state == "finding" and judged in ("waiting", "judging"),
         figures=Figures(**row.counts),
         discovery_id=row.discovery_id,
         run_id=row.run_id,

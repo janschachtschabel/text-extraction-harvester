@@ -22,8 +22,8 @@ from harvester.metadata.errors import (
     MetadataInputError,
     SetNotFoundError,
 )
-from harvester.metadata.models import DEFAULT_SET
-from harvester.metadata.service import SetView
+from harvester.metadata.models import PAGE_DATA
+from harvester.metadata.service import SetView, offered
 from harvester.metadata.values import normalize
 from harvester.metadata.vocabulary import Matcher, fold
 from harvester.queue.dispatcher import Dispatcher, Needs, NoWorkerError
@@ -43,7 +43,7 @@ from harvester.sources.service import (
 )
 from harvester.ui.forms import Form, Problem, RowId, SentForm, incomplete, whole_number
 from harvester.ui.i18n import translate, translate_count
-from harvester.ui.llm_words import USUAL_CAP, offer_for, read_cap
+from harvester.ui.llm_words import USUAL_CAP, offer_for, read_cap, set_for_ai
 from harvester.ui.metadata_words import metadata_of, set_name
 from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other
 from harvester.ui.source_page import (
@@ -70,6 +70,8 @@ router = APIRouter()
 _TEST_SECONDS: Final = 60  # for a page in the browser of a worker
 _CHECK_SECONDS: Final = 15  # for the selectors alone, when they are saved
 _MOST_GROUPS: Final = 6  # names of groups on the card of a set
+_MOST_SETS: Final = 6  # that are shown at once; of more only the first ones
+_FIRST_SETS: Final = 4
 
 
 @dataclass(frozen=True)
@@ -218,12 +220,14 @@ class _SetChoice:
     name: str
     text: str
     chosen: bool
+    is_default: bool
 
 
-def _set_choices(request: Request, chosen: int) -> list[_SetChoice]:
+def _set_choices(request: Request, chosen: int, own: int) -> list[_SetChoice]:
+    """``chosen`` in the form; ``own``: the set that the source has, also if it is hidden."""
     language = language_of(request)
     choices = []
-    for view in metadata_of(request).list_sets():
+    for view in offered(metadata_of(request).list_sets(), {chosen, own}):
         name, text = view.name, view.description
         if view.builtin_key:
             name = set_name(language, name)
@@ -239,8 +243,18 @@ def _set_choices(request: Request, chosen: int) -> list[_SetChoice]:
         if extensions := len(view.definition.extensions):
             holds = f"{holds}, {translate_count(language, 'sets.extensions', extensions)}"
         text = f"{text} {holds}." if text else f"{holds}."
-        choices.append(_SetChoice(view.id, name, text, view.id == chosen))
+        choices.append(_SetChoice(view.id, name, text, view.id == chosen, view.is_default))
     return choices
+
+
+def _folded(choices: Sequence[_SetChoice]) -> tuple[list[_SetChoice], list[_SetChoice]]:
+    """The sets that are shown at once, and the rest if there are many: the chosen one, the
+    default and the first ones always stay in sight."""
+    if len(choices) <= _MOST_SETS:
+        return list(choices), []
+    first = {one.id for one in choices[:_FIRST_SETS]}
+    shown = [one for one in choices if one.id in first or one.chosen or one.is_default]
+    return shown, [one for one in choices if one not in shown]
 
 
 @dataclass(frozen=True)
@@ -325,6 +339,13 @@ def _form_values(
         for key, raw in draft.fixed.items()
         if key in fixed
     ]
+    offer = offer_for(
+        request,
+        card.source.id,
+        Draft(_set_id(draft), draft.extension, draft.llm.profile_id),
+        card.selected,
+    )
+    other = set_for_ai(request, but=draft.chosen.id) if offer.state == "no_fields" else None
     test_url = test_url or _first_page(request, card.source.id)
     chooser = next(
         (one for one in draft.definition.fields if one.key == draft.definition.type_field), None
@@ -343,25 +364,22 @@ def _form_values(
         "tested": tested,
         "test_url": test_url,
         "opened": opened,
-        "offer": offer_for(
-            request,
-            card.source.id,
-            Draft(_set_id(draft), draft.extension, draft.llm.profile_id),
-            card.selected,
-        ),
+        "offer": offer,
+        "set_for_ai": set_name(language, other.name) if other else "",
         "schedule_cost": _schedule_cost(request, card.source, draft.llm),
     }
 
 
 def _schedule_cost(request: Request, source: SourceView, llm: _Llm) -> ScheduleCost | None:
     cap = read_cap(llm.cap)
-    if not llm.enabled or cap == 0:  # 0: what was entered is no limit
+    if llm.enabled and cap == 0:  # what was entered is no limit
         return None
-    return schedule_cost(request, source.schedule, llm.profile_id, cap)
+    choice = SourceLlm(llm.enabled, llm.profile_id, cap)
+    return schedule_cost(request, source, source.schedule, choice)
 
 
 def _set_id(draft: _Draft) -> int | None:
-    return None if draft.chosen.builtin_key == DEFAULT_SET else draft.chosen.id
+    return None if draft.chosen.builtin_key == PAGE_DATA else draft.chosen.id
 
 
 def _page(
@@ -380,8 +398,11 @@ def _page(
     columns = sources_of(request).columns(source_id) if card.source.kind == "list" else []
     draft = draft or _stored(request, card, columns)
     values |= _form_values(request, card, draft, columns, **more)
+    own = metadata_of(request).get_set(card.source.metadata_set_id).id
+    shown, folded = _folded(_set_choices(request, draft.chosen.id, own))
     values |= {
-        "sets": _set_choices(request, draft.chosen.id),
+        "sets": shown,
+        "more_sets": folded,
         "step": _is_new(card),
         "seen": seen,
         "saved": request.query_params.get("saved") == "1",

@@ -2,6 +2,7 @@
 
 import logging
 import sys
+import traceback
 from typing import Literal
 
 import structlog
@@ -13,6 +14,18 @@ _UVICORN_ACCESS_LOGGER = "uvicorn.access"
 # They log the address of every call to a worker or a language model, and at DEBUG the headers of
 # the answers and what is sent.
 _HTTP_CLIENT_LOGGERS = ("httpx", "httpcore", "httpx2", "httpcore2", "openai")
+
+
+def place_of(error: BaseException) -> dict[str, str | None]:
+    """What a log line says of an error whose text may repeat what somebody has written, a website
+    or a language model: only its type and where it comes from."""
+    frames = traceback.extract_tb(error.__traceback__)
+    ours = [one for one in frames if "harvester" in one.filename] or list(frames)
+    last = ours[-1] if ours else None
+    return {
+        "error": type(error).__name__,
+        "place": None if last is None else f"{last.filename.rpartition('/')[2]}:{last.lineno}",
+    }
 
 
 def configure_logging(level: str, fmt: Literal["json", "text"]) -> None:

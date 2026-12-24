@@ -400,6 +400,10 @@ class WorkerLoop:
         if result.error is not None:
             await self._check_failed(result)
             return
+        if self._checked and self._health.held(self._now()):
+            # Another call has met a pause meanwhile, which this answer does not end.
+            self._health.check_at = self._health.held_until or now
+            return
         self._checked = True
         if result.info is not None:
             self._health.was_checked(self._now())

@@ -9,11 +9,12 @@ one volume, pages in German and English.
 
 ## Status
 
-In development: packages 1 to 6 of 8. You enter the address of a website or a list, or have the web
-searched for a subject, and choose the pages. They are read and described with metadata, by AI if you
-like, and you download the result as a table, JSON or ZIP. On a schedule the Harvester catches up with
-what is new, changed or gone, and other programs fetch the newest data at a stable link. The selection
-by chat is still missing. The [packages](docs/packages.md) show what comes next.
+In development: packages 1 to 7 of 8. You enter the address of a website or a list, or have the web
+searched for a subject, and choose the pages, or say in a chat which ones you want. They are read
+and described with metadata, by AI if you like, and you download the result as a table, JSON or ZIP.
+On a schedule the Harvester catches up with what is new, changed or gone, and other programs fetch
+the newest data at a stable link. The [packages](docs/packages.md) show what is tested so far and
+what comes next.
 
 ## Start
 
@@ -35,6 +36,7 @@ To read pages you need a running
 ## More
 
 - [Harvest websites](docs/user-guide/en/sources.md), from the address to the file
+- [Say what you want in the chat](docs/user-guide/en/chat.md): an AI suggests, you confirm
 - [Keep sources up to date](docs/user-guide/en/updates.md), at the press of a button or on a schedule
 - [Metadata](docs/user-guide/en/metadata.md): sets, lists, corrections and where a value comes from
 - [Fill empty fields with AI](docs/user-guide/en/llm.md): what it costs and what it may do

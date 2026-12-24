@@ -35,10 +35,17 @@ from harvester.records.service import store_result
 from harvester.secrets import SecretBox
 from harvester.settings import Settings
 from harvester.sources.errors import SourceNotFoundError
-from harvester.sources.service import FoundPage, SourceDraft, SourceMetadata, SourceService
+from harvester.sources.service import (
+    FoundPage,
+    SourceDraft,
+    SourceMetadata,
+    SourceService,
+    note_fit,
+)
 from processes import environment, running
 from queue_tools import bad, good
 from sourcing import add_users, insert_records
+from speed import WAIT
 
 SITE = "https://example.org/"
 type MakeExports = Callable[[], ExportService]
@@ -106,7 +113,7 @@ def exports(make_exports: MakeExports) -> ExportService:
 
 
 def until(condition: Callable[[], object]) -> None:
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + WAIT
     while not condition():
         assert time.monotonic() < deadline
         time.sleep(0.005)
@@ -279,6 +286,27 @@ def test_which_records(sources: SourceService, source_id: int, exports: ExportSe
     assert urls(built(exports, source_id, only="all")) == ["1", "2", "4"]
     assert urls(built(exports, source_id, gone=True)) == ["1", "3", "4"]
     assert urls(built(exports, source_id, only="all", gone=True)) == ["1", "2", "3", "4"]
+
+
+@pytest.mark.parametrize("format", ["json", "jsonl", "csv"])
+def test_a_page_with_a_doubt_waits_for_the_user(
+    database: Database,
+    clock: Clock,
+    sources: SourceService,
+    source_id: int,
+    exports: ExportService,
+    format: Any,
+) -> None:
+    def held(**options: Any) -> list[str]:
+        text = built(exports, source_id, format, **options).read_text("utf-8-sig")
+        return [n for n in "1234" if f"{SITE}{n}" in text]
+
+    with database.write() as session:
+        note_fit(session, source_id, {2: "Ein Termin", 3: ""}, clock())
+    assert held() == ["1", "4"]
+    assert held(only="all") == ["1", "2", "3", "4"]
+    sources.decide_pages(source_id, [2], take=True)
+    assert held() == ["1", "2", "4"]
 
 
 def test_only_what_has_changed(
@@ -565,7 +593,7 @@ def test_the_server_runs_it(
     with running(env) as process:
         assert finished(exports, export_id).state == "ready"
         process.terminate()
-        assert process.wait(10) == 0
+        assert process.wait(WAIT) == 0
 
 
 _LARGE = """
@@ -645,7 +673,7 @@ def test_it_waits_for_the_metadata(
     view = finished(exports, waiting)
     assert (view.state, view.outdated) == ("ready", 0)
     (first, *_) = json.loads(exports.file(waiting)[0].read_bytes())["records"]
-    assert first["metadata_set"] == "Nur Seitendaten v1"
+    assert first["metadata_set"] == "WLO Basis v1"
 
     with database.write() as session:
         session.execute(

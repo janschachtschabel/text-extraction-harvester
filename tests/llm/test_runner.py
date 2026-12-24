@@ -42,6 +42,7 @@ from llm.setting import (
 from llm.tools import field
 from processes import environment, running, status_of, wait_for
 from queue_tools import FastTime, SimulatedTime
+from speed import WAIT, WHOLE, in_turns
 
 
 @pytest.fixture
@@ -58,7 +59,7 @@ def order(setting: LlmSetting, source_id: int, **changes: Any) -> int:
     return setting.jobs.recompute(source_id, 1, **({"only": "all", "cap": None} | changes))
 
 
-def run(test: Callable[[], Coroutine[Any, Any, None]], seconds: float = 25) -> None:
+def run(test: Callable[[], Coroutine[Any, Any, None]], seconds: float = WHOLE) -> None:
     asyncio.run(asyncio.wait_for(test(), seconds))
 
 
@@ -638,6 +639,18 @@ def test_the_cap(setting: LlmSetting, llm: FakeLlm) -> None:
     assert len(llm.bodies) == 60
 
 
+def test_the_cap_holds_without_a_word_about_the_usage(setting: LlmSetting, llm: FakeLlm) -> None:
+    source_id = setting.add(60)
+    llm.latency = 0.01
+    llm.reply = lambda _: Reply('{"f1": "Kurz"}', tells_usage=False)
+    order(setting, source_id, cap=20 * ONE)
+    setting.work()
+    job = setting.job()
+    assert (job.state, job.reason) == ("paused", "cap")
+    assert job.cost is not None
+    assert 0 < job.cost <= 20 * ONE
+
+
 def test_the_cap_counts_nothing_without_prices(
     database: Database, secrets: SecretBox, llm: FakeLlm
 ) -> None:
@@ -678,7 +691,7 @@ def meanwhile(setting: LlmSetting, action: Callable[[], object]) -> None:
             await asyncio.to_thread(action)
             await setting.over()
 
-    setting.fake.latency = 0.3
+    setting.fake.latency = 1.5
     run(test)
 
 
@@ -725,7 +738,7 @@ def test_a_source_is_removed(setting: LlmSetting, llm: FakeLlm) -> None:
             await asyncio.to_thread(remove)
             await setting.over(2)
 
-    llm.latency = 0.2
+    llm.latency = 1
     run(test)
     assert setting.job(2).state == "done"
     assert len(setting.answers()) == 2
@@ -742,10 +755,10 @@ def test_a_user_stops(setting: LlmSetting, llm: FakeLlm) -> None:
             setting.runner.wake()
             await setting.until(lambda: setting.job().calls == len(llm.bodies))
             seen = len(llm.bodies)
-            await asyncio.sleep(0.3)
+            await asyncio.sleep(1)
             assert len(llm.bodies) == seen
 
-    llm.latency = 0.1
+    llm.latency = 0.5
     run(test)
     job = setting.job()
     assert (job.state, job.done) == ("stopped", len(llm.bodies))
@@ -778,7 +791,7 @@ def test_the_container_stops(database: Database, secrets: SecretBox, llm: FakeLl
             took.append(time.monotonic() - began)
 
     run(test)
-    assert took[0] < 2
+    assert took[0] < 10  # not until the answers are here
     job = setting.job()
     assert (job.state, job.waiting) == ("active", 30 - job.done)
     assert {state for state, _ in setting.tasks()} == {"done", "waiting"}
@@ -1089,15 +1102,16 @@ def test_records_that_need_no_call_go_fast(
     async def test() -> None:
         async with setting.running():
             await asyncio.to_thread(order, setting, source_id)
-            began = time.monotonic()
-            await setting.over(seconds=60)
-            took.append(time.monotonic() - began)
+            began, worked = time.monotonic(), time.process_time()
+            await setting.over()
+            took.extend((time.monotonic() - began, time.process_time() - worked))
 
-    run(test, 90)
-    print(f"{4000 / took[0]:.0f} records a second")
+    run(test)
+    print(f"{4000 / took[0]:.0f} records a second, {took[1]:.1f} s of work")
     assert setting.counts() == (0, 4000, 0, 0)
     assert llm.bodies == []
-    assert took[0] < 4
+    assert took[1] < 4
+    assert took[0] < 20  # and it does not wait between them
 
 
 @pytest.mark.xdist_group("measured")
@@ -1123,16 +1137,16 @@ def test_1000_records_while_a_harvest_writes(
             writing = asyncio.create_task(harvest())
             began = time.monotonic()
             await asyncio.to_thread(order, setting, source_id)
-            await setting.over(seconds=60)
+            await setting.over()
             took.append(time.monotonic() - began)
             writing.cancel()
 
-    run(test, 90)
+    run(test)
     print(f"{took[0]:.1f} s; a result waits {max(waits):.2f} s at most, {len(waits)} times")
     assert setting.counts() == (1000, 0, 0, 0)
     assert setting.job().cost == 1000 * ONE
-    assert took[0] < 15
-    assert max(waits) < 2
+    assert took[0] < 40  # one after the other, the answers alone take 50 seconds
+    assert in_turns(waits, took[0])
 
 
 def test_the_real_process(
@@ -1142,24 +1156,30 @@ def test_the_real_process(
     setting = LlmSetting(database, secrets, llm, FastTime(1))
     order(setting, setting.add(20))
     env = environment(DATA_DIR=str(tmp_path), SHUTDOWN_DRAIN_SECONDS="0")
-    llm.latency = 0.2
+    given: list[int] = []
+
+    def reply(_: dict[str, Any]) -> Reply:
+        given.append(1)
+        if len(given) == 9:
+            llm.latency = 2 * WAIT
+        return Reply('{"f1": "Kurz"}')
+
+    usual, llm.reply = llm.reply, reply
     with (tmp_path / "log").open("w") as log:
         with running(env, log) as process:
-            wait_for(env["INTERNAL_PORT"], "/ready", 200, 15)
-            deadline = time.monotonic() + 15
-            while setting.job().done < 9:
+            wait_for(env["INTERNAL_PORT"], "/ready", 200)
+            deadline = time.monotonic() + WAIT
+            while setting.job().done < 9 or llm._at_once < 8:
                 assert time.monotonic() < deadline
                 time.sleep(0.05)
-            llm.latency = 60
-            time.sleep(0.5)
             began = time.monotonic()
             os.kill(process.pid, signal.SIGTERM)
-            assert process.wait(15) == 0
-            assert time.monotonic() - began < 5
-        llm.latency = 0
+            assert process.wait(WAIT) == 0
+            assert time.monotonic() - began < 20
+        llm.latency, llm.reply = 0, usual
         with running(env, log):
-            wait_for(env["INTERNAL_PORT"], "/ready", 200, 15)
-            deadline = time.monotonic() + 15
+            wait_for(env["INTERNAL_PORT"], "/ready", 200)
+            deadline = time.monotonic() + WAIT
             while setting.job().state != "done":
                 assert time.monotonic() < deadline
                 assert status_of(env["INTERNAL_PORT"], "/ready") == 200

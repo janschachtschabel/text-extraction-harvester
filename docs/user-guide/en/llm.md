@@ -12,15 +12,26 @@ An admin does this, once for everybody. You need a key from OpenAI or from anoth
 same interface. A server of your own works, too.
 
 1. Open "AI" at the top and press "Connect an AI".
-2. Enter the key and press "Test the connection".
+2. Enter the key. OpenAI and one of its models are filled in already; for another provider or model change the
+   address, the model and the prices, too. Press "Test the connection".
 3. If the test works, press "Save".
 
 The prices of the model are under "Prices". Check them at the provider: only with the right prices are
 the estimate and the limit right.
 
+The same AI also answers in the [chat](chat.md) and suggests pages. If you have connected several, you choose
+which one does what. Everybody who can log in may use
+the chat. A chat costs at most 0.50 USD and one check of the pages at most 0.25 USD, but people can allow more in
+their own chat. You set a limit for all chats together at the provider. If you do not want a chat, press "Do not
+use for chat and selection".
+
+If the AI was connected before there was a chat, the chat uses it only after you press "Use for chat and
+selection".
+
 ## Switch it on
 
-1. At the source, under "Metadata", choose the set "WLO Basic" or one of your own.
+1. At the source, under "Metadata", choose a set with fields for the AI, such as "WLO Basic" or one
+   of your own. "Page data only" has none.
 2. Tick "Fill empty fields with AI". Beside it you see what it costs, more or less, and to which
    address the texts of the pages are sent.
 3. Enter the most that you want to spend. 5 USD are suggested. An empty field means that there is no
@@ -35,6 +46,12 @@ Before the start you see the cost and the limit once more. If the pages have bee
 - For fields with a list it only chooses from that.
 - The harvester takes a licence or an author only with evidence: the sentence of the page that says
   so. Press "Show in the text" at the page to read it.
+
+While it reads for the fields, it can also check whether a page fits what you want. For that, tick
+"Check while reading whether each page fits" on the card with the suggested pages before you press "Take over".
+What may not fit is shown to you and stays out of the results until you decide. It checks pages that are
+new or have changed, but not those that you have taken one by one. If you change what you want, its
+doubts go away.
 
 AI can be wrong. All its values have the origin "AI", and you find them under "Results" with "More
 filters". Look at some of them and correct what is not right.
@@ -85,4 +102,5 @@ You first see how many requests there are and what they cost, more or less. For 
 
 The text and the details of each page are sent to the address beside the tick, and nowhere else. Do not
 switch AI on if the pages must not go there, for example since they have personal data. The key is
-stored encrypted and is on no page and in no file.
+stored encrypted and is on no page and in no file. What the chat sends is in
+[its guide](chat.md#what-is-sent-to-the-ai).

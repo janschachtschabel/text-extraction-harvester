@@ -12,6 +12,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from harvester.accounts.service import Language, UserView
+from harvester.chat.caps import cap_of
 from harvester.llm.client import Effort, Profile
 from harvester.llm.errors import InputProblem, LlmInputError, ProfileInUseError
 from harvester.llm.profiles import (
@@ -28,6 +29,7 @@ from harvester.llm.profiles import (
     check,
 )
 from harvester.secrets import SecretUnreadableError
+from harvester.selection.service import CAP as SELECTION_CAP
 from harvester.ui.forms import Form, Problem, RowId, SentForm, incomplete, missing, whole_number
 from harvester.ui.i18n import format_number, translate
 from harvester.ui.kept_keys import KeptKey, KeptKeys
@@ -39,9 +41,10 @@ router = APIRouter()
 
 type LlmCheck = tuple[Profile, CheckResult]  # what was checked, and what came out
 
-_CHECK_SECONDS: Final = 45  # somebody waits in front of the form
+_CHECK_SECONDS: Final = 60  # somebody waits in front of the form; tools take 15 of them
 _ENABLED: Final = {"true": True, "false": False}
-_DONE: Final = frozenset({"added", "changed", "removed", "chosen"})  # texts `llm.done.<key>`
+# The texts are `llm.done.<key>`.
+_DONE: Final = frozenset({"added", "changed", "removed", "chosen", "chosen_chat", "no_chat"})
 _PRICES: Final = ("price_input", "price_cached", "price_output")
 _FIELDS: Final[dict[InputProblem, str]] = {
     "name_invalid": "name",
@@ -91,6 +94,8 @@ def _page(request: Request, problem: Problem | None = None) -> Response:
         spent=service.spent_this_month(),
         done=done if done in _DONE else None,
         checked=next((one for one in profiles if one.id == checked), None),
+        chat_cap=cap_of(None),
+        selection_cap=SELECTION_CAP,
     )
 
 
@@ -333,6 +338,15 @@ def enable_profile(
 def use_for_metadata(request: Request, _admin: AdminUser, profile_id: RowId) -> Response:
     profiles_of(request).use_for(profile_id, "metadata")
     return see_other(f"/llm?done=chosen#llm-{profile_id}")
+
+
+@router.post("/llm/{profile_id}/chat")
+def use_for_chat(
+    request: Request, _admin: AdminUser, profile_id: RowId, form: SentForm
+) -> Response:
+    is_on = form["on"] != "no"
+    profiles_of(request).use_for(profile_id, "chat", is_on)
+    return see_other(f"/llm?done={'chosen_chat' if is_on else 'no_chat'}#llm-{profile_id}")
 
 
 @router.post("/llm/{profile_id}/remove")

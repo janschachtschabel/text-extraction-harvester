@@ -1,5 +1,12 @@
 {#- Which metadata the pages get. ``step``: on the way to a new source, else a tab. -#}
 {% from "_metadata_news.html" import metadata_news %}
+{% macro choice(one) %}
+<div class="choice">
+  <input type="radio" id="set-{{ one.id }}" name="set" value="{{ one.id }}"{% if one.chosen %} checked{% endif %} aria-describedby="{% if one.is_default %}set-{{ one.id }}-default {% endif %}set-{{ one.id }}-hint">
+  <div class="choice-name"><label for="set-{{ one.id }}">{{ one.name }}</label>{% if one.is_default %} <span class="pill" id="set-{{ one.id }}-default">{{ t("source_metadata.default") }}</span>{% endif %}</div>
+  <p class="hint" id="set-{{ one.id }}-hint">{{ one.text }}</p>
+</div>
+{% endmacro %}
 {% if saved %}<div class="notice notice-good" role="status"><p>{{ t("saved.title") }}{% if source.llm_enabled and card.read and offer.state == "ready" %} {{ t("source_metadata.llm_next") }} <a id="ai-now" href="/sources/{{ source.id }}/recompute">{{ t("source_metadata.llm_now") }}</a>{% endif %}</p></div>{% endif %}
 {{ metadata_news(t, tn, source, news) }}
 {% if source.contract and user.role != "admin" %}
@@ -21,13 +28,13 @@
     <p class="muted">{{ t("source_metadata.intro") }}</p>
     <fieldset class="field set-choices" hx-post="/sources/{{ source.id }}/metadata" hx-trigger="change" hx-vals='{"action": "show"}' hx-target="#live-fields" hx-swap="innerHTML" hx-sync="#live-fields:queue all">
       <legend class="visually-hidden">{{ t("source_metadata.set") }}</legend>
-      {% for one in sets %}
-      <div class="choice">
-        <input type="radio" id="set-{{ one.id }}" name="set" value="{{ one.id }}"{% if one.chosen %} checked{% endif %} aria-describedby="set-{{ one.id }}-hint">
-        <label for="set-{{ one.id }}">{{ one.name }}</label>
-        <p class="hint" id="set-{{ one.id }}-hint">{{ one.text }}</p>
-      </div>
-      {% endfor %}
+      {% for one in sets %}{{ choice(one) }}{% endfor %}
+      {% if more_sets %}
+      <details class="more" id="more-sets">
+        <summary>{{ tn("source_metadata.more_sets", more_sets | length) }}</summary>
+        {% for one in more_sets %}{{ choice(one) }}{% endfor %}
+      </details>
+      {% endif %}
     </fieldset>
     <p data-without-script><button class="secondary" name="action" value="show">{{ t("source_metadata.show_fields") }}</button></p>
     <p class="muted"><a href="/metadata">{{ t("source_metadata.to_sets") }}</a></p>

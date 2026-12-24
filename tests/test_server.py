@@ -16,19 +16,20 @@ from harvester.llm.profiles import ProfileData, ProfileService
 from harvester.secrets import SecretBox
 from harvester.workers.service import WorkerService
 from processes import HARVESTER, environment, running, status_of, wait_for
+from speed import WAIT
 
 
 def test_start_ready_and_stop(tmp_path: Path) -> None:
     env = environment(DATA_DIR=str(tmp_path / "data"))
 
     with running(env) as process:
-        wait_for(env["INTERNAL_PORT"], "/ready", 200, 15)
+        wait_for(env["INTERNAL_PORT"], "/ready", 200)
         assert status_of(env["PUBLIC_PORT"], "/health") == 404
         assert (tmp_path / "data" / "harvester.db").is_file()
         assert (tmp_path / "data" / "secret.key").is_file()
 
         process.send_signal(signal.SIGTERM)
-        out, _ = process.communicate(timeout=10)
+        out, _ = process.communicate(timeout=WAIT)
 
     assert process.returncode == 0
     events = [json.loads(line)["event"] for line in out.splitlines()]
@@ -40,13 +41,13 @@ def test_draining_serves_until_a_second_signal(tmp_path: Path) -> None:
     env = environment(DATA_DIR=str(tmp_path), SHUTDOWN_DRAIN_SECONDS="60")
 
     with running(env) as process:
-        wait_for(env["INTERNAL_PORT"], "/ready", 200, 15)
+        wait_for(env["INTERNAL_PORT"], "/ready", 200)
         process.send_signal(signal.SIGTERM)
-        wait_for(env["INTERNAL_PORT"], "/ready", 503, 5)
+        wait_for(env["INTERNAL_PORT"], "/ready", 503)
         assert status_of(env["PUBLIC_PORT"], "/") == 200  # still served: the setup
 
         process.send_signal(signal.SIGTERM)
-        process.communicate(timeout=10)
+        process.communicate(timeout=WAIT)
 
     assert process.returncode == 0
 
@@ -54,7 +55,7 @@ def test_draining_serves_until_a_second_signal(tmp_path: Path) -> None:
 def failed_start(env: dict[str, str]) -> tuple[int, dict[str, str]]:
     """The exit code and the only error line of a start that fails; every line is JSON."""
     result = subprocess.run(  # noqa: S603
-        [HARVESTER], env=env, capture_output=True, text=True, timeout=15, check=False
+        [HARVESTER], env=env, capture_output=True, text=True, timeout=WAIT, check=False
     )
     assert result.stderr == ""
     lines = [json.loads(line) for line in result.stdout.splitlines()]
@@ -118,7 +119,7 @@ def test_a_second_process_on_the_same_data_does_not_start(tmp_path: Path) -> Non
     """Two would send every page twice and could replace each other's data."""
     env = environment(DATA_DIR=str(tmp_path))
     with running(env):
-        wait_for(env["INTERNAL_PORT"], "/ready", 200, 15)
+        wait_for(env["INTERNAL_PORT"], "/ready", 200)
         code, line = failed_start(environment(DATA_DIR=str(tmp_path)))
         assert status_of(env["INTERNAL_PORT"], "/ready") == 200
 

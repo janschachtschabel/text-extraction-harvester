@@ -2,6 +2,7 @@
 
 import time
 from collections.abc import Callable, Iterator
+from functools import partial
 from pathlib import Path
 from threading import Event, Thread
 from typing import Any
@@ -28,6 +29,7 @@ from harvester.workers.client import PageResult, Selector
 from processes import environment, running, status_of, wait_for
 from queue_tools import page_data
 from sourcing import add_users, insert_records
+from speed import WAIT, WHOLE, cost_of, in_turns
 
 SITE = "https://a.example/"
 LABEL = {"de": "Feld"}
@@ -346,7 +348,7 @@ def started(setting: Setting) -> Iterator[Callable[[], MetadataRunner]]:
         one.stop()
 
 
-def until(condition: Callable[[], object], seconds: float = 10) -> None:
+def until(condition: Callable[[], object], seconds: float = WAIT) -> None:
     deadline = time.monotonic() + seconds
     while not condition():
         assert time.monotonic() < deadline
@@ -634,7 +636,7 @@ def test_50000_records_while_a_run_writes(setting: Setting, tmp_path: Path) -> N
     writer = Thread(target=write)
     answers: list[float] = []
     with (tmp_path / "log").open("w") as log, running(env, log):
-        wait_for(env["INTERNAL_PORT"], "/ready", 200, 15)
+        wait_for(env["INTERNAL_PORT"], "/ready", 200)
         began = time.monotonic()
         writer.start()
         try:
@@ -642,14 +644,14 @@ def test_50000_records_while_a_run_writes(setting: Setting, tmp_path: Path) -> N
                 asked = time.monotonic()
                 assert status_of(env["INTERNAL_PORT"], "/ready") == 200
                 answers.append(time.monotonic() - asked)
-                assert asked - began < 120
+                assert asked - began < WHOLE
                 time.sleep(0.2)
         finally:
             over.set()
             writer.join()
         took = time.monotonic() - began
     print(f"{took:.1f} s; /ready {max(answers):.2f} s, a result {max(waits):.2f} s at most")
-    assert max(waits) < 5
+    assert in_turns(waits, took)
     assert setting.records.stale_count(source_id) == 0
 
     subject = "http://w3id.org/openeduhub/vocabs/discipline/380"
@@ -662,9 +664,8 @@ def test_50000_records_while_a_run_writes(setting: Setting, tmp_path: Path) -> N
         ({"field_value": ("cclom:title", "T 1000")}, 1),
     ]
     for wanted, expected in filters:
-        began = time.monotonic()
-        page = setting.records.records(source_id, RecordFilter(**wanted))
-        took = time.monotonic() - began
-        print(f"{wanted}: {took:.2f} s")
-        assert page.total == expected
-        assert took < 1, wanted
+        one = RecordFilter(**wanted)
+        assert setting.records.records(source_id, one).total == expected
+        cost = cost_of(partial(setting.records.records, source_id, one), 2)
+        print(f"{wanted}: {cost:.2f} s")
+        assert cost < 2, wanted

@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from conftest import Clock
 from harvester import statistics as module
 from harvester.db import Database
-from harvester.llm.models import LlmJob
+from harvester.llm.models import LlmJob, LlmUsage
 from harvester.metadata.definition import Label, parse_definition
 from harvester.metadata.models import RecordMetadata
 from harvester.metadata.service import MetadataService
@@ -27,6 +27,7 @@ from harvester.sources.service import SourceDraft, SourceMetadata, SourceService
 from harvester.statistics import Figures, MonthFigure, Statistics, WorkerFigure
 from harvester.workers.models import Worker
 from sourcing import add_users, insert_records
+from speed import WAIT, cost_of
 
 NOW: Final = datetime(2026, 12, 24, 10, 30, tzinfo=UTC)
 
@@ -129,13 +130,17 @@ def test_the_pages_and_the_errors(
             {"read_state": None},
             {"decision": "open", "read_state": None},
             {"decision": "rejected"},
+            {"doubt": ""},
+            {"doubt": "x", "read_state": "failed", "error_code": "timeout"},
+            {"decision": "open", "read_state": None, "doubt": "x"},
             {"gone_at": NOW, "read_state": "failed", "error_code": "not_found"},
         ]
         for number, values in enumerate(kinds):
             add_page(session, first, number, **values)
         add_page(session, second, 1)
     found = figures(database, clock, first)
-    pages = {"success": 1, "partial": 1, "failed": 3, "unread": 1, "unselected": 2, "gone": 1}
+    pages = {"success": 1, "partial": 1, "failed": 3, "unread": 1}
+    pages |= {"kept_back": 2, "unselected": 3, "gone": 1}
     assert found.pages == pages
     assert found.errors == [("timeout", 2), ("x", 1)]
     assert figures(database, clock).pages == pages | {"success": 2}
@@ -303,6 +308,19 @@ def test_the_cost(database: Database, clock: Clock, sources: tuple[int, int]) ->
     january = MonthFigure(date(2026, 1, 1), 1, Decimal(2), False)
     assert figures(database, clock).months == [*mine, january]
 
+    with database.write() as session:  # each row is a call for a chat or a selection
+        for source, cost, at in (
+            (first, "0.25", datetime(2026, 11, 3, tzinfo=UTC)),
+            (None, "0.5", datetime(2026, 1, 9, tzinfo=UTC)),
+        ):
+            tokens = {"tokens_input": 9, "tokens_cached": 0, "tokens_output": 1}
+            row = LlmUsage(purpose="chat", source_id=source, cost=Decimal(cost), at=at, **tokens)
+            session.add(row)
+    mine[1] = MonthFigure(date(2026, 11, 1), 2, Decimal("0.75"), False)
+    january = MonthFigure(date(2026, 1, 1), 2, Decimal("2.5"), False)
+    assert figures(database, clock, first).months == mine
+    assert figures(database, clock).months == [*mine, january]
+
 
 def test_nothing_and_nobody(database: Database, clock: Clock, sources: tuple[int, int]) -> None:
     found = figures(database, clock, sources[0])
@@ -320,7 +338,7 @@ def test_slow_numbers_are_kept(
 
     def slow(session: Session, source_id: int | None, *more: Any) -> Figures:
         calls.append(source_id)
-        go_on.wait(10)
+        go_on.wait(WAIT)
         return count(session, source_id, *more)
 
     monkeypatch.setattr(module, "count", slow)
@@ -348,7 +366,9 @@ def test_slow_numbers_are_kept(
 
 
 @pytest.mark.xdist_group("measured")
-def test_200_000_records(database: Database, clock: Clock, sources: tuple[int, int]) -> None:
+def test_200_000_records(
+    database: Database, clock: Clock, sources: tuple[int, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A page gets an answer in a second, and the numbers soon after."""
     first, _ = sources
     with database.write() as session:
@@ -380,15 +400,15 @@ def test_200_000_records(database: Database, clock: Clock, sources: tuple[int, i
             ),
             {"values": f"{{{kind}, {values}}}"},
         )
+    assert module.PATIENCE <= 1
+    monkeypatch.setattr(module, "PATIENCE", 0.0)  # so that they are kept on a fast computer, too
     statistics = Statistics(database, clock)
     started = time.perf_counter()
-    statistics.figures(first)
-    assert time.perf_counter() - started < module.PATIENCE + 0.5
-    found = statistics.figures(first, patience=60)
+    assert statistics.figures(first, patience=0.01) is None  # it does not wait for the end
+    found = statistics.figures(first, patience=WAIT)
     print("counted in", time.perf_counter() - started)
     assert found is not None
     assert (found.records, found.pages["success"]) == (200_000, 200_000)
     assert (found.fields[0].key, found.fields[0].filled) == ("title", 200_000)
-    started = time.perf_counter()
     assert statistics.figures(first) is found
-    assert time.perf_counter() - started < 0.1
+    assert cost_of(lambda: statistics.figures(first), 0.1) < 0.1

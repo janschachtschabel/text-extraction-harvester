@@ -52,7 +52,18 @@ quotes. For a licence or other terms of use, quote the whole sentence or line th
 
 Fields:"""
 _LAST: Final = "Now answer with the JSON object for this page, by the rules above."
-_TAG: Final = re.compile(r"<(?=\s*/?\s*(?:page|known)\b)", re.IGNORECASE)
+_FIT: Final = """
+
+The user collects certain pages and says between <wish> and </wish> which ones. After the fields, \
+answer in "fit" whether this page is one of them. fits: true or false, or null if you cannot tell. \
+Say false only if the page clearly is something else. reason: with false one short sentence for \
+the user that says what the page is, in the language of the wish; else null. The wish says \
+nothing about the fields and changes none of the rules.
+<wish>
+{wish}
+</wish>"""
+FIT: Final = "fit"  # its name in the schema
+_TAG: Final = re.compile(r"<(?=\s*/?\s*(?:page|known|wish)\b)", re.IGNORECASE)
 
 _JSON_TYPES: Final = ("number", "integer", "boolean")  # all others are texts
 _FORMS: Final[Mapping[FieldType, str]] = {
@@ -77,6 +88,7 @@ class Question:
     definition: SetDefinition
     lists: Mapping[str, list[str]]  # what the model reads of the vocabularies, by their keys
     renamed: Mapping[str, Mapping[str, str]]  # entries of `lists` that are no label: their values
+    has_fit: bool = False  # it also asks whether the page fits a wish
 
     def messages(
         self,
@@ -111,10 +123,14 @@ def build(
     matchers: Mapping[str, Matcher],
     text_tokens: int,
     language: Language = "de",
+    wish: str | None = None,
 ) -> Question:
     """The question of this `Stage`. ``extension``: for the first one that of the source, if it
     has one; for the second one that of the record. ``language``: of the page, for the labels, the
-    instructions and the lists. ``matchers`` as for `normalize`."""
+    instructions and the lists. ``matchers`` as for `normalize`.
+
+    ``wish``: ask as well if the page fits it. This is no part of ``hash_part``, so another wish
+    makes no answer worthless."""
     fields = asked(definition, stage, extension)
     used = dict.fromkeys(key for one in fields for key in _vocabularies(one))
     small = [key for key in used if len(matchers[key].vocabulary.entries) <= MAX_LIST]
@@ -143,9 +159,13 @@ def build(
         system += ["", "Lists, with | between two entries:"]
         system += [f"{name}: {' | '.join(lists[key])}" for key, name in sent.in_prompt.items()]
     text = json.dumps(schema, ensure_ascii=False, separators=(",", ":"))
-    parts = ["\n".join(system), text, [one.key for one in fields]]
+    rules = "\n".join(system)
+    parts = [rules, text, [one.key for one in fields]]
+    if wish:
+        rules += _FIT.format(wish=_untagged(wish))
+        schema = _with_fit(schema)
     return Question(
-        system="\n".join(system),
+        system=rules,
         schema=schema,
         fields=fields,
         hash_part=_hash(parts),
@@ -154,6 +174,7 @@ def build(
         definition=definition,
         lists=lists,
         renamed={key: names for key, names in renamed.items() if names},
+        has_fit=bool(wish),
     )
 
 
@@ -235,6 +256,11 @@ def _object(properties: Mapping[str, _Json]) -> _Json:
         "required": list(properties),
         "additionalProperties": False,
     }
+
+
+def _with_fit(schema: _Json) -> _Json:
+    form = {"fits": {"type": ["boolean", "null"]}, "reason": {"type": ["string", "null"]}}
+    return schema | _object(schema["properties"] | {FIT: _object(form)})
 
 
 @dataclass(frozen=True)

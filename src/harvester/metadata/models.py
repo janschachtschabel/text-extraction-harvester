@@ -19,7 +19,7 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 from harvester.db import Base, UtcDateTime
 from harvester.sources.models import Source
 
-DEFAULT_SET: Final = "page_data"  # the template of the sources that have chosen none
+PAGE_DATA: Final = "page_data"  # the template of the sources without a set
 
 
 class VocabularyRow(Base):
@@ -53,6 +53,10 @@ class MetadataSet(Base):
     version: Mapped[int]  # rises with every other definition
     edits: Mapped[int] = mapped_column(default=0)  # rises with every save, also of the name alone
     definition: Mapped[dict[str, Any]] = mapped_column(JSON)
+    # One set at most is the default, which every new source gets.
+    is_default: Mapped[bool] = mapped_column(default=False, server_default="0")
+    # A template that no source is offered. Those that have it keep it.
+    hidden: Mapped[bool] = mapped_column(default=False, server_default="0")
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(UtcDateTime)
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime)
@@ -141,5 +145,5 @@ class ManualValue(Base):
 def is_set_of(source: Source) -> ColumnElement[bool]:
     """The condition for the set that a source uses."""
     if source.metadata_set_id is None:
-        return MetadataSet.builtin_key == DEFAULT_SET
+        return MetadataSet.builtin_key == PAGE_DATA
     return MetadataSet.id == source.metadata_set_id

@@ -1,0 +1,268 @@
+"""What the card of a proposal says that is not about the selection: a new source, other metadata,
+a new set, other settings, or the start of the reading. See `_proposal_change.html`."""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Any, Final
+from urllib.parse import urlencode, urlsplit
+
+from starlette.requests import Request
+
+from harvester.accounts.service import Language
+from harvester.chat.errors import ChatNotFoundError
+from harvester.chat.service import ChatService
+from harvester.metadata.errors import SetNotFoundError
+from harvester.proposals.kinds import (
+    MetadataChange,
+    MetadataValues,
+    NewSet,
+    NewSource,
+    Reading,
+    ScheduleValues,
+    SettingsChange,
+    SettingsValues,
+)
+from harvester.proposals.service import ProposalView
+from harvester.sources.service import SourceView
+from harvester.sources.tree import host_name
+from harvester.ui.i18n import format_number, translate, translate_count
+from harvester.ui.llm_words import profile_for
+from harvester.ui.metadata_words import metadata_of, set_name
+from harvester.ui.session import language_of, visitor
+from harvester.ui.source_page import able_workers
+from harvester.ui.templating import about_text, limit_text
+
+_FIELDS: Final = 8  # names of a new set, else folded
+_CHOICES: Final = ("format", "mode", "preview")  # their texts stand in `reading`
+
+
+@dataclass(frozen=True)
+class Fact:
+    """A row: what it is about, how it will be, and how it is now."""
+
+    label: str
+    value: str
+    before: str = ""
+
+
+@dataclass(frozen=True)
+class ChangeCard:
+    lead: str  # what it is about, large
+    address: str  # below it, as text
+    wish: str
+    notes: Sequence[str]  # what follows from the click
+    warnings: Sequence[str]
+    facts: Sequence[Fact]
+    names: Sequence[str]  # of the fields of a set
+    more_names: Sequence[str]  # folded away
+
+
+def chats_of(request: Request) -> ChatService:
+    service: ChatService = request.app.state.chats
+    return service
+
+
+def by_hand(view: ProposalView) -> str:
+    """The page where a user can do the same without the card."""
+    payload = view.payload
+    if isinstance(payload, NewSource):
+        if payload.start_url is None:
+            return "/sources/new"
+        return f"/sources/new?{urlencode({'start_url': payload.start_url})}"
+    if isinstance(payload, NewSet) or view.source_id is None:
+        return "/metadata"
+    tabs = {"metadata": "/metadata", "settings": "/settings", "reading": "/start"}
+    return f"/sources/{view.source_id}{tabs.get(view.kind, '')}"
+
+
+def change_card(
+    request: Request, view: ProposalView, source: SourceView | None
+) -> ChangeCard | None:
+    """None: for a selection, or the source is gone."""
+    language, payload = language_of(request), view.payload
+    match payload:
+        case NewSource():
+            return _new_source(request, language, view, payload)
+        case NewSet():
+            return _new_set(language, payload)
+        case MetadataChange() if source is not None:
+            return _metadata(request, language, payload, source)
+        case SettingsChange():
+            return _card(facts=_settings(language, payload))
+        case Reading() if source is not None:
+            return _reading(request, language, payload, source)
+    return None
+
+
+def _card(**values: Any) -> ChangeCard:
+    usual: dict[str, Any] = {"lead": "", "address": "", "wish": ""}
+    usual |= dict.fromkeys(("notes", "warnings", "facts", "names", "more_names"), ())
+    return ChangeCard(**(usual | values))
+
+
+def _new_source(
+    request: Request, language: Language, view: ProposalView, payload: NewSource
+) -> ChangeCard:
+    per_minute = translate_count(language, "change.per_minute", payload.pages_per_minute)
+    if payload.search is not None:
+        return _card(
+            lead=", ".join(payload.search.terms),
+            wish=payload.wish,
+            notes=[translate(language, "change.search_follows")],
+            facts=[
+                Fact(
+                    translate(language, "change.most_new"),
+                    translate_count(language, "queue.found", payload.search.most_new),
+                ),
+                Fact(translate(language, "change.reads_at_most"), per_minute),
+            ],
+        )
+    parts = urlsplit(payload.start_url or "")
+    is_foreign = _is_foreign(request, view)
+    return _card(
+        lead=host_name(parts.netloc),
+        address=payload.start_url if parts.path.strip("/") or parts.query else "",
+        wish=payload.wish,
+        notes=[translate(language, "change.website_follows")],
+        warnings=[translate(language, "change.foreign_address")] if is_foreign else [],
+        facts=[
+            Fact(
+                translate(language, "change.finds_at_most"),
+                translate_count(language, "queue.found", payload.max_pages),
+            ),
+            Fact(translate(language, "change.reads_at_most"), per_minute),
+        ],
+    )
+
+
+def _is_foreign(request: Request, view: ProposalView) -> bool:
+    """Whether the user has never named this address. The chat knows it."""
+    user = visitor(request)
+    if view.chat_id is None or user is None or view.state != "open":
+        return False
+    try:
+        messages = chats_of(request).messages(view.chat_id, user.id)
+    except ChatNotFoundError:
+        return False
+    return any(one.foreign_address for one in messages if one.proposal_id == view.id)
+
+
+def _new_set(language: Language, payload: NewSet) -> ChangeCard:
+    names = [one.label.get(language) or one.key for one in payload.definition.fields]
+    most = _FIELDS if len(names) > _FIELDS + 1 else len(names)
+    return _card(
+        lead=payload.name,
+        facts=[],
+        notes=[translate_count(language, "change.fields", len(names))],
+        names=names[:most],
+        more_names=names[most:],
+    )
+
+
+def _changed(language: Language, values: Sequence[tuple[str, str, str | None]]) -> tuple[Fact, ...]:
+    """``values``: which one (`change.<key>`), as it will be, and as it is. Only what changes."""
+    return tuple(
+        Fact(translate(language, f"change.{key}"), after, before or "")
+        for key, after, before in values
+        if after != before
+    )
+
+
+def _metadata(
+    request: Request, language: Language, payload: MetadataChange, source: SourceView
+) -> ChangeCard:
+    after = _metadata_words(request, language, payload)
+    before = {}
+    if payload.before is not None:
+        before = _metadata_words(request, language, payload.before)
+    facts = _changed(language, [(key, value, before.get(key)) for key, value in after.items()])
+    notes, warnings = [], []
+    if payload.llm:
+        profile = profile_for(request, source.llm_profile_id)
+        if profile is None:
+            warnings.append(translate(language, "change.no_ai"))
+        else:
+            notes.append(translate(language, "llm_offer.goes_to", host=profile.host))
+    return _card(facts=facts, notes=notes, warnings=warnings)
+
+
+def _metadata_words(request: Request, language: Language, values: MetadataValues) -> dict[str, str]:
+    name, extension = translate(language, "set_template.page_data.name"), values.extension
+    try:
+        found = None if values.set_id is None else metadata_of(request).get_set(values.set_id)
+    except SetNotFoundError:
+        found, name = None, translate(language, "proposal_problem.set_gone")
+    if found is not None:
+        name = set_name(language, found.name)
+        labels = {one.key: one.label.get(language) for one in found.definition.extensions}
+        extension = labels.get(extension or "") or extension
+    words = {
+        "set": name,
+        "extension": extension or translate(language, "change.by_page"),
+        "llm": translate(language, f"change_llm.{'on' if values.llm else 'off'}"),
+    }
+    if values.llm:
+        cap = values.cap
+        words["cap"] = (
+            translate(language, "change.no_cap") if cap is None else limit_text(language, cap)
+        )
+    return words
+
+
+def _settings(language: Language, payload: SettingsChange) -> Sequence[Fact]:
+    after = _settings_words(language, payload)
+    before = {} if payload.before is None else _settings_words(language, payload.before)
+    return _changed(language, [(key, value, before.get(key)) for key, value in after.items()])
+
+
+def _settings_words(language: Language, values: SettingsValues) -> dict[str, str]:
+    words = {}
+    for name, value in values.changes().items():
+        if name in _CHOICES:
+            words[name] = translate(language, f"reading.{name}.{value}")
+        elif name == "languages":
+            words[name] = ", ".join(value) or translate(language, "change.no_languages")
+        elif name == "pages_per_minute":
+            words[name] = format_number(language, value)
+        else:
+            words[name] = str(value)
+    if values.schedule is not None:
+        words["schedule"] = _schedule(language, values.schedule)
+    return words
+
+
+def _schedule(language: Language, values: ScheduleValues) -> str:
+    parts = [translate(language, f"schedule.{values.every}")]
+    if values.every == "weekly" and values.day is not None:
+        parts.append(translate(language, f"weekday.{values.day}"))
+    if values.every == "monthly" and values.day is not None:
+        parts.append(translate(language, "schedule.day_of_month", day=values.day))
+    if values.every != "never" and values.at:
+        parts.append(translate(language, "change.at", time=values.at.removeprefix("0")))
+    return ", ".join(parts)
+
+
+def _reading(
+    request: Request, language: Language, payload: Reading, source: SourceView
+) -> ChangeCard:
+    is_all = payload.what != "new"
+    pages = translate_count(language, "queue.found", payload.pages)
+    facts = [
+        Fact(
+            translate(language, "change.duration"),
+            translate_count(language, "change.minutes", payload.minutes),
+        )
+    ]
+    if source.llm_enabled or payload.cost is not None:
+        cost = translate(language, "change.cost_unknown")
+        if payload.cost is not None:
+            cost = about_text(language, Decimal(payload.cost))
+        facts.append(Fact(translate(language, "change.cost"), cost))
+    missing = able_workers(request, browser=source.mode == "browser", contract=source.contract)[1]
+    return _card(
+        lead=translate(language, "change.at_most", what=pages) if is_all else pages,
+        facts=facts,
+        notes=[translate(language, f"change_reading.{payload.what}")],
+        warnings=[] if missing is None else [translate(language, f"wait.{missing}")],
+    )

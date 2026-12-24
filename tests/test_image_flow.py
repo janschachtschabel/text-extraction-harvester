@@ -26,7 +26,7 @@ def test_the_flow_of_the_image_check(tmp_path: Path) -> None:
 
     def flow(step: str) -> None:
         with (tmp_path / "log").open("w") as log, running(env, log):
-            wait_for(env["INTERNAL_PORT"], "/ready", 200, 15)
+            wait_for(env["INTERNAL_PORT"], "/ready", 200)
             origin = f"http://127.0.0.1:{env['PUBLIC_PORT']}"
             done = subprocess.run(  # noqa: S603
                 [FLOW, step, origin, tmp_path], capture_output=True, text=True, check=False

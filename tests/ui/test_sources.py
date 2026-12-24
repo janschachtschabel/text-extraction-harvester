@@ -21,6 +21,7 @@ from harvester.sources.service import PageFilter, SourceDraft, SourceService
 from harvester.ui.i18n import CATALOGUES
 from harvester.ui.uploads import Uploads
 from queue_tools import ready_worker
+from speed import WAIT
 from ui.conftest import ORIGIN, browse, error_at, text_of
 from ui.queue_data import queue_of, workers_of
 from ui.source_data import HTMX, SITE, add_discovery, add_list, add_website, sources_of, until
@@ -537,14 +538,14 @@ def test_a_long_removal(
 
     def slow(self: SourceService, some: Any) -> int:
         begun.set()
-        assert go_on.wait(10)
+        assert go_on.wait(WAIT)
         return real(self, some)
 
     monkeypatch.setattr(SourceService, "_delete_pages", slow)
     monkeypatch.setattr("harvester.ui.removals._WAIT", 0.05)
     path = f"/sources/{source_id}/remove"
     page = go(ben, ben.post(path, data={"sure": "yes"}))
-    assert begun.wait(5)
+    assert begun.wait(WAIT)
     assert "Being deleted" in text_of(page)
     assert f'href="/sources/{source_id}"' not in page
     for one in ("", "/results", "/runs", "/settings", "/start"):
@@ -599,7 +600,7 @@ def test_busy_is_an_answer(app: FastAPI, ben: TestClient, monkeypatch: pytest.Mo
         f"/sources/{source_id}/upload", files={"file": ("a.txt", b"a.example/2")}
     ).headers["location"]
 
-    def busy(*_: object) -> None:
+    def busy(*_: object, **__: object) -> None:
         raise SourceBusyError
 
     monkeypatch.setattr(SourceService, "replace_list", busy)

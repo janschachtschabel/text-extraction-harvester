@@ -8,9 +8,10 @@
       <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21V9M12 13c-4 0-6-2-6-6 4 0 6 2 6 6zM12 17c4 0 6-2 6-6-4 0-6 2-6 6zM12 7c-1.6-1.4-1.6-3.6 0-5 1.6 1.4 1.6 3.6 0 5z"/></svg>
       Harvester
     </a>
-    {% if navigation %}
+    {% set entries = navigation() %}
+    {% if entries %}
     <nav class="navigation" aria-label="{{ t('page.navigation') }}">
-      {% for item in navigation %}
+      {% for item in entries %}
       <a href="{{ item.path }}"{% if here == item.path %} aria-current="page"{% elif here.startswith(item.path ~ "/") %} aria-current="true"{% endif %}>{{ t("nav." ~ item.key) }}</a>
       {% endfor %}
     </nav>

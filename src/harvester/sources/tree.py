@@ -11,17 +11,31 @@ from typing import Any, Final, Literal
 from urllib.parse import unquote
 
 import httpx
-from sqlalchemy import ColumnElement, Row, Subquery, and_, func, null, or_, select, union_all
+from sqlalchemy import (
+    ColumnElement,
+    Row,
+    Subquery,
+    and_,
+    false,
+    func,
+    null,
+    or_,
+    select,
+    union,
+    union_all,
+)
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from harvester.queue.models import Run
 from harvester.records.models import Record
-from harvester.sources.models import Page
+from harvester.sources.models import Page, SelectionRule
 from harvester.sources.urls import words_of
 from harvester.updates.models import Update
 
 type NodeState = Literal["all", "some", "none"]
 type Decision = Literal["open", "selected", "rejected"]
+# By node and origin: take, leave, or ask (None) about every page.
+type Rules = Mapping[tuple[str, str], bool | None]
 
 MAX_ROWS: Final = 200  # below one node, if nobody says how many; one more row counts the others
 SPLIT_FROM: Final = 20  # pages directly in a node, from which their origins get rows
@@ -69,20 +83,30 @@ def covered(node: str, origin: str) -> ColumnElement[bool]:
     return and_(Page.node == node, Page.origin == origin) if origin else below(node)
 
 
-def decide(rules: Mapping[tuple[str, str], bool], node: str, origin: str) -> Decision:
+def decide(rules: Rules, node: str, origin: str) -> Decision:
     """What the most specific of the rules says about a page: the longest node wins, then a rule
-    with an origin."""
-    take = rules.get((node, origin))
-    while take is None and node:
-        take = rules.get((node, ""))
-        node = node[: node.rfind("/", 0, -1) + 1]
+    with an origin. If this one asks, the page is open, and no rule above it counts."""
+    rule = rule_for(rules, node, origin)
+    take = None if rule is None else rules[rule]
     return "open" if take is None else "selected" if take else "rejected"
 
 
+def rule_for(rules: Rules, node: str, origin: str) -> tuple[str, str] | None:
+    """The key of the most specific rule about a page. None: there is no rule at all, which is
+    something else than one that asks."""
+    if (node, origin) in rules:
+        return node, origin
+    while node:
+        if (node, "") in rules:
+            return node, ""
+        node = node[: node.rfind("/", 0, -1) + 1]
+    return None
+
+
 def is_news(source_id: int) -> ColumnElement[bool]:
-    """A page that waits for a decision: no rule covers it, and it was found by the first update
-    or the first reading of the source, or after them. What was there before and was not ticked
-    was left out on purpose."""
+    """A page that waits for a decision. Below a rule that asks this is every open one. Where no
+    rule is, it is what was found by the first update or the first reading of the source, or after
+    them: what was there before and was not ticked was left out on purpose."""
     began = _began([source_id])
     return _is_news(
         select(began.c.ran).scalar_subquery(), select(began.c.updated).scalar_subquery()
@@ -92,9 +116,14 @@ def is_news(source_id: int) -> ColumnElement[bool]:
 def count_news(session: Session, source_ids: Sequence[int]) -> dict[int, int]:
     """How many pages `is_news` finds in each source that has some."""
     began = _began(source_ids)
+    # The others have none, and may have many open pages.
+    asking = select(SelectionRule.source_id).where(
+        SelectionRule.source_id.in_(source_ids), SelectionRule.take.is_(None)
+    )
     query = (
         select(Page.source_id, func.count())
-        .join(began, began.c.source_id == Page.source_id)
+        .outerjoin(began, began.c.source_id == Page.source_id)
+        .where(Page.source_id.in_(union(select(began.c.source_id), asking)))
         .where(_is_news(began.c.ran, began.c.updated))
         .group_by(Page.source_id)
     )
@@ -122,7 +151,8 @@ def _began(source_ids: Sequence[int]) -> Subquery:
 
 def _is_news(ran: ColumnElement[Any], updated: ColumnElement[Any]) -> ColumnElement[bool]:
     is_late = or_(Page.first_seen_at > ran, Page.first_seen_at >= updated)
-    return and_(Page.decision == "open", Page.gone_at.is_(None), is_late)
+    is_asked = func.coalesce(Page.decided_by == "rule", false())
+    return and_(Page.decision == "open", Page.gone_at.is_(None), or_(is_asked, is_late))
 
 
 def _counts(source_id: int) -> list[ColumnElement[Any]]:

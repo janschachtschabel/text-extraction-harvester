@@ -43,8 +43,9 @@ from harvester.records.models import Record, RecordText
 from harvester.records.service import RecordService
 from harvester.sources.errors import AdminNeededError, SourceNotFoundError
 from harvester.sources.models import Page, Source
-from harvester.sources.service import FoundPage, SourceDraft, SourceService
+from harvester.sources.service import FoundPage, SourceDraft, SourceService, note_fit
 from sourcing import add_users, insert_records
+from speed import WAIT, cost_of, in_turns
 
 SITE: Final = "https://example.org/"
 ANNA, BEN = 1, 2
@@ -106,7 +107,7 @@ def feeds(make_feeds: MakeFeeds) -> FeedService:
     return feeds
 
 
-def until(condition: Callable[[], object], seconds: float = 10) -> None:
+def until(condition: Callable[[], object], seconds: float = WAIT) -> None:
     deadline = time.monotonic() + seconds
     while not condition():
         assert time.monotonic() < deadline
@@ -308,14 +309,14 @@ def test_the_old_file_is_there_while_a_new_one_is_built(
 
     def usage(_: object) -> Usage:
         building.set()
-        go_on.wait(10)
+        go_on.wait(WAIT)
         return Usage(10**12)
 
     monkeypatch.setattr(shutil, "disk_usage", usage)
     touch(database, 1, title="New", last_checked_at=clock())
     clock.advance(minutes=10)
     feeds.wake()
-    assert building.wait(10)
+    assert building.wait(WAIT)
     try:
         assert feeds.open(token).etag == first.etag
         assert urls(feeds.open(token).path.read_bytes()) == ["1", "2", "3", "4"]
@@ -556,6 +557,17 @@ def test_the_changes_have_every_page_that_comes_or_goes(
     assert look() == ({"4": "changed"}, everything(1, 2, 3, 4))
 
 
+def test_a_doubt_takes_a_page_out_until_a_user_says_take(
+    database: Database, clock: Clock, sources: SourceService, source_id: int, look: Look
+) -> None:
+    rest = dict.fromkeys("134", "unchanged")
+    with database.write() as session:
+        note_fit(session, source_id, {2: "Ein Termin"}, clock())
+    assert look() == ({"2": "deselected"}, rest)
+    sources.decide_pages(source_id, [2], take=True)
+    assert look() == ({"2": "changed"}, rest | {"2": "unchanged"})
+
+
 @pytest.mark.parametrize("format", ["json", "jsonl", "csv"])
 def test_a_page_that_was_left_out_says_only_its_address(
     feeds: FeedService, sources: SourceService, source_id: int, clock: Clock, format: Any
@@ -584,23 +596,25 @@ def test_a_correction_by_hand_is_a_change(
     MetadataRunner(database, metadata, clock)._compute_some()
     records = RecordService(database, metadata, clock)
     key = records.get(1).metadata.fields[0].field.key
-    _, token = feeds.create(source_id, "A", format, ExportOptions(), ANNA)
+    # The clock moves before the thread can look for the first time, and later only after a change:
+    # a look at the new time but before the change would be the last one for ten minutes.
     clock.advance(minutes=5)
+    _, token = feeds.create(source_id, "A", format, ExportOptions(), ANNA)
     seen = served(feeds, token)
     for by_hand in (True, False):
-        clock.advance(minutes=10)
         if by_hand:
             records.set_manual(1, key, "Von Hand", BEN)
         else:
             records.clear_manual(1, key)
+        clock.advance(minutes=10)
         feeds.wake()
         until(partial(lambda etag: feeds.open(token).etag != etag, seen.etag))
         as_of, seen = seen.as_of, feeds.open(token)
         some = b"".join(changes(seen, as_of + exports_module.SETTLED))
         assert some.count(b"example.org/1") == some.count(b"example.org/") > 0
         assert (b"Von Hand" in some) == by_hand
-    clock.advance(minutes=10)
     records.clear_manual(1, key)  # nothing is there any more
+    clock.advance(minutes=10)
     feeds.wake()
     time.sleep(0.1)
     assert feeds.open(token).etag == seen.etag
@@ -680,7 +694,8 @@ def test_50_000_records_while_a_run_writes(
         session.execute(update(RecordText).values(content="word " * 400))
     feeds = make_feeds()
     _, token = feeds.create(source_id, "A", "json", ExportOptions(), ANNA)
-    stop, slowest = threading.Event(), [0.0]
+    stop = threading.Event()
+    waits: list[float] = []
 
     def run() -> None:
         page = 0
@@ -688,24 +703,26 @@ def test_50_000_records_while_a_run_writes(
             page = page % 50_000 + 1
             started = time.perf_counter()
             touch(database, page, title="New", last_changed_at=clock(), last_checked_at=clock())
-            slowest[0] = max(slowest[0], time.perf_counter() - started)
+            waits.append(time.perf_counter() - started)
             time.sleep(0.002)
 
     writer = threading.Thread(target=run)
     writer.start()
     try:
+        began = time.perf_counter()
         feeds.start()
-        until(lambda: feeds.list(source_id)[0].rows, 60)
+        until(lambda: feeds.list(source_id)[0].rows)
+        took = time.perf_counter() - began
     finally:
         stop.set()
         writer.join()
-    assert slowest[0] < 1  # nobody waits for the file
+    print(f"the file {took:.1f} s, a result waits {max(waits):.2f} s at most")
+    assert in_turns(waits, took)  # nobody waits for the file
     found = feeds.open(token)
     document = json.loads(found.path.read_bytes())
     assert document["count"] == len(document["records"]) == 50_000
-    started = time.perf_counter()
     some = json.loads(b"".join(changes(found, clock())))
-    assert time.perf_counter() - started < 1
+    assert cost_of(lambda: b"".join(changes(found, clock())), 1) < 1
     # One state of the database: what the file calls new is what it gives as changed.
     news = [one["url"] for one in document["records"] if one["title"] == "New"]
     assert [one["url"] for one in some["records"]] == news

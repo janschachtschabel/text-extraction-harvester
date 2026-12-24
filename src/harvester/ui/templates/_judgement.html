@@ -1,0 +1,80 @@
+{#- What the language model can do for the selection: ask it, wait for it, and what came of it. Of a
+    proposal the card follows. Needs ``suggestion`` (judgements.py). -#}
+{% set base = "/sources/" ~ source.id %}
+{% macro cost() %}
+<p class="hint">{{ t("suggest.cost") if suggestion.has_prices else t("suggest.cost_unknown", calls=suggestion.most_calls) }} {{ t("suggest.goes_to", host=suggestion.host) }}</p>
+{% endmacro %}
+{% macro ask() %}
+<form class="suggest-form" method="post" action="{{ base }}/suggest">
+  <div class="field">
+    <label for="suggest-wish">{{ t("suggest.wish") }}</label>
+    <input id="suggest-wish" name="wish" type="text" value="{{ suggestion.wish }}" maxlength="4000" autocomplete="off" data-keep>
+  </div>
+  <button id="suggest-submit"{% if card.selected or suggestion.card %} class="secondary"{% endif %}>{{ t("suggest.submit") }}</button>
+</form>
+{% endmacro %}
+{% macro to_chat() %}<p class="to-chat"><a href="{{ base }}/chat">{{ t("suggest.with_chat") }}</a></p>{% endmacro %}
+{% macro ask_misfits() %}
+<form class="suggest-form" method="post" action="{{ base }}/suggest">
+  <input type="hidden" name="among" value="selected">
+  <div class="field">
+    <label for="suggest-misfit">{{ t("suggest.misfit") }}</label>
+    <input id="suggest-misfit" name="misfit" type="text" value="" maxlength="4000" autocomplete="off" data-keep>
+  </div>
+  <button class="secondary" id="misfits-submit">{{ t("suggest.find_misfits") }}</button>
+</form>
+{% endmacro %}
+{% if suggestion.decided %}
+<p class="notice notice-good" role="status" id="proposal-done">{{ suggestion.decided }}</p>
+{% endif %}
+{% if suggestion.ending %}
+<div class="notice{{ ' notice-error' if suggestion.ending.is_error }}" id="suggest-ending" data-finished="{{ suggestion.ending.text }}">
+  <p>{{ suggestion.ending.text }}{% if suggestion.ending.is_error and user.role == "admin" %} <a id="suggest-llm" href="/llm">{{ t("llm_offer.to_llm") }}</a>{% endif %}</p>
+  {% if suggestion.ending.goes_on %}
+  <form method="post" action="{{ base }}/suggest"><input type="hidden" name="goes_on" value="{{ suggestion.ending.goes_on }}"><button class="secondary small" id="suggest-goes-on">{{ t("suggest.go_on") }}</button></form>
+  {% endif %}
+</div>
+{% endif %}
+{% if suggestion.progress %}
+<section class="card suggestion" id="suggestion" aria-labelledby="suggestion-title">
+  <h2 id="suggestion-title">{{ t("suggest.title") }}</h2>
+  <div class="source-news">
+    <progress aria-label="{{ t('suggest.title') }}"{% if suggestion.progress.total %} max="{{ suggestion.progress.total }}" value="{{ suggestion.progress.done }}"{% endif %}></progress>
+    <p>{{ suggestion.progress.text }}</p>
+    {% if suggestion.progress.can_cancel %}<form method="post" action="{{ base }}/suggest/cancel"><button class="secondary small" id="suggest-cancel">{{ t("suggest.cancel") }}</button></form>{% endif %}
+  </div>
+</section>
+{% elif suggestion.card %}
+<section class="card suggestion" id="suggestion" aria-labelledby="proposal-{{ suggestion.card.view.id }}-title" data-finished="{{ t('suggest.is_there') }}">
+  <p class="eyebrow">{{ t("suggest.title") }}</p>
+  <div class="live" id="proposal-{{ suggestion.card.view.id }}" tabindex="-1" data-live hx-target="this" hx-swap="innerHTML" hx-include="unset" hx-sync="unset">
+  {% with card = suggestion.card %}{% include "_proposal.html" %}{% endwith %}
+  </div>
+  {% if suggestion.can_ask %}
+  <details class="more" id="suggest-again"><summary id="suggest-again-summary">{{ t("suggest.again") }}</summary>{{ ask() }}{{ cost() }}</details>
+  {% endif %}
+</section>
+{% elif suggestion.can_ask and not card.selected %}
+<section class="card suggestion" id="suggestion" aria-labelledby="suggestion-title">
+  <h2 id="suggestion-title">{{ t("suggest.title") }}</h2>
+  {{ ask() }}
+  {{ cost() }}
+  {{ to_chat() }}
+</section>
+{% elif suggestion.can_ask %}
+<details class="card suggestion" id="suggestion">
+  <summary id="suggestion-summary"><h2>{{ t("suggest.title") }}</h2></summary>
+  {{ ask() }}
+  {{ ask_misfits() }}
+  {{ cost() }}
+  {{ to_chat() }}
+  {% if source.check_fit and source.wish %}
+  <form class="suggest-fit" method="post" action="{{ base }}/check-fit">
+    <span>{{ t("fit.is_on", wish=source.wish) }}</span>
+    <button class="secondary small" id="fit-off" name="on" value="">{{ t("fit.switch_off") }}</button>
+  </form>
+  {% endif %}
+</details>
+{% elif not suggestion.has_model and not suggestion.decided and user.role == "admin" %}
+<p class="hint" id="suggestion-setup">{{ t("suggest.set_up") }} <a id="suggest-llm-setup" href="/llm">{{ t("suggest.set_up_link") }}</a></p>
+{% endif %}

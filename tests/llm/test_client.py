@@ -107,6 +107,42 @@ def test_without_a_schema_and_with_tools(llm: FakeLlm) -> None:
     assert llm.bodies[0]["messages"] == MESSAGES
 
 
+def test_every_call_of_a_tool_has_an_id_of_its_own(llm: FakeLlm) -> None:
+    """Some servers leave it empty or out, or give all the same one."""
+    calls = tuple(
+        {"function": {"name": "find", "arguments": "{}"}, **more}
+        for more in (
+            {"id": ""},
+            {},
+            {"id": "c"},
+            {"id": "c"},
+        )
+    )
+    llm.reply = lambda _: Reply(None, tool_calls=calls)
+    ids = [one.id for one in ask(profile(llm), None, [{}]).tool_calls]
+    assert len(set(ids)) == 4
+    assert all(ids)
+    assert ids[2] == "c"
+
+
+@pytest.mark.parametrize(
+    ("message", "about"),
+    [
+        ("Unsupported: 'tools'", "tools"),
+        ("tool_choice is not known", "tools"),
+        ("Function tools with reasoning_effort are not supported", "tools"),
+        ("Unsupported: 'reasoning_effort'", "effort"),
+        ("Bad request", None),
+    ],
+)
+def test_a_server_that_takes_no_tools(llm: FakeLlm, message: str, about: str | None) -> None:
+    llm.failures = [failure(400, None, message)] * 2
+    with pytest.raises(LlmError) as caught:
+        ask(profile(llm), None, [{}])
+    assert (caught.value.kind, caught.value.about) == ("bad_request", about)
+    assert error_of(profile(llm)).about != "tools"  # there were none
+
+
 def test_what_the_check_found_out_decides_what_is_sent(llm: FakeLlm) -> None:
     ask(profile(llm, sends_effort=False, limit_name="max_tokens"))
     ask(profile(llm, reasoning_effort=None))
@@ -206,6 +242,14 @@ def test_a_request_that_is_too_large_does_not_wait(llm: FakeLlm, answer: Respons
     assert not error_of(profile(llm)).too_large
 
 
+def test_a_tool_call_with_nothing_in_the_place_of_its_id(llm: FakeLlm) -> None:
+    function = {"name": "f", "arguments": None}
+    llm.reply = lambda _: Reply(tool_calls=({"id": None, "function": function},))
+    (call,) = ask(profile(llm)).tool_calls
+    assert (call.name, call.arguments) == ("f", "")
+    assert call.id
+
+
 def test_answers_that_are_none_are_paid_all_the_same(llm: FakeLlm) -> None:
     paid = Usage(input=1200, cached=1000, output=30)
     llm.reply = lambda _: Reply("{", finish_reason="length")
@@ -231,12 +275,13 @@ def test_no_answer(llm: FakeLlm, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_a_call_can_be_broken_off(llm: FakeLlm) -> None:
-    llm.latency = 5
+    llm.latency = 60
 
     async def call() -> None:
         async with LlmClient(profile(llm)) as client:
             task = asyncio.create_task(client.complete(MESSAGES, None, max_tokens=5))
-            await asyncio.sleep(0.2)
+            while not llm.bodies:  # noqa: ASYNC110
+                await asyncio.sleep(0.005)
             task.cancel()
             await task
 
@@ -261,7 +306,7 @@ def test_usage_that_is_missing_or_odd(llm: FakeLlm) -> None:
             }
         ),
     ]
-    assert ask(profile(llm)).usage == Usage()
+    assert ask(profile(llm)).usage is None  # which is something else than nothing
     assert ask(profile(llm)).usage == Usage(input=5, output=2)
     done = ask(profile(llm))
     assert done.usage == Usage(input=5, cached=5)

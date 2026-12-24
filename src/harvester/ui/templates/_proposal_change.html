@@ -1,0 +1,34 @@
+{#- A proposal of any other kind than the selection: what will be, and one main button. See
+    change_cards.py. -#}
+{% set change = card.change %}
+<div class="proposal-change">
+  {% if change.lead %}<p class="eyebrow">{{ card.title }}</p>{% endif %}
+
+  <h2 class="proposal-heading" id="proposal-{{ proposal.id }}-title">{{ change.lead or t("proposal_lead." ~ proposal.kind) }}</h2>
+  {% if change.address %}<p class="muted">{{ address(change.address).text }}</p>{% endif %}
+  {% if card.text %}<p class="notice notice-warn">{{ card.text }}</p>{% endif %}
+  {% for one in change.warnings %}<p class="notice notice-warn">{{ one }}</p>{% endfor %}
+  {% if change.wish %}<p class="proposal-wish">{{ t("proposal_card.wish", wish=change.wish) }}</p>{% endif %}
+  {% if change.facts %}
+  <dl class="proposal-facts">
+    {% for one in change.facts %}
+    <div><dt>{{ one.label }}</dt><dd>{{ one.value }}{% if one.before %} <span class="muted">{{ t("change.before", value=one.before) }}</span>{% endif %}</dd></div>
+    {% endfor %}
+  </dl>
+  {% endif %}
+  {% for one in change.notes %}<p>{{ one }}</p>{% endfor %}
+  {% if change.names %}
+  <ul class="tags">{% for one in change.names %}<li>{{ one }}</li>{% endfor %}</ul>
+  {% if change.more_names %}
+  <details id="proposal-{{ proposal.id }}-more">
+    <summary id="proposal-{{ proposal.id }}-more-summary">{{ t("proposal_card.more", count=num(change.more_names | length)) }}</summary>
+    <ul class="tags">{% for one in change.more_names %}<li>{{ one }}</li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+  {% endif %}
+  <div class="row proposal-buttons">
+    <form method="post" action="{{ base }}/confirm"{{ live("confirm") }}>{{ back() }}<button id="proposal-{{ proposal.id }}-confirm">{{ t("proposal_do." ~ proposal.kind) }}</button></form>
+    <form method="post" action="{{ base }}/decline"{{ live("decline") }}>{{ back() }}<button class="secondary" id="proposal-{{ proposal.id }}-decline">{{ t("proposal_card.decline") }}</button></form>
+    {{ hand() }}
+  </div>
+</div>

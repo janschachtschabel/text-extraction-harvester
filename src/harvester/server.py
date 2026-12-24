@@ -8,11 +8,12 @@ the secret key before a port opens. ``/ready``
    (a second signal ends this wait early);
 2. the public server stops accepting connections and gives requests in flight
    ``GRACEFUL_SHUTDOWN_SECONDS`` to finish; at the same time the updates, the
-   discoveries and the previews stop (some 2 s at most) and then the dispatcher of the queue (at
-   most 8 s), and the jobs at the workers are taken up again at the next start. The open calls to
-   language models are broken off (some 4 s at most) and made again at the next start. An export
-   in work is broken off and begins again at the next start, as does the file of a stable link, and
-   metadata that wait to be computed go on waiting;
+   chats, the judgements, the discoveries and the previews stop (some 2 s at most) and then the
+   dispatcher of the queue (at most 8 s), and the jobs at the workers are taken up again at the
+   next start. The open calls to language models are broken off (some 4 s at most) and made again
+   at the next start; so is the answer of a chat. An export in work is broken off and begins again
+   at the next start, as does the file of a stable link, and metadata that wait to be computed go
+   on waiting;
 3. the internal server stops, so ``/health`` and ``/metrics`` answer until the end.
 
 The compose files give this 30 s (``stop_grace_period``) before Docker kills the container; a
@@ -32,6 +33,7 @@ from fastapi import FastAPI
 
 from harvester.app import create_public_app
 from harvester.backup import UnfinishedRestoreError, require_whole_data
+from harvester.chat.service import ChatService
 from harvester.db import (
     Database,
     DataDirInUseError,
@@ -50,6 +52,7 @@ from harvester.metadata.runner import MetadataRunner
 from harvester.previews.runner import PreviewRunner
 from harvester.queue.dispatcher import Dispatcher
 from harvester.secrets import SecretBox, SecretKeyError
+from harvester.selection.service import SelectionService
 from harvester.settings import ConfigError, Settings, load_settings
 from harvester.sources.discovery import DiscoveryService
 from harvester.updates.service import UpdateService
@@ -109,6 +112,8 @@ async def _serve(
     readiness: Readiness,
     dispatcher: Dispatcher,
     discoveries: DiscoveryService,
+    judgements: SelectionService,
+    chats: ChatService,
     updates: UpdateService,
     previews: PreviewRunner,
     models: LlmRunner,
@@ -121,7 +126,9 @@ async def _serve(
     async def stop_work() -> None:
         async def stop_queue() -> None:
             await updates.stop()  # it would begin new work
-            await asyncio.gather(discoveries.stop(), previews.stop())  # they need the dispatcher
+            await chats.stop_all()  # they would begin judgements
+            # These need the dispatcher.
+            await asyncio.gather(judgements.stop(), discoveries.stop(), previews.stop())
             await dispatcher.stop()
 
         await asyncio.gather(stop_queue(), models.stop())
@@ -139,6 +146,8 @@ async def _serve(
         loop.add_signal_handler(sig, on_signal)
     dispatcher.start()
     discoveries.start()
+    judgements.start()
+    chats.start()
     updates.start()
     previews.start()
     models.start()
@@ -196,6 +205,8 @@ async def _run(settings: Settings, database: Database, secrets: SecretBox) -> No
             readiness,
             dispatcher,
             app.state.discoveries,
+            app.state.judgements,
+            app.state.chats,
             app.state.updates,
             app.state.preview_runner,
             app.state.llm_runner,

@@ -9,7 +9,7 @@ from starlette.testclient import TestClient
 
 from conftest import Clock
 from harvester.db import Database
-from harvester.metadata.definition import parse_definition
+from harvester.metadata.definition import SetDefinition, parse_definition
 from harvester.metadata.service import MetadataService
 from harvester.queue.dispatcher import NoWorkerError
 from harvester.sources.service import FoundPage, SourceDraft, SourceMetadata
@@ -69,7 +69,9 @@ def form_of(page: str) -> dict[str, Any]:
     return data
 
 
-def test_the_way_to_a_new_source(ben: TestClient, app: FastAPI, new: int) -> None:
+def test_the_way_to_a_new_source(
+    ben: TestClient, app: FastAPI, new: int, sets: dict[str, int]
+) -> None:
     base = f"/sources/{new}"
     page = ben.get(base).text
     assert f'href="{base}/metadata">Continue with 3 pages' in page
@@ -79,18 +81,19 @@ def test_the_way_to_a_new_source(ben: TestClient, app: FastAPI, new: int) -> Non
     assert "3 Metadata" in words
     assert re.search(r'aria-current="step"><span class="step-number">3', page)
     assert 'id="tab-metadata"' not in page
-    assert re.search(r'type="radio"[^>]*checked[^>]*>\s*<label[^>]*>Page data only', page)
-    assert "This set only takes what the pages say themselves" in words
+    assert re.search(r'type="radio"[^>]*checked[^>]*>\s*<div[^>]*><label[^>]*>WLO Basic<', page)
+    assert "This set only takes what the pages say themselves" not in words
     for section in ("columns", "fixed", "selectors"):  # all of it can stay folded
         assert re.search(rf'<details class="fold" id="{section}">', page)
 
     # Columns with the name of a field are proposed.
-    assert "1 of 3 assigned" in words
+    assert "2 of 3 assigned" in words
     answer = ben.post(f"{base}/metadata", data=form_of(page) | {"action": "save"})
     assert answer.headers["location"] == f"{base}/start"
     source = sources_of(app).get(new)
-    assert source.metadata_set_id is None
-    assert source.import_map == {"Titel": "cclom:title"}
+    assert source.metadata_set_id == sets["wlo_base"]
+    assert not source.llm_enabled
+    assert source.import_map == {"Titel": "cclom:title", "ccm:taxonid": "ccm:taxonid"}
 
     page = ben.get(f"{base}/start").text
     assert re.search(r'aria-current="step"><span class="step-number">4', page)
@@ -108,6 +111,7 @@ def test_nothing_is_chosen_yet(
 def test_another_set_brings_its_fields(
     ben: TestClient, app: FastAPI, new: int, sets: dict[str, int]
 ) -> None:
+    sources_of(app).change_metadata(new, SourceMetadata(), 1)
     path = f"/sources/{new}/metadata"
     form = form_of(ben.get(path).text) | {"set": [str(sets["wlo_base"])]}
     part = ben.post(path, data=form | {"action": "show"}, headers=HTMX).text
@@ -349,3 +353,56 @@ def test_in_german(app: FastAPI, ben: TestClient, new: int) -> None:
     page = text_of(browse(app, language="de", token=token).get(f"/sources/{new}/metadata").text)
     assert "Was willst du über die Seiten wissen?" in page
     assert "Gleich für alle Seiten" in page
+
+
+# Many sets
+
+
+def shown(page: str) -> tuple[list[str], list[str]]:
+    """The names of the sets that are in sight, and of those that are folded."""
+    part = page[page.index('<fieldset class="field set-choices"') :]
+    part = part[: part.index("</fieldset>")]
+    first, _, rest = part.partition('<details class="more" id="more-sets">')
+    first_names, rest_names = (
+        re.findall(r'<label for="set-\d+">([^<]*)', one) for one in (first, rest)
+    )
+    return first_names, rest_names
+
+
+def test_the_own_sets_come_first_and_many_are_folded(
+    ben: TestClient, app: FastAPI, new: int, sets: dict[str, int]
+) -> None:
+    service: MetadataService = app.state.metadata
+    path = f"/sources/{new}/metadata"
+    templates = ["Page data only", "WLO Basic", "WLO Basic with extensions"]
+    assert shown(ben.get(path).text) == (templates, [])
+    ids = [service.create(SetDefinition(), f"Set {n}", "", 1) for n in range(1, 4)]
+    assert shown(ben.get(path).text) == (["Set 1", "Set 2", "Set 3", *templates], [])
+    page = ben.get(path).text
+    assert re.search(r"WLO Basic</label> <span[^>]*>Default</span>", page)
+    assert page.count(">Default</span>") == 1
+
+    ids += [service.create(SetDefinition(), f"Set {n}", "", 1) for n in range(4, 7)]
+    page = ben.get(path).text
+    first = ["Set 1", "Set 2", "Set 3", "Set 4"]
+    rest = ["Set 5", "Set 6", "Page data only", "WLO Basic with extensions"]
+    assert shown(page) == ([*first, "WLO Basic"], rest)
+    assert "4 more sets" in text_of(page)
+    # What is chosen without a script is in sight, too.
+    page = ben.post(path, data=form_of(page) | {"set": str(ids[5]), "action": "show"}).text
+    assert shown(page)[0] == [*first, "Set 6", "WLO Basic"]
+
+
+def test_a_source_keeps_a_hidden_template(
+    ben: TestClient, app: FastAPI, old: int, new: int, sets: dict[str, int]
+) -> None:
+    full = sets["wlo_full"]
+    sources_of(app).change_metadata(old, SourceMetadata(full), 1)
+    app.state.metadata.hide(full, True)
+    page = ben.get(f"/sources/{old}/metadata").text
+    assert form_of(page)["set"] == [str(full)]
+    # It can go back to it, as long as nothing else is saved.
+    other = form_of(page) | {"set": str(sets["page_data"]), "action": "show"}
+    page = ben.post(f"/sources/{old}/metadata", data=other).text
+    assert "WLO Basic with extensions" in shown(page)[0]
+    assert "WLO Basic with extensions" not in shown(ben.get(f"/sources/{new}/metadata").text)[0]

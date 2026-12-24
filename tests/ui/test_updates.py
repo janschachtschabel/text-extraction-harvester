@@ -19,9 +19,11 @@ from harvester.llm.errors import PauseReason
 from harvester.llm.profiles import ProfileData
 from harvester.records.models import Record
 from harvester.sources.models import Page, Source
+from harvester.sources.search import SearchOrder
 from harvester.sources.service import FoundPage, PageFilter, SourceDraft, SourceMetadata
 from harvester.ui.i18n import CATALOGUES, LANGUAGES
 from harvester.ui.templating import day_time
+from harvester.ui.update_report import hits_text
 from harvester.updates.models import Change, Update
 from harvester.updates.schedule import Every, ScheduleProblem
 from harvester.updates.service import UpdateService, UpdateState, UpdateWait
@@ -41,6 +43,7 @@ from ui.source_data import (
     page_ids,
     sources_of,
 )
+from ui.test_search import add_search
 
 READ = [f"{SITE}articles/{n}" for n in range(1, 11)]
 MORNING = datetime(2026, 12, 24, 5, tzinfo=UTC)  # 6:00 in Berlin
@@ -292,6 +295,91 @@ def test_without_prices_no_limit_is_promised(
     assert "at most" not in part
     assert 'href="/llm"' not in part
     assert 'href="/llm"' in anna.get(path, headers=HTMX).text
+
+
+def _takes_fitting(app: FastAPI, database: Database) -> int:
+    """A search order whose new hits a model with prices judges."""
+    source_id = add_search(app, database, take="fitting")
+    app.state.llm_profiles.create(ProfileData("Judge"), "k")
+    return source_id
+
+
+def test_the_schedule_of_a_search_that_takes_what_fits(
+    app: FastAPI, ben: TestClient, database: Database
+) -> None:
+    source_id = _takes_fitting(app, database)
+    path = f"/sources/{source_id}/schedule?at=06:00&weekday=0&monthday=1&every="
+
+    def said(every: str) -> str:
+        return text_of(ben.get(path + every, headers=HTMX).text)
+
+    # Only the judging costs something.
+    for every, most in (("daily", "7.75"), ("weekly", "1.25"), ("monthly", "0.25")):
+        assert f"at most {most} USD a month" in said(every)
+    assert "31 times 0.25 USD" in said("daily")
+    assert "your limit" not in said("daily")
+    assert "USD" not in said("never")
+    # With the AI for the metadata it is one sum.
+    with database.write() as session:
+        session.execute(update(Source).values(llm_enabled=True, llm_cap=Decimal(5)))
+    daily = said("daily")
+    assert daily.count("a month") == 1
+    assert "at most 162.75 USD a month" in daily
+    assert "31 times your limit of 5 USD and 0.25 USD" in daily
+    with database.write() as session:
+        session.execute(update(Source).values(llm_cap=None))
+    assert "no limit" in said("daily")
+    # What nobody has judged costs nothing.
+    with database.write() as session:
+        order = SearchOrder(("climate",), take="review").stored()
+        session.execute(update(Source).values(llm_enabled=False, search=order))
+    assert "USD" not in said("daily")
+
+
+def test_the_prices_of_the_model_that_judges_count(
+    app: FastAPI, ben: TestClient, database: Database
+) -> None:
+    source_id = add_search(app, database, take="fitting")
+    path = f"/sources/{source_id}/schedule?every=daily&at=06:00"
+    assert "USD" not in ben.get(path, headers=HTMX).text  # there is no model
+    profiles = app.state.llm_profiles
+    judge = profiles.create(
+        ProfileData("Judge", price_input=None, price_cached=None, price_output=None), "k"
+    )
+    part = text_of(ben.get(path, headers=HTMX).text)
+    assert "Nobody can say" in part
+    assert "at most 40 requests" in part
+    assert "a month" not in part
+    # The metadata have a model with prices, but the sum is still not known.
+    other = profiles.create(ProfileData("Metadata"), "k")
+    with database.write() as session:
+        session.execute(
+            update(Source).values(llm_enabled=True, llm_cap=Decimal(5), llm_profile_id=other.id)
+        )
+    part = text_of(ben.get(path, headers=HTMX).text)
+    assert "Nobody can say" in part
+    assert "a month" not in part
+    assert judge.id != other.id
+
+
+def test_the_cost_of_judging_stands_at_the_metadata_too(
+    app: FastAPI, ben: TestClient, database: Database
+) -> None:
+    source_id = _takes_fitting(app, database)
+    updates_of(app).set_schedule(source_id, "daily", "06:00", None, 1)
+    cost = f"/sources/{source_id}/metadata/cost"
+    for query, most in (("llm_cap=2", "7.75"), ("llm=on&llm_cap=2", "69.75")):
+        part = text_of(ben.get(f"{cost}?{query}", headers=HTMX).text)
+        assert f"at most {most} USD a month" in part
+    assert text_of(ben.get(f"{cost}?llm=on&llm_cap=x", headers=HTMX).text) == ""
+
+
+@pytest.mark.parametrize("note", ["cap", "no_answer", "cancelled", "server"])
+def test_the_report_says_why_hits_are_open(note: str) -> None:
+    for language in LANGUAGES:
+        text = hits_text(language, note)
+        assert text
+        assert "hits_note." not in text
 
 
 def test_what_the_schedule_costs_stands_at_the_metadata_too(

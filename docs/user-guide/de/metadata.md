@@ -8,13 +8,17 @@ Anleitung zeigt, wie du festlegst, welche du bekommst, und wie du sie prüfst un
 ## Ein Set wählen
 
 Ein Set ist eine Sammlung von Feldern. Du wählst es im dritten Schritt einer neuen Quelle und später
-bei der Quelle unter „Metadaten“.
+bei der Quelle unter „Metadaten“. Der Harvester bringt drei Vorlagen mit; deine eigenen Sets stehen in der
+Auswahl davor.
 
 | Set | Wofür |
 |---|---|
-| Nur Seitendaten | Was eine Seite selbst angibt, etwa Titel, Beschreibung und Lizenz. Gut für den Anfang |
+| Nur Seitendaten | Was eine Seite selbst angibt, etwa Titel, Beschreibung und Lizenz |
 | WLO Basis | Dazu Fach, Inhaltsart und mehr, wie WirLernenOnline sie braucht. Gut für Lernmaterial |
 | WLO Basis mit Erweiterungen | Dazu eigene Felder für Veranstaltungen, Personen, Organisationen und mehr |
+
+Eine neue Quelle hat schon das Standard-Set, und du kannst ein anderes wählen. Am Anfang ist „WLO Basis“ der
+Standard. Ein Admin [kann das ändern](#was-admins-entscheiden).
 
 Was eine Seite nicht angibt, bleibt leer. Solche Felder kann KI füllen; du schaltest sie bei der
 Quelle ein. Wie das geht und was es kostet, steht unter [Leere Felder mit KI füllen](llm.md).
@@ -93,6 +97,16 @@ vier Felder in die Liste auf.
 
 Sets gehören allen: Wer angemeldet ist, kann sie benutzen und ändern.
 
+### Was Admins entscheiden
+
+Auf der Seite „Metadaten“ haben Admins zwei Knöpfe mehr:
+
+- **Als Standard für neue Quellen:** Jede neue Quelle bekommt dieses Set. Quellen, die es schon gibt, behalten
+  ihres. Die KI bleibt ausgeschaltet, das kostet also nichts. Wird das Standard-Set gelöscht, tritt „Nur
+  Seitendaten“ an seine Stelle.
+- **Ausblenden:** Niemand kann diese Vorlage mehr für eine Quelle wählen, auch nicht im Chat. Quellen, die sie
+  benutzen, behalten sie. „Wieder einblenden“ holt sie zurück. Der Standard lässt sich nicht ausblenden.
+
 ### Wenn sich etwas ändert
 
 Änderst du ein Set oder die Metadaten einer Quelle, bleiben die Ergebnisse zuerst, wie sie sind. Bei
@@ -102,7 +116,7 @@ wenn du so weit bist. Die Seiten werden dafür nicht noch einmal gelesen.
 ## Eigene Listen
 
 Felder wie das Fach nehmen nur Werte aus einer Liste an. Unter „Metadaten“ und „Listen“ siehst du sie
-alle. Die Listen von WLO kannst du kopieren und ändern, oder du legst eine eigene an, auch aus einer
+alle. Die Listen der Vorlagen kannst du kopieren und ändern, oder du legst eine eigene an, auch aus einer
 Datei. Trage bei einem Eintrag andere Schreibweisen ein, etwa „Mathe“ bei „Mathematik“. Dann erkennt
 der Harvester auch diese.
 
@@ -114,5 +128,5 @@ das zweite eine Nummer: „Fach 2“.
 
 Unter „Weitere Einstellungen“ lässt du die Herkunft weg, oder du nimmst die Belege der KI dazu. Für
 ein anderes Programm wählst du dort Kennungen statt Wörtern und bei den Spalten „Technische Namen“:
-Dann heißen sie zum Beispiel `ccm:taxonid` und `ccm:taxonid__origin`. Die JSON-Dateien haben immer
+Dann heißen sie wie im Set, bei der Vorlage „WLO Basis“ zum Beispiel `ccm:taxonid` und `ccm:taxonid__origin`. Die JSON-Dateien haben immer
 die technischen Namen.
