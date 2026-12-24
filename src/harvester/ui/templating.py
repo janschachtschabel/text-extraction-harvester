@@ -1,0 +1,192 @@
+"""The Jinja templates and what each of them can use.
+
+Every template gets ``t`` and ``tn`` (texts), ``when`` (a moment), ``num``, ``size`` (of a file),
+``error`` (what a page failed with), ``warning`` (of a worker), ``address`` (a foreign address as it
+can be shown), ``lang``, ``user`` (None before the login), ``navigation``, ``here`` (the page to
+come back to) and ``problem`` (what is wrong with the form that was sent, or None). A page may set
+``return_to`` when ``here`` is not enough, since it lacks the query.
+"""
+
+from collections.abc import Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from functools import partial
+from pathlib import Path
+from typing import Any, Final, Literal
+from urllib.parse import urlsplit
+
+from jinja2 import Environment, FileSystemLoader, StrictUndefined
+from markupsafe import Markup
+from starlette.requests import Request
+from starlette.responses import HTMLResponse, Response
+
+from harvester.accounts.service import Language, UserView
+from harvester.ui.forms import Problem
+from harvester.ui.i18n import CATALOGUES, LANGUAGES, format_number, translate, translate_count
+from harvester.ui.session import language_of, page_path, visitor
+
+
+@dataclass(frozen=True)
+class NavigationItem:
+    """An entry of the navigation; its text is ``nav.<key>``."""
+
+    key: str
+    path: str
+    admin_only: bool = False
+
+
+NAVIGATION: Final = (
+    NavigationItem("start", "/"),
+    NavigationItem("sources", "/sources"),
+    NavigationItem("metadata", "/metadata"),
+    NavigationItem("queue", "/queue"),
+    NavigationItem("workers", "/workers", admin_only=True),
+    NavigationItem("users", "/users", admin_only=True),
+)
+
+_LONGEST_SHOWN: Final = 90  # letters of an address
+
+# StrictUndefined: a misspelt name in a template is an error, not an empty text.
+_ENVIRONMENT: Final = Environment(
+    loader=FileSystemLoader(Path(__file__).parent / "templates"),
+    autoescape=True,
+    undefined=StrictUndefined,
+    trim_blocks=True,
+    lstrip_blocks=True,
+)
+
+
+def _navigation(user: UserView | None) -> list[NavigationItem]:
+    """What ``user`` can open now; with a start password that is only the own account."""
+    if user is None or user.must_change_password:
+        return []
+    return [item for item in NAVIGATION if user.role == "admin" or not item.admin_only]
+
+
+type Relation = Literal["ago", "ahead", "since"]
+
+
+def time_words(language: Language, relation: Relation, seconds: float) -> str:
+    """A span in the reader's words: "2 minutes ago", "in 2 minutes" or "for 2 minutes"."""
+    minutes = int(seconds // 60)
+    if minutes < 1:
+        return translate(language, f"time.{relation}.now")
+    if minutes < 60:
+        return translate_count(language, f"time.{relation}.minutes", minutes)
+    if minutes < 24 * 60:
+        return translate_count(language, f"time.{relation}.hours", minutes // 60)
+    return translate_count(language, f"time.{relation}.days", minutes // (24 * 60))
+
+
+def moment_element(
+    language: Language, now: datetime, moment: datetime, *, since: bool = False
+) -> Markup:
+    """``moment`` in words, with the exact time behind it. That is in UTC, since the server does
+    not know the reader's time zone; `ui.js` does."""
+    seconds = (now - moment).total_seconds()
+    if since:
+        words = time_words(language, "since", seconds)
+    elif seconds < 0:
+        words = time_words(language, "ahead", -seconds)
+    else:
+        words = time_words(language, "ago", seconds)
+    exact = translate(
+        language,
+        "time.exact",
+        day=f"{moment:%d}",
+        month=f"{moment:%m}",
+        year=moment.year,
+        time=f"{moment:%H:%M}",
+    )
+    element = Markup('<time datetime="{}" title="{}">{}</time>')
+    return element.format(moment.isoformat(timespec="seconds"), exact, words)
+
+
+def error_text(language: Language, code: str, part: Literal["what", "do"]) -> str:
+    """What happened to a page, or what to do about it. A newer worker may send a ``code`` that
+    has no text yet."""
+    key = f"error.{code}.{part}"
+    return translate(language, key if key in CATALOGUES[language] else f"error.unknown.{part}")
+
+
+@dataclass(frozen=True)
+class Address:
+    """An address of a page, which may be any text, as it can be shown."""
+
+    text: str  # shortened in the middle
+    link: str | None  # None: nothing that a browser should open
+    shortened: bool
+
+
+def address_of(url: str) -> Address:
+    try:
+        parts = urlsplit(url)
+        safe = parts.scheme in ("http", "https") and bool(parts.hostname)
+    except ValueError:
+        safe = False
+    short = url
+    if len(url) > _LONGEST_SHOWN:
+        half = _LONGEST_SHOWN // 2
+        short = f"{url[: half + 10]}…{url[-(half - 10) :]}"
+    return Address(short, url if safe else None, short != url)
+
+
+def size_text(language: Language, size: int) -> str:
+    """The size of a file in the reader's words."""
+    for unit, bytes_ in (("GB", 1e9), ("MB", 1e6), ("KB", 1e3)):
+        if size >= bytes_:
+            return f"{format_number(language, size / bytes_, 1)} {unit}"
+    return f"{size} B"
+
+
+def warning_text(language: Language, code: str) -> str:
+    """What a worker says about a page that it has read all the same."""
+    for key in (f"record_warning.{code}", f"error.{code}.what"):
+        if key in CATALOGUES[language]:
+            return translate(language, key)
+    return translate(language, "record.other_warning", code=code)
+
+
+def license_place(language: Language, code: str) -> str:
+    """Where the worker has found the licence of a page."""
+    key = f"license_place.{code.replace('-', '_')}"
+    return translate(language, key) if key in CATALOGUES[language] else code
+
+
+def render(
+    request: Request,
+    template: str,
+    /,
+    *,
+    status_code: int = 200,
+    headers: Mapping[str, str] | None = None,
+    problem: Problem | None = None,
+    **context: Any,
+) -> Response:
+    """The page ``template`` in the language of the visitor. A ``problem`` brings its own status
+    and headers."""
+    if problem is not None:
+        status_code, headers = problem.status, problem.headers
+    language = language_of(request)
+    user = visitor(request)
+    now: datetime = request.app.state.now()
+    values = {
+        "t": partial(translate, language),
+        "tn": partial(translate_count, language),
+        "when": partial(moment_element, language, now),
+        "num": partial(format_number, language),
+        "error": partial(error_text, language),
+        "address": address_of,
+        "size": partial(size_text, language),
+        "warning": partial(warning_text, language),
+        "license_place": partial(license_place, language),
+        "lang": language,
+        "languages": LANGUAGES,
+        "user": user,
+        "navigation": _navigation(user),
+        "here": page_path(request),
+        "problem": problem,
+        **context,
+    }
+    content = _ENVIRONMENT.get_template(template).render(values)
+    return HTMLResponse(content, status_code, headers)

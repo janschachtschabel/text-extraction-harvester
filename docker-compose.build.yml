@@ -1,0 +1,47 @@
+# Builds the image from this checkout and runs it, for development and for checking a change in
+# Docker: docker compose -f docker-compose.build.yml up -d --wait --build
+# Apart from the image, the Traefik labels and their network it equals the root docker-compose.yml,
+# which runs the published image (tests/test_compose_files.py).
+
+services:
+  harvester:
+    build: .
+    image: text-extraction-harvester:dev
+    restart: unless-stopped
+    ports:
+      - "${HARVESTER_PORT:-8090}:8080"
+    # Empty means "not set": the service then uses its own default.
+    environment:
+      DOMAIN: ${DOMAIN:-}
+      SETUP_CODE: ${SETUP_CODE:-}
+      SETUP_WINDOW_MINUTES: ${SETUP_WINDOW_MINUTES:-}
+      SESSION_DAYS: ${SESSION_DAYS:-}
+      EXPORT_DAYS: ${EXPORT_DAYS:-}
+      UI_DEFAULT_LANGUAGE: ${UI_DEFAULT_LANGUAGE:-}
+      LOG_LEVEL: ${LOG_LEVEL:-}
+      LOG_FORMAT: ${LOG_FORMAT:-}
+    volumes:
+      - data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    # Time to finish what runs before Docker kills the container.
+    stop_grace_period: 30s
+    # The internal port 9090 is not published.
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9090/ready', timeout=2)"
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+
+volumes:
+  data: {}

@@ -1,0 +1,208 @@
+"""What all pages of a source have in common: the head with its state, numbers and buttons."""
+
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any, Final, Literal
+
+from starlette.requests import Request
+from starlette.responses import Response
+
+from harvester.accounts.service import UserView
+from harvester.queue.limits import RequestBudget
+from harvester.queue.store import RunView, WaitReason
+from harvester.records.service import RecordService
+from harvester.sources.discovery import DiscoveryService, DiscoveryView
+from harvester.sources.service import SourceCard, SourceService, SourceView
+from harvester.ui.forms import Problem
+from harvester.ui.i18n import CATALOGUES
+from harvester.ui.routes_workers import queue_of, workers_of
+from harvester.ui.session import see_other
+from harvester.ui.templating import render
+from harvester.workers.client import MAX_BATCH_URLS
+from harvester.workers.service import WorkerView
+
+# What a reader sees first of a source; texts `source_state.<key>`.
+type Stage = Literal[
+    "removing",
+    "removal_broken",
+    "reading",
+    "paused",
+    "searching",
+    "empty",  # no pages yet
+    "choose",  # nothing is ticked
+    "ready",  # ticked pages wait to be read for the first time
+    "read",
+]
+type Tab = Literal["pages", "metadata", "results", "runs", "settings"]
+TABS: Final[tuple[Tab, ...]] = ("pages", "metadata", "results", "runs", "settings")
+OPEN_DISCOVERY: Final = ("waiting", "running")
+
+
+def sources_of(request: Request) -> SourceService:
+    service: SourceService = request.app.state.sources
+    return service
+
+
+def discoveries_of(request: Request) -> DiscoveryService:
+    service: DiscoveryService = request.app.state.discoveries
+    return service
+
+
+def records_of(request: Request) -> RecordService:
+    service: RecordService = request.app.state.records
+    return service
+
+
+@dataclass(frozen=True)
+class MetadataNews:
+    """Why the metadata of the records are not what the source asks for now."""
+
+    stale: int  # records to compute again
+    unread: int  # records to read again, since a selector is new
+
+
+def metadata_news(request: Request, source_id: int) -> MetadataNews:
+    return MetadataNews(
+        records_of(request).stale_count(source_id),
+        sources_of(request).read_before_selectors(source_id),
+    )
+
+
+def may_change(source: SourceView, user: UserView) -> bool:
+    """Whether the user may change or remove the source, or give it another list. Everybody may
+    search, choose and read."""
+    return user.role == "admin" or not source.contract
+
+
+def is_being_removed(request: Request, source: SourceView) -> bool:
+    """Whether a removal is at work, and not one that was broken off."""
+    return source.removing_at is not None and source.id in queue_of(request).changing_sources
+
+
+def stage_of(request: Request, card: SourceCard) -> Stage:
+    if card.source.removing_at is not None:
+        return "removing" if is_being_removed(request, card.source) else "removal_broken"
+    if card.last_run is not None and card.last_run.state in ("active", "paused"):
+        return "reading" if card.last_run.state == "active" else "paused"
+    if card.running:
+        return "searching"
+    if not card.found:
+        return "empty"
+    if not card.selected:
+        return "choose"
+    return "ready" if card.unread > card.failed else "read"
+
+
+@dataclass(frozen=True)
+class SearchNews:
+    """What to say about the last search for pages."""
+
+    view: DiscoveryView
+    more_pages: bool  # it stopped at a limit, so the website may have more
+    notes: Sequence[str]  # its other warnings; texts `search_note.<code>`
+    page_errors: Sequence[str]  # of the start page: `error.<code>.what`
+    advice: str | None  # a better text than `error.<code>.do`
+    try_http: bool = False  # the website may have nothing at https://
+
+
+_UNREACHED: Final = frozenset({"connection_error", "timeout"})
+_LIMITS: Final = frozenset({"max_pages_reached", "page_limit_reached"})
+
+
+def _search_news(view: DiscoveryView | None, source: SourceView) -> SearchNews | None:
+    if view is None:
+        return None
+    is_https = (source.start_url or "").startswith("https://")
+    known = CATALOGUES["en"]
+    # That a worker allows less than was asked for matters only when it was not enough.
+    warnings = [one for one in view.warnings if one != "limits_lowered" and one not in _LIMITS]
+    advice = f"search_advice.{view.error_code}"
+    return SearchNews(
+        view,
+        "max_pages_reached" in view.warnings,
+        [one for one in view.warnings if one == "page_limit_reached"]
+        + [one for one in warnings if f"search_note.{one}" in known],
+        [one for one in warnings if f"search_note.{one}" not in known],
+        advice if advice in known else None,
+        is_https and view.error_code in _UNREACHED,
+    )
+
+
+def head_values(request: Request, source_id: int, tab: Tab) -> dict[str, Any]:
+    card = sources_of(request).card(source_id)
+    stage = stage_of(request, card)
+    search = _search_news(discoveries_of(request).latest(source_id), card.source)
+    runs: list[RunView] = []
+    if stage in ("reading", "paused"):
+        runs = queue_of(request).runs(source_id=source_id, limit=1)
+    return {
+        "card": card,
+        "source": card.source,
+        "stage": stage,
+        "search": search,
+        "searching": search is not None and search.view.state in OPEN_DISCOVERY,
+        "run": runs[0] if runs else None,
+        "fresh": max(card.unread - card.failed, 0),  # to be read for the first time
+        "tab": tab,
+        "tabs": TABS,
+    }
+
+
+def source_page(
+    request: Request, part: str, values: dict[str, Any], problem: Problem | None = None
+) -> Response:
+    """A page of a source around the template ``part``."""
+    if values["source"].removing_at is not None:
+        return see_other("/sources")
+    return render(request, "source.html", part=part, problem=problem, **values)
+
+
+# How long reading takes
+
+
+@dataclass(frozen=True)
+class Estimate:
+    pages: int
+    minutes: int  # at least
+    missing: WaitReason | None  # why no worker can do it
+
+
+def estimate(
+    request: Request,
+    card: SourceCard,
+    pages: int,
+    *,
+    per_minute: int,
+    at_once: int,
+    browser: bool,
+    contract: bool,
+) -> Estimate:
+    """The least time for ``pages`` of the selected ones. A website gets so many pages per
+    minute from every address in the internet, so the website with the most pages decides, unless
+    the workers allow too few requests for all of them."""
+    able = [one for one in workers_of(request).list_workers() if one.enabled]
+    missing: WaitReason | None = None if able else "no_worker"
+    if contract and able:
+        able = [one for one in able if one.version is None or one.can_unblock]
+        missing = None if able else "no_contract_worker"
+    if browser and able:
+        able = [one for one in able if one.version is None or one.features.browser]
+        missing = None if able else "no_browser_worker"
+    groups = len({one.group for one in able}) or 1
+    rows = sources_of(request).tree(card.source.id)
+    websites = sum(row.more or 1 for row in rows) or 1
+    # Of the largest one some may have been read already, but no more than of all together.
+    largest = max((row.selected for row in rows if not row.more), default=0)
+    largest = max(largest - (card.selected - pages), math.ceil(pages / websites))
+    minutes = largest / (per_minute * groups)
+    if able:
+        batch = min(at_once * websites, MAX_BATCH_URLS)
+        minutes = max(minutes, pages / sum(_most_pages(one, batch) for one in able))
+    return Estimate(pages, max(math.ceil(minutes), 1), missing)
+
+
+def _most_pages(worker: WorkerView, batch: int) -> float:
+    budget = RequestBudget()
+    budget.per_minute = worker.limits.rate_limit_per_minute
+    return budget.most_pages(batch)

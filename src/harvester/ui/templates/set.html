@@ -1,0 +1,31 @@
+{#- One metadata set. -#}
+{% extends "frame.html" %}
+{% from "fields.html" import form_problem %}
+{% block title %}{{ card.name }}{% endblock %}
+{% block heading %}{{ card.name }}{% endblock %}
+{% block content %}
+<p class="lead">{% if card.description %}{{ card.description }}<br>{% endif %}<a href="/metadata">{{ t("sets.back") }}</a></p>
+{% if note %}<p class="notice notice-good" role="status">{{ t("sets.note." ~ note) }}</p>{% endif %}
+{{ form_problem(problem) }}
+<section class="card set-head" aria-label="{{ t('sets.head') }}">
+  <div>
+    {% if card.builtin %}
+    <p>{{ t("sets.is_template") }}</p>
+    {% else %}
+    <p>{{ t("sets.version", number=num(view.version)) }} {{ when(view.updated_at) }}</p>
+    {% endif %}
+    {% if card.used_by %}<p class="muted">{{ t("sets.used_by", names=card.used_by) }}{% if not card.builtin %} {{ t("sets.effect") }}{% endif %}</p>{% endif %}
+  </div>
+  <div class="row">
+    {% if card.builtin %}
+    <form method="post" action="/metadata/sets/{{ view.id }}/copy"><button id="copy">{{ t("sets.copy_and_change") }}</button></form>
+    {% else %}
+    <a class="button secondary" id="settings" href="/metadata/sets/{{ view.id }}/settings">{{ t("sets.settings") }}</a>
+    {% endif %}
+    <a class="button secondary" id="export" href="/metadata/sets/{{ view.id }}/file" download>{{ t("sets.export") }}</a>
+  </div>
+</section>
+{% include "_origins_help.html" %}
+{% include "_live_fields.html" %}
+{% include "_confirm.html" %}
+{% endblock %}

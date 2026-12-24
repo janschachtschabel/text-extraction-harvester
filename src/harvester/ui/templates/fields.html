@@ -1,0 +1,87 @@
+{#- A labelled input with its hint, or with the message when the form was refused because of it. -#}
+{% macro field(name, label, problem, type="text", value="", autocomplete="off", hint="", required=true) %}
+{% set wrong = problem is not none and problem.field == name %}
+<div class="field">
+  <label for="{{ name }}">{{ label }}</label>
+  <input id="{{ name }}" name="{{ name }}" type="{{ type }}" autocomplete="{{ autocomplete }}"{% if required %} required{% endif %}
+    {%- if type == "text" %} value="{{ value }}" autocapitalize="none" spellcheck="false"{% endif %}
+    {%- if wrong %} aria-invalid="true" autofocus{% endif %}
+    {%- if wrong or hint %} aria-describedby="{{ name ~ ('-problem' if wrong else '-hint') }}"{% endif %}>
+  {% if wrong %}
+  <p class="field-problem" id="{{ name }}-problem">{{ problem.text }}</p>
+  {% elif hint %}
+  <p class="hint" id="{{ name }}-hint">{{ hint }}</p>
+  {% endif %}
+</div>
+{% endmacro %}
+
+{#- The same for several lines. -#}
+{% macro text_area(name, label, problem, value="", hint="", rows=6) %}
+{% set wrong = problem is not none and problem.field == name %}
+<div class="field">
+  <label for="{{ name }}">{{ label }}</label>
+  <textarea id="{{ name }}" name="{{ name }}" rows="{{ rows }}" autocapitalize="none" autocomplete="off" spellcheck="false"
+    {%- if wrong %} aria-invalid="true" autofocus{% endif %}
+    {%- if wrong or hint %} aria-describedby="{{ name ~ ('-problem' if wrong else '-hint') }}"{% endif %}>{{ value }}</textarea>
+  {% if wrong %}
+  <p class="field-problem" id="{{ name }}-problem">{{ problem.text }}</p>
+  {% elif hint %}
+  <p class="hint" id="{{ name }}-hint">{{ hint }}</p>
+  {% endif %}
+</div>
+{% endmacro %}
+
+{#- A few answers, one below the other: ``options`` has a value, a text and a hint for each. -#}
+{% macro radios(name, legend, options, chosen) %}
+<fieldset class="field choices">
+  <legend class="label">{{ legend }}</legend>
+  {% for value, text, hint in options %}
+  <div class="choice">
+    <input type="radio" id="{{ name }}-{{ value }}" name="{{ name }}" value="{{ value }}"{% if value == chosen %} checked{% endif %}{% if hint %} aria-describedby="{{ name }}-{{ value }}-hint"{% endif %}>
+    <label for="{{ name }}-{{ value }}">{{ text }}</label>
+    {% if hint %}<p class="hint" id="{{ name }}-{{ value }}-hint">{{ hint }}</p>{% endif %}
+  </div>
+  {% endfor %}
+</fieldset>
+{% endmacro %}
+
+{% macro checkbox(name, label, checked, hint="") %}
+<div class="choice field">
+  <input type="checkbox" id="{{ name }}" name="{{ name }}" value="on"{% if checked %} checked{% endif %}{% if hint %} aria-describedby="{{ name }}-hint"{% endif %}>
+  <label for="{{ name }}">{{ label }}</label>
+  {% if hint %}<p class="hint" id="{{ name }}-hint">{{ hint }}</p>{% endif %}
+</div>
+{% endmacro %}
+
+{#- What is wrong with the form as a whole. -#}
+{% macro form_problem(problem) %}
+{% if problem is not none and problem.field is none %}
+<p class="notice notice-error" role="alert">{{ problem.text }}</p>
+{% endif %}
+{% endmacro %}
+
+{#- One of several: ``options`` has a value and a text for each. -#}
+{% macro select(name, label, options, chosen, problem, hint="", empty=none, id=none, group="") %}
+{% set id = id or name %}
+{% set wrong = problem is not none and problem.field == name %}
+<div class="field {{ group }}">
+  <label for="{{ id }}">{{ label }}</label>
+  <select id="{{ id }}" name="{{ name }}"{% if wrong %} aria-invalid="true" autofocus{% endif %}{% if wrong or hint %} aria-describedby="{{ id ~ ('-problem' if wrong else '-hint') }}"{% endif %}>
+    {% if empty is not none %}<option value="">{{ empty }}</option>{% endif %}
+    {% for value, text in options %}
+    <option value="{{ value }}"{% if value == chosen %} selected{% endif %}>{{ text }}</option>
+    {% endfor %}
+  </select>
+  {% if wrong %}<p class="field-problem" id="{{ id }}-problem">{{ problem.text }}</p>{% elif hint %}<p class="hint" id="{{ id }}-hint">{{ hint }}</p>{% endif %}
+</div>
+{% endmacro %}
+
+{#- A file, with a check of its size before it is sent. -#}
+{% macro file_field(name, label, problem, accept, most, too_large, hint) %}
+{% set wrong = problem is not none and problem.field == name %}
+<div class="field">
+  <label for="{{ name }}">{{ label }}</label>
+  <input id="{{ name }}" name="{{ name }}" type="file" accept="{{ accept }}" data-most-bytes="{{ most }}" data-too-large="{{ too_large }}"{% if wrong %} aria-invalid="true" autofocus{% endif %} aria-describedby="{{ name }}-{{ 'problem' if wrong else 'hint' }}">
+  {% if wrong %}<p class="field-problem" id="{{ name }}-problem">{{ problem.text }}</p>{% else %}<p class="hint" id="{{ name }}-hint">{{ hint }}</p>{% endif %}
+</div>
+{% endmacro %}

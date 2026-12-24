@@ -1,0 +1,84 @@
+{#- What is known about a page, and where each value comes from. A live part while it is computed. -#}
+{% from "_value_input.html" import value_input %}
+{% macro value(texts, one) %}
+{% if not texts %}<span class="muted">{{ t("record_meta.stays_empty") }}</span>
+{% elif one.several %}<ul class="tags">{% for text in texts %}<li>{{ foreign(text) }}</li>{% endfor %}</ul>
+{% elif one.is_long %}<span class="long-value">{{ texts[0] }}</span>
+{% else %}{{ foreign(texts[0]) }}{% endif %}
+{% endmacro %}
+{% macro foreign(text) %}{% set shown = address(text) %}{% if shown.link %}<a href="{{ shown.link }}" target="_blank" rel="noopener noreferrer">{{ shown.text }}</a>{% else %}{{ text }}{% endif %}{% endmacro %}
+{% macro button(key, text, name, id) %}
+<form method="post" action="{{ path }}/reset"><input type="hidden" name="key" value="{{ key }}"><button class="link" id="{{ id }}">{{ text }}<span class="visually-hidden"> ({{ name }})</span></button></form>
+{% endmacro %}
+{% macro editor(one) %}
+<form class="correction" method="post" action="{{ path }}/correct#field-{{ one.key | urlencode }}">
+  <input type="hidden" name="key" value="{{ one.key }}">
+  {{ value_input(t, one.input, problem.text if problem and problem.field == "value" else "", hides=true) }}
+  <p class="hint">{{ t("record_meta.edit_hint") }}{% if one.chooses %} {{ t("record_meta.chooses") }}{% endif %}</p>
+  <div class="row">
+    <button id="save-value">{{ t("worker_form.save") }}</button>
+    <a class="button secondary" href="{{ path }}#field-{{ one.key | urlencode }}">{{ t("confirm.no") }}</a>
+  </div>
+</form>
+{% endmacro %}
+{% macro edit_link(one, text) %}<a class="edit-link" id="edit-{{ one.key }}" href="{{ path }}?{{ {'edit': one.key} | urlencode }}#field-{{ one.key | urlencode }}">{{ text }}<span class="visually-hidden"> ({{ one.label }})</span></a>{% endmacro %}
+{% if record.metadata.due and not edit %}
+<div hidden data-poll hx-get="{{ path }}" hx-target="#live-metadata" hx-trigger="every 2s, refresh"></div>
+{% endif %}
+<section class="card known" aria-labelledby="known-title">
+  <h2 id="known-title">{{ t("record_meta.title") }}</h2>
+  <p class="muted">{{ t("record_meta.set", name=shown.set_name, number=num(shown.version)) }}</p>
+  {% if record.metadata.due %}<p class="notice" role="status">{{ t("record_meta.due") }}</p>
+  {% elif record.metadata.stale %}<p class="notice notice-warn">{{ t("record_meta.stale") }} <a href="/sources/{{ record.source_id }}/results">{{ t("record_meta.to_results") }}</a></p>{% endif %}
+  {% for group in shown.groups %}
+  {% if group.title %}<h3>{{ group.title }}</h3>{% endif %}
+  <dl class="values">
+    {% for one in group.fields %}
+    <div id="field-{{ one.key }}">
+      <dt>{{ one.label }}</dt>
+      <dd>
+        {% if one.input %}{{ editor(one) }}
+        {% else %}
+        {% if one.goes_with %}
+        <p class="muted">{{ t("record_meta.goes_with." ~ one.goes_with, text=one.before | join(", ") | truncate(120)) }}</p>
+        <div class="whence">{{ edit_link(one, t("record_meta.enter")) }}</div>
+        {% elif one.origin %}
+        <div class="value">{{ value(one.texts, one) }}</div>
+        <div class="whence"><span class="origin origin-{{ one.origin }}">{{ t("origin_badge." ~ one.origin) }}</span>
+          {% if one.at %}<span>{{ one.by or t("record_meta.somebody") }}, {{ when(one.at) }}</span>{% elif one.detail %}<span>{{ one.detail }}</span>{% endif %}
+          {{ edit_link(one, t("record_meta.correct")) }}</div>
+        {% elif one.required %}<p><span class="pill pill-warn">{{ t("record_meta.needed") }}</span></p>{% endif %}
+        {% if one.note %}<p class="record-note">{{ t("record_note." ~ one.note_kind, text=one.note) }}</p>{% endif %}
+        {% if not one.origin %}{{ edit_link(one, t("record_meta.enter")) }}{% endif %}
+        {% if one.at %}
+        <div class="whence">
+          <span>{% if one.before_origin %}{{ t("record_meta.before", text=one.before | join(", ") | truncate(120)) }} ({{ t("origin_badge." ~ one.before_origin) }}){% else %}{{ t("record_meta.before_nothing") }}{% endif %}</span>
+          {{ button(one.key, t("record_meta.reset"), one.label, "reset-" ~ one.key) }}
+        </div>
+        {% endif %}
+        {% endif %}
+      </dd>
+    </div>
+    {% endfor %}
+  </dl>
+  {% else %}
+  {% if not record.metadata.due %}<p>{{ t("record_meta.nothing") }}</p>{% endif %}
+  {% endfor %}
+  {% if shown.empty %}
+  <details class="more" id="empty-fields"{% if shown.empty | selectattr("input") | list %} open{% endif %}>
+    <summary>{{ tn("record_meta.empty", shown.empty | length) }}</summary>
+    <dl class="values">
+      {% for one in shown.empty %}
+      <div id="field-{{ one.key }}"><dt>{{ one.label }}</dt><dd>{% if one.input %}{{ editor(one) }}{% else %}{{ edit_link(one, t("record_meta.enter")) }}{% endif %}</dd></div>
+      {% endfor %}
+    </dl>
+  </details>
+  {% endif %}
+  {% if shown.kept %}
+  <h3>{{ t("record_meta.kept") }}</h3>
+  <p class="muted">{{ t("record_meta.kept_text") }}</p>
+  <dl class="values">
+    {% for key, text in shown.kept.items() %}<div><dt>{{ key }}</dt><dd>{{ text }} {{ button(key, t("record_meta.drop"), key, "drop-" ~ loop.index) }}</dd></div>{% endfor %}
+  </dl>
+  {% endif %}
+</section>

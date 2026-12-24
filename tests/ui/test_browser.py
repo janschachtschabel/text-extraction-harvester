@@ -1,0 +1,1112 @@
+"""The pages in a real Chromium, served by the real process: the way from the first visit to a
+second user, the layout, accessibility, and what depends on the browser.
+
+``HARVESTER_CHROMIUM`` names another Chromium than the one Playwright installs.
+``HARVESTER_SCREENSHOTS`` names a folder for a picture of every page.
+"""
+
+import asyncio
+import contextlib
+import dataclasses
+import hashlib
+import os
+import re
+import socket
+import threading
+import time
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any, Final
+
+import pytest
+import uvicorn
+from fastapi import FastAPI
+from playwright.sync_api import Browser, Page, expect, sync_playwright
+
+from conftest import Clock
+from fakes.site import FakePage, FakeSite
+from fakes.worker import FakeWorker, done, failed
+from harvester.accounts.service import Language
+from harvester.app import create_public_app
+from harvester.db import Database, create_db_engine, utcnow
+from harvester.queue.dispatcher import Dispatcher
+from harvester.queue.store import QueueStore
+from harvester.secrets import SecretBox
+from harvester.settings import Settings
+from harvester.sources.models import Page as PageRow
+from harvester.sources.models import Source
+from harvester.sources.service import SourceMetadata
+from harvester.ui.i18n import LANGUAGES, translate
+from processes import environment, running, wait_for
+from queue_tools import OPTIONS, Harness, tasks_of, urls
+from ui.queue_data import fill, set_task
+from ui.source_data import (
+    SITE,
+    StubDispatcher,
+    add_discovery,
+    add_list,
+    add_records,
+    add_website,
+    article,
+    compute,
+    page_ids,
+    sources_of,
+)
+
+pytestmark = pytest.mark.browser
+
+PASSWORD = "correct horse"  # noqa: S105
+NEW = "another horse"
+AXE: Final = Path(__file__).parent / "vendor" / "axe-core-4.14.0.min.js"
+AXE_SHA256: Final = "20c09fe157a8a34a30e241aaa1fcdade657734f08ab379ecfbeb7d45cc46e878"
+_RUN_AXE: Final = """async () => {
+  const tags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "best-practice"];
+  const result = await axe.run(document, {runOnly: {type: "tag", values: tags}});
+  return result.violations.map(one => `${one.id}: ${one.nodes.map(n => n.target).join(", ")}`);
+}"""
+
+
+@pytest.fixture(scope="module")
+def chromium() -> Iterator[Browser]:
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            executable_path=os.environ.get("HARVESTER_CHROMIUM") or None,
+            # A name that is not localhost: over HTTP browsers treat it like any address.
+            args=["--host-resolver-rules=MAP harvester.test 127.0.0.1"],
+        )
+        yield browser
+        browser.close()
+
+
+@pytest.fixture
+def port(tmp_path: Path) -> Iterator[str]:
+    """The public port of a new service."""
+    env = environment(DATA_DIR=str(tmp_path / "data"))
+    with (tmp_path / "log").open("w") as log, running(env, log):
+        wait_for(env["INTERNAL_PORT"], "/ready", 200, 15)
+        yield env["PUBLIC_PORT"]
+
+
+@contextlib.contextmanager
+def browsing(
+    chromium: Browser,
+    language: Language,
+    width: int = 1440,
+    *,
+    expected: str = "status of 4",
+    **options: Any,
+) -> Iterator[Page]:
+    """A page in a new browser profile; an error in its console fails the test unless it
+    has ``expected`` in it: a refused form is an answer with a status like 422."""
+    context = chromium.new_context(
+        locale={"de": "de-DE", "en": "en-GB"}[language],
+        viewport={"width": width, "height": 844 if width < 720 else 900},
+        **options,
+    )
+    context.set_default_timeout(10_000)
+    page = context.new_page()
+    problems: list[str] = []
+    page.on("pageerror", lambda error: problems.append(str(error)))
+    page.on(
+        "console",
+        lambda message: (
+            problems.append(message.text) if message.type in ("error", "warning") else None
+        ),
+    )
+    yield page
+    context.close()
+    assert [text for text in problems if not re.search(expected, text)] == []
+
+
+def look(page: Page, name: str) -> None:
+    """Check the page as it is: nothing sticks out, and axe finds nothing. Keep a picture."""
+    size = page.viewport_size
+    assert size
+    language = page.locator("html").get_attribute("lang")
+    label = f"{language}-{size['width']}-{name}"
+    if folder := os.environ.get("HARVESTER_SCREENSHOTS"):
+        page.screenshot(path=Path(folder) / f"{label}.png", full_page=True)
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), label
+    page.evaluate(AXE.read_text("utf-8"))
+    assert page.evaluate(_RUN_AXE) == [], label
+
+
+def set_up(page: Page, origin: str) -> None:
+    page.goto(origin)
+    page.fill("#name", "jan")
+    page.fill("#password", PASSWORD)
+    page.fill("#password_repeat", PASSWORD)
+    page.locator("main button").click()
+    expect(page.locator("h1")).to_contain_text("jan")
+
+
+def log_in(page: Page, name: str, password: str) -> None:
+    page.fill("#name", name)
+    page.fill("#password", password)
+    page.locator("main button").click()
+
+
+def test_axe_is_the_published_file_and_finds_a_mistake(chromium: Browser) -> None:
+    assert hashlib.sha256(AXE.read_bytes()).hexdigest() == AXE_SHA256
+    with browsing(chromium, "en") as page:
+        page.set_content("<html lang=en><title>x</title><main><h1>x</h1><input></main></html>")
+        with pytest.raises(AssertionError, match="label"):
+            look(page, "mistake")
+
+
+@pytest.mark.parametrize("width", [1440, 390])
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_from_the_first_visit_to_a_second_user(
+    chromium: Browser, port: str, language: Language, width: int
+) -> None:
+    origin = f"http://127.0.0.1:{port}"
+
+    def text(key: str, **params: object) -> str:
+        return translate(language, key, **params)
+
+    with browsing(chromium, language, width) as page:
+        page.goto(origin)
+        expect(page).to_have_url(f"{origin}/setup")
+        expect(page.locator("h1")).to_have_text(text("setup.title"))
+        look(page, "setup")
+        set_up(page, origin)
+        look(page, "start")
+
+        page.goto(f"{origin}/users")
+        page.fill("#name", "anna")
+        page.locator(".new-user button").click()
+        expect(page.locator("h1")).to_have_text(text("handover.created_title", name="anna"))
+        page.click(f"text={text('handover.copy')}")
+        expect(page.locator("[data-copy]")).to_have_text(text("handover.copied"))
+        look(page, "start-password")
+        start = page.locator("#start-password").inner_text()
+        page.click(f"text={text('handover.back')}")
+        look(page, "users")
+        page.goto(f"{origin}/account")
+        look(page, "account")
+        page.click(f"text={text('nav.logout')}")
+
+        expect(page).to_have_url(f"{origin}/login")
+        look(page, "login")
+        page.fill("#name", "anna")
+        page.focus("#password")
+        page.keyboard.press("ControlOrMeta+v")
+        expect(page.locator("#password")).to_have_value(start)
+        page.keyboard.press("Enter")
+
+        expect(page.locator("h1")).to_have_text(text("account.must_change_title"))
+        look(page, "own-password")
+        page.fill("#current_password", start)
+        page.fill("#new_password", NEW)
+        page.fill("#password_repeat", NEW)
+        page.click(f"main button:has-text('{text('account.password_submit')}')")
+        expect(page).to_have_url(f"{origin}/")
+        expect(page.locator("h1")).to_contain_text("anna")
+        expect(page.locator("a[href='/users']")).to_have_count(0)
+        look(page, "start-user")
+
+
+@pytest.mark.parametrize("width", [1440, 768, 390, 320])
+def test_mistakes_and_error_pages(chromium: Browser, port: str, width: int) -> None:
+    origin = f"http://127.0.0.1:{port}"
+    long_name = "w" * 64
+    with browsing(chromium, "de", width) as page:
+        page.goto(origin)
+        page.fill("#name", "zwei Namen")
+        page.fill("#password", PASSWORD)
+        page.fill("#password_repeat", PASSWORD)
+        page.locator("main button").click()
+        expect(page.locator("#name")).to_be_focused()
+        look(page, "setup-mistake")
+        page.fill("#name", "jan")
+        page.fill("#password", PASSWORD)
+        page.fill("#password_repeat", NEW)
+        page.locator("main button").click()
+        expect(page.locator("#password_repeat-problem")).to_be_visible()
+        look(page, "setup-repeat-mistake")
+        set_up(page, origin)
+        page.goto(f"{origin}/users")
+        page.fill("#name", long_name)
+        page.select_option("#role", "admin")
+        page.locator(".new-user button").click()
+        page.goto(f"{origin}/users")
+        look(page, "users-long-name")
+        page.fill("#name", "JAN")
+        page.locator(".new-user button").click()
+        expect(page.locator("#name-problem")).to_be_visible()
+        look(page, "users-mistake")
+        page.goto(f"{origin}/nirgends")
+        look(page, "not-found")
+        page.locator(".user-menu button").click()
+        log_in(page, "jan", "falsch")
+        expect(page.locator("[role=alert]")).to_be_visible()
+        look(page, "login-mistake")
+
+
+def test_a_deactivation_asks_first(chromium: Browser, port: str) -> None:
+    origin = f"http://127.0.0.1:{port}"
+    with browsing(chromium, "de", 390) as page:
+        set_up(page, origin)
+        page.goto(f"{origin}/users")
+        page.fill("#name", "anna")
+        page.locator(".new-user button").click()
+        page.goto(f"{origin}/users")
+        row = page.locator("tbody tr", has_text="anna")
+        deactivate = row.get_by_role("button", name="Deaktivieren anna")
+
+        deactivate.click()
+        dialog = page.locator("#confirm")
+        expect(dialog.locator("h2")).to_have_text("anna deaktivieren?")
+        look(page, "confirm")
+        page.keyboard.press("Enter")  # the safe answer has the focus
+        expect(dialog).to_be_hidden()
+        deactivate.click()
+        page.keyboard.press("Escape")
+        expect(dialog).to_be_hidden()
+        expect(row).to_contain_text("Aktiv")
+
+        deactivate.click()
+        dialog.get_by_role("button", name="Deaktivieren").click()
+        expect(row).to_contain_text("Deaktiviert")
+        look(page, "users-deactivated")
+        row.get_by_role("button", name="Aktivieren anna").click()  # nothing to confirm
+        expect(row.get_by_role("button", name="Deaktivieren anna")).to_be_visible()
+
+
+def test_plain_http_by_address(chromium: Browser, port: str) -> None:
+    """No ``Sec-Fetch-Site``, no secure cookie and no clipboard API there."""
+    origin = f"http://harvester.test:{port}"
+    with browsing(chromium, "en") as page:
+        set_up(page, origin)
+        assert page.evaluate("[isSecureContext, typeof navigator.clipboard]") == [
+            False,
+            "undefined",
+        ]
+        page.goto(f"{origin}/users")
+        page.fill("#name", "anna")
+        page.locator(".new-user button").click()
+        page.click("text=Copy")
+        expect(page.locator("[data-copy]")).to_have_text("Copied")
+        start = page.locator("#start-password").inner_text()
+        page.locator(".user-menu button").click()
+        page.focus("#password")
+        page.keyboard.press("ControlOrMeta+v")
+        expect(page.locator("#password")).to_have_value(start)
+
+
+def test_everything_works_without_a_script(chromium: Browser, port: str) -> None:
+    origin = f"http://127.0.0.1:{port}"
+    with browsing(chromium, "en", java_script_enabled=False) as page:
+        set_up(page, origin)
+        page.goto(f"{origin}/users")
+        page.fill("#name", "anna")
+        page.locator(".new-user button").click()
+        start = page.locator("#start-password").inner_text()
+        expect(page.locator("[data-copy]")).to_be_hidden()
+        page.click("text=Back to the users")
+        row = page.locator("tbody tr", has_text="anna")
+        row.get_by_role("button", name="Deactivate").click()
+        expect(row).to_contain_text("Deactivated")
+        row.get_by_role("button", name="Activate").click()
+        page.get_by_role("button", name="Deutsch").click()
+        expect(page).to_have_url(f"{origin}/users")
+        expect(page.locator("h1")).to_have_text("Nutzer")
+        page.locator(".user-menu button").click()
+        log_in(page, "anna", start)
+        expect(page).to_have_url(re.compile("/account$"))
+
+
+# Workers and the queue
+
+
+def test_from_the_first_worker_to_a_finished_run(
+    chromium: Browser, port: str, tmp_path: Path
+) -> None:
+    """With the real dispatcher and a worker that speaks HTTP."""
+    origin = f"http://127.0.0.1:{port}"
+    pages = urls(5)
+    with FakeWorker(key="worker-key") as fake, browsing(chromium, "de") as page:
+        fake.outcomes[pages[4]] = [failed("login_required", upstream_status=200)]
+        fake.hold()
+        set_up(page, origin)
+        look(page, "start-no-worker")
+        page.click("text=Worker verbinden")
+        page.fill("#name", "Mein Worker")
+        page.fill("#base_url", fake.url)
+        page.fill("#key", "falsch")
+        page.keyboard.press("Enter")
+        expect(page.locator("#result")).to_contain_text("nimmt diesen Schlüssel nicht an")
+        look(page, "worker-form-failed")
+        page.fill("#key", "worker-key")
+        page.keyboard.press("Enter")
+        expect(page.locator("#result h2")).to_have_text("Die Verbindung klappt")
+        look(page, "worker-form-good")
+        page.get_by_role("button", name="Speichern").click()
+        expect(page.locator("#worker-1 .pill")).to_have_text("Bereit")
+
+        engine = create_db_engine(tmp_path / "data" / "harvester.db")
+        QueueStore(Database(engine), utcnow).create_run("Mein Vorgang", pages, OPTIONS)
+        engine.dispose()
+        page.locator("#worker-1-check").click()  # wakes the dispatcher, as a new run will do
+        page.click("nav >> text=Warteschlange")
+        expect(page.locator("#run-1 .counts")).to_contain_text("5 in Arbeit", timeout=20_000)
+        fake.release()
+        expect(page.locator("#run-1 .pill")).to_have_text("Fertig", timeout=30_000)
+        expect(page.locator("#live-status")).to_have_text("Mein Vorgang ist fertig.")
+        expect(page.locator("#task-5-more")).to_have_count(1, timeout=10_000)
+        expect(page.locator("tbody tr").first).to_contain_text("nur nach einer Anmeldung")
+        look(page, "queue-finished")
+
+
+@contextlib.contextmanager
+def served(app: FastAPI, dispatcher: Dispatcher | None = None) -> Iterator[str]:
+    """The app in a thread, with or without the dispatcher; yields its origin."""
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    server = uvicorn.Server(uvicorn.Config(app, log_config=None, lifespan="off"))
+
+    async def serve() -> None:
+        if dispatcher is not None:
+            dispatcher.start()
+        await server.serve(sockets=[listener])
+        if dispatcher is not None:
+            await dispatcher.stop()
+
+    thread = threading.Thread(target=lambda: asyncio.run(serve()), daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{listener.getsockname()[1]}"
+    finally:
+        server.should_exit = True
+        thread.join(10)
+
+
+@pytest.fixture
+def still(app: FastAPI, database: Database, clock: Clock) -> Iterator[tuple[FastAPI, str]]:
+    """A filled harvester without its dispatcher, so nothing changes by itself; and its origin."""
+    clock.time = utcnow()  # the browser has no other clock
+    fill(app, database, clock)
+    with served(app) as origin:
+        yield app, origin
+
+
+def enter(page: Page, app: FastAPI, origin: str, role: str = "admin") -> None:
+    """Log in without the forms, as the first admin or as a user."""
+    accounts = app.state.accounts
+    if accounts.list_users():
+        token = accounts.log_in("jan", PASSWORD, "")
+    else:
+        token = accounts.complete_setup("jan", PASSWORD, None)
+    if role == "user":
+        user, start = accounts.create_user("anna", "user")
+        token = accounts.change_password(user.id, start, NEW)
+    page.context.add_cookies([{"name": "harvester_session", "value": token, "url": origin}])
+
+
+def test_a_worker_dies_while_a_run_is_under_way(
+    chromium: Browser, database: Database, secrets: SecretBox, fast_hashing: None
+) -> None:
+    """On a clock that runs faster, since its pages go back only after a minute."""
+    harness = Harness(database, secrets, scale=30)
+    app = create_public_app(Settings(), database, secrets, now=harness.time)
+    app.state.dispatcher = harness.dispatcher
+    with (
+        harness.fake() as north,
+        harness.fake() as south,
+        served(app, harness.dispatcher) as origin,
+        browsing(chromium, "de") as page,
+    ):
+        enter(page, app, origin)
+        harness.register(north, "Nord", ip_group="north")
+        harness.register(south, "Süd", ip_group="south")
+        north.hold()
+        south.hold()
+        pages = [url for n in range(4) for url in urls(10, f"h{n}.example")]
+        run_id = harness.store.create_run("Mein Vorgang", pages, OPTIONS)
+        harness.dispatcher.wake()
+        north.wait_for(lambda: bool(north.visits))
+        south.wait_for(lambda: bool(south.visits))
+        page.goto(f"{origin}/queue")
+        expect(page.locator("#run-1 .pill")).to_have_text("Läuft")
+        expect(page.locator("#run-1 .counts")).to_contain_text("in Arbeit")
+
+        south.die()
+        north.release()
+        expect(page.locator("#run-1 .pill")).to_have_text("Fertig", timeout=40_000)
+        expect(page.locator("#run-1 .progress-text")).to_have_text("40 von 40 Seiten fertig")
+        expect(page.locator("#run-1 .counts")).to_have_text("40 gelesen")
+        assert harness.counts(run_id) == {"done": 40}
+        page.goto(f"{origin}/workers")
+        cards = page.locator("article.card")
+        expect(cards.filter(has_text="Nord").locator(".pill")).to_have_text("Bereit")
+        dead = cards.filter(has_text="Süd")
+        expect(dead.locator(".pill")).to_have_text("Nicht erreichbar")
+        expect(dead).to_contain_text("Der Worker antwortet nicht.")
+
+
+def test_the_first_run_fills_an_empty_queue(chromium: Browser, app: FastAPI, clock: Clock) -> None:
+    clock.time = utcnow()
+    with served(app) as origin, browsing(chromium, "de") as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/queue")
+        look(page, "queue-empty")
+        page.evaluate("window.sameVisit = true")
+        store = app.state.queue
+        store.create_run("Der erste", urls(3), OPTIONS)
+        expect(page.locator("#live-tasks tbody tr")).to_have_count(3, timeout=8_000)
+        expect(page.locator("#filter-run")).to_contain_text("Der erste")
+        look(page, "queue-first-run")
+
+        # From now on only the parts are live, and what somebody types stays.
+        page.fill("#filter-text", "halb getippt")
+        asked: list[str] = []
+        page.on("request", lambda one: asked.append(one.url.removeprefix(origin)))
+        store.create_run("Der zweite", urls(2), OPTIONS)
+        refresh(page)
+        expect(page.locator("#live-tasks tbody tr")).to_have_count(5)
+        expect(page.locator("#run-2")).to_be_visible()
+        page.wait_for_timeout(5_500)
+        assert set(asked) == {"/queue/runs", "/queue/tasks"}
+        expect(page.locator("#filter-text")).to_have_value("halb getippt")
+        assert page.evaluate("window.sameVisit")
+
+
+def refresh(page: Page) -> None:
+    """Do not wait for the next five seconds."""
+    with page.expect_response(re.compile("/queue/tasks|/workers/live")):
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+
+
+@pytest.mark.parametrize("width", [1440, 768, 390, 320])
+def test_the_pages_with_a_lot_in_them(
+    chromium: Browser, still: tuple[FastAPI, str], width: int
+) -> None:
+    app, origin = still
+    with browsing(chromium, "de", width) as page:
+        enter(page, app, origin)
+        page.goto(origin)
+        look(page, "start-full")
+        page.goto(f"{origin}/workers")
+        look(page, "workers")
+        page.goto(f"{origin}/workers/2/edit")
+        look(page, "worker-edit")
+        page.goto(f"{origin}/queue")
+        look(page, "queue")
+        page.goto(f"{origin}/queue?run=3&state=failed")
+        page.locator("#run-3-errors-summary").click()
+        page.locator("#task-19-summary").click()
+        look(page, "queue-errors")
+        page.goto(f"{origin}/queue?text=nirgends")
+        look(page, "queue-nothing-found")
+
+
+def test_a_refresh_does_not_disturb(
+    chromium: Browser, still: tuple[FastAPI, str], database: Database
+) -> None:
+    app, origin = still
+    waiting = [task.id for task in tasks_of(database, 3) if task.state == "queued"]
+    with browsing(chromium, "de") as page:
+        enter(page, app, origin, "user")
+        page.goto(f"{origin}/queue?run=3&state=queued")
+        rows = page.locator("tbody tr")
+        expect(rows).to_have_count(8)
+        page.locator("#run-3-errors-summary").click()
+        page.locator("#run-3-pause").focus()
+        page.fill("#filter-text", "halb getippt")
+        page.locator("#run-3-pause").focus()
+        page.evaluate("scrollTo(0, 300)")
+
+        set_task(database, waiting[0], state="done")
+        refresh(page)
+        expect(rows).to_have_count(7)
+        expect(page.locator("#run-3 .counts")).to_contain_text("15 gelesen")
+        expect(page.locator("#run-3-pause")).to_be_focused()
+        assert page.locator("#run-3-errors").get_attribute("open") is not None
+        expect(page.locator("#filter-text")).to_have_value("halb getippt")
+        assert page.evaluate("scrollY") == 300
+        assert page.url.endswith("?run=3&state=queued")
+
+        # The second step stays open, and works for the form that it was opened for.
+        page.locator("#run-3-cancel").click()
+        look(page, "queue-cancel")
+        set_task(database, waiting[1], state="done")
+        refresh(page)
+        expect(page.locator("#confirm")).to_be_visible()
+        expect(page.locator("#run-3 .counts")).to_contain_text("15 gelesen")
+        page.locator("#confirm-yes").click()
+        expect(page.locator("#run-3 .pill")).to_have_text("Abgebrochen")
+        assert page.url.endswith("?run=3&state=queued")
+
+
+def test_live_parts_by_themselves(
+    chromium: Browser, still: tuple[FastAPI, str], database: Database
+) -> None:
+    """They ask every 5 seconds, not while the tab is hidden, and leave with the login."""
+    app, origin = still
+    asked: list[float] = []
+    with browsing(chromium, "de") as page:
+        enter(page, app, origin)
+        page.on(
+            "request",
+            lambda one: asked.append(time.monotonic()) if "/queue/tasks" in one.url else None,
+        )
+        page.goto(f"{origin}/queue?state=sent")
+        page.wait_for_timeout(11_500)
+        assert len(asked) == 2
+
+        page.evaluate(
+            "Object.defineProperty(document, 'hidden', {value: true, configurable: true})"
+        )
+        page.wait_for_timeout(6_000)
+        assert len(asked) == 2
+        page.evaluate("delete document.hidden")
+
+        app.state.accounts.set_active(1, True)
+        app.state.accounts.reset_password(1)  # ends all sessions
+        page.wait_for_url(f"{origin}/login?next=%2Fqueue%3Fstate%3Dsent", timeout=8_000)
+        expect(page.locator("form[action='/login']")).to_have_count(1)
+
+
+def test_a_harvester_that_does_not_answer(chromium: Browser, still: tuple[FastAPI, str]) -> None:
+    app, origin = still
+    with browsing(chromium, "de", expected="503|htmx:(timeout|afterRequest)") as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/workers")
+        page.route("**/workers/live", lambda route: route.fulfill(status=503, body="x"))
+        refresh(page)
+        expect(page.locator("[data-stale]")).to_be_visible()
+        expect(page.locator("#worker-1")).to_be_visible()
+        page.unroute("**/workers/live")
+        refresh(page)
+        expect(page.locator("[data-stale]")).to_be_hidden()
+
+        # It takes the request, but never answers.
+        assert page.evaluate("htmx.config.timeout") == 10_000
+        page.evaluate("htmx.config.timeout = 300")
+        page.route("**/workers/live", lambda _: None)
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        expect(page.locator("[data-stale]")).to_be_visible()
+
+
+def test_the_queue_without_a_script(chromium: Browser, still: tuple[FastAPI, str]) -> None:
+    app, origin = still
+    with browsing(chromium, "de", java_script_enabled=False) as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/queue")
+        page.select_option("#filter-state", "failed")
+        page.click("text=Filtern")
+        expect(page.locator("tbody tr")).to_have_count(9)
+        page.locator("#run-3-cancel").click()
+        expect(page.locator("h1")).to_have_text("Lernportal Mathematik abbrechen?")
+        page.click("text=Vorgang abbrechen")
+        expect(page.locator("#run-3 .pill")).to_have_text("Abgebrochen")
+        assert "state=failed" in page.url
+        page.goto(f"{origin}/workers")
+        page.locator("#worker-3-remove").click()
+        page.click("main button")
+        expect(page.locator("#worker-3")).to_have_count(0)
+
+
+# Sources
+
+
+@pytest.fixture
+def school_worker() -> Iterator[FakeWorker]:
+    """A worker, and a website with two parts for it to find."""
+    sitemap = f"{SITE}sitemap.xml"
+    found = {f"{SITE}mathe/{n}": f"Aufgabe {n}: Brüche kürzen und erweitern" for n in range(1, 31)}
+    found |= {f"{SITE}mathe/archiv/{n}": f"Alte Aufgabe {n}" for n in range(1, 6)}
+    found |= {f"{SITE}schule/{n}": f"Neues aus der Schule {n}" for n in range(1, 9)}
+    says = {
+        **{"description": "Übungen mit Lösungen.", "keywords": ["Brüche", "Kürzen"]},
+        **{"authors": ["Ada Weber"], "site_name": "Die Schule am See"},
+        "license": {"id": "CC-BY-SA-4.0", "source": "json-ld", "confidence": "high"},
+        "lrmi": {"learningResourceType": "Arbeitsblatt", "educationalLevel": "Klasse 6"},
+    }
+    with FakeWorker() as worker:
+        for url, title in found.items():
+            worker.outcomes[url] = [done(title=title, metadata=says)]
+        worker.sites["school.example"] = FakeSite(
+            {SITE: FakePage("Die Schule am See")},
+            listed=[sitemap],
+            sitemaps={sitemap: [{"loc": url, "title": title} for url, title in found.items()]},
+        )
+        yield worker
+
+
+def connect(page: Page, origin: str, worker: FakeWorker) -> None:
+    page.goto(f"{origin}/workers/new")
+    page.fill("#name", "Mein Worker")
+    page.fill("#base_url", worker.url)
+    page.fill("#key", worker.key)
+    page.locator("button[value=check]").click()
+    page.locator("main button:not(.secondary)[value=save]").click()
+    expect(page.locator("#worker-1 .pill-good")).to_be_visible()
+
+
+@pytest.mark.parametrize(("width", "language"), [(1440, "de"), (390, "en"), (390, "de")])
+def test_from_an_address_to_a_file(
+    chromium: Browser, port: str, school_worker: FakeWorker, language: Language, width: int
+) -> None:
+    """The whole way of v0.1, by clicks alone."""
+    origin = f"http://127.0.0.1:{port}"
+    with browsing(chromium, language, width) as page:
+        set_up(page, origin)
+        connect(page, origin, school_worker)
+        page.goto(origin)
+        look(page, "start-ready")
+        page.click("main a[href='/sources/new']")
+        look(page, "source-new")
+        page.fill("#start_url", "school.example")
+        page.keyboard.press("Enter")
+
+        expect(page.locator("#search-result")).to_be_visible(timeout=30_000)
+        expect(page.locator(".node-name").nth(1)).to_have_text("mathe")
+        look(page, "source-found")
+        maths = page.locator(".node", has_text="mathe").last
+        page.get_by_role("checkbox", name=re.compile(r"(Read|lesen).*mathe|mathe.*lesen")).click()
+        expect(page.locator("#source-start")).to_contain_text("35")
+        maths.locator("summary").first.click()
+        page.get_by_role("checkbox", name=re.compile("archiv")).click()
+        expect(page.locator("#source-start")).to_contain_text("30")
+        expect(page.get_by_role("checkbox", name=re.compile("archiv"))).to_be_visible()
+        look(page, "source-chosen")
+
+        page.click("#source-start")
+        page.get_by_label("WLO Bas").first.check()
+        expect(page.locator("#live-fields [name=shown_set]")).to_have_value("2")
+        look(page, "source-step-metadata")
+        page.click("#metadata-save")
+        expect(page.locator("#live-estimate")).to_contain_text("30")
+        look(page, "source-start")
+        page.locator("#more summary").click()
+        page.fill("#pages_per_minute", "6000")
+        look(page, "source-start-more")
+        page.locator("#start-submit").click()
+        expect(page.locator("#run-1 .pill")).to_have_text(
+            translate(language, "run_state.finished"), timeout=40_000
+        )
+        look(page, "source-runs")
+        page.click("#tab-results")
+        look(page, "source-results")
+        page.locator(".order button").click()
+        with page.expect_download() as download:
+            page.locator(".files a.button").click()
+        assert download.value.path().read_bytes().startswith(b"\xef\xbb\xbf")
+        look(page, "source-files")
+        page.locator("#records table a").first.click()
+        look(page, "record")
+
+
+def test_a_file_becomes_a_source(chromium: Browser, port: str, tmp_path: Path) -> None:
+    table = tmp_path / "Meine Links.csv"
+    lines = "".join(f"Aufgabe {n};https://a.example/{n};Mathe\n" for n in range(1, 41))
+    table.write_text(f"Titel;Adresse;Fach\n{lines}", "utf-8")
+    origin = f"http://127.0.0.1:{port}"
+    for script in (True, False):
+        with browsing(chromium, "de", 390, java_script_enabled=script) as page:
+            if script:
+                set_up(page, origin)
+            else:
+                page.goto(origin)
+                log_in(page, "jan", PASSWORD)
+            page.goto(f"{origin}/sources/new")
+            page.locator("#with-list summary").click()
+            if script:
+                look(page, "source-new-list")
+            page.set_input_files("#file", table)
+            page.locator("#with-list button").click()
+            expect(page.locator("h1")).to_have_text("Stimmt das so?")
+            if script:
+                look(page, "source-columns")
+            page.locator("main form button").first.click()
+            expect(page.locator("#source-start")).to_contain_text("40 Seiten")
+            if script:
+                look(page, "source-from-file")
+            page.click("#source-start")
+            page.get_by_label("WLO Basis", exact=True).check()
+            if script:
+                expect(page.locator("#columns .fold-count")).to_have_text("2 von 2 zugeordnet")
+                page.locator("#columns summary").click()
+                look(page, "source-step-columns")
+            else:
+                page.click("text=Felder dieses Sets zeigen")
+                expect(page.locator("#columns .fold-count")).to_have_text("2 von 2 zugeordnet")
+            page.click("#metadata-save")
+            expect(page.locator("#start-submit")).to_be_visible()
+
+
+@pytest.fixture
+def school(app: FastAPI, database: Database, clock: Clock) -> Iterator[tuple[FastAPI, str, int]]:
+    """A website that somebody has read a part of, without anything at work."""
+    clock.time = utcnow()
+    app.state.accounts.complete_setup("jan", PASSWORD, None)
+    source_id = add_website(app, database, name="Schule am See")
+    sources_of(app).decide_node(source_id, "school.example/articles/", "", True)
+    sources_of(app).decide_node(source_id, "school.example/articles/old/", "", False)
+    add_records(database, clock, source_id, [f"{SITE}articles/{n}" for n in range(1, 56)])
+    warnings = ["max_pages_reached", "limits_lowered", "links_truncated"]
+    add_discovery(database, clock, source_id, found=67, added=67, blocked=3, warnings=warnings)
+    with served(app) as origin:
+        yield app, origin, source_id
+
+
+def test_the_tree_stays_as_it_is(
+    chromium: Browser, school: tuple[FastAPI, str, int], database: Database, clock: Clock
+) -> None:
+    app, origin, source_id = school
+    folders = [f"{SITE}part-{n}/{m}" for n in range(40) for m in range(2)]
+    with database.write() as session:
+        news = [dataclasses.replace(article(0), url=url, title=None) for url in folders]
+        sources_of(app).add_found(session, source_id, news)
+    with browsing(chromium, "de") as page:
+        enter(page, app, origin, "user")
+        page.goto(f"{origin}/sources/{source_id}")
+        look(page, "source-many-parts")
+        old = page.get_by_role("checkbox", name=re.compile("old"))
+        expect(old).to_have_count(0)
+        page.locator("summary", has_text="articles").click()
+        expect(old).to_have_attribute("aria-checked", "false")
+        rows = page.locator("#tree-rows")
+        rows.evaluate("one => one.scrollTop = 400")
+        page.evaluate("scrollTo(0, 150)")
+
+        # A tick far below changes the counters, and nothing else moves.
+        last = page.get_by_role("checkbox", name=re.compile("part-7$|part-7 "))
+        last.click()
+        expect(last).to_have_attribute("aria-checked", "true")
+        expect(last).to_be_focused()
+        expect(page.locator("#source-start")).to_contain_text("7 Seiten")
+        expect(old).to_have_count(1)
+        assert page.locator("summary", has_text="articles").is_visible()
+        page.keyboard.press("Space")
+        expect(last).to_have_attribute("aria-checked", "false")
+
+        # Neither does a refresh while the search goes on.
+        add_discovery(database, clock, source_id, state="running", finished_at=None, found=90)
+        page.reload()
+        page.locator("summary", has_text="articles").click()
+        expect(old).to_have_count(1)
+        rows.evaluate("one => one.scrollTop = 300")
+        with database.write() as session:
+            more = [dataclasses.replace(article(0), url=f"{SITE}articles/new/{n}") for n in (1, 2)]
+            sources_of(app).add_found(session, source_id, more)
+        expect(page.get_by_role("checkbox", name=re.compile(r"\bnew\b"))).to_have_count(
+            1, timeout=8_000
+        )
+        expect(old).to_have_count(1)
+        assert rows.evaluate("one => one.scrollTop") == 300
+        look(page, "source-searching")
+
+        # A closed branch stays closed.
+        page.locator("summary", has_text="articles").click()
+        expect(old).to_be_hidden()
+        page.wait_for_timeout(5_500)
+        expect(old).to_be_hidden()
+
+        # The number shows its pages, and a filter narrows them; the address says so.
+        page.get_by_role("link", name=re.compile("Seiten.*articles")).click()
+        expect(page.locator("#pages-title")).to_contain_text("articles")
+        page.fill("#filter-text", "articles/5")
+        page.keyboard.press("Enter")
+        expect(page.locator(".page-title")).to_have_count(11)
+        assert "text=articles%2F5" in page.url
+        page.locator("#leave-all").click()
+        expect(page.locator(".page-table [aria-checked=true]")).to_have_count(0)
+        page.reload()
+        expect(page.locator(".page-title")).to_have_count(11)
+
+
+@pytest.mark.parametrize("width", [1440, 768, 390, 320])
+def test_the_pages_of_a_source(
+    chromium: Browser, school: tuple[FastAPI, str, int], database: Database, width: int
+) -> None:
+    app, origin, source_id = school
+    base = f"{origin}/sources/{source_id}"
+    long_name = f"https://sehr-lange-adresse-ohne-ende.example/{'wort-' * 40}ende"
+    add_list(app, [long_name], "Eine sehr lange Bezeichnung für eine kleine Liste " * 2)
+    broken = add_website(app, database, name="Kaputt")
+    with database.write() as session:
+        removing = session.get(Source, broken)
+        assert removing
+        removing.removing_at = utcnow()
+        ids = page_ids(database, source_id)
+        failed_page = session.get(PageRow, ids[f"{SITE}articles/1"])
+        assert failed_page
+        failed_page.read_state, failed_page.error_code = "failed", "timeout"
+    with browsing(chromium, "de", width) as page:
+        enter(page, app, origin)
+        page.goto(origin)
+        look(page, "start-with-sources")
+        page.goto(f"{origin}/sources")
+        look(page, "sources")
+        page.goto(base)
+        page.locator("#search-result-summary").click()
+        look(page, "source")
+        page.goto(f"{base}?show=failed")
+        look(page, "source-failed-pages")
+        page.goto(f"{base}?node=school.example%2Fabout%2F")
+        look(page, "source-one-folder")
+        page.goto(f"{base}/results")
+        page.locator("#file-options summary").click()
+        look(page, "results")
+        page.locator("#records table a").first.click()
+        look(page, "result")
+        page.goto(f"{base}/settings")
+        look(page, "settings")
+        page.locator("#remove").click()
+        look(page, "remove")
+        page.goto(f"{origin}/sources/{source_id + 1}")
+        look(page, "source-long-address")
+
+
+@pytest.mark.parametrize(
+    ("width", "language"), [(1440, "de"), (768, "en"), (390, "de"), (320, "en")]
+)
+def test_the_metadata_of_a_source(
+    chromium: Browser, school: tuple[FastAPI, str, int], language: Language, width: int
+) -> None:
+    """The tab with a value for all pages and a place on the page, tried there; then the list with
+    columns of its own, and a page with a correction."""
+    app, origin, source_id = school
+    app.state.accounts.set_language(1, language)
+    app.state.dispatcher = StubDispatcher(f1="Ada Weber")
+    templates = app.state.metadata.list_sets()
+    sources_of(app).start_run(source_id, 1, only_unread=True)
+    sources_of(app).change_metadata(source_id, SourceMetadata(templates[1].id), 1)
+    compute(app)
+    base = f"{origin}/sources/{source_id}"
+
+    def text(key: str, **params: object) -> str:
+        return translate(language, key, **params)
+
+    with browsing(chromium, language, width) as page:
+        enter(page, app, origin)
+        page.goto(f"{base}/metadata")
+        page.locator("#fixed summary").click()
+        page.select_option("#new_fixed", "ccm:educationalcontext")
+        page.click("#add_fixed")
+        first = page.locator("[name='fixed/ccm:educationalcontext']").first
+        expect(first).to_be_visible()
+        if first.get_attribute("type") == "checkbox":
+            first.check()
+        else:
+            first.select_option(index=2)
+        page.locator("#selectors summary").click()
+        page.select_option("#new_selector", "cm:author")
+        page.click("#add_selector")
+        page.fill("[id='css/cm:author']", ".by")
+        page.click("#test")
+        expect(page.locator(".found")).to_contain_text("Ada Weber")
+        look(page, "metadata-tab")
+        page.click("#metadata-save")
+        expect(page.locator("#stale")).to_contain_text("55")
+        expect(page.locator("#read-again")).to_contain_text("55")
+        look(page, "metadata-saved")
+
+        page.click("#recompute")
+        compute(app)
+        page.reload()
+        page.locator("#more-columns summary").click()
+        for number, key in enumerate(("cclom:general_keyword", "ccm:educationalcontext"), 1):
+            page.select_option(f"#column-{number}", key)
+        page.locator("#more-filters summary").click()
+        page.select_option("#filter-field", "ccm:taxonid")
+        expect(page.locator("#words option")).not_to_have_count(0)
+        page.select_option("#filter-field", "")
+        page.locator(".filter-actions button").click()
+        expect(page.locator("#records table td.cell")).to_have_count(100)
+        look(page, "results-columns")
+
+        page.locator("#records table a").first.click()
+        look(page, "record-metadata")
+        page.locator("[id='edit-cclom:general_keyword']").click()
+        page.fill("#value", "eins\nzwei")
+        look(page, "record-edit")
+        page.click("#save-value")
+        words = page.locator("[id='field-cclom:general_keyword']")
+        expect(words).to_contain_text(text("origin_badge.manual"))
+        page.locator("#empty-fields summary").click()
+        page.locator("[id='edit-ccm:taxonid']").click()
+        page.locator("#value").select_option(index=3)
+        page.click("#save-value")
+        expect(page.locator("[id='field-ccm:taxonid']")).to_contain_text("jan")
+        look(page, "record-corrected")
+
+
+def test_a_source_is_deleted_after_a_question(
+    chromium: Browser, school: tuple[FastAPI, str, int]
+) -> None:
+    app, origin, source_id = school
+    with browsing(chromium, "de") as page:
+        enter(page, app, origin, "user")
+        page.goto(f"{origin}/sources/{source_id}/settings")
+        page.locator("#remove").click()
+        expect(page.locator("#confirm h2")).to_have_text("Schule am See löschen?")
+        page.locator("#confirm-yes").click()
+        expect(page.locator(".notice-good")).to_have_text("Die Quelle ist gelöscht.")
+        look(page, "sources-empty")
+
+
+def test_the_tree_without_a_script(chromium: Browser, school: tuple[FastAPI, str, int]) -> None:
+    app, origin, source_id = school
+    with browsing(chromium, "en", java_script_enabled=False) as page:
+        enter(page, app, origin, "user")
+        page.goto(f"{origin}/sources/{source_id}")
+        page.locator("summary", has_text="articles").click()
+        page.locator("a", has_text=re.compile("^Open$")).first.click()
+        old = page.get_by_role("checkbox", name=re.compile("old"))
+        expect(old).to_have_attribute("aria-checked", "false")
+        old.click()
+        expect(old).to_have_attribute("aria-checked", "true")
+        expect(page.locator("#source-start")).to_contain_text("10 pages")
+        page.fill("#filter-text", "articles/6")
+        page.locator("#filter-submit").click()
+        expect(page.locator(".page-title")).to_have_count(2)
+        page.locator("#take-all").click()
+        expect(page.locator(".page-title")).to_have_count(2)
+        page.goto(f"{origin}/sources/{source_id}/results")
+        page.locator(".order button").click()
+        expect(page.locator(".files li")).to_have_count(1)
+
+
+# Metadata
+
+
+@pytest.fixture
+def sets(app: FastAPI, clock: Clock) -> Iterator[tuple[FastAPI, str]]:
+    clock.time = utcnow()
+    app.state.accounts.complete_setup("jan", PASSWORD, None)
+    with served(app) as origin:
+        yield app, origin
+
+
+@pytest.mark.parametrize(("width", "language"), [(1440, "de"), (390, "de"), (390, "en")])
+def test_a_set_from_a_template(
+    chromium: Browser, sets: tuple[FastAPI, str], language: Language, width: int
+) -> None:
+    """The usual way: copy, switch off, move, change a field; with an extension and its parts."""
+    app, origin = sets
+    app.state.accounts.set_language(1, language)
+
+    def text(key: str, **params: object) -> str:
+        return translate(language, key, **params)
+
+    with browsing(chromium, language, width) as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/metadata")
+        look(page, "sets")
+        page.goto(f"{origin}/metadata/sets/3?open=event")
+        look(page, "set-template")
+        page.goto(f"{origin}/metadata/sets/3/field?at=event/schema:location")
+        look(page, "field-template")
+        page.goto(f"{origin}/metadata")
+        page.locator("#set-3 button").click()
+        expect(page.locator("h1")).to_have_text(
+            text("sets.copy_name", name=text("set_template.wlo_full.name"))
+        )
+        look(page, "set-copied")
+
+        page.evaluate("window.sameVisit = true")
+        rows = page.locator(".field-list").nth(1).locator("li[id]")
+        subject = page.locator('[id="field---ccm:taxonid"]')
+        tick = subject.get_by_role("checkbox")
+        tick.click()
+        expect(tick).to_have_attribute("aria-checked", "false")
+        expect(tick).to_be_focused()
+        subject.locator(".arrow-down").click()
+        expect(rows.nth(1)).to_have_id("field---ccm:taxonid")
+        expect(subject.locator(".arrow-down")).to_be_focused()
+        assert page.evaluate("window.sameVisit")
+
+        page.locator("a", has_text=re.compile("^(Veranstaltung|Event)$")).click()
+        expect(page.locator('[id="field-event-schema:location"]')).to_be_visible()
+        page.locator("#origins-help summary").click()
+        look(page, "set-extension")
+        page.locator('[id="field-event-schema:location-link"]').click()
+        look(page, "field-parts")
+        page.goto(f"{origin}/metadata/sets/4/field?at=-/cclom:title")
+        expect(page.locator("#vocabulary")).to_be_hidden()
+        page.select_option("#type", "vocabulary")
+        expect(page.locator("#vocabulary")).to_be_visible()
+        look(page, "field-list-missing")
+        page.locator("#save").click()
+        expect(page.locator("#vocabulary-problem")).to_be_visible()
+        look(page, "field-mistake")
+        page.goto(f"{origin}/metadata/sets/4/field?at=-/cclom:title")
+        page.locator("#more summary").click()
+        look(page, "field")
+        page.goto(f"{origin}/metadata/sets/4/settings")
+        look(page, "set-settings")
+        page.locator("#remove").click()
+        look(page, "set-remove")
+        page.goto(f"{origin}/metadata/new")
+        look(page, "set-new")
+        page.goto(f"{origin}/metadata")
+        look(page, "sets-own")
+
+
+@pytest.mark.parametrize("width", [1440, 390])
+def test_a_list_of_values(chromium: Browser, sets: tuple[FastAPI, str], width: int) -> None:
+    app, origin = sets
+    with browsing(chromium, "de", width) as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/metadata/lists")
+        look(page, "lists")
+        page.locator("main a", has_text=re.compile("^Fach$")).click()
+        look(page, "list-template")
+        page.locator("#copy").click()
+        look(page, "list-copied")
+        page.goto(f"{origin}/metadata/lists/new")
+        look(page, "list-new")
+        page.fill("#name", "Schularten")
+        page.fill("#text", "Grundschule\nGymnasium\nMethode, Konzept")
+        page.locator("main button").click()
+        expect(page.locator("tbody tr")).to_have_count(3)
+        page.locator("tbody a").first.click()
+        page.fill("#synonyms", "Primarschule")
+        page.locator("#more summary").click()
+        look(page, "entry")
+        page.locator("#save").click()
+        expect(page.locator("tbody tr").first).to_contain_text("Primarschule")
+        look(page, "list")
+        page.locator("#more-entries").click()
+        look(page, "list-more")
+        page.goto(page.url.replace("/upload", "/settings"))
+        look(page, "list-settings")
+
+
+def test_a_set_without_a_script(chromium: Browser, sets: tuple[FastAPI, str]) -> None:
+    app, origin = sets
+    app.state.accounts.set_language(1, "en")
+    fields = f"{origin}/metadata/sets/4"
+
+    def yes() -> None:
+        page.get_by_role("button", name=re.compile("^(Delete|Remove)")).last.click()
+
+    with browsing(chromium, "en", java_script_enabled=False) as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/metadata")
+        page.locator("#set-3 button").click()
+        subject = page.locator('[id="field---ccm:taxonid"]')
+        subject.get_by_role("checkbox").click()
+        expect(subject.get_by_role("checkbox")).to_have_attribute("aria-checked", "false")
+        subject.locator(".arrow-down").click()
+        page.locator('[id="field---cclom:title-link"]').click()
+        page.fill("#label_en", "Headline")
+        page.locator("#save").click()
+        expect(page.locator('[id="field---cclom:title-link"]')).to_have_text("Headline")
+        page.locator('[id="field---cclom:title-link"]').click()
+        page.locator("#remove").click()
+        yes()
+        expect(page.locator('[id="field---cclom:title"]')).to_have_count(0)
+        page.locator("a", has_text=re.compile("^Event$")).click()
+        page.locator('form[action$="/extension/remove"] button').click()
+        yes()
+        expect(page.locator("a", has_text=re.compile("^Event$"))).to_have_count(0)
+        assert page.url.startswith(fields)
+        page.goto(f"{fields}/settings")
+        page.locator("#remove").click()
+        yes()
+        expect(page.locator("#set-3")).to_be_visible()
+        assert len(app.state.metadata.list_sets()) == 3

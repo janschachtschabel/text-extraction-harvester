@@ -1,0 +1,391 @@
+"""The queue as all users see and steer it."""
+
+import re
+from datetime import timedelta
+from urllib.parse import quote
+
+import pytest
+from fastapi import FastAPI
+from starlette.testclient import TestClient
+
+from conftest import Clock
+from harvester.accounts.service import AccountService
+from harvester.db import Database
+from harvester.queue.dispatcher import Dispatcher
+from harvester.queue.models import SitePause
+from harvester.queue.store import QueueStore, TaskFilter
+from harvester.sources.errors import SourceBusyError
+from harvester.ui.i18n import CATALOGUES
+from harvester.workers.service import CheckResult
+from queue_tools import OPTIONS, ready_worker, urls
+from ui.conftest import browse, text_of
+from ui.queue_data import LONG_URL, fill, queue_of, set_task, workers_of
+
+HTMX = {"hx-request": "true"}
+
+
+@pytest.fixture
+def queue(app: FastAPI) -> QueueStore:
+    return queue_of(app)
+
+
+@pytest.fixture
+def wakes(monkeypatch: pytest.MonkeyPatch) -> list[bool]:
+    """One entry for every call of ``Dispatcher.wake``."""
+    calls: list[bool] = []
+    monkeypatch.setattr(Dispatcher, "wake", lambda _: calls.append(True))
+    return calls
+
+
+@pytest.fixture
+def full(app: FastAPI, database: Database, clock: Clock) -> None:
+    fill(app, database, clock)
+
+
+def run_card(page: str, run_id: int) -> str:
+    found = re.search(rf'<article[^>]*id="run-{run_id}".*?</article>', page, re.DOTALL)
+    assert found, run_id
+    return text_of(found[0])
+
+
+def rows(page: str) -> list[str]:
+    body = page.partition("<tbody")[2].partition("</tbody>")[0]
+    return [text_of(row) for row in re.findall(r"<tr\b.*?</tr>", body, re.DOTALL)]
+
+
+# The runs
+
+
+def test_an_empty_queue(ben: TestClient) -> None:
+    page = text_of(ben.get("/queue").text)
+    assert "nothing to do" in page
+
+
+def test_the_runs(full: None, ben: TestClient) -> None:
+    page = ben.get("/queue").text
+
+    active = run_card(page, 3)
+    assert "Lernportal Mathematik Running" in active
+    assert "21 of 35 pages finished" in active
+    for text in ("14 read", "7 not read", "6 in work", "8 waiting"):
+        assert text in active
+    assert re.search(r'<progress[^>]*max="35"[^>]*value="21"', page)
+    paused = run_card(page, 2)
+    assert "Somebody has paused this run" in paused
+    assert "Go on" in paused
+    assert "Finished" in run_card(page, 1)
+    assert "1 read in part" in run_card(page, 1)
+
+
+def test_why_nothing_moves(
+    app: FastAPI, anna: TestClient, ben: TestClient, queue: QueueStore, database: Database
+) -> None:
+    workers = workers_of(app)
+    queue.create_run("R", urls(2), OPTIONS)
+
+    def why(client: TestClient = ben) -> str:
+        return run_card(client.get("/queue").text, 1)
+
+    assert "no worker" in why()
+    assert "Tell an admin" in why()
+    assert "To the workers" in why(anna)
+    worker = ready_worker(workers, unblock=False)
+    assert "next pages are about to start" in why()
+    queue.create_run("C", urls(1), OPTIONS, contract=True)
+    assert "full extraction" in run_card(ben.get("/queue").text, 2)
+    workers.record_check(worker.id, CheckResult(error="unreachable"))
+    assert "No worker is ready" in why()
+
+
+def test_a_break_of_a_website(
+    app: FastAPI, ben: TestClient, queue: QueueStore, database: Database, clock: Clock
+) -> None:
+    ready_worker(workers_of(app))
+    queue.create_run("R", urls(1), OPTIONS)
+    until = clock() + timedelta(minutes=5, seconds=10)
+    with database.write() as session:
+        session.add(SitePause(host="example.org", until=until, step=1))
+    page = ben.get("/queue").text
+    assert "example.org has asked for a break. It goes on in 5 minutes ." in run_card(page, 1)
+    assert 'title="2026-12-24, 10:35 UTC">in 5 minutes</time>' in page
+
+
+def test_a_wait_for_the_next_attempt(
+    app: FastAPI, ben: TestClient, queue: QueueStore, database: Database, clock: Clock
+) -> None:
+    ready_worker(workers_of(app))
+    queue.create_run("R", urls(1), OPTIONS)
+    start = clock()
+    clock.advance(minutes=-2)
+    set_task(database, 1, not_before=start, error_code="timeout", attempts=1)
+
+    page = ben.get("/queue").text
+    assert "tried again. It goes on in 2 minutes ." in run_card(page, 1)
+    assert "Next attempt in 2 minutes" in rows(page)[0]
+    assert "took too long" in rows(page)[0]
+
+
+# Steering
+
+
+def test_pause_resume_cancel(ben: TestClient, queue: QueueStore, wakes: list[bool]) -> None:
+    queue.create_run("R", urls(2), OPTIONS)
+    data = {"next": "/queue?run=1"}
+
+    answer = ben.post("/queue/runs/1/pause", data=data)
+    assert (answer.status_code, answer.headers["location"]) == (303, "/queue?run=1")
+    assert queue.runs()[0].state == "paused"
+    ben.post("/queue/runs/1/resume", data=data)
+    assert queue.runs()[0].state == "active"
+
+    answer = ben.post("/queue/runs/1/cancel", data=data | {"sure": ""})
+    assert answer.status_code == 200
+    assert "Cancel R?" in text_of(answer.text)
+    assert 'value="/queue?run=1"' in answer.text
+    assert queue.runs()[0].state == "active"
+    ben.post("/queue/runs/1/cancel", data=data | {"sure": "yes"})
+    assert queue.runs()[0].state == "cancelled"
+    assert len(wakes) == 3
+
+
+def test_retry(full: None, ben: TestClient, queue: QueueStore, wakes: list[bool]) -> None:
+    def failed() -> int:
+        return queue.runs(run_id=3)[0].counts["failed"]
+
+    (task, *_) = queue.tasks(TaskFilter(run_id=3, error_code="bot_protection")).items
+    assert failed() == 7
+    ben.post("/queue/runs/3/retry", data={"task": str(task.id)})
+    assert failed() == 6
+    ben.post("/queue/runs/3/retry", data={"error": "timeout"})
+    assert failed() == 4
+    answer = ben.post("/queue/runs/3/retry", data={"next": "/queue?state=failed"})
+    assert failed() == 0
+    assert answer.headers["location"] == "/queue?state=failed"
+    assert len(wakes) == 4 - 1
+    assert ben.post("/queue/runs/3/retry", data={"task": "x"}).status_code == 422
+
+
+def test_a_retry_while_the_source_is_in_use(
+    full: None, ben: TestClient, queue: QueueStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def busy(*_args: object) -> int:
+        raise SourceBusyError
+
+    monkeypatch.setattr(queue, "retry_failed", busy)
+    answer = ben.post("/queue/runs/3/retry", data={})
+    assert answer.status_code == 409
+    assert CATALOGUES["en"]["problem.source_busy"] in answer.text
+
+
+def test_a_cancelled_run_offers_no_retry(
+    full: None, anna: TestClient, ben: TestClient, queue: QueueStore
+) -> None:
+    queue.cancel(3)
+    page = ben.get("/queue?run=3&state=failed").text
+    assert len(rows(page)) == 7
+    assert not re.search(r'id="task-\d+-retry"', page)
+    assert re.search(r'id="task-\d+-retry"', ben.get("/queue?run=2&state=failed").text)
+    assert "2 pages could not be read" in text_of(anna.get("/").text)
+
+    # An open page may still have the button.
+    data = {"task": "19", "next": "/queue?run=3&state=failed"}
+    answer = ben.post("/queue/runs/3/retry", data=data)
+    assert answer.headers["location"] == "/queue?run=3&state=failed&note=no_retry"
+    page = ben.get(answer.headers["location"]).text
+    assert "No page is tried again" in text_of(page)
+    assert "note=" not in page
+    assert ben.post("/queue/runs/3/retry", data={}).headers["location"] == "/queue?note=no_retry"
+    assert "No page is tried again" not in text_of(ben.get("/queue?note=x").text)
+
+
+def test_a_run_that_does_not_exist(ben: TestClient) -> None:
+    for run_id in ("9", "x", "9" * 40):
+        for action in ("pause", "resume", "cancel", "retry"):
+            answer = ben.post(f"/queue/runs/{run_id}/{action}", data={"sure": "yes"})
+            assert answer.status_code == 404
+
+
+def test_no_way_out(ben: TestClient, queue: QueueStore) -> None:
+    queue.create_run("R", urls(2), OPTIONS)
+    for target in ("//evil.example", "https://evil.example", "/users", ""):
+        answer = ben.post("/queue/runs/1/pause", data={"next": target})
+        assert answer.headers["location"] == "/queue"
+
+
+# The pages
+
+
+def test_filters_in_the_address(full: None, anna: TestClient) -> None:
+    def found(query: str) -> list[str]:
+        return rows(anna.get(f"/queue?{query}").text)
+
+    assert len(found("run=3")) == 35
+    assert len(found("run=3&state=failed")) == 7
+    assert len(found("error=timeout")) == 4
+    assert len(found("text=GESCHICHTE")) == 8
+    assert 0 < len(found("worker=2")) < 40
+    assert len(found("run=x&state=nope&worker=&error=%3Cb%3E&page=-1")) == 50  # all ignored
+    page = anna.get("/queue?run=3&state=failed&error=timeout&text=a%22b").text
+    assert re.search(r'<option value="failed" selected', page)
+    assert re.search(r'<option value="3" selected', page)
+    assert 'value="a&#34;b"' in page
+    assert "No page fits" in text_of(page)
+
+
+def test_an_old_run_can_be_chosen(ben: TestClient, queue: QueueStore) -> None:
+    for number in range(1, 24):
+        queue.cancel(queue.create_run(f"Number {number}", urls(1), OPTIONS))
+    page = ben.get("/queue?run=2").text
+    assert '<option value="2" selected>Number 2</option>' in page
+    assert "Number 1<" not in page
+    assert "selected" not in ben.get("/queue?run=99").text
+
+
+def test_the_filter_stays_in_every_link(full: None, ben: TestClient) -> None:
+    page = ben.get("/queue?state=failed&text=a%26b%2F%2Fc").text
+    assert 'hx-get="/queue/tasks?state=failed&amp;text=a%26b%2F%2Fc"' in page
+    assert 'name="next" value="/queue?state=failed&amp;text=a%26b%2F%2Fc"' in page
+    first = ben.get("/queue?text=example").text
+    assert 'href="/queue?text=example&amp;page=2#pages"' in first
+    assert "Page 1 of 2" in text_of(first)
+    assert len(rows(ben.get("/queue?text=example&page=2").text)) == 60 - 50
+    assert "Page 2 of 2" in text_of(ben.get("/queue?text=example&page=99").text)
+
+
+def test_users_do_not_see_the_workers(full: None, anna: TestClient, ben: TestClient) -> None:
+    for path in ("/queue", "/queue?worker=1", "/"):
+        assert "Hetzner" not in ben.get(path).text
+    assert "Hetzner" in anna.get("/queue").text
+    assert rows(ben.get("/queue?worker=1").text) == rows(ben.get("/queue").text)
+
+
+def test_an_error_says_what_happened_and_what_to_do(full: None, ben: TestClient) -> None:
+    (row, *_) = rows(ben.get("/queue?error=bot_protection").text)
+    assert "does not let programs in" in row
+    assert "Ask" in row
+    assert "403" in row
+    assert "Try again" in row
+    assert "3 attempts" in row
+
+
+def test_a_long_address_is_shortened_but_whole_in_the_details(full: None, ben: TestClient) -> None:
+    page = ben.get("/queue?text=lernportal-beispiel").text
+    (row,) = rows(page)
+    assert "…" in row
+    assert LONG_URL in row
+    assert f'href="{LONG_URL}" target="_blank" rel="noopener noreferrer"' in page
+
+
+def test_foreign_text_is_inert(
+    app: FastAPI, ben: TestClient, queue: QueueStore, database: Database
+) -> None:
+    script = "<script>alert(1)</script>"
+    bad = ["javascript:alert(1)", f"https://a.example/{script}", "data:text/html,x"]
+    queue.create_run(f"{script}title", bad, OPTIONS)
+    set_task(database, 2, state="failed", error_code="<b>new</b>", error_message=script)
+
+    for page in (ben.get("/queue").text, ben.get("/queue/tasks", headers=HTMX).text):
+        assert "<script>alert" not in page
+        assert "<b>new" not in page
+        assert 'href="javascript' not in page
+        assert 'href="data:' not in page
+        assert "javascript:alert(1)" in text_of(page)
+    page = ben.post("/queue/runs/1/cancel", data={}).text
+    assert "<script>alert" not in page
+
+
+# The live parts
+
+
+def test_the_live_parts(full: None, ben: TestClient) -> None:
+    page = ben.get("/queue?run=3").text
+    runs = ben.get("/queue/runs?run=3", headers=HTMX).text
+    tasks = ben.get("/queue/tasks?run=3", headers=HTMX).text
+    assert "<html" not in runs + tasks
+    assert run_card(runs, 3) == run_card(page, 3)
+    assert rows(tasks) == rows(page)
+    assert "data-finished" in runs
+    answer = ben.get("/queue/tasks?run=3")
+    assert answer.headers["location"] == "/queue?run=3"
+
+
+def test_an_empty_queue_fills_itself(ben: TestClient, queue: QueueStore) -> None:
+    page = ben.get("/queue?state=failed").text
+    assert 'hx-get="/queue/first?state=failed"' in page
+    part = ben.get("/queue/first", headers=HTMX)
+    assert (part.status_code, 'id="filter-run"' in part.text) == (200, False)
+    assert "nothing to do" in text_of(part.text)
+
+    queue.create_run("R", urls(2), OPTIONS)
+    part = ben.get("/queue/first", headers=HTMX)
+    assert part.status_code == 286  # htmx: take it and stop asking
+    assert "<html" not in part.text
+    assert 'id="filter-run"' in part.text
+    assert len(rows(part.text)) == 2
+    assert 'hx-get="/queue/first' not in part.text
+    assert ben.get("/queue/first?run=1").headers["location"] == "/queue?run=1"
+
+
+def test_every_control_in_a_live_part_has_an_id(full: None, anna: TestClient) -> None:
+    """htmx gives the focus back to the element with the same id."""
+    for path in ("/queue/runs", "/queue/tasks", "/workers/live"):
+        part = anna.get(path, headers=HTMX).text
+        controls = re.findall(r"<(?:a|button|details|summary)\b[^>]*>", part)
+        ids = [re.search(r'\bid="([^"]+)"', one) for one in controls]
+        assert controls
+        assert all(ids), path
+        names = re.findall(r'\sid="([^"]+)"', part)
+        assert len(names) == len(set(names))
+
+
+@pytest.mark.parametrize(
+    ("path", "current", "expected"),
+    [
+        ("/queue/runs", "http://testserver/queue?state=failed", "/queue?state=failed"),
+        ("/queue/tasks", "http://testserver/queue", "/queue"),
+        ("/workers/live", "http://testserver/workers", "/workers"),
+        ("/queue/tasks", "https://evil.example//x", "/"),
+        ("/queue/tasks", "http://[", "/"),
+    ],
+)
+def test_an_expired_session_leads_to_the_login(
+    app: FastAPI, anna: TestClient, path: str, current: str, expected: str
+) -> None:
+    answer = browse(app).get(path, headers=HTMX | {"hx-current-url": current})
+    assert answer.status_code == 204
+    assert answer.headers["hx-redirect"] == f"/login?next={quote(expected, safe='')}"
+    assert answer.text == ""
+
+
+def test_a_lost_role_reloads_the_page(ben: TestClient) -> None:
+    answer = ben.get("/workers/live", headers=HTMX)
+    assert (answer.status_code, answer.headers["hx-refresh"]) == (403, "true")
+
+
+# The start page
+
+
+def test_the_start_page(full: None, anna: TestClient, ben: TestClient) -> None:
+    page = text_of(anna.get("/").text)
+    assert "2 ready" in page
+    assert "1 not reachable" in page
+    assert "2 runs are going on" in page
+    assert "9 pages could not be read" in page
+    page = text_of(ben.get("/").text)
+    assert "ready" not in page
+    assert "2 runs are going on" in page
+
+
+def test_the_first_step(anna: TestClient, ben: TestClient, accounts: AccountService) -> None:
+    assert "Connect your first worker" in text_of(anna.get("/").text)
+    assert "Connect your first worker" not in text_of(ben.get("/").text)
+    assert "admin" in text_of(ben.get("/").text)
+
+
+def test_times_carry_the_exact_moment(full: None, ben: TestClient, clock: Clock) -> None:
+    page = ben.get("/queue?run=3").text
+    assert re.search(
+        r'<time datetime="2026-12-24T10:28:00\+00:00" title="2026-12-24, 10:28 UTC">'
+        "2 minutes ago</time>",
+        page,
+    )

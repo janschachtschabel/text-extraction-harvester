@@ -1,0 +1,57 @@
+{% extends "frame.html" %}
+{% from "fields.html" import field, form_problem %}
+{% from "worker_facts.html" import feature_list, limits_of_key %}
+{% set headline = t("worker_form.edit_title", name=worker.name) if worker else t("worker_form.new_title") %}
+{% block title %}{{ headline }}{% endblock %}
+{% block heading %}{{ headline }}{% endblock %}
+{% block width %}column medium{% endblock %}
+{% block content %}
+{% if not worker %}<p class="lead">{{ t("worker_form.intro") }}</p>{% endif %}
+{{ form_problem(problem) }}
+{% if checked %}
+<section class="card check-result" id="result" role="status">
+  {% if failure %}
+  <h2>{{ t("worker_form.failed_title") }}</h2>
+  <p class="notice notice-error"><strong>{{ t("worker_problem." ~ failure ~ ".what") }}</strong> {{ t("worker_problem." ~ failure ~ ".do") }}</p>
+  {% if own_machine %}<p>{{ t("worker_form.localhost") }}</p>{% endif %}
+  <p class="muted">{{ t("worker_form.failed_text") }}</p>
+  {% else %}
+  <h2>{{ t("worker_form.good_title") }}</h2>
+  <p>{{ t("worker_form.good_text") }}</p>
+  {% endif %}
+  {% if info %}
+  {{ limits_of_key(t, abilities) }}
+  <dl class="facts">
+    <div><dt>{{ t("workers.features") }}</dt><dd>{{ feature_list(t, abilities) }}</dd></div>
+    <div><dt>{{ t("workers.version") }}</dt><dd>{{ info.version }}</dd></div>
+    <div><dt>{{ t("worker_form.key_role") }}</dt><dd>{{ t("role." ~ info.role) }}</dd></div>
+    <div><dt>{{ t("worker_form.rate") }}</dt><dd>{% if info.limits.rate_limit_per_minute is none %}{{ t("worker_form.no_rate") }}{% else %}{{ num(info.limits.rate_limit_per_minute) }}{% endif %}</dd></div>
+  </dl>
+  {% endif %}
+</section>
+{% endif %}
+<section class="card">
+  <form method="post" action="/workers{{ '/' ~ worker.id if worker }}">
+    <input type="hidden" name="kept" value="{{ kept }}">
+    {{ field("name", t("field.name"), problem, value=form["name"], hint=t("worker_form.name_hint"), required=false) }}
+    {{ field("base_url", t("worker_form.url"), problem, value=form["base_url"], hint=t("worker_form.url_hint"), required=false) }}
+    {{ field("key", t("worker_form.key"), problem, type="password", autocomplete="new-password", hint=t("worker_form.key_kept") if key_kept else t("worker_form.key_stored") if worker else t("worker_form.key_hint"), required=false) }}
+    <details class="more" id="more"{% if worker or (problem is not none and problem.field in ("max_pages", "ip_group")) %} open{% endif %}>
+      <summary>{{ t("worker_form.more") }}</summary>
+      {{ field("max_pages", t("worker_form.max_pages"), problem, value=form["max_pages"], hint=t("worker_form.max_pages_hint", max=most_pages), required=false) }}
+      {{ field("ip_group", t("worker_form.group"), problem, value=form["ip_group"], hint=t("worker_form.group_hint"), required=false) }}
+    </details>
+    {# The first button is what the Enter key does. #}
+    <div class="row">
+      {% if checked and not failure %}
+      <button name="action" value="save">{{ t("worker_form.save") }}</button>
+      <button class="secondary" name="action" value="check">{{ t("worker_form.check_again") }}</button>
+      {% else %}
+      <button name="action" value="check">{{ t("worker_form.check_again") if checked else t("worker_form.check") }}</button>
+      <button class="secondary" name="action" value="save">{{ t("worker_form.save_anyway") if checked else t("worker_form.save_unchecked") }}</button>
+      {% endif %}
+      <a class="button secondary" href="/workers">{{ t("confirm.no") }}</a>
+    </div>
+  </form>
+</section>
+{% endblock %}

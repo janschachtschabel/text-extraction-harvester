@@ -1,0 +1,240 @@
+// Extras. Every page works without them.
+"use strict";
+
+// Copy the start password. Over plain HTTP by IP address browsers have no navigator.clipboard,
+// so the text is selected and copied the old way there.
+async function copyText(source) {
+  if (navigator.clipboard) {
+    try {
+      await navigator.clipboard.writeText(source.textContent);
+      return true;
+    } catch {
+      // Not allowed: try the other way.
+    }
+  }
+  getSelection().selectAllChildren(source);
+  return document.execCommand("copy");
+}
+
+for (const button of document.querySelectorAll("button[data-copy]")) {
+  button.hidden = false;
+  button.addEventListener("click", async () => {
+    const copied = await copyText(document.getElementById(button.dataset.copy));
+    button.textContent = copied ? button.dataset.copied : button.dataset.failed;
+    document.getElementById("copy-status").textContent = button.textContent;
+  });
+}
+
+// What only a browser without a script needs. (`noscript` stays empty where a browser that knows
+// scripts has them switched off for the page.)
+for (const part of document.querySelectorAll("[data-without-script]")) {
+  part.hidden = true;
+}
+
+// Ask before a form with data-confirm-title is sent. The document listens, since the live parts
+// bring new forms.
+const dialog = document.getElementById("confirm");
+let waiting = null;
+
+document.addEventListener("submit", (event) => {
+  const form = event.target;
+  if (!dialog || form.dataset.confirmTitle === undefined) {
+    return;
+  }
+  event.preventDefault();
+  waiting = form;
+  document.getElementById("confirm-title").textContent = form.dataset.confirmTitle;
+  document.getElementById("confirm-text").textContent = form.dataset.confirmText;
+  document.getElementById("confirm-yes").textContent = form.dataset.confirmYes;
+  dialog.returnValue = "no"; // what the Escape key means
+  dialog.showModal();
+});
+
+dialog?.addEventListener("close", () => {
+  const form = waiting;
+  waiting = null;
+  if (dialog.returnValue === "yes") {
+    if (form.elements.sure) {
+      form.elements.sure.value = "yes";
+    }
+    form.submit(); // sends no "submit" event, so it does not ask again
+  }
+});
+
+// The second one of two clicks sends nothing. After some seconds a form works again, for whoever
+// has stopped the page from loading.
+document.addEventListener("submit", (event) => {
+  const form = event.target;
+  if (event.defaultPrevented || form.method !== "post") {
+    return;
+  }
+  if (form.dataset.sent !== undefined) {
+    event.preventDefault();
+    return;
+  }
+  form.dataset.sent = "";
+  setTimeout(() => delete form.dataset.sent, 10_000);
+});
+
+// Say at once that a file is too large: the server cuts such an upload off, and then many browsers
+// show only an error of their own.
+document.addEventListener("change", (event) => {
+  const field = event.target;
+  if (field.dataset?.mostBytes) {
+    const tooLarge = field.files[0]?.size > Number(field.dataset.mostBytes);
+    field.setCustomValidity(tooLarge ? field.dataset.tooLarge : "");
+    field.reportValidity();
+  }
+});
+
+// The exact time behind "2 minutes ago", in the reader's time zone.
+function localTimes(root) {
+  for (const time of root.querySelectorAll("time[datetime]")) {
+    time.title = new Date(time.dateTime).toLocaleString(document.documentElement.lang);
+  }
+}
+localTimes(document);
+
+// Live parts ([data-live]): htmx loads them again every few seconds, by themselves or by an element
+// in them ([data-poll]) that is there only as long as something changes. Such an answer is dropped
+// when it would disturb; the next one brings the same news. The answer to a click never is.
+const lastAnswers = new WeakMap();
+const seen = new WeakMap(); // what the reader had before
+const finished = new Set();
+const ASKING = "[data-live], [data-poll]";
+
+function newlyFinished(root) {
+  const news = [];
+  for (const run of root.querySelectorAll("[data-finished]")) {
+    if (!finished.has(run.id)) {
+      finished.add(run.id);
+      news.push(run.dataset.finished);
+    }
+  }
+  return news;
+}
+newlyFinished(document);
+
+function inUse(part) {
+  const selection = getSelection();
+  return (
+    waiting !== null || // its form is in this part
+    part.matches(":active") || // a button is being pressed
+    [...part.querySelectorAll("input[type=search]")].some(
+      (one) => one === document.activeElement || one.value !== one.defaultValue,
+    ) ||
+    part.contains(document.activeElement?.closest("select")) ||
+    (!selection.isCollapsed && selection.containsNode(part, true))
+  );
+}
+
+document.addEventListener("htmx:beforeRequest", (event) => {
+  if (event.target.matches(ASKING) && document.hidden) {
+    event.preventDefault();
+  }
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) {
+    for (const part of document.querySelectorAll(ASKING)) {
+      part.dispatchEvent(new Event("refresh"));
+    }
+  }
+});
+
+document.addEventListener("htmx:beforeSwap", (event) => {
+  const part = event.detail.target;
+  if (!part.matches("[data-live]") || !event.detail.shouldSwap) {
+    return;
+  }
+  const answer = event.detail.serverResponse;
+  const asking = event.detail.requestConfig.elt;
+  if (asking.matches(ASKING) && (lastAnswers.get(part) === answer || inUse(part))) {
+    event.detail.shouldSwap = false;
+    return;
+  }
+  lastAnswers.set(part, answer);
+  const open = [...part.querySelectorAll("details[open]")].map((one) => one.id);
+  const { bottom, height } = part.getBoundingClientRect();
+  seen.set(part, {
+    open,
+    reveal: asking.dataset.reveal, // what a link in it is about
+    scrolled: [...part.querySelectorAll("[data-keep-scroll]")].map((one) => [one.id, one.scrollTop]),
+    focused: part.contains(document.activeElement) ? document.activeElement.id : null,
+    scroll: scrollY,
+    above: bottom <= 0 ? height : null,
+  });
+});
+
+document.addEventListener("htmx:afterSwap", (event) => {
+  const part = event.detail.target;
+  if (!part.matches("[data-live]")) {
+    return;
+  }
+  if (event.detail.xhr.status === 286) {
+    part.removeAttribute("data-live"); // the first run: from now on its new content is live
+  }
+  const { open, reveal, scrolled, focused, scroll, above } = seen.get(part);
+  for (const id of open) {
+    const details = document.getElementById(id);
+    if (details) {
+      details.open = true;
+    }
+  }
+  // htmx gives the focus back by id, but not to what was folded away until now.
+  if (focused !== null && !part.contains(document.activeElement)) {
+    document.getElementById(focused)?.focus({ preventScroll: true });
+    if (!part.contains(document.activeElement)) {
+      part.focus({ preventScroll: true }); // what had it is gone
+    }
+  }
+  // The reader's place stays, also when the part is above it and has another height now.
+  scrollTo(scrollX, scroll + (above === null ? 0 : part.getBoundingClientRect().height - above));
+  for (const [id, top] of scrolled) {
+    const box = document.getElementById(id);
+    if (box) {
+      box.scrollTop = top;
+    }
+  }
+  const shown = document.getElementById(reveal);
+  if (shown) {
+    const { top } = shown.getBoundingClientRect();
+    if (top < 0 || top > innerHeight - 200) {
+      shown.scrollIntoView();
+    }
+  }
+  const path = part.querySelector("#view-path");
+  if (path) {
+    history.replaceState(null, "", path.value); // so that a reload shows the same
+  }
+  localTimes(part);
+  const news = newlyFinished(part);
+  if (news.length) {
+    document.getElementById("live-status").textContent = news.join(" ");
+  }
+});
+
+// A branch of the tree that was open, but whose rows are not there yet, asks for them again. Only
+// now does htmx know the new elements.
+document.addEventListener("htmx:afterSettle", (event) => {
+  if (event.detail.target.matches("[data-live]")) {
+    for (const branch of event.detail.target.querySelectorAll("details[open][hx-get]")) {
+      branch.dispatchEvent(new Event("toggle"));
+    }
+  }
+});
+
+// Say so when the figures are old because the harvester does not answer.
+for (const kind of [
+  "htmx:sendError",
+  "htmx:timeout",
+  "htmx:responseError",
+  "htmx:afterOnLoad",
+]) {
+  document.addEventListener(kind, (event) => {
+    const old = kind !== "htmx:afterOnLoad" || event.detail.xhr.status >= 400;
+    for (const notice of document.querySelectorAll("[data-stale]")) {
+      notice.hidden = !old;
+    }
+  });
+}

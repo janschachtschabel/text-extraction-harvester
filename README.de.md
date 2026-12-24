@@ -1,0 +1,42 @@
+# text-extraction-harvester
+
+English: [README.md](README.md)
+
+Eine Web-App, die mit Hilfe von
+[text-extraction](https://github.com/janschachtschabel/text-extraction) ganze Websites erschließt:
+die richtigen Seiten auswählen, lesen, mit Metadaten beschreiben, die Daten behalten und später
+auffrischen. Ein Container, alle Daten in einem Volume, Seiten auf Deutsch und Englisch.
+
+## Stand
+
+In Entwicklung: Pakete 1 bis 4 von 8. Du gibst die Adresse einer Website oder eine Liste ein, wählst
+die Seiten aus, lässt sie lesen und mit Metadaten beschreiben und lädst das Ergebnis als Tabelle,
+JSON oder ZIP herunter. Metadaten durch KI, automatische Aktualisierungen und die Auswahl per Chat
+fehlen noch. Die [Pakete](docs/packages.md) (Englisch) zeigen, was als Nächstes kommt.
+
+## Starten
+
+Du brauchst Docker mit Compose. In einem Checkout dieses Repositorys:
+
+```bash
+docker compose up -d --wait
+```
+
+Öffne dann gleich http://localhost:8090: Wer zuerst kommt, wird Hauptadmin.
+
+Für einen Server, HTTPS, Aktualisierungen und Sicherungen gibt es die
+[Installationsanleitung](docs/user-guide/de/install.md). Sie erklärt auch Hostinger Schritt für
+Schritt.
+
+Zum Lesen brauchst du einen laufenden Dienst
+[text-extraction](https://github.com/janschachtschabel/text-extraction). Verbinde ihn unter „Worker“.
+
+## Mehr
+
+- [Websites erschließen](docs/user-guide/de/sources.md), von der Adresse bis zur Datei
+- [Metadaten](docs/user-guide/de/metadata.md): Sets, Listen, Korrekturen und woher ein Wert kommt
+- [Installationsanleitung](docs/user-guide/de/install.md) mit allen Einstellungen
+- [Änderungen](CHANGELOG.md) (Englisch)
+- [Pakete](docs/packages.md) und [Entwurf](docs/superpowers/specs/2026-12-24-harvester-design.md) (Englisch)
+- [Am Code arbeiten](CLAUDE.md) (Englisch)
+- Lizenz: [Apache-2.0](LICENSE)

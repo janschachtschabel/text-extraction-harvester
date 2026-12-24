@@ -1,2 +1,42 @@
 # text-extraction-harvester
-Harvester for text-extraction worker
+
+Deutsch: [README.de.md](README.de.md)
+
+A web app that opens up whole websites with the help of
+[text-extraction](https://github.com/janschachtschabel/text-extraction): pick the right pages, read
+them, describe them with metadata, keep the data and refresh it later. One container, all data in
+one volume, pages in German and English.
+
+## Status
+
+In development: packages 1 to 4 of 8. You enter the address of a website or a list, choose the pages,
+have them read and described with metadata, and download the result as a table, JSON or ZIP. Metadata
+by AI, automatic updates and the selection by chat are still missing. The [packages](docs/packages.md) show what comes
+next.
+
+## Start
+
+You need Docker with Compose. In a checkout of this repository:
+
+```bash
+docker compose up -d --wait
+```
+
+Then open http://localhost:8090 at once: the first visitor becomes the main admin.
+
+For a server, HTTPS, updates and backups see the
+[installation guide](docs/user-guide/en/install.md). It also covers Hostinger, step by step.
+
+To read pages you need a running
+[text-extraction](https://github.com/janschachtschabel/text-extraction) service. Connect it under
+"Workers".
+
+## More
+
+- [Harvest websites](docs/user-guide/en/sources.md), from the address to the file
+- [Metadata](docs/user-guide/en/metadata.md): sets, lists, corrections and where a value comes from
+- [Installation guide](docs/user-guide/en/install.md), with all settings
+- [Changes](CHANGELOG.md)
+- [Packages](docs/packages.md) and [design](docs/superpowers/specs/2026-12-24-harvester-design.md)
+- [Working on the code](CLAUDE.md)
+- License: [Apache-2.0](LICENSE)

@@ -1,0 +1,37 @@
+"""The web interface: server-rendered pages, plain forms and no logic of its own."""
+
+from pathlib import Path
+
+from fastapi import FastAPI
+from starlette.staticfiles import StaticFiles
+
+from harvester.ui import (
+    routes_account,
+    routes_public,
+    routes_queue,
+    routes_results,
+    routes_selection,
+    routes_sets,
+    routes_source_metadata,
+    routes_sources,
+    routes_users,
+    routes_vocabularies,
+    routes_workers,
+)
+from harvester.ui.errors import add_error_pages, error_page
+from harvester.ui.security import HeadMiddleware, SecurityMiddleware
+
+
+def add_ui(app: FastAPI) -> None:
+    """Add all pages, their error pages and the security headers to ``app``."""
+    for module in (
+        *(routes_public, routes_account, routes_users, routes_workers, routes_queue),
+        *(routes_sources, routes_selection),  # "/sources/new" before an id
+        *(routes_source_metadata, routes_results),
+        *(routes_sets, routes_vocabularies),
+    ):
+        app.include_router(module.router)
+    app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"))
+    add_error_pages(app)
+    app.add_middleware(SecurityMiddleware, error_page=error_page)
+    app.add_middleware(HeadMiddleware)  # around the pages, their errors and the static files

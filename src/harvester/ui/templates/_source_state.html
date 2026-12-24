@@ -1,0 +1,5 @@
+{#- The state of a source in a word. -#}
+{% macro state_pill(t, stage) %}
+{% set pills = {"reading": "pill-good", "searching": "pill-good", "read": "pill-good", "paused": "pill-warn", "choose": "pill-warn", "removal_broken": "pill-off"} %}
+<span class="pill {{ pills[stage] | default('') }}">{{ t("source_state." ~ stage) }}</span>
+{% endmacro %}

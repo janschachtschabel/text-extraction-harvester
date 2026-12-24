@@ -1,0 +1,245 @@
+"""The queue, for all users: the runs, and the pages of all runs with filters in the address."""
+
+import re
+from dataclasses import dataclass
+from typing import Any, Final
+from urllib.parse import urlencode
+
+from fastapi import APIRouter
+from starlette.requests import Request
+from starlette.responses import Response
+
+from harvester.accounts.service import UserView
+from harvester.queue.store import (
+    INVALID_URL,
+    TASK_STATES,
+    RunNotFoundError,
+    RunView,
+    TaskFilter,
+)
+from harvester.sources.errors import SourceBusyError
+from harvester.ui.forms import Problem, RowId, SentForm, incomplete, whole_number
+from harvester.ui.i18n import translate
+from harvester.ui.routes_workers import queue_of, wake_dispatcher, workers_of
+from harvester.ui.security import local_or_start
+from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other
+from harvester.ui.templating import error_text, render
+
+router = APIRouter()
+
+_MOST_RUNS: Final = 200  # that are not over
+_MOST_ENDED: Final = 20
+_ENDED_SHOWN: Final = 3  # the others are folded away
+_MAX_TEXT: Final = 200
+_CODE: Final = re.compile(r"[a-z0-9_]{1,64}")
+_WITH_RUNS: Final = re.compile(r"/queue|/sources/[0-9]+/runs")  # the pages that show runs
+_NO_RETRY: Final = "no_retry"  # `?note=`: a retry has found no page
+_STOP_POLLING: Final = 286  # for htmx a good answer, after which it does not ask again
+
+
+@dataclass(frozen=True)
+class Query:
+    """The filters and the page number in an address. What makes no sense there is ignored."""
+
+    filter: TaskFilter
+    page: int = 1
+
+    def path(self, base: str = "/queue", *, page: int | None = None) -> str:
+        """An address with these filters, by default with this page number."""
+        page = self.page if page is None else page
+        values = {
+            "run": self.filter.run_id,
+            "worker": self.filter.worker_id,
+            "state": self.filter.state,
+            "error": self.filter.error_code,
+            "text": self.filter.text,
+            "page": page if page > 1 else None,
+        }
+        query = urlencode({name: value for name, value in values.items() if value is not None})
+        return f"{base}?{query}" if query else base
+
+
+def _query(request: Request, user: UserView) -> Query:
+    values = request.query_params
+    state = next((one for one in TASK_STATES if one == values.get("state")), None)
+    code = values.get("error", "")
+    return Query(
+        TaskFilter(
+            run_id=whole_number(values.get("run", "")),
+            # Only admins see the workers.
+            worker_id=whole_number(values.get("worker", "")) if user.role == "admin" else None,
+            state=state,
+            error_code=code if _CODE.fullmatch(code) else None,
+            text=values.get("text", "").strip()[:_MAX_TEXT] or None,
+        ),
+        max(whole_number(values.get("page", "")) or 1, 1),
+    )
+
+
+def runs_of(
+    request: Request, *, source_id: int | None = None
+) -> tuple[list[RunView], list[RunView]]:
+    """The runs that are not over, and the last ones that are; of one source or of all."""
+    store = queue_of(request)
+    return (
+        store.runs(source_id=source_id, states=("active", "paused"), limit=_MOST_RUNS),
+        store.runs(source_id=source_id, states=("finished", "cancelled"), limit=_MOST_ENDED),
+    )
+
+
+def run_cards(open_runs: list[RunView], ended: list[RunView], return_to: str) -> dict[str, Any]:
+    """What `_queue_runs.html` shows."""
+    return {
+        "open_runs": open_runs,
+        "ended_runs": ended[:_ENDED_SHOWN],
+        "older_runs": ended[_ENDED_SHOWN:],
+        "states": TASK_STATES,
+        "final_error": INVALID_URL,
+        "return_to": return_to,
+    }
+
+
+def _run_values(query: Query, open_runs: list[RunView], ended: list[RunView]) -> dict[str, Any]:
+    cards = run_cards(open_runs, ended, query.path())
+    return cards | {"runs_part": query.path("/queue/runs")}
+
+
+def _task_values(request: Request, user: UserView, query: Query) -> dict[str, Any]:
+    found = queue_of(request).tasks(query.filter, query.page)
+    query = Query(query.filter, found.page)
+    names = {}
+    if user.role == "admin":
+        names = {worker.id: worker.name for worker in workers_of(request).list_workers()}
+    return {
+        "tasks": found,
+        "worker_names": names,
+        "query": query,
+        "return_to": query.path(),
+        "tasks_part": query.path("/queue/tasks"),
+    }
+
+
+def _page_values(request: Request, user: UserView, query: Query) -> dict[str, Any]:
+    language = language_of(request)
+    open_runs, ended = runs_of(request)
+    all_runs = [*open_runs, *ended]
+    chosen = query.filter.run_id
+    if chosen is not None and all(run.id != chosen for run in all_runs):
+        all_runs += queue_of(request).runs(run_id=chosen)  # an older one
+    codes = {code for run in all_runs for code in run.errors}
+    if query.filter.error_code is not None:
+        codes.add(query.filter.error_code)
+    return {
+        "all_runs": all_runs,
+        "codes": sorted((error_text(language, code, "what"), code) for code in codes),
+        **_run_values(query, open_runs, ended),
+        **_task_values(request, user, query),
+    }
+
+
+def _queue_page(request: Request, user: UserView, problem: Problem | None = None) -> Response:
+    query = _query(request, user)
+    return render(
+        request,
+        "queue.html",
+        problem=problem,
+        nothing_retried=request.query_params.get("note") == _NO_RETRY,
+        first_part=query.path("/queue/first"),
+        **_page_values(request, user, query),
+    )
+
+
+@router.get("/queue")
+def queue(request: Request, user: CurrentUser) -> Response:
+    return _queue_page(request, user)
+
+
+@router.get("/queue/first")
+def queue_first(request: Request, user: CurrentUser) -> Response:
+    """The live part of an empty queue: with the first run it becomes the whole content."""
+    query = _query(request, user)
+    if not for_live_part(request):
+        return see_other(query.path())
+    values = _page_values(request, user, query)
+    if not values["all_runs"]:
+        return render(request, "_queue_runs.html", **values)
+    return render(request, "_queue_content.html", status_code=_STOP_POLLING, **values)
+
+
+@router.get("/queue/runs")
+def queue_runs(request: Request, user: CurrentUser) -> Response:
+    query = _query(request, user)
+    if not for_live_part(request):
+        return see_other(query.path())
+    return render(request, "_queue_runs.html", **_run_values(query, *runs_of(request)))
+
+
+@router.get("/queue/tasks")
+def queue_tasks(request: Request, user: CurrentUser) -> Response:
+    query = _query(request, user)
+    if not for_live_part(request):
+        return see_other(query.path())
+    return render(request, "_queue_tasks.html", **_task_values(request, user, query))
+
+
+# Steering
+
+
+def _back(form: dict[str, str]) -> str:
+    """The queue as it was, with its filters, or the runs of a source."""
+    path = local_or_start(form["next"])
+    return path if _WITH_RUNS.fullmatch(path.partition("?")[0]) else "/queue"
+
+
+@router.post("/queue/runs/{run_id}/pause")
+def pause_run(request: Request, _user: CurrentUser, run_id: RowId, form: SentForm) -> Response:
+    queue_of(request).pause(run_id)
+    wake_dispatcher(request)
+    return see_other(_back(form))
+
+
+@router.post("/queue/runs/{run_id}/resume")
+def resume_run(request: Request, _user: CurrentUser, run_id: RowId, form: SentForm) -> Response:
+    queue_of(request).resume(run_id)
+    wake_dispatcher(request)
+    return see_other(_back(form))
+
+
+@router.post("/queue/runs/{run_id}/cancel")
+def cancel_run(request: Request, _user: CurrentUser, run_id: RowId, form: SentForm) -> Response:
+    store = queue_of(request)
+    if form["sure"] != "yes":
+        found = store.runs(run_id=run_id)
+        if not found:
+            raise RunNotFoundError
+        language = language_of(request)
+        return render(
+            request,
+            "confirm.html",
+            question=translate(language, "queue.cancel_title", title=found[0].title),
+            consequence=translate(language, "queue.cancel_text"),
+            yes=translate(language, "queue.cancel_yes"),
+            action=f"/queue/runs/{run_id}/cancel",
+            return_to=_back(form),
+        )
+    store.cancel(run_id)
+    wake_dispatcher(request)
+    return see_other(_back(form))
+
+
+@router.post("/queue/runs/{run_id}/retry")
+def retry_run(request: Request, user: CurrentUser, run_id: RowId, form: SentForm) -> Response:
+    """All failed pages, those with one ``error``, or one ``task``."""
+    task_id = whole_number(form["task"])
+    if form["task"] and task_id is None:
+        return _queue_page(request, user, incomplete(request))
+    try:
+        count = queue_of(request).retry_failed(run_id, form["error"] or None, task_id)
+    except SourceBusyError:
+        text = translate(language_of(request), "problem.source_busy")
+        return _queue_page(request, user, Problem(409, text))
+    wake_dispatcher(request)
+    path = _back(form)
+    if not count:
+        path += f"{'&' if '?' in path else '?'}note={_NO_RETRY}"
+    return see_other(path)

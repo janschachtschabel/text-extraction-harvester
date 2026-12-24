@@ -1,0 +1,55 @@
+"""The tables of the records."""
+
+from datetime import datetime
+from typing import Any
+
+from sqlalchemy import JSON, CheckConstraint, ForeignKey, String
+from sqlalchemy.orm import Mapped, mapped_column
+
+from harvester.db import Base, UtcDateTime
+
+
+class Record(Base):
+    """What was last read from a page. A failed attempt leaves it as it is."""
+
+    __tablename__ = "records"
+    __table_args__ = (
+        CheckConstraint("status IN ('new', 'changed', 'unchanged')", name="status"),
+        CheckConstraint("state IN ('success', 'partial')", name="state"),
+        # The id of a removed row is never used again, so nothing reaches another record by it.
+        {"sqlite_autoincrement": True},
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    page_id: Mapped[int] = mapped_column(ForeignKey("pages.id", ondelete="CASCADE"), unique=True)
+    source_id: Mapped[int] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"), index=True)
+    run_id: Mapped[int | None] = mapped_column(ForeignKey("runs.id", ondelete="SET NULL"))
+    status: Mapped[str] = mapped_column(String)  # compared with the reading before
+    state: Mapped[str] = mapped_column(String)
+    final_url: Mapped[str | None] = mapped_column(String)
+    title: Mapped[str | None] = mapped_column(String)
+    language: Mapped[str | None] = mapped_column(String)
+    word_count: Mapped[int]
+    format: Mapped[str] = mapped_column(String)
+    content_type: Mapped[str | None] = mapped_column(String)
+    mode_used: Mapped[str | None] = mapped_column(String)
+    content_hash: Mapped[str] = mapped_column(String)
+    warnings: Mapped[list[str]] = mapped_column(JSON, default=list)
+    page_data: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    first_read_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    last_changed_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    last_checked_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    # What the selectors of the source have found, by the keys of the fields.
+    selected_values: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, server_default="{}")
+
+
+class RecordText(Base):
+    """The text of a record. SQLite reads through a long value to the columns behind it, so it has
+    a table of its own, and the lists never touch it."""
+
+    __tablename__ = "record_texts"
+
+    record_id: Mapped[int] = mapped_column(
+        ForeignKey("records.id", ondelete="CASCADE"), primary_key=True
+    )
+    content: Mapped[str] = mapped_column(String)

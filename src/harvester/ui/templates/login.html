@@ -1,0 +1,23 @@
+{% extends "frame.html" %}
+{% from "fields.html" import field, form_problem %}
+{% block title %}{{ t("login.title") }}{% endblock %}
+{% block width %}column narrow{% endblock %}
+{% block heading %}{{ t("setup.expired_title") if setup_expired else t("login.title") }}{% endblock %}
+{% block content %}
+{% if setup_expired %}
+<section class="card">
+  <p>{{ t("setup.expired", minutes=minutes) }}</p>
+</section>
+{% else %}
+<section class="card">
+  {{ form_problem(problem) }}
+  <form method="post" action="/login">
+    <input type="hidden" name="next" value="{{ next }}">
+    {{ field("name", t("field.name"), problem, value=name, autocomplete="username") }}
+    {{ field("password", t("field.password"), problem, type="password", autocomplete="current-password") }}
+    <button class="wide">{{ t("login.submit") }}</button>
+  </form>
+</section>
+<p class="aside">{{ t("login.forgotten") }}</p>
+{% endif %}
+{% endblock %}

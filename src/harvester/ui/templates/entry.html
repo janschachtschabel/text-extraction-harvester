@@ -1,0 +1,53 @@
+{#- One entry of a list. -#}
+{% extends "frame.html" %}
+{% from "fields.html" import field, text_area, form_problem %}
+{% set headline = entry.label.get(lang) if entry else t("entry_form.new") %}
+{% block title %}{{ headline }}{% endblock %}
+{% block heading %}{{ headline }}{% endblock %}
+{% block width %}column medium{% endblock %}
+{% block content %}
+<p class="lead">{{ t("lists.in_list") }} <a href="{{ back }}">{{ row.name }}</a></p>
+{{ form_problem(problem) }}
+{% if changed %}
+<section class="card" id="changed" aria-labelledby="changed-title">
+  <h2 id="changed-title">{{ t("field_form.now_stored") }}</h2>
+  <dl class="facts">
+    <div><dt>{{ t("field_form.label_de") }}</dt><dd>{{ changed.label.de or t("field_form.nothing") }}</dd></div>
+    <div><dt>{{ t("field_form.label_en") }}</dt><dd>{{ changed.label.en or t("field_form.nothing") }}</dd></div>
+    <div><dt>{{ t("entry_form.synonyms") }}</dt><dd>{{ changed.synonyms | join(", ") or t("field_form.nothing") }}</dd></div>
+  </dl>
+</section>
+{% endif %}
+<section class="card">
+  <form method="post" action="{{ action }}">
+    <input type="hidden" name="seen" value="{{ seen }}">
+    <input type="hidden" name="text" value="{{ form['text'] }}">
+    <input type="hidden" name="page" value="{{ form['page'] }}">
+    <div class="pair">
+      {{ field("label_de", t("field_form.label_de"), problem, value=form["label_de"], required=false) }}
+      {{ field("label_en", t("field_form.label_en"), problem, value=form["label_en"], hint=t("field_form.label_en_hint"), required=false) }}
+    </div>
+    {{ text_area("synonyms", t("entry_form.synonyms"), problem, value=form["synonyms"], hint=t("entry_form.synonyms_hint"), rows=4) }}
+    <details class="more" id="more"{% if problem is not none and problem.field == "value" %} open{% endif %}>
+      <summary>{{ t("worker_form.more") }}</summary>
+      {{ field("value", t("entry_form.value"), problem, value=form["value"], hint=t("entry_form.value_hint"), required=false) }}
+    </details>
+    <div class="row">
+      <button id="save">{{ t("worker_form.save") }}</button>
+      <a class="button secondary" href="{{ back }}">{{ t("confirm.no") }}</a>
+    </div>
+  </form>
+</section>
+{% if entry %}
+<section class="card" aria-labelledby="remove-title">
+  <h2 id="remove-title">{{ t("entry_form.remove") }}</h2>
+  <p>{{ t("entry_form.remove_text") }}</p>
+  <form method="post" action="{{ remove_action }}" data-confirm-title="{{ t('source.remove_title', name=headline) }}" data-confirm-text="{{ t('entry_form.remove_text') }}" data-confirm-yes="{{ t('entry_form.remove') }}">
+    <input type="hidden" name="sure" value="">
+    <input type="hidden" name="seen" value="{{ seen }}">
+    <button class="secondary" id="remove">{{ t("entry_form.remove") }}</button>
+  </form>
+</section>
+{% endif %}
+{% include "_confirm.html" %}
+{% endblock %}

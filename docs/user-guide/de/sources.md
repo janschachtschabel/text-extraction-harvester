@@ -1,0 +1,122 @@
+# Websites erschließen
+
+English: [Harvest websites](../en/sources.md)
+
+Diese Anleitung bringt dich von der Adresse einer Website bis zur fertigen Datei auf deinem
+Computer. Wer nur seine Adressen in einer Liste hat, kommt genauso ans Ziel.
+
+## Bevor du anfängst
+
+- Der Harvester ist [installiert](install.md), und du bist angemeldet.
+- Mindestens ein Worker ist verbunden. Das ist der Dienst, der die Seiten öffnet und liest.
+  Verbinden kann ihn nur ein Admin, unter „Worker“.
+
+## Eine Website lesen
+
+### 1. Adresse eingeben
+
+1. Öffne „Quellen“ und drücke „Neue Quelle“.
+2. Gib die Adresse der Website ein, zum Beispiel `www.example.org`, und drücke „Seiten suchen“.
+
+Der Harvester sucht jetzt alle Seiten der Website. Das dauert je nach Größe Sekunden bis Minuten.
+Du musst nicht warten: Die Suche geht auch weiter, wenn du die Seite verlässt.
+
+### 2. Seiten auswählen
+
+Links siehst du die Bereiche der Website, rechts die Seiten darin.
+
+- Setze Haken bei allem, was du lesen willst. Ein Haken gilt auch für alles darunter.
+- Öffne einen Bereich mit dem kleinen Pfeil und nimm darin wieder heraus, was nicht passt.
+- Drücke auf die Zahl hinter einem Bereich, um seine Seiten rechts zu sehen. Dort kannst du auch
+  einzelne Seiten wählen oder nach einem Wort filtern.
+- Die Übersicht eines Bereichs, zum Beispiel `/kurse/`, ist eine Seite des Bereichs darüber. Willst du
+  sie mitlesen, setze rechts den Haken bei ihr.
+
+Ein Strich statt eines Hakens heißt: Von diesem Bereich ist nur ein Teil ausgewählt. Der Harvester
+merkt sich deine Haken. Findet er später neue Seiten in einem Bereich mit Haken, sind sie dabei.
+Zu Seiten in ganz neuen Bereichen fragt er dich: „3 Seiten warten auf deine Entscheidung.“
+
+### 3. Metadaten wählen
+
+1. Drücke „Weiter mit … Seiten“.
+2. Wähle ein Set. Es legt fest, was du über jede Seite erfährst. „Nur Seitendaten“ ist schon gewählt
+   und reicht für den Anfang. Für Lernmaterial passt „WLO Basis“.
+3. Drücke „Weiter“. Alles Übrige auf dieser Seite kannst du auslassen und später nachholen.
+
+Mehr dazu steht in der Anleitung [Metadaten](metadata.md).
+
+### 4. Lesen starten
+
+1. Wähle, wie der Text aussehen soll. Im Zweifel lässt du alles, wie es ist.
+2. Darunter steht, wie lange es mindestens dauert. Drücke „Lesen starten“.
+
+Der Harvester liest langsam, damit die Website nicht überlastet wird. Unter „Vorgänge“ siehst du,
+wie weit er ist. Dort kannst du auch anhalten, fortsetzen und abbrechen.
+
+### 5. Datei herunterladen
+
+1. Öffne „Ergebnisse“ und wähle ein Format.
+2. Drücke „Datei erstellen“. Bei vielen Seiten dauert das einen Moment.
+3. Drücke „Herunterladen“.
+
+| Format | Wofür |
+|---|---|
+| Tabelle für Excel (CSV) | Zum Ansehen, Sortieren und Weitergeben |
+| Daten für Programme (JSON) | Alles in einer Datei, für eigene Programme |
+| Daten, eine Zeile pro Seite (JSONL) | Dasselbe für sehr viele Seiten |
+| Eine Textdatei pro Seite (ZIP) | Zum Lesen der Texte, mit einer Datei für alle Angaben |
+
+Lange Texte passen in Excel nicht in ein Feld. Nimm den Haken bei „Mit dem Text der Seiten“ heraus,
+wenn du nur die Tabelle brauchst. Fertige Dateien werden nach 30 Tagen gelöscht. Die Ergebnisse
+bleiben, du kannst also jederzeit eine neue Datei erstellen.
+
+In einer Tabelle hat jede Spalte einen eigenen Namen. Hätten zwei denselben, bekommt die zweite eine
+Nummer: Heißt ein Feld „title“ wie eine Spalte des Harvesters, steht es in der Spalte „title 2“.
+
+Werden gerade noch Metadaten berechnet, wartet die Datei darauf, höchstens 10 Minuten. Dauert es
+länger, entsteht sie trotzdem, und daneben steht, wie viele Seiten noch nicht fertig waren.
+
+Öffne eine Tabelle für Excel nur mit dem Trennzeichen, das du unter „Weitere Einstellungen“ gewählt
+hast. Nur damit ist sicher, dass Excel nichts aus fremden Seiten als Formel ausführt.
+
+## Eine Liste lesen
+
+Hast du die Adressen schon, brauchst du keine Suche.
+
+1. Öffne „Quellen“, „Neue Quelle“ und dann „Liste oder Datei“.
+2. Füge die Adressen ein, eine pro Zeile, oder Zeilen, die du aus Excel kopiert hast. Oder wähle eine
+   Datei: Excel (xlsx), CSV, TXT oder JSON.
+3. Prüfe auf der nächsten Seite, in welcher Spalte die Adressen stehen, und drücke „Seiten
+   übernehmen“.
+4. Weiter geht es wie oben mit „Metadaten wählen“. Dort sagst du auch, welche Spalte in welches Feld
+   gehört. Heißt eine Spalte wie ein Feld, ist das schon erledigt.
+
+Alle Seiten der Liste sind gleich ausgewählt. Andere Spalten, zum Beispiel ein Fach, stehen am Ende
+auch in der fertigen Datei. Hast du später eine neue Fassung, drücke bei der Quelle „Neue Liste
+hochladen“.
+
+## Wenn etwas nicht klappt
+
+| Was du siehst | Was du tun kannst |
+|---|---|
+| Die Suche hat nicht geklappt | Der Satz daneben sagt, warum. Oft hilft eine Liste mit den Adressen |
+| Vielleicht antwortet die Website nur unter http:// | Drücke „Mit http:// suchen“ |
+| Die Website hat vielleicht noch mehr Seiten | Lege die fehlenden Seiten als Liste an, oder erhöhe die Obergrenze in den Einstellungen der Quelle. Auch der Worker hat eine; die ändert, wer ihn betreibt (`SITE_MAX_PAGES`) |
+| Es fehlen Seiten | Trage in den Einstellungen Übersichtsseiten ein, also Seiten mit vielen Links, und suche noch einmal |
+| Seiten wurden nicht gelesen | Wähle rechts unter „Zeigen“ „Lesen nicht geklappt“: Bei jeder Seite steht der Grund. Der Knopf oben versucht sie noch einmal |
+| Nicht aktuell | Das letzte Lesen dieser Seite hat nicht geklappt. Der frühere Text ist noch da |
+| Alles wartet | Kein Worker ist bereit. Sag einem Admin Bescheid |
+
+## Wenn eine Website keine Programme will
+
+Viele Websites legen fest, was Programme lesen dürfen. Daran hält sich der Harvester. Hast du eine
+Vereinbarung mit den Betreibern, kann ein Admin in den Einstellungen der Quelle unter „Weitere
+Einstellungen“ die „Volle Erschließung“ einschalten. Dabei schreibt er auf, wer wann zugestimmt hat.
+
+Danach können nur noch Admins diese Quelle ändern oder löschen und eine neue Liste hochladen. Alle
+anderen können weiter suchen, Seiten auswählen und das Lesen starten.
+
+## Eine Quelle löschen
+
+Öffne die Quelle, dann „Einstellungen“, und drücke „Quelle löschen“. Alle Seiten, Ergebnisse und
+Dateien dieser Quelle sind dann weg. Lade vorher herunter, was du noch brauchst.

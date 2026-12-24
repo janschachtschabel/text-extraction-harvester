@@ -1,0 +1,9 @@
+{#- A list as text or as a file, for a new source and for another list of an old one. -#}
+{% from "fields.html" import text_area %}
+{{ text_area("text", t("source_new.text"), problem, value=form["text"], hint=t("source_new.text_hint")) }}
+{% set wrong = problem is not none and problem.field == "file" %}
+<div class="field">
+  <label for="file">{{ t("source_new.file") }}</label>
+  <input id="file" name="file" type="file" accept=".csv,.tsv,.txt,.json,.jsonl,.ndjson,.xlsx,.xlsm" data-most-bytes="20000000" data-too-large="{{ t('file_error.too_large') }}"{% if wrong %} aria-invalid="true" autofocus{% endif %} aria-describedby="{{ 'file-problem' if wrong else 'file-hint' }}">
+  {% if wrong %}<p class="field-problem" id="file-problem">{{ problem.text }}</p>{% else %}<p class="hint" id="file-hint">{{ t("source_new.file_hint") }}</p>{% endif %}
+</div>

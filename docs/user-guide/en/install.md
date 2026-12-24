@@ -1,0 +1,267 @@
+# Install the harvester
+
+Deutsch: [Installation](../de/install.md)
+
+This guide takes you from an empty server to your first login. You need no programming skills. It
+takes about ten minutes.
+
+## Before you start
+
+- A server with Docker, for example a VPS at Hostinger with the "Docker Manager". The other way,
+  with a command line, is [further down](#install-on-another-server).
+- If you like, a domain. Without one you can use the name of your VPS, for example
+  `srv123456.hstgr.cloud`.
+
+**The first visitor becomes the main admin.** After the installation the harvester has no account
+yet. Whoever opens the page first creates the main admin and is in charge from then on. So open the
+page right after the installation, or set a `SETUP_CODE` that only you know (step 2).
+
+## Install on Hostinger
+
+### 1. Deploy
+
+1. Open your VPS at Hostinger, then "Docker Manager", "Compose" and "Compose from URL".
+2. Enter this address as the URL: `https://github.com/janschachtschabel/text-extraction-harvester`
+3. Keep the suggested name `text-extraction-harvester` and deploy.
+
+The harvester starts without any further input. After a minute or two you reach it at
+`http://<IP address of your VPS>:8090`.
+
+### 2. Set your domain
+
+With a domain the connection is encrypted (HTTPS). Without one, passwords travel over the internet
+unprotected, so do this step before you create your account.
+
+1. If you use a domain of your own: create an A record at your domain provider that points to the
+   IP address of your VPS. The VPS name `srv….hstgr.cloud` needs nothing.
+2. Edit the project in the Docker Manager. In the environment variables (`.env`), enter your
+   domain at `DOMAIN`, without `https://` and without a slash, for example `srv123456.hstgr.cloud`.
+3. If you like, enter a code of your choice at `SETUP_CODE`, made of letters and digits. The first
+   page then asks for it, and nobody else can take the main admin away from you.
+4. Deploy again.
+
+The certificate for HTTPS arrives by itself. That can take a minute.
+
+### 3. Create the main admin
+
+1. Open `https://<your domain>` now. You see "Welcome!".
+2. Enter a name and your password twice. If you have set a `SETUP_CODE`, enter it at "Setup code".
+3. Press "Create account". You are logged in.
+
+This page is open for 60 minutes after each start. If the time is over, restart the project in the
+Docker Manager.
+
+If you see "Log in" instead of "Welcome!" although you have not created an account, somebody else
+was faster. Then delete the project together with its data (the volume), deploy it again and set a
+`SETUP_CODE` this time.
+
+### 4. Add more users
+
+1. Open "Users" and enter a name under "Add a user". Choose the role: an admin can manage users.
+2. Press "Add user". You see a start password. It is shown only now, so copy it.
+3. Pass it on. At the first login it is replaced by a password of the user's own.
+
+### 5. What comes next
+
+To read pages, the harvester needs at least one worker. That is the service
+[text-extraction](https://github.com/janschachtschabel/text-extraction), which opens the pages.
+Connect it under "Workers". How you then get from a website to a finished file is in
+[Harvest websites](sources.md).
+
+### 6. Close the port
+
+This step is optional. Once your domain works, you can close the unencrypted way in: set
+`HARVESTER_PORT` to `127.0.0.1:8090` in the `.env` and deploy again. Then only
+`https://<your domain>` is left.
+
+## Install on another server
+
+You need Docker with Compose. Get the two files and start:
+
+```bash
+mkdir text-extraction-harvester && cd text-extraction-harvester
+curl -fsSLO https://raw.githubusercontent.com/janschachtschabel/text-extraction-harvester/main/docker-compose.yml
+curl -fsSL https://raw.githubusercontent.com/janschachtschabel/text-extraction-harvester/main/.env.example -o .env
+docker compose up -d --wait
+```
+
+Then open `http://<server>:8090` and create the main admin as in step 3. On your own computer that
+is `http://localhost:8090`.
+
+For HTTPS the file brings settings for the proxy Traefik. If you use another proxy, let it send
+your domain to port 8090. It has to pass on the headers `Host`, `X-Forwarded-For` and
+`X-Forwarded-Proto`.
+
+## Settings
+
+You can leave everything as it is. To change a setting, enter it in the `.env` as `NAME=value` and
+deploy again (on a command line: `docker compose up -d`).
+
+### In the .env file
+
+| Name | Default | What it does |
+|---|---|---|
+| `DOMAIN` | empty | Your domain for HTTPS, only the name, without `https://`, slash and port. The harvester does not start with anything else |
+| `HARVESTER_PORT` | `8090` | The port on the server; `127.0.0.1:8090` closes it to the outside |
+| `HARVESTER_VERSION` | `latest` | `latest` for the newest version. Or the number of a [release](https://github.com/janschachtschabel/text-extraction-harvester/releases), without the "v"; as long as none is there, there is only `latest` |
+| `SETUP_CODE` | empty | Secret. The code that the first page asks for |
+| `SETUP_WINDOW_MINUTES` | `60` | How many minutes after a start the main admin can be created (1 to 1440) |
+| `SESSION_DAYS` | `14` | How many days a login lasts (1 to 90) |
+| `EXPORT_DAYS` | `30` | How many days a file built for a download stays on the server (1 to 365) |
+| `UI_DEFAULT_LANGUAGE` | `de` | `de` or `en`, for browsers that ask for neither |
+| `LOG_LEVEL` | `INFO` | How much the log says: `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL` |
+| `LOG_FORMAT` | `json` | `json` or `text` |
+| `TRAEFIK_ENTRYPOINT` | `websecure` | Only for a Traefik of your own: its entry point for HTTPS |
+| `TRAEFIK_CERTRESOLVER` | `letsencrypt` | Only for a Traefik of your own: where it gets certificates |
+| `TRAEFIK_ROUTER` | `text-extraction-harvester` | Only for a second harvester on the same server: a name of its own |
+| `TRAEFIK_NETWORK` | `text-extraction-harvester-web` | The Docker network that Traefik uses |
+
+### Without Docker Compose
+
+These settings are fixed in the compose file. They only matter when you run the harvester in
+another way.
+
+| Name | Default | What it does |
+|---|---|---|
+| `DATA_DIR` | `data` | The folder for all data; in the container it is `/data` |
+| `PUBLIC_HOST` | `0.0.0.0` | The address on which the pages are served |
+| `PUBLIC_PORT` | `8080` | The port of the pages |
+| `INTERNAL_HOST` | `0.0.0.0` | The address for health checks and metrics |
+| `INTERNAL_PORT` | `9090` | The port for health checks and metrics; never publish it |
+| `SHUTDOWN_DRAIN_SECONDS` | `0` | How many seconds it keeps serving pages after it was told to stop |
+
+## Update
+
+Deploy the project again in the Docker Manager. The newest version is fetched, and your data stays.
+Write a [backup](#backup) first.
+
+On a command line:
+
+```bash
+docker compose pull && docker compose up -d --wait
+```
+
+Hostinger keeps the `docker-compose.yml` of your first installation. If the
+[list of changes](../../../CHANGELOG.md) says that this file has changed, replace its text in the
+Docker Manager with the [current one](../../../docker-compose.yml).
+
+## Backup
+
+All data is in one Docker volume. Deleting the project with its volume deletes the data. A backup is
+one file with everything in it, except for the files built for downloads: you can build these again
+at any time. The commands below run in the folder of the project. At Hostinger, open the web console
+of the VPS and go there first:
+
+```bash
+cd /docker/text-extraction-harvester
+```
+
+### Write a backup
+
+This also works while the harvester is in use. The first command shows the name of the new file. The
+second one copies all backups from the volume into the folder `backups` in the folder of the project:
+
+```bash
+docker compose exec harvester harvester-admin backup
+docker compose cp harvester:/data/backups .
+```
+
+### Download a backup
+
+Download the file to your own computer, since losing the server would also lose the backup. Open a
+command line there (on Windows "PowerShell"). Put the IP address of your server in place of `SERVER`
+and the name of the file in place of `harvester-DATE.tar.gz`:
+
+```bash
+scp root@SERVER:/docker/text-extraction-harvester/backups/harvester-DATE.tar.gz .
+```
+
+Keep the file in a safe place and do not pass it on. It holds the names of all users, their password
+hashes and the keys that you have stored in the harvester.
+
+### Restore a backup
+
+This replaces the current data with a backup that is still in the volume. Put the name of your backup
+in place of `harvester-DATE.tar.gz`:
+
+```bash
+docker compose stop
+docker compose run --rm harvester harvester-admin restore /data/backups/harvester-DATE.tar.gz
+docker compose up -d --wait
+```
+
+The harvester has to be stopped for this, else the command refuses. It keeps the replaced files and
+shows their names.
+
+### Move to a new server
+
+First install the harvester there as above; you need not create an account. Then copy the backup
+from your computer to the new server:
+
+```bash
+scp harvester-DATE.tar.gz root@SERVER:/docker/text-extraction-harvester/
+```
+
+The next commands run on the new server, in the folder of the project. The `-` stands for the file
+after the `<`, which need not be in the volume:
+
+```bash
+docker compose stop
+docker compose run --rm -T harvester harvester-admin restore - < harvester-DATE.tar.gz
+docker compose up -d --wait
+```
+
+Log in with the name and password you had before. Then delete the copy of the backup in the folder of
+the project.
+
+## Lost password
+
+Another admin can help: "Users", then "New start password" next to the name.
+
+If you are the only admin, set a new start password in the web console. Put your name in place of
+`NAME`:
+
+```bash
+cd /docker/text-extraction-harvester
+docker compose exec harvester harvester-admin reset-password NAME
+```
+
+The command shows the start password. Log in with it and choose your own. After many failed
+attempts you may have to wait up to an hour first, or restart the project.
+
+## Lost secret key
+
+The file `secret.key` in the volume encrypts the keys of your workers. If it is lost or damaged and
+you have no backup, delete the stored keys, so that the harvester starts again:
+
+```bash
+cd /docker/text-extraction-harvester
+docker compose stop
+docker compose run --rm harvester harvester-admin forget-worker-keys --yes
+docker compose up -d --wait
+```
+
+Everything else stays. Then enter the key of each worker again.
+
+## When something does not work
+
+| What you see | What helps |
+|---|---|
+| Hostinger only says that the deployment failed | The real reason is in the web console: `cat /docker/text-extraction-harvester/.build.log` |
+| That file says `denied` or `unauthorized` | The image is not public, see [below](#the-image-must-be-public) |
+| `404 page not found` at your domain | Does `DOMAIN` hold exactly this name? Deploy again after a change |
+| The harvester restarts again and again, and the log names `DOMAIN` | `DOMAIN` must be the bare name, for example `srv123456.hstgr.cloud`, without `https://`, slash, port or blanks |
+| The harvester restarts again and again, and the log names `secret.key` | This file is missing or damaged, and the stored keys cannot be read without it. [Restore a backup](#restore-a-backup), or [give the stored keys up](#lost-secret-key) |
+| The harvester restarts again and again, and the log says `restore_unfinished` | A restore was interrupted. Stop the harvester and [restore the backup](#restore-a-backup) once more |
+| The harvester restarts again and again, and the log says `data_folder_in_use` | A second harvester uses the same data. Stop one of the two |
+| A warning about the certificate | Wait a minute. Does the A record of your domain point to the VPS? |
+| At `http://<your domain>:8090` the login page comes back after the login | You have logged in there over HTTPS before, and the browser keeps the secure cookie. Use `https://<your domain>` |
+| "The time for the setup is over" | Restart the project, then create the account within 60 minutes |
+| The page does not open at all | The web console shows the messages: `cd /docker/text-extraction-harvester && docker compose logs --tail 50` |
+
+## The image must be public
+
+This part is only for whoever publishes the harvester. The compose file fetches the finished image
+`ghcr.io/janschachtschabel/text-extraction-harvester` without a login, so the image must be public
+on GitHub. A new package there is private at first. Once, after the first build on `main`: open the
+package on GitHub, "Package settings", "Change visibility", "Public".

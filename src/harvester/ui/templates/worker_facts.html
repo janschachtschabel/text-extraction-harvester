@@ -1,0 +1,16 @@
+{#- What a worker can do with its key, on its card and after a check. Imported macros do not see the
+    values of the page, so they get ``t``. -#}
+{% macro feature_list(t, abilities) %}
+{% if abilities.features %}
+<ul class="tags">{% for feature in abilities.features %}<li>{{ t("feature." ~ feature) }}</li>{% endfor %}</ul>
+{% else %}{{ t("workers.no_features") }}{% endif %}
+{% endmacro %}
+
+{% macro limits_of_key(t, abilities) %}
+{% if abilities.full_extraction != "yes" %}
+<p class="muted">{{ t("workers.no_full_key") if abilities.full_extraction == "key" else t("workers.no_full_off") }}</p>
+{% endif %}
+{% if abilities.may_ignore_robots %}
+<p class="notice notice-warn">{{ t("workers.robots") }}</p>
+{% endif %}
+{% endmacro %}

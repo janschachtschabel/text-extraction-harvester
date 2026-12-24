@@ -1,0 +1,50 @@
+{#- One page of what was read, a live part while more is read. -#}
+{% if reading or counts.due %}
+<div hidden data-poll hx-get="{{ query.path('/live', page=records.page) }}" hx-target="#live-records" hx-trigger="every 5s, refresh"></div>
+{% endif %}
+{% if counts.due %}<p class="muted" role="status">{{ tn("records.computing", counts.due) }}</p>{% endif %}
+{% if records.items %}
+<p class="muted">{{ tn("queue.found", records.total) }}{% if counts.partial %} · {{ t("records.partial", count=num(counts.partial)) }}{% endif %}{% if counts.outdated %} · {{ t("records.outdated", count=num(counts.outdated)) }}{% endif %}</p>
+<table class="users records" role="table" aria-labelledby="records-title">
+  <thead role="rowgroup">
+    <tr role="row">
+      <th role="columnheader" scope="col">{{ t("queue.page") }}</th>
+      <th role="columnheader" scope="col">{{ t("records.status") }}</th>
+      {% if columns %}
+      {% for one in columns %}<th role="columnheader" scope="col">{{ one.label.get(lang) }}</th>{% endfor %}
+      {% else %}
+      <th role="columnheader" scope="col">{{ t("records.words") }}</th>
+      <th role="columnheader" scope="col">{{ t("records.checked") }}</th>
+      {% endif %}
+    </tr>
+  </thead>
+  <tbody role="rowgroup">
+    {% for one in records.items %}
+    <tr role="row">
+      <th role="rowheader" scope="row"><a id="record-{{ one.id }}" href="/sources/{{ one.source_id }}/results/{{ one.id }}">{{ one.title or address(one.url).text }}</a>
+        {% if one.title %}<span class="aside-line">{{ address(one.url).text }}</span>{% endif %}</th>
+      <td role="cell" data-label="{{ t('records.status') }}"><span class="row"><span class="pill {{ 'pill-good' if one.status != 'unchanged' }}">{{ t("record_status." ~ one.status) }}</span>
+        {% if one.state == "partial" %}<span class="pill pill-warn">{{ t("record_state.partial") }}</span>{% endif %}
+        {% if one.outdated %}<span class="pill pill-off">{{ t("record.old") }}</span>{% endif %}</span></td>
+      {% if columns %}
+      {% for cell in cells[one.id] %}
+      <td role="cell" class="cell" data-label="{{ columns[loop.index0].label.get(lang) }}">{% if cell.origin %}{{ cell.text or t("record_meta.stays_empty") }}<span class="aside-line">{{ t("origin_badge." ~ cell.origin) }}</span>{% else %}<span class="muted">{{ t("records.no_value") }}</span>{% endif %}</td>
+      {% endfor %}
+      {% else %}
+      <td role="cell" data-label="{{ t('records.words') }}">{{ num(one.word_count) }}</td>
+      <td role="cell" data-label="{{ t('records.checked') }}">{{ when(one.last_checked_at) }}</td>
+      {% endif %}
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% if records.pages > 1 %}
+<nav class="pager row" aria-label="{{ t('queue.pager') }}">
+  {% if records.page > 1 %}<a class="button secondary" id="pager-previous" href="{{ query.path(page=records.page - 1) }}#records">{{ t("queue.previous") }}</a>{% endif %}
+  <span>{{ t("queue.page_of", page=num(records.page), pages=num(records.pages)) }}</span>
+  {% if records.page < records.pages %}<a class="button secondary" id="pager-next" href="{{ query.path(page=records.page + 1) }}#records">{{ t("queue.next") }}</a>{% endif %}
+</nav>
+{% endif %}
+{% else %}
+<p>{% if unknown %}{{ t("records.unknown_value", value=unknown) }}{% else %}{{ t("queue.none_found") }}{% endif %}</p>
+{% endif %}

@@ -1,0 +1,29 @@
+{#- The finished and ordered files of a source, a live part. -#}
+{% if pending %}
+<div hidden data-poll hx-get="/sources/{{ source_id }}/files" hx-target="#live-files" hx-trigger="every 2s, refresh"></div>
+{% endif %}
+{% if files %}
+<ul class="files" aria-label="{{ t('files.list') }}">
+  {% for file in files %}
+  <li id="file-{{ file.id }}">
+    <div class="file-text">
+      {% if file.state == "ready" %}
+      <strong>{{ file.file_name }}</strong>
+      <span class="aside-line">{{ tn("queue.found", file.rows) }} · {{ size(file.size) }} · {{ when(file.finished_at) }}{% if not file.options.content %} · {{ t("files.without_text") }}{% endif %} · {{ t("files.expires") }} {{ when(file.expires_at) }}</span>
+      {% if file.outdated %}<p class="field-problem">{{ tn("files.outdated", file.outdated) }}</p>{% endif %}
+      {% elif file.state == "failed" %}
+      <strong>{{ t("file_format." ~ file.format) }}</strong>
+      <p class="field-problem">{{ t("export_error." ~ file.error_code) }}</p>
+      {% else %}
+      <strong>{{ t("file_format." ~ file.format) }}</strong>
+      <span class="aside-line">{{ t("files.computing") if computing and file.state == "waiting" else t("files." ~ file.state) }}</span>
+      {% endif %}
+    </div>
+    <div class="row">
+      {% if file.state == "ready" %}<a class="button small" id="file-{{ file.id }}-get" href="/exports/{{ file.id }}/file" download>{{ t("files.download") }}<span class="visually-hidden"> {{ file.file_name }}</span></a>{% endif %}
+      <form method="post" action="/exports/{{ file.id }}/remove"><button class="secondary small" id="file-{{ file.id }}-remove">{{ t("files.remove") }}<span class="visually-hidden"> {{ file.file_name or t("file_format." ~ file.format) }}</span></button></form>
+    </div>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}

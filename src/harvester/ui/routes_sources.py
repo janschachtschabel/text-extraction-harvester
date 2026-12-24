@@ -1,0 +1,573 @@
+"""The sources: their list, the way to a new one, the start of the reading, runs and settings."""
+
+import dataclasses
+from dataclasses import dataclass, replace
+from pathlib import PurePath
+from typing import Any, Final, get_args
+from urllib.parse import urlencode
+
+from fastapi import APIRouter
+from starlette.requests import Request
+from starlette.responses import Response
+
+from harvester.accounts.service import UserView
+from harvester.sources.errors import (
+    AdminNeededError,
+    FileError,
+    InputProblem,
+    NothingToReadError,
+    SourceBusyError,
+    SourceInputError,
+)
+from harvester.sources.files import found_pages, read_pasted, read_table
+from harvester.sources.service import (
+    MAX_AT_ONCE,
+    MAX_DEPTH,
+    MAX_OVERVIEW_URLS,
+    MAX_PAGES,
+    MAX_PER_MINUTE,
+    SourceCard,
+    SourceDraft,
+    SourceView,
+)
+from harvester.ui.forms import (
+    Form,
+    Problem,
+    RowId,
+    SentForm,
+    SentUpload,
+    Upload,
+    incomplete,
+    whole_number,
+)
+from harvester.ui.i18n import translate
+from harvester.ui.removals import begin_removal
+from harvester.ui.routes_queue import run_cards, runs_of
+from harvester.ui.routes_selection import pages_page
+from harvester.ui.routes_workers import wake_dispatcher
+from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other
+from harvester.ui.source_page import (
+    OPEN_DISCOVERY,
+    TABS,
+    Stage,
+    Tab,
+    discoveries_of,
+    estimate,
+    head_values,
+    may_change,
+    source_page,
+    sources_of,
+    stage_of,
+)
+from harvester.ui.templating import render
+from harvester.ui.uploads import Uploads, WaitingList
+from harvester.workers.client import Format, Mode, Scope
+
+router = APIRouter()
+
+_FIELDS: Final[dict[InputProblem, str]] = {
+    "name_missing": "name",
+    "name_invalid": "name",
+    "start_url_missing": "start_url",
+    "start_url_invalid": "start_url",
+    "overview_urls_invalid": "overview_urls",
+    "max_pages_range": "max_pages",
+    "depth_range": "depth",
+    "mode_invalid": "mode",
+    "format_invalid": "format",
+    "languages_invalid": "languages",
+    "contract_note_missing": "contract_note",
+    "pages_per_minute_range": "pages_per_minute",
+    "pages_at_once_range": "pages_at_once",
+}
+_LIMITS: Final = {
+    "most_pages": MAX_PAGES,
+    "most_depth": MAX_DEPTH,
+    "most_overview": MAX_OVERVIEW_URLS,
+    "most_per_minute": MAX_PER_MINUTE,
+    "most_at_once": MAX_AT_ONCE,
+}
+_CHOICES: Final[dict[str, tuple[str, ...]]] = {
+    "mode": ("auto", "fast", "browser"),
+    "format": get_args(Format.__value__),
+    "scope": get_args(Scope.__value__),
+}
+assert set(_CHOICES["mode"]) == set(get_args(Mode.__value__))  # noqa: S101 - in our order
+_FULL: Final = 507  # the status when the disk is
+_LIST_NOTES: Final = frozenset({"removed", "removing", "upload_gone"})  # texts `sources.note.<key>`
+
+
+def uploads_of(request: Request) -> Uploads:
+    uploads: Uploads = request.app.state.uploads
+    return uploads
+
+
+def _input_problem(request: Request, error: SourceInputError) -> Problem:
+    text = translate(language_of(request), f"source_input.{error.problem}", **_LIMITS)
+    return Problem(422, text, _FIELDS[error.problem])
+
+
+def _busy(request: Request) -> Problem:
+    return Problem(409, translate(language_of(request), "problem.source_in_use"))
+
+
+def _refuse_change(source: SourceView, user: UserView) -> None:
+    """Early, before somebody fills in a form or sends a file. What counts is that the service
+    refuses the change itself."""
+    if not may_change(source, user):
+        raise AdminNeededError
+
+
+# The list
+
+
+@dataclass(frozen=True)
+class ListedSource:
+    card: SourceCard
+    stage: Stage
+
+
+def _listed(request: Request) -> dict[str, Any]:
+    cards = sources_of(request).list_sources()
+    return {"sources": [ListedSource(card, stage_of(request, card)) for card in cards]}
+
+
+@router.get("/sources")
+def sources(request: Request, _user: CurrentUser) -> Response:
+    note = request.query_params.get("note")
+    note = note if note in _LIST_NOTES else None
+    return render(request, "sources.html", note=note, **_listed(request))
+
+
+@router.get("/sources/live")
+def sources_live(request: Request, _user: CurrentUser) -> Response:
+    if not for_live_part(request):
+        return see_other("/sources")
+    return render(request, "_source_cards.html", **_listed(request))
+
+
+# A new one
+
+
+def _new_page(request: Request, form: Form, problem: Problem | None = None) -> Response:
+    return render(request, "source_new.html", form=form, problem=problem)
+
+
+@router.get("/sources/new")
+def new_source(request: Request, _user: CurrentUser) -> Response:
+    return _new_page(request, Form())
+
+
+@router.post("/sources")
+def add_website(request: Request, user: CurrentUser, form: SentForm) -> Response:
+    """Step 1 with an address: the search for its pages begins at once."""
+    draft = SourceDraft("website", start_url=form["start_url"])
+    try:
+        source_id = sources_of(request).create(draft, user.id)
+    except SourceInputError as error:
+        return _new_page(request, form, _input_problem(request, error))
+    discoveries_of(request).begin(source_id, user.id)
+    return see_other(f"/sources/{source_id}")
+
+
+def _take_upload(
+    request: Request, user: UserView, upload: Upload, source: SourceView | None
+) -> Response:
+    """Step 1 with a list: read it and let it wait for the choice of its columns."""
+    language = language_of(request)
+    text = upload.form["text"].strip()
+    now = request.app.state.now()
+    day = translate(language, "sources.day", day=f"{now:%d}", month=f"{now:%m}", year=f"{now.year}")
+    name = PurePath(upload.name).stem or translate(language, "sources.list_name", day=day)
+    source_id = None if source is None else source.id
+    if text and upload.name:
+        problem = Problem(422, translate(language, "source_input.text_and_file"), "text")
+    elif not text and not upload.name:
+        problem = Problem(422, translate(language, "source_input.list_missing"), "text")
+    else:
+        field = "file" if upload.name else "text"
+        try:
+            table = read_table(upload.name, upload.content) if upload.name else read_pasted(text)
+            token = uploads_of(request).keep(user.id, name, source_id, table)
+        except FileError as error:
+            status = _FULL if error.code == "disk_full" else 422
+            problem = Problem(status, translate(language, f"file_error.{error.code}"), field)
+        else:
+            return see_other(f"/sources/upload/{token}")
+    if source is None:
+        return _new_page(request, upload.form, problem)
+    return _replace_page(request, source, upload.form, problem)
+
+
+@router.post("/sources/upload")
+def upload_list(request: Request, user: CurrentUser, upload: SentUpload) -> Response:
+    return _take_upload(request, user, upload, None)
+
+
+def _replace_page(
+    request: Request, source: SourceView, form: Form, problem: Problem | None = None
+) -> Response:
+    return render(request, "source_list.html", source=source, form=form, problem=problem)
+
+
+@router.get("/sources/{source_id}/list")
+def new_list(request: Request, user: CurrentUser, source_id: RowId) -> Response:
+    """Another list for a source that is one."""
+    source = sources_of(request).get(source_id)
+    _refuse_change(source, user)
+    if source.kind != "list":
+        return see_other(f"/sources/{source_id}")
+    return _replace_page(request, source, Form())
+
+
+@router.post("/sources/{source_id}/upload")
+def upload_new_list(
+    request: Request, user: CurrentUser, source_id: RowId, upload: SentUpload
+) -> Response:
+    source = sources_of(request).get(source_id)
+    _refuse_change(source, user)
+    if source.kind != "list":
+        return see_other(f"/sources/{source_id}")
+    return _take_upload(request, user, upload, source)
+
+
+def _upload_gone(request: Request, user: UserView, token: str) -> Response:
+    """The list does not wait any more. The second one of two clicks goes where the first one
+    goes."""
+    source_id = uploads_of(request).source_of(user.id, token)
+    return see_other("/sources?note=upload_gone" if source_id is None else f"/sources/{source_id}")
+
+
+def _columns_page(
+    request: Request, waiting: WaitingList, form: Form, problem: Problem | None = None
+) -> Response:
+    return render(request, "source_columns.html", waiting=waiting, form=form, problem=problem)
+
+
+@router.get("/sources/upload/{token}")
+def choose_columns(request: Request, user: CurrentUser, token: str) -> Response:
+    waiting = uploads_of(request).find(user.id, token)
+    if waiting is None:
+        return _upload_gone(request, user, token)
+    title = "" if waiting.title_column is None else str(waiting.title_column)
+    url = "" if waiting.url_column is None else str(waiting.url_column)
+    form = Form(name=waiting.name, url_column=url, title_column=title, others="on")
+    return _columns_page(request, waiting, form)
+
+
+@router.post("/sources/upload/{token}")
+def take_list(request: Request, user: CurrentUser, token: str, form: SentForm) -> Response:
+    """The pages of the list become a new source, or the pages of the one it is for."""
+    uploads, service = uploads_of(request), sources_of(request)
+    waiting = uploads.find(user.id, token)
+    table = None if waiting is None else uploads.table(waiting)
+    if waiting is None or table is None:
+        with uploads.creating:  # the first one of two clicks may be about to store its source
+            return _upload_gone(request, user, token)
+    url_column, title_column = whole_number(form["url_column"]), whole_number(form["title_column"])
+    if url_column is None or max(url_column, title_column or 0) >= len(table.columns):
+        text = translate(language_of(request), "source_input.column_missing")
+        return _columns_page(request, waiting, form, Problem(422, text, "url_column"))
+    others = range(len(table.columns)) if form["others"] == "on" else ()
+    # The title, too, so that it can go into a field of the metadata.
+    keep = [one for one in others if one != url_column]
+    pages, without = found_pages(table, url_column, title_column, keep)
+    if not pages:
+        # With a single column there is nothing to choose.
+        key, field = ("no_addresses", "url_column") if len(table.columns) > 1 else ("no_list", None)
+        text = translate(language_of(request), f"source_input.{key}")
+        return _columns_page(request, waiting, form, Problem(422, text, field))
+    source_id = waiting.source_id
+    if source_id is None:
+        with uploads.creating:
+            if uploads.find(user.id, token) is None:  # the second one of two clicks
+                return _upload_gone(request, user, token)
+            try:
+                source_id = service.create(SourceDraft("list", name=form["name"]), user.id)
+            except SourceInputError as error:
+                return _columns_page(request, waiting, form, _input_problem(request, error))
+            uploads.took(waiting, source_id)
+    try:
+        added = service.replace_list(source_id, pages, user.id)
+    except SourceBusyError:
+        if uploads.find(user.id, token) is None:
+            return _upload_gone(request, user, token)
+        return _columns_page(request, waiting, form, _busy(request))
+    uploads.took(waiting, source_id)
+    counts = urlencode(
+        {
+            "list": "new" if waiting.source_id is None else "again",
+            "added": added.added,
+            "known": added.known,
+            "invalid": added.invalid + len(without),
+            "over": added.over_limit,
+        }
+    )
+    return see_other(f"/sources/{source_id}?{counts}")
+
+
+# The search for pages
+
+
+@router.post("/sources/{source_id}/discover")
+def discover(request: Request, user: CurrentUser, source_id: RowId) -> Response:
+    service = discoveries_of(request)
+    if sources_of(request).get(source_id).kind == "website":
+        try:
+            service.begin(source_id, user.id)
+        except SourceBusyError:
+            latest = service.latest(source_id)
+            if latest is None or latest.state not in OPEN_DISCOVERY:  # else two clicks
+                return pages_page(request, source_id, _busy(request))
+    return see_other(f"/sources/{source_id}")
+
+
+@router.post("/sources/{source_id}/discover/http")
+def discover_with_http(request: Request, user: CurrentUser, source_id: RowId) -> Response:
+    """Look for the pages at http://, for a website that has nothing at https://."""
+    service = sources_of(request)
+    source = service.get(source_id)
+    address = source.start_url or ""
+    if address.startswith("https://"):
+        draft = replace(_draft_of(source), start_url=f"http://{address.removeprefix('https://')}")
+        try:
+            service.update(source_id, draft, user.id)
+        except SourceBusyError:
+            return pages_page(request, source_id, _busy(request))
+    return discover(request, user, source_id)
+
+
+@router.post("/sources/{source_id}/discover/cancel")
+def cancel_discovery(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
+    latest = discoveries_of(request).latest(source_id)
+    if latest is not None:
+        discoveries_of(request).cancel(latest.id)
+    return see_other(f"/sources/{source_id}")
+
+
+# How the pages are read
+
+
+def _draft_of(source: SourceView) -> SourceDraft:
+    names = [field.name for field in dataclasses.fields(SourceDraft)]
+    return SourceDraft(**{name: getattr(source, name) for name in names})
+
+
+def _form_of(source: SourceView) -> Form:
+    return Form(
+        name=source.name,
+        start_url=source.start_url or "",
+        overview_urls="\n".join(source.overview_urls),
+        scope=source.scope,
+        max_pages=str(source.max_pages),
+        depth=str(source.depth),
+        format=source.format,
+        mode=source.mode,
+        languages=", ".join(source.languages),
+        pages_per_minute=str(source.pages_per_minute),
+        pages_at_once=str(source.pages_at_once),
+        contract="on" if source.contract else "",
+        contract_note=source.contract_note or "",
+        which="unread",
+    )
+
+
+def _number(form: Form, name: str) -> int:
+    """What is no number is out of every range, so the service refuses it in its turn."""
+    number = whole_number(form[name].strip())
+    return -1 if number is None else number
+
+
+def _changed(draft: SourceDraft, form: Form, *names: str) -> SourceDraft | None:
+    """The draft with the fields ``names`` of the form; None if a choice is none of ours."""
+    if any(form[name] not in _CHOICES[name] for name in names if name in _CHOICES):
+        return None
+    values: dict[str, Any] = {}
+    for name in names:
+        if name in ("max_pages", "depth", "pages_per_minute", "pages_at_once"):
+            values[name] = _number(form, name)
+        elif name == "overview_urls":
+            values[name] = form[name].split()
+        elif name == "languages":
+            values[name] = tuple(form[name].replace(",", " ").split())
+        else:
+            values[name] = form[name]
+    values["contract"] = form["contract"] == "on"  # the service refuses it for anybody but admins
+    values["contract_note"] = form["contract_note"]
+    return replace(draft, **values)
+
+
+_READING: Final = ("format", "mode", "languages", "pages_per_minute", "pages_at_once")
+_SEARCHING: Final = ("start_url", "overview_urls", "scope", "max_pages", "depth")
+
+
+def _pages_of(card: SourceCard, which: str) -> int:
+    return card.selected if which == "all" else card.unread
+
+
+def _start_page(
+    request: Request, source_id: int, form: Form | None, problem: Problem | None = None
+) -> Response:
+    values = head_values(request, source_id, "pages")
+    card: SourceCard = values["card"]
+    form = form or _form_of(card.source)
+    if not card.unread and card.selected:
+        form = Form(form, which="all")
+    pages = _pages_of(card, form["which"])
+    per_minute = whole_number(form["pages_per_minute"].strip()) or card.source.pages_per_minute
+    at_once = whole_number(form["pages_at_once"].strip()) or card.source.pages_at_once
+    values |= {
+        "form": form,
+        "choices": _CHOICES,
+        "limits": _LIMITS,
+        "estimate": estimate(
+            request,
+            card,
+            pages,
+            per_minute=per_minute,
+            at_once=at_once,
+            browser=(form["mode"] or card.source.mode) == "browser",
+            # Without its fields the form is that of a user, who cannot change it.
+            contract=form["contract"] == "on" if form["mode"] else card.source.contract,
+        ),
+    }
+    if for_live_part(request):
+        return render(request, "_estimate.html", **values)
+    if not card.selected and card.source.removing_at is None:
+        return see_other(f"/sources/{source_id}")
+    return source_page(request, "source_start.html", values, problem)
+
+
+@router.get("/sources/{source_id}/start")
+def start_page(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
+    """Step 4. The estimate alone, for the values in the address, when htmx asks for it."""
+    if for_live_part(request):
+        return _start_page(request, source_id, Form(request.query_params))
+    form = None
+    if request.query_params.get("which") == "all":  # to read again with another selector
+        form = Form(_form_of(sources_of(request).get(source_id)), which="all")
+    return _start_page(request, source_id, form)
+
+
+@router.post("/sources/{source_id}/start")
+def start_run(request: Request, user: CurrentUser, source_id: RowId, form: SentForm) -> Response:
+    service = sources_of(request)
+    source = service.get(source_id)
+    if not source.contract or user.role == "admin":  # else the form has no fields
+        draft = _changed(_draft_of(source), form, *_READING)
+        if draft is None:
+            return _start_page(request, source_id, None, incomplete(request))
+        try:
+            service.update(source_id, draft, user.id)
+        except SourceInputError as error:
+            return _start_page(request, source_id, form, _input_problem(request, error))
+        except SourceBusyError:
+            return _start_page(request, source_id, form, _busy(request))
+    try:
+        service.start_run(source_id, user.id, only_unread=form["which"] != "all")
+    except NothingToReadError:
+        text = translate(language_of(request), "problem.nothing_to_read")
+        return pages_page(request, source_id, Problem(409, text))
+    except SourceBusyError:
+        if stage_of(request, service.card(source_id)) in ("reading", "paused"):  # two clicks
+            return see_other(f"/sources/{source_id}/runs?note=reading")
+        return _start_page(request, source_id, form, _busy(request))
+    wake_dispatcher(request)
+    return see_other(f"/sources/{source_id}/runs")
+
+
+# The other tabs
+
+
+def _run_values(request: Request, source_id: int) -> dict[str, Any]:
+    runs = runs_of(request, source_id=source_id)
+    return run_cards(*runs, f"/sources/{source_id}/runs")
+
+
+@router.get("/sources/{source_id}/runs")
+def source_runs(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
+    values = head_values(request, source_id, "runs") | _run_values(request, source_id)
+    values["reading_already"] = request.query_params.get("note") == "reading"
+    return source_page(request, "source_runs.html", values)
+
+
+@router.get("/sources/{source_id}/runs/live")
+def source_runs_live(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
+    if not for_live_part(request):
+        return see_other(f"/sources/{source_id}/runs")
+    return render(request, "_queue_runs.html", **_run_values(request, source_id))
+
+
+@router.get("/sources/{source_id}/head")
+def source_head(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
+    """The head as a live part of its own, on the tabs that are not live as a whole."""
+    asked = request.query_params.get("tab")
+    tab: Tab = next((one for one in TABS if one == asked), "pages")
+    if not for_live_part(request):
+        return see_other(f"/sources/{source_id}")
+    return render(request, "_source_head.html", **head_values(request, source_id, tab))
+
+
+def _settings_page(
+    request: Request, source_id: int, form: Form | None = None, problem: Problem | None = None
+) -> Response:
+    values = head_values(request, source_id, "settings")
+    values |= {
+        "form": form or _form_of(values["source"]),
+        "choices": _CHOICES,
+        "limits": _LIMITS,
+        "saved": request.query_params.get("saved") == "1",
+    }
+    return source_page(request, "source_settings.html", values, problem)
+
+
+@router.get("/sources/{source_id}/settings")
+def source_settings(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
+    return _settings_page(request, source_id)
+
+
+@router.post("/sources/{source_id}/settings")
+def change_source(
+    request: Request, user: CurrentUser, source_id: RowId, form: SentForm
+) -> Response:
+    service = sources_of(request)
+    source = service.get(source_id)
+    names = ("name", *_READING, *(_SEARCHING if source.kind == "website" else ()))
+    draft = _changed(_draft_of(source), form, *names)
+    if draft is None:
+        return _settings_page(request, source_id, problem=incomplete(request))
+    try:
+        service.update(source_id, draft, user.id)
+    except SourceInputError as error:
+        return _settings_page(request, source_id, form, _input_problem(request, error))
+    except SourceBusyError:
+        return _settings_page(request, source_id, form, _busy(request))
+    return see_other(f"/sources/{source_id}/settings?saved=1")
+
+
+@router.post("/sources/{source_id}/remove")
+def remove_source(
+    request: Request, user: CurrentUser, source_id: RowId, form: SentForm
+) -> Response:
+    service = sources_of(request)
+    source = service.get(source_id)
+    _refuse_change(source, user)
+    if form["sure"] != "yes":
+        language = language_of(request)
+        return render(
+            request,
+            "confirm.html",
+            question=translate(language, "source.remove_title", name=source.name),
+            consequence=translate(language, "source.remove_text"),
+            yes=translate(language, "source.remove_yes"),
+            action=f"/sources/{source_id}/remove",
+            return_to=f"/sources/{source_id}/settings",
+        )
+    try:
+        begin_removal(service, source_id, user.id)
+    except SourceBusyError:
+        if service.get(source_id).removing_at is None:  # else it is at work already
+            text = translate(language_of(request), "problem.source_busy_remove")
+            return _settings_page(request, source_id, problem=Problem(409, text))
+    gone = all(card.source.id != source_id for card in service.list_sources())
+    return see_other(f"/sources?note={'removed' if gone else 'removing'}")

@@ -1,0 +1,19 @@
+{#- The second step as a page of its own, for browsers without a script. -#}
+{% extends "frame.html" %}
+{% block title %}{{ question }}{% endblock %}
+{% block heading %}{{ question }}{% endblock %}
+{% block width %}column medium{% endblock %}
+{% block content %}
+<section class="card">
+  <p>{{ consequence }}</p>
+  <form class="row" method="post" action="{{ action }}">
+    <input type="hidden" name="sure" value="yes">
+    {% for name, value in (kept | default({})).items() %}
+    <input type="hidden" name="{{ name }}" value="{{ value }}">
+    {% endfor %}
+    <input type="hidden" name="next" value="{{ return_to }}">
+    <button class="danger">{{ yes }}</button>
+    <a class="button secondary" href="{{ return_to }}">{{ t("confirm.no") }}</a>
+  </form>
+</section>
+{% endblock %}

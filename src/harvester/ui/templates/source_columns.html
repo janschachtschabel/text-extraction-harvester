@@ -1,0 +1,62 @@
+{% extends "frame.html" %}
+{% from "fields.html" import field, checkbox, form_problem %}
+{% from "_steps.html" import steps %}
+{% block title %}{{ t("source_columns.title") }}{% endblock %}
+{% block heading %}{{ t("source_columns.title") }}{% endblock %}
+{% block width %}column medium{% endblock %}
+{% block content %}
+{% if waiting.source_id is none %}{{ steps(t, 1) }}{% endif %}
+{{ form_problem(problem) }}
+<section class="card">
+  <h2 id="preview-title">{{ tn("source_columns.rows", waiting.rows) }}</h2>
+  <p class="muted">{{ t("source_columns.preview") }}</p>
+  <div class="scroll-x" tabindex="0" role="region" aria-labelledby="preview-title">
+    <table class="preview">
+      <thead><tr>{% for column in waiting.columns %}<th scope="col">{{ column }}</th>{% endfor %}</tr></thead>
+      <tbody>
+        {% for row in waiting.first_rows %}
+        <tr>{% for cell in row %}<td>{{ cell }}</td>{% endfor %}</tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</section>
+<section class="card">
+  <form method="post" action="/sources/upload/{{ waiting.token }}">
+    {% if waiting.source_id is none %}
+    {{ field("name", t("source_columns.name"), problem, value=form["name"], hint=t("source_columns.name_hint"), required=false) }}
+    {% endif %}
+    {% set wrong = problem is not none and problem.field == "url_column" %}
+    {% if waiting.columns | length > 1 or wrong %}
+    <div class="field">
+      <label for="url_column">{{ t("source_columns.url") }}</label>
+      <select id="url_column" name="url_column"{% if wrong %} aria-invalid="true" autofocus aria-describedby="url_column-problem"{% endif %}>
+        {% if not form["url_column"] %}<option value="">{{ t("source_columns.choose") }}</option>{% endif %}
+        {% for column in waiting.columns %}
+        <option value="{{ loop.index0 }}"{% if form["url_column"] == loop.index0 | string %} selected{% endif %}>{{ column }}</option>
+        {% endfor %}
+      </select>
+      {% if wrong %}<p class="field-problem" id="url_column-problem">{{ problem.text }}</p>{% endif %}
+    </div>
+    {% else %}
+    <input type="hidden" name="url_column" value="0">
+    {% endif %}
+    {% if waiting.columns | length > 1 %}
+    <div class="field">
+      <label for="title_column">{{ t("source_columns.page_title") }}</label>
+      <select id="title_column" name="title_column">
+        <option value="">{{ t("source_columns.no_title") }}</option>
+        {% for column in waiting.columns %}
+        <option value="{{ loop.index0 }}"{% if form["title_column"] == loop.index0 | string %} selected{% endif %}>{{ column }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {{ checkbox("others", t("source_columns.others"), form["others"] == "on", t("source_columns.others_hint")) }}
+    {% endif %}
+    <div class="row">
+      <button>{{ t("source_columns.submit") }}</button>
+      <a class="button secondary" href="{{ '/sources/new' if waiting.source_id is none else '/sources/' ~ waiting.source_id ~ '/list' }}">{{ t("confirm.no") }}</a>
+    </div>
+  </form>
+</section>
+{% endblock %}

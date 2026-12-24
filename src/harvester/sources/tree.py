@@ -1,0 +1,214 @@
+"""The pages of a source as a tree along their addresses, and the rules of the selection.
+
+A node is a text that ends in ``/`` (`urls.node_of`), so all that lies below it is one range of
+the index on ``(source_id, node)``.
+"""
+
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, replace
+from os.path import commonpath
+from typing import Any, Final, Literal
+from urllib.parse import unquote
+
+import httpx
+from sqlalchemy import ColumnElement, Row, and_, func, select
+from sqlalchemy.orm import InstrumentedAttribute, Session
+
+from harvester.records.models import Record
+from harvester.sources.models import Page
+from harvester.sources.urls import words_of
+
+type NodeState = Literal["all", "some", "none"]
+type Decision = Literal["open", "selected", "rejected"]
+
+MAX_ROWS: Final = 200  # below one node; the others are counted in one more row
+SPLIT_FROM: Final = 20  # pages directly in a node, from which their origins get rows
+_SAMPLES: Final = 3
+
+
+@dataclass(frozen=True)
+class TreeNode:
+    """A row of the tree. All numbers but ``gone`` leave out the pages that are gone."""
+
+    key: str  # the node that a tick decides about
+    origin: str  # not empty: only the pages of this origin directly in the node
+    label: str  # the path from the row above; empty with an ``origin`` or ``more``
+    depth: int  # directories below the host
+    total: int
+    selected: int
+    rejected: int
+    open: int
+    gone: int
+    samples: list[str]  # titles, else words of the address
+    has_children: bool
+    more: int = 0  # not 0: this row stands for so many further ones below ``key``
+
+    @property
+    def state(self) -> NodeState:
+        if not self.selected:
+            return "none"
+        return "all" if self.selected == self.total else "some"
+
+
+def shown_title() -> ColumnElement[str | None]:
+    """The title of a page: the one that was read, else the one it was found with, which may be
+    no more than the text of a link."""
+    read = select(Record.title).where(Record.page_id == Page.id).correlate(Page).scalar_subquery()
+    return func.coalesce(read, Page.title)
+
+
+def below(node: str, column: InstrumentedAttribute[str] = Page.node) -> ColumnElement[bool]:
+    """What lies in ``node`` and below it."""
+    return and_(column >= node, column < node[:-1] + "0")  # which follows "/"
+
+
+def covered(node: str, origin: str) -> ColumnElement[bool]:
+    """The pages that a rule for ``node`` and ``origin`` is about."""
+    return and_(Page.node == node, Page.origin == origin) if origin else below(node)
+
+
+def decide(rules: Mapping[tuple[str, str], bool], node: str, origin: str) -> Decision:
+    """What the most specific of the rules says about a page: the longest node wins, then a rule
+    with an origin."""
+    take = rules.get((node, origin))
+    while take is None and node:
+        take = rules.get((node, ""))
+        node = node[: node.rfind("/", 0, -1) + 1]
+    return "open" if take is None else "selected" if take else "rejected"
+
+
+def _counts() -> list[ColumnElement[Any]]:
+    live = Page.gone_at.is_(None)
+    return [
+        func.count().filter(live).label("total"),
+        func.count().filter(live, Page.decision == "selected").label("selected"),
+        func.count().filter(live, Page.decision == "rejected").label("rejected"),
+        func.count().filter(live, Page.decision == "open").label("open"),
+        func.count(Page.gone_at).label("gone"),
+    ]
+
+
+def children(session: Session, source_id: int, node: str | None) -> list[TreeNode]:
+    """The rows below ``node``, the largest first; without a node the hosts."""
+    rows = _folders(session, source_id, node or "")
+    if node:
+        rows += _origins(session, source_id, node)
+    rows.sort(key=lambda row: (-row.total, row.key, row.origin))
+    shown, rest = rows[:MAX_ROWS], rows[MAX_ROWS:]
+    split = _split_nodes(session, source_id, [row.key for row in shown if not row.origin])
+    rows = [
+        replace(
+            row,
+            samples=_samples(session, source_id, row),
+            has_children=row.has_children or (not row.origin and row.key in split),
+        )
+        for row in shown
+    ]
+    if rest:
+        rows.append(_rest(node or "", rest))
+    return rows
+
+
+def _folders(session: Session, source_id: int, node: str) -> list[TreeNode]:
+    start = len(node)
+    end = start + func.instr(func.substr(Page.node, start + 1), "/")
+    folder = func.substr(Page.node, 1, end)
+    query = select(
+        func.min(Page.node).label("first"), func.max(Page.node).label("last"), *_counts()
+    )
+    query = query.where(Page.source_id == source_id).group_by(folder)
+    if node:
+        query = query.where(below(node), Page.node != node)
+    rows = []
+    for row in session.execute(query):
+        # What the first and the last node in order have in common, all between them have, too.
+        # So this skips the folders without own pages that hold only one other.
+        key = commonpath([row.first, row.last]) + "/"
+        if not node:
+            key = key[: key.index("/") + 1]  # a host is always a row
+        label = _readable(key[start:]) if node else _host_name(key)
+        rows.append(_row(row, key, "", label, has_children=row.last != key))
+    return rows
+
+
+def _origins(session: Session, source_id: int, node: str) -> list[TreeNode]:
+    query = (
+        select(Page.origin, *_counts())
+        .where(Page.source_id == source_id, Page.node == node)
+        .group_by(Page.origin)
+    )
+    rows = [_row(row, node, row.origin, "", has_children=False) for row in session.execute(query)]
+    live = [row.total for row in rows if row.total]
+    return rows if len(live) > 1 and sum(live) >= SPLIT_FROM else []
+
+
+def _split_nodes(session: Session, source_id: int, nodes: list[str]) -> set[str]:
+    """Those of the nodes whose own pages get rows by origin."""
+    query = (
+        select(Page.node)
+        .where(Page.source_id == source_id, Page.node.in_(nodes), Page.gone_at.is_(None))
+        .group_by(Page.node)
+        .having(func.count() >= SPLIT_FROM, func.min(Page.origin) != func.max(Page.origin))
+    )
+    return set(session.scalars(query))
+
+
+def _samples(session: Session, source_id: int, row: TreeNode) -> list[str]:
+    query = (
+        select(shown_title(), Page.url)
+        .where(Page.source_id == source_id, covered(row.key, row.origin), Page.gone_at.is_(None))
+        .order_by(Page.title.is_(None), Page.id)
+        .limit(_SAMPLES)
+    )
+    return [title or words_of(url) for title, url in session.execute(query)]
+
+
+def _row(row: Row[Any], key: str, origin: str, label: str, *, has_children: bool) -> TreeNode:
+    return TreeNode(
+        key=key,
+        origin=origin,
+        label=label,
+        depth=key.count("/") - 1,
+        total=row.total,
+        selected=row.selected,
+        rejected=row.rejected,
+        open=row.open,
+        gone=row.gone,
+        samples=[],
+        has_children=has_children,
+    )
+
+
+def _rest(node: str, rows: Iterable[TreeNode]) -> TreeNode:
+    rows = list(rows)
+    return TreeNode(
+        key=node,
+        origin="",
+        label="",
+        depth=node.count("/"),
+        total=sum(row.total for row in rows),
+        selected=sum(row.selected for row in rows),
+        rejected=sum(row.rejected for row in rows),
+        open=sum(row.open for row in rows),
+        gone=sum(row.gone for row in rows),
+        samples=[],
+        has_children=False,
+        more=len(rows),
+    )
+
+
+def _readable(path: str) -> str:
+    text = unquote(path)
+    return text if text.isprintable() else path
+
+
+def _host_name(key: str) -> str:
+    """The host as people write it, without punycode."""
+    host, _, port = key.rstrip("/").partition(":")
+    if "xn--" not in host:
+        return key.rstrip("/")
+    try:
+        host = httpx.URL(f"https://{host}").host
+    except (httpx.InvalidURL, UnicodeError):  # `idna` refuses what a website uses all the same
+        return key.rstrip("/")
+    return f"{host}:{port}" if port else host

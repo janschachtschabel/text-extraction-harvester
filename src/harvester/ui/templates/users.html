@@ -1,0 +1,74 @@
+{% extends "frame.html" %}
+{% from "fields.html" import field, form_problem %}
+{% block title %}{{ t("users.title") }}{% endblock %}
+{% block heading %}{{ t("users.title") }}{% endblock %}
+{% block content %}
+{% if saved %}<p class="notice notice-good" role="status">{{ t("saved.title") }}</p>{% endif %}
+{{ form_problem(problem) }}
+<section class="card" aria-labelledby="list-title">
+  <h2 id="list-title">{{ t("users.list_title") }}</h2>
+  {# The roles are explicit: on narrow screens the rows are shown as cards, which would take the
+     meaning of a table away from screen readers. #}
+  <table class="users" role="table" aria-labelledby="list-title">
+    <thead role="rowgroup">
+      <tr role="row">
+        <th role="columnheader" scope="col">{{ t("field.name") }}</th>
+        <th role="columnheader" scope="col">{{ t("field.role") }}</th>
+        <th role="columnheader" scope="col">{{ t("users.state") }}</th>
+        <th role="columnheader" scope="col">{{ t("users.last_login") }}</th>
+        <th role="columnheader" scope="col">{{ t("users.actions") }}</th>
+      </tr>
+    </thead>
+    <tbody role="rowgroup">
+      {% for one in users %}
+      {% set named %}<span class="visually-hidden"> {{ one.name }}</span>{% endset %}
+      <tr role="row">
+        <th role="rowheader" scope="row">{{ one.name }}{% if one.id == user.id %} <span class="pill">{{ t("users.you") }}</span>{% endif %}</th>
+        <td role="cell" data-label="{{ t('field.role') }}"><span>{{ t("role." ~ one.role) }}</span></td>
+        <td role="cell" data-label="{{ t('users.state') }}">
+          <span>
+            <span class="pill {{ 'pill-good' if one.active else 'pill-off' }}">{{ t("users.active") if one.active else t("users.inactive") }}</span>
+            {% if one.must_change_password %}<span class="pending">{{ t("users.start_password_pending") }}</span>{% endif %}
+          </span>
+        </td>
+        <td role="cell" data-label="{{ t('users.last_login') }}"><span>{{ when(one.last_login_at) if one.last_login_at else t("users.never") }}</span></td>
+        <td role="cell" class="actions">
+          <div class="row">
+            {% if one.id != user.id %}
+            <form method="post" action="/users/{{ one.id }}/reset-password"><button class="secondary">{{ t("users.reset") }}{{ named }}</button></form>
+            {% endif %}
+            <form method="post" action="/users/{{ one.id }}/role">
+              <input type="hidden" name="role" value="{{ 'user' if one.role == 'admin' else 'admin' }}">
+              <button class="secondary">{{ t("users.make_user") if one.role == "admin" else t("users.make_admin") }}{{ named }}</button>
+            </form>
+            <form method="post" action="/users/{{ one.id }}/active"{% if one.active %} data-confirm-title="{{ t('users.confirm_title', name=one.name) }}" data-confirm-text="{{ t('users.confirm_self') if one.id == user.id else t('users.confirm_text', name=one.name) }}" data-confirm-yes="{{ t('users.confirm_yes') }}"{% endif %}>
+              <input type="hidden" name="active" value="{{ 'false' if one.active else 'true' }}">
+              <button class="secondary">{{ t("users.deactivate") if one.active else t("users.activate") }}{{ named }}</button>
+            </form>
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+<section class="card" aria-labelledby="new-title">
+  <h2 id="new-title">{{ t("users.new_title") }}</h2>
+  <p>{{ t("users.new_intro") }}</p>
+  <form class="new-user" method="post" action="/users">
+    {{ field("name", t("field.name"), problem, value=name, hint=t("hint.name")) }}
+    {% set wrong = problem is not none and problem.field == "role" %}
+    <div class="field">
+      <label for="role">{{ t("field.role") }}</label>
+      <select id="role" name="role"{% if wrong %} aria-invalid="true" autofocus{% endif %} aria-describedby="{{ 'role-problem ' if wrong }}role-hint">
+        <option value="user">{{ t("role.user") }}</option>
+        <option value="admin"{% if role == "admin" %} selected{% endif %}>{{ t("role.admin") }}</option>
+      </select>
+      {% if wrong %}<p class="field-problem" id="role-problem">{{ problem.text }}</p>{% endif %}
+      <p class="hint" id="role-hint">{{ t("users.role_hint") }}</p>
+    </div>
+    <button>{{ t("users.new_submit") }}</button>
+  </form>
+</section>
+{% include "_confirm.html" %}
+{% endblock %}

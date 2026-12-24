@@ -1,0 +1,9 @@
+{#- How many pages, and how long they take at least. -#}
+<p class="estimate"><strong>{{ tn("queue.found", estimate.pages) }}</strong>
+{% if estimate.missing %}</p>
+<p class="notice notice-warn">{{ t("wait." ~ estimate.missing) }} {{ t("estimate.waits") }}
+  {% if user.role == "admin" %}<a href="/workers">{{ t("queue.to_workers") }}</a>{% else %}{{ t("queue.tell_admin") }}{% endif %}</p>
+{% elif estimate.pages %}
+ · {% if estimate.minutes < 120 %}{{ tn("estimate.minutes", estimate.minutes) }}{% elif estimate.minutes < 2880 %}{{ tn("estimate.hours", estimate.minutes // 60) }}{% else %}{{ tn("estimate.days", estimate.minutes // 1440) }}{% endif %}</p>
+{% else %}</p>
+{% endif %}

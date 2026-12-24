@@ -1,0 +1,22 @@
+{#- How the pages are read: for the start and for the settings. Needs ``form``, ``problem``,
+    ``choices`` and ``limits``. -#}
+{% from "fields.html" import field, text_area, radios, checkbox %}
+{{ radios("format", t("reading.format"), [
+  ("markdown", t("reading.format.markdown"), t("reading.format.markdown_hint")),
+  ("text", t("reading.format.text"), t("reading.format.text_hint")),
+], form["format"]) }}
+<details class="more" id="more"{% if form["contract"] == "on" or problem is not none and problem.field in ("languages", "pages_per_minute", "pages_at_once", "contract_note") %} open{% endif %}>
+  <summary>{{ t("worker_form.more") }}</summary>
+  {{ radios("mode", t("reading.mode"), [
+    ("auto", t("reading.mode.auto"), t("reading.mode.auto_hint")),
+    ("fast", t("reading.mode.fast"), t("reading.mode.fast_hint")),
+    ("browser", t("reading.mode.browser"), t("reading.mode.browser_hint")),
+  ], form["mode"]) }}
+  {{ field("languages", t("reading.languages"), problem, value=form["languages"], hint=t("reading.languages_hint"), required=false) }}
+  {{ field("pages_per_minute", t("reading.per_minute"), problem, value=form["pages_per_minute"], hint=t("reading.per_minute_hint", most=num(limits.most_per_minute)), required=false) }}
+  {{ field("pages_at_once", t("reading.at_once"), problem, value=form["pages_at_once"], hint=t("reading.at_once_hint", most=num(limits.most_at_once)), required=false) }}
+  {% if user.role == "admin" %}
+  {{ checkbox("contract", t("reading.contract"), form["contract"] == "on", t("reading.contract_hint")) }}
+  {{ text_area("contract_note", t("reading.contract_note"), problem, value=form["contract_note"], hint=t("reading.contract_note_hint"), rows=3) }}
+  {% endif %}
+</details>

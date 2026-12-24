@@ -1,0 +1,103 @@
+"""Every error has a sentence for what happened and one for what to do, in both languages."""
+
+from typing import get_args
+
+import pytest
+
+from fakes import contract
+from harvester.accounts.service import Language
+from harvester.exports.service import ExportProblem
+from harvester.metadata import definition
+from harvester.metadata import errors as metadata_errors
+from harvester.queue import ledger, store
+from harvester.queue.store import TASK_STATES, RunState, WaitReason
+from harvester.records.service import PAGE_FIELDS
+from harvester.sources import discovery, site
+from harvester.sources import errors as source_errors
+from harvester.ui.i18n import CATALOGUES, LANGUAGES
+from harvester.ui.routes_results import VALUE_ORIGINS
+from harvester.ui.routes_sources import _FIELDS
+from harvester.ui.source_page import Stage
+from harvester.ui.templating import error_text, license_place
+from harvester.workers.client import PageError
+from harvester.workers.errors import InputProblem, WorkerErrorKind, WorkerProblem
+
+CODES = contract.SPEC["components"]["schemas"]["ErrorCode"]["enum"]
+OWN_CODES = {one.code for one in vars(ledger).values() if isinstance(one, PageError)} | {
+    store.INVALID_URL,
+    "target_busy",
+    "target_failed",
+}
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_every_error_code_has_both_texts(language: Language) -> None:
+    assert len(CODES) > 25
+    assert {"internal_error", "unreadable_answer", "invalid_url"} <= OWN_CODES
+    for code in [*CODES, *OWN_CODES, "unknown"]:
+        for part in ("what", "do"):
+            text = CATALOGUES[language][f"error.{code}.{part}"]
+            assert text.endswith("."), code
+            assert code not in text
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_every_word_of_the_application_has_a_text(language: Language) -> None:
+    texts = CATALOGUES[language]
+    # The first argument of `WorkerProblem` is `WorkerErrorKind`.
+    for kind in (*get_args(WorkerErrorKind.__value__), *get_args(WorkerProblem.__value__)[1:]):
+        assert {f"worker_problem.{kind}.what", f"worker_problem.{kind}.do"} <= texts.keys()
+    for problem in get_args(InputProblem.__value__):
+        assert f"worker_input.{problem}" in texts
+    for reason in get_args(WaitReason.__value__):
+        assert f"wait.{reason}" in texts
+    for state in TASK_STATES:
+        assert {f"task_state.{state}", f"queue.count.{state}"} <= texts.keys()
+    for state in get_args(RunState.__value__):
+        assert f"run_state.{state}" in texts
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_every_word_of_the_sources_has_a_text(language: Language) -> None:
+    texts = CATALOGUES[language]
+    keys = {f"source_input.{one}" for one in get_args(source_errors.InputProblem.__value__)}
+    keys |= {f"file_error.{one}" for one in get_args(source_errors.FileProblem.__value__)}
+    keys |= {f"export_error.{one}" for one in get_args(ExportProblem.__value__)}
+    keys |= {f"wait.{one}" for one in get_args(get_args(discovery.DiscoveryWait.__value__)[1])}
+    keys |= {f"source_state.{one}" for one in get_args(Stage.__value__)}
+    keys |= {f"page_field.{one}" for one in PAGE_FIELDS}
+    places = contract.SPEC["components"]["schemas"]["License"]["properties"]["source"]["enum"]
+    keys |= {f"license_place.{one.replace('-', '_')}" for one in places}
+    # These two have a place of their own.
+    notes = site._WARNINGS | {discovery.PAGE_LIMIT, "sitemap_unread", "overview_unread"}
+    keys |= {f"search_note.{one}" for one in notes - {"max_pages_reached", "limits_lowered"}}
+    assert keys - texts.keys() == set()
+    assert set(get_args(source_errors.InputProblem.__value__)) == _FIELDS.keys()
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_every_word_of_the_metadata_has_a_text(language: Language) -> None:
+    words = {
+        "definition_problem": metadata_errors.ProblemCode,
+        "metadata_input": metadata_errors.InputProblem,
+        "metadata_file": metadata_errors.FileProblem,
+        "field_type": definition.FieldType,
+        "origin": definition.Origin,
+        "origin_mark": definition.Origin,
+        "origin_text": definition.Origin,
+        "page_source": definition.PageSource,
+    }
+    keys = {f"{group}.{one}" for group, names in words.items() for one in get_args(names.__value__)}
+    keys |= {f"origin_badge.{one}" for one in VALUE_ORIGINS}
+    types = set(get_args(definition.FieldType.__value__)) - {"text", "long_text", "vocabulary"}
+    keys |= {f"value_problem.invalid_{one}" for one in types}
+    keys |= {f"value_problem.{one}" for one in get_args(metadata_errors.ValueProblem.__value__)[:3]}
+    assert keys - CATALOGUES[language].keys() == set()
+
+
+def test_a_code_of_a_newer_worker() -> None:
+    assert error_text("de", "brand_new", "what") == CATALOGUES["de"]["error.unknown.what"]
+    assert error_text("en", "back", "what") == CATALOGUES["en"]["error.unknown.what"]
+    assert error_text("en", "timeout", "do") == CATALOGUES["en"]["error.timeout.do"]
+    assert license_place("en", "json-ld") == CATALOGUES["en"]["license_place.json_ld"]
+    assert license_place("en", "brand-new") == "brand-new"

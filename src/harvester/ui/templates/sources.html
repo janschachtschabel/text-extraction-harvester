@@ -1,0 +1,12 @@
+{% extends "frame.html" %}
+{% block title %}{{ t("nav.sources") }}{% endblock %}
+{% block heading %}{{ t("nav.sources") }}{% endblock %}
+{% block content %}
+{% if note %}<p class="notice {{ 'notice-warn' if note == 'upload_gone' else 'notice-good' }}" role="status">{{ t("sources.note." ~ note) }}</p>{% endif %}
+<p class="lead">{{ t("sources.intro") }}</p>
+<p><a class="button" href="/sources/new">{{ t("sources.new") }}</a></p>
+<p class="notice notice-warn" data-stale hidden>{{ t("live.stale") }}</p>
+<div class="live" id="live-sources" tabindex="-1" data-live hx-get="/sources/live" hx-trigger="every 5s, refresh" hx-swap="innerHTML">
+{% include "_source_cards.html" %}
+</div>
+{% endblock %}

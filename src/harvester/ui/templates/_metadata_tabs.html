@@ -1,0 +1,7 @@
+{#- The two parts of the metadata; ``here`` is the open one. -#}
+{% macro metadata_tabs(t, open) %}
+<nav class="tabs" aria-label="{{ t('metadata.tabs') }}">
+  <a id="tab-sets" href="/metadata"{% if open == "sets" %} aria-current="page"{% endif %}>{{ t("metadata.sets") }}</a>
+  <a id="tab-lists" href="/metadata/lists"{% if open == "lists" %} aria-current="page"{% endif %}>{{ t("metadata.lists") }}</a>
+</nav>
+{% endmacro %}

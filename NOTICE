@@ -1,0 +1,17 @@
+text-extraction-harvester
+Copyright Jan Schachtschabel
+
+This product includes software developed by Jan Schachtschabel and contributors, licensed
+under the Apache License, Version 2.0 (see LICENSE).
+
+Portions adapted from text-extraction, Copyright Jan Schachtschabel, Apache-2.0:
+src/harvester/{logging,tracing,server,internal}.py and
+scripts/{check_licenses,release_notes}.py.
+
+Fields, instructions and vocabularies of the Metadata Agent API (metadata-agent-10-2026, commit
+afb0d1c, schema 2.0.0), Apache-2.0, changed by scripts/import_wlo_schema.py:
+src/harvester/metadata/templates/*.json.
+
+The web interface includes htmx 2.0.11 (bigskysoftware/htmx, Zero-Clause BSD licence), as
+src/harvester/ui/static/htmx-2.0.11.min.js, unchanged from the npm package htmx.org 2.0.11
+(package/dist/htmx.min.js).

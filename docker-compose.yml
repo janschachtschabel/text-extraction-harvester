@@ -1,0 +1,77 @@
+# The harvester from its published image (linux/amd64 and linux/arm64): the file to deploy on a
+# server, and the one that Docker panels such as Hostinger's Docker Manager ("Compose from URL")
+# pick up from the repository's main folder. docker-compose.build.yml builds the image instead.
+#
+# It starts without a single variable: `docker compose up -d --wait`, then open
+# http://<server>:8090 at once. The first visitor creates the main admin; that page is open for 60
+# minutes after a start. Settings go into .env (cp .env.example .env; Hostinger does that itself);
+# docs/user-guide/en/install.md (German: de/install.md) explains each one.
+#
+# Everything the harvester keeps is in the volume `data`. Exactly one container may use it.
+#
+# Updates: the tag `latest` is the newest build of main, and pull_policy pulls it on every
+# `docker compose up`, a redeploy in a panel included. HARVESTER_VERSION pins a release instead, once
+# there is one on the releases page of the repository.
+#
+# HTTPS: the labels are for a Traefik on the same server (Docker provider, exposedbydefault=false,
+# as on a Hostinger VPS). Set DOMAIN to the bare host name, without https://; the harvester
+# refuses to start with anything else. While it is empty, Traefik logs a harmless error about the
+# empty Host(), and the port is the way in. Without Traefik the labels do nothing.
+#
+# Written for web editors on purpose: no YAML anchors, no required or nested variables, no build,
+# no bind mounts, no external network (tests/test_compose_files.py).
+
+services:
+  harvester:
+    image: ghcr.io/janschachtschabel/text-extraction-harvester:${HARVESTER_VERSION:-latest}
+    pull_policy: always
+    restart: unless-stopped
+    ports:
+      - "${HARVESTER_PORT:-8090}:8080"
+    # Empty means "not set": the service then uses its own default.
+    environment:
+      DOMAIN: ${DOMAIN:-}
+      SETUP_CODE: ${SETUP_CODE:-}
+      SETUP_WINDOW_MINUTES: ${SETUP_WINDOW_MINUTES:-}
+      SESSION_DAYS: ${SESSION_DAYS:-}
+      EXPORT_DAYS: ${EXPORT_DAYS:-}
+      UI_DEFAULT_LANGUAGE: ${UI_DEFAULT_LANGUAGE:-}
+      LOG_LEVEL: ${LOG_LEVEL:-}
+      LOG_FORMAT: ${LOG_FORMAT:-}
+    volumes:
+      - data:/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=${TRAEFIK_NETWORK:-text-extraction-harvester-web}"
+      - "traefik.http.routers.${TRAEFIK_ROUTER:-text-extraction-harvester}.rule=Host(`${DOMAIN:-}`)"
+      - "traefik.http.routers.${TRAEFIK_ROUTER:-text-extraction-harvester}.entrypoints=${TRAEFIK_ENTRYPOINT:-websecure}"
+      - "traefik.http.routers.${TRAEFIK_ROUTER:-text-extraction-harvester}.tls.certresolver=${TRAEFIK_CERTRESOLVER:-letsencrypt}"
+      - "traefik.http.services.${TRAEFIK_ROUTER:-text-extraction-harvester}.loadbalancer.server.port=8080"
+    # Time to finish what runs before Docker kills the container.
+    stop_grace_period: 30s
+    # The internal port 9090 is not published.
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9090/ready', timeout=2)"
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 60s
+
+volumes:
+  data: {}
+
+# Created when it is missing, shared when it exists.
+networks:
+  default:
+    name: ${TRAEFIK_NETWORK:-text-extraction-harvester-web}

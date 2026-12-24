@@ -1,0 +1,86 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). A release is the Git tag `vX.Y.Z` on
+`main`, with the same version in `pyproject.toml` and as the image tag.
+
+## [Unreleased]
+
+### Added
+
+- Metadata sets say what you learn about every page. Three templates come with the harvester: page
+  data only, WLO Basic, and WLO Basic with extensions for events, persons and more. Copy one and
+  change its fields, or make, export and import sets of your own.
+- Lists of values, such as subjects and educational levels, with your own lists beside the built-in
+  ones. A value that is not in its list is named and never guessed.
+- A new step between the choice of the pages and the start, later a tab of the source: choose a set,
+  give values that are the same for all pages, assign the columns of your list to fields, or name
+  places on the page by CSS selectors and test them at a page. All but the set can be skipped.
+- Every value says where it comes from: from your list, the same for all, from the page, a place on
+  the page, or by hand. Correct a value on the page of a result; the correction stays until you take
+  it back.
+- The list of results shows up to four fields as columns, and finds pages by a missing field, by the
+  origin or by the value of a field.
+- A changed set or source changes no result by itself: the results say so and compute again when you
+  ask for it.
+- A place on the page that you name for a field counts before what the page says itself.
+- Two who change the metadata of a source at the same time hear of each other before one replaces
+  what the other has saved.
+- The files have the metadata with their origins, as words or as identifiers. The table calls its
+  columns like the fields, or by technical names for other programs. A file waits until the
+  metadata are computed, at most 10 minutes, and says so.
+- A [guide](docs/user-guide/en/metadata.md) to the metadata, in English and German.
+
+### Changed
+
+- The column with the titles of an uploaded list is now kept as a column, too, so that it can go into
+  a field.
+
+## [0.1.0] - not released yet
+
+The first usable version: from the address of a website to a downloaded file.
+
+### Added
+
+- Enter the address of a website, and the harvester finds its pages. Or paste addresses, or upload
+  them as Excel, CSV, TXT or JSON.
+- Choose pages by ticks in a tree of the website. A tick also counts for pages that are found later;
+  pages in new parts wait for a decision.
+- Start the reading with a format and a pace, and see first how long it takes at least. Only admins
+  set the full extraction that needs an agreement with the owners, and change such a source.
+- Look at what was read, page by page, and download it as CSV for Excel, JSON, JSONL or ZIP.
+- A [guide](docs/user-guide/en/sources.md) from the address to the file, in English and German.
+- First setup: the first visitor creates the main admin, within an hour after a start.
+  `SETUP_CODE` protects this page with a code.
+- Login, a password and a language of your own, in German and English.
+- Admins add users, change their role, deactivate them and give out new start passwords.
+- One container for Docker Compose and Hostinger's Docker Manager that starts without any setting,
+  and an [installation guide](docs/user-guide/en/install.md) in English and German.
+- Limits on failed logins; a flood of logins does not keep others from using the harvester.
+- `DOMAIN` is checked at the start: anything but a bare host name is refused with an explanation.
+- `harvester-admin backup` writes the database and the secret key into one file, and
+  `harvester-admin restore` puts it back; `harvester-admin reset-password` helps a locked-out admin.
+- Keys for other services are stored encrypted, with a secret key that the first start creates.
+- `harvester-admin forget-worker-keys` lets the harvester start again after the secret key is lost.
+- A queue spreads the pages of all runs over the workers: fairly between runs and websites, within
+  a limit per website and server address, with retries, pauses for websites that ask for one, and
+  without losing a page when a worker or the harvester stops.
+- Admins connect workers on a page of their own: the form checks the connection first, and cards show
+  how each worker does.
+- The queue page shows all runs and pages, says in plain words what went wrong and what to do, and
+  lets everybody pause, resume, cancel and retry. Both pages keep themselves up to date.
+- A run that waits says which website asked for a break and when it goes on.
+- A worker that answers but returns only unreadable results is marked as not working and tried
+  again with a single page every 5 minutes.
+- "Check now" shows its result, also for a worker that is switched off.
+- A second harvester on the same data does not start.
+- Files to download stay for `EXPORT_DAYS` (30). The compose files have this new setting.
+
+### Security
+
+- The stored key of a worker goes only to its stored address: to check or save another address, an
+  admin enters the key again.
+- A worker key that was typed into the form is forgotten once the worker is saved or the admin logs
+  out.

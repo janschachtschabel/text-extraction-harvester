@@ -1,0 +1,39 @@
+{#- The frame of every page: header, navigation (only what the visitor can open) and one column.
+    Later packages extend it and fill `title`, `heading` and `content`. -#}
+{% extends "base.html" %}
+{% block body %}
+<header class="masthead">
+  <div class="masthead-inner">
+    <a class="brand" href="/">
+      <svg class="logo" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21V9M12 13c-4 0-6-2-6-6 4 0 6 2 6 6zM12 17c4 0 6-2 6-6-4 0-6 2-6 6zM12 7c-1.6-1.4-1.6-3.6 0-5 1.6 1.4 1.6 3.6 0 5z"/></svg>
+      Harvester
+    </a>
+    {% if navigation %}
+    <nav class="navigation" aria-label="{{ t('page.navigation') }}">
+      {% for item in navigation %}
+      <a href="{{ item.path }}"{% if here == item.path %} aria-current="page"{% elif here.startswith(item.path ~ "/") %} aria-current="true"{% endif %}>{{ t("nav." ~ item.key) }}</a>
+      {% endfor %}
+    </nav>
+    {% endif %}
+    {% block language %}
+    <form class="language" method="post" action="{{ '/account/language' if user else '/language' }}" aria-label="{{ t('page.language') }}">
+      <input type="hidden" name="next" value="{{ return_to | default(here) }}">
+      {% for option in languages %}
+      <button class="plain" name="language" value="{{ option }}" lang="{{ option }}"{% if option == lang %} aria-current="true"{% endif %}>{{ t("language." ~ option) }}</button>
+      {% endfor %}
+    </form>
+    {% endblock %}
+    {% if user %}
+    <div class="user-menu" role="group" aria-label="{{ t('page.user_menu') }}">
+      <span class="user-name">{{ user.name }}</span>
+      <a href="/account"{% if here == "/account" %} aria-current="page"{% endif %}>{{ t("nav.account") }}</a>
+      <form method="post" action="/logout"><button class="plain">{{ t("nav.logout") }}</button></form>
+    </div>
+    {% endif %}
+  </div>
+</header>
+<main id="content" class="{% block width %}column{% endblock %}" tabindex="-1">
+  <h1>{% block heading %}{% endblock %}</h1>
+  {% block content %}{% endblock %}
+</main>
+{% endblock %}

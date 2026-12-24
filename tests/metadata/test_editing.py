@@ -1,0 +1,91 @@
+"""Changes of one place in a definition."""
+
+from typing import Any
+
+import pytest
+
+from harvester.metadata.definition import FieldDef, SetDefinition, parse_definition
+from harvester.metadata.editing import (
+    BASE,
+    PlaceGoneError,
+    add_field,
+    field_at,
+    fields_in,
+    move_field,
+    path_of,
+    remove_extension,
+    remove_field,
+    replace_field,
+    switch_field,
+    taken_keys,
+)
+
+
+def text(key: str, **more: Any) -> dict[str, Any]:
+    return {"key": key, "label": {"de": key}, "type": "text"} | more
+
+
+SET = parse_definition(
+    {
+        "groups": [{"id": "g", "label": {"de": "G"}}],
+        "fields": [
+            text("a"),
+            text("kind", type="vocabulary", vocabulary="kinds", group="g"),
+            text("b"),
+            text("place", type="object", fields=[text("street"), text("town")]),
+        ],
+        "extensions": [
+            {"key": "event", "label": {"de": "E"}, "type_value": "1", "fields": [text("start")]}
+        ],
+        "type_field": "kind",
+    }
+)
+
+
+def keys(definition: SetDefinition, *parent: str) -> list[str]:
+    return [one.key for one in fields_in(definition, parent)]
+
+
+def test_places() -> None:
+    assert keys(SET, BASE, "place") == ["street", "town"]
+    assert field_at(SET, ("event", "start")).key == "start"
+    assert path_of(SET, (BASE, "place", "town")) == "fields.3.fields.1"
+    assert path_of(SET, ("event", "start")) == "extensions.0.fields.0"
+    assert taken_keys(SET, (BASE,)) == {"a", "kind", "b", "place", "start"}
+    assert taken_keys(SET, ("event",)) == {"a", "kind", "b", "place", "start"}
+    assert taken_keys(SET, (BASE, "place")) == {"street", "town"}
+
+
+@pytest.mark.parametrize("place", [(BASE, "x"), ("x", "start"), (BASE, "a", "x")])
+def test_a_place_that_is_gone(place: tuple[str, ...]) -> None:
+    for call in (
+        lambda: field_at(SET, place),
+        lambda: move_field(SET, place, 1),
+        lambda: remove_field(SET, place),
+        lambda: switch_field(SET, place, False),
+    ):
+        with pytest.raises(PlaceGoneError):
+            call()
+
+
+def test_a_field_moves_within_its_group() -> None:
+    assert keys(move_field(SET, (BASE, "a"), 1), BASE) == ["b", "kind", "a", "place"]
+    assert move_field(SET, (BASE, "a"), -1) == SET
+    assert move_field(SET, (BASE, "kind"), 1) == SET
+    moved = move_field(SET, (BASE, "place", "town"), -1)
+    assert keys(moved, BASE, "place") == ["town", "street"]
+
+
+def test_changes() -> None:
+    new = FieldDef.model_validate(text("new"))
+    assert keys(add_field(SET, ("event",), new), "event") == ["start", "new"]
+    assert keys(add_field(SET, (BASE, "place"), new), BASE, "place") == ["street", "town", "new"]
+    assert keys(remove_field(SET, (BASE, "place", "town")), BASE, "place") == ["street"]
+    assert not field_at(switch_field(SET, ("event", "start"), False), ("event", "start")).active
+    assert remove_extension(SET, "event").extensions == ()
+
+    kind = field_at(SET, (BASE, "kind")).model_copy(update={"key": "sort"})
+    renamed = replace_field(SET, (BASE, "kind"), kind)
+    assert renamed.type_field == "sort"
+    assert keys(renamed, BASE) == ["a", "sort", "b", "place"]
+    assert parse_definition(renamed) == renamed

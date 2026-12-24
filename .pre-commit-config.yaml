@@ -1,0 +1,31 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-yaml
+      # The vendored axe-core stays byte for byte as published (a test checks its SHA-256).
+      - id: end-of-file-fixer
+        exclude: ^tests/ui/vendor/
+      - id: trailing-whitespace
+        exclude: ^tests/ui/vendor/
+      - id: check-added-large-files
+        args: [--maxkb=500]
+        exclude: ^tests/ui/vendor/axe-core-[0-9.]+\.min\.js$
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run ruff check --fix --force-exclude
+        language: system
+        types: [python]
+      - id: ruff-format
+        name: ruff format
+        entry: uv run ruff format --force-exclude
+        language: system
+        types: [python]
+      - id: mypy
+        name: mypy
+        entry: uv run mypy
+        language: system
+        types: [python]
+        pass_filenames: false

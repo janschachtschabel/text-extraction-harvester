@@ -1,0 +1,129 @@
+"""The tables of the metadata."""
+
+from datetime import datetime
+from typing import Any, Final
+
+from sqlalchemy import (
+    JSON,
+    CheckConstraint,
+    ColumnElement,
+    ForeignKey,
+    Index,
+    Select,
+    String,
+    update,
+)
+from sqlalchemy.orm import Mapped, Session, mapped_column
+
+from harvester.db import Base, UtcDateTime
+from harvester.sources.models import Source
+
+DEFAULT_SET: Final = "page_data"  # the template of the sources that have chosen none
+
+
+class VocabularyRow(Base):
+    """A list of values that a field may have."""
+
+    __tablename__ = "vocabularies"
+    # The id of a removed row is never used again, so an old tab cannot reach another list.
+    __table_args__ = {"sqlite_autoincrement": True}  # noqa: RUF012 - read by SQLAlchemy
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    key: Mapped[str] = mapped_column(String, unique=True)  # the sets name it by this
+    name: Mapped[dict[str, str]] = mapped_column(JSON)
+    closed: Mapped[bool]
+    builtin: Mapped[bool]  # comes with the package and is read-only
+    entries: Mapped[list[dict[str, Any]]] = mapped_column(JSON)
+    fingerprint: Mapped[str] = mapped_column(String)  # `Vocabulary.fingerprint`
+    edits: Mapped[int] = mapped_column(default=0)  # rises with every save, also of the name alone
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime)
+
+
+class MetadataSet(Base):
+    """A set of fields as it is now."""
+
+    __tablename__ = "metadata_sets"
+    __table_args__ = {"sqlite_autoincrement": True}  # noqa: RUF012 - as above
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String, unique=True)
+    description: Mapped[str] = mapped_column(String)
+    builtin_key: Mapped[str | None] = mapped_column(String, unique=True)  # of a template
+    version: Mapped[int]  # rises with every other definition
+    edits: Mapped[int] = mapped_column(default=0)  # rises with every save, also of the name alone
+    definition: Mapped[dict[str, Any]] = mapped_column(JSON)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    updated_at: Mapped[datetime] = mapped_column(UtcDateTime)
+
+
+class MetadataSetVersion(Base):
+    """What a version of a set was, the current one included. Old ones go, unless a record names
+    them."""
+
+    __tablename__ = "metadata_set_versions"
+
+    set_id: Mapped[int] = mapped_column(
+        ForeignKey("metadata_sets.id", ondelete="CASCADE"), primary_key=True
+    )
+    version: Mapped[int] = mapped_column(primary_key=True)
+    definition: Mapped[dict[str, Any]] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime)
+
+
+class RecordMetadata(Base):
+    """The computed values of a record, and what they were made with. ``due``: to be computed."""
+
+    __tablename__ = "record_metadata"
+    __table_args__ = (
+        CheckConstraint("state IN ('due', 'done')", name="state"),
+        Index(None, "set_id", "set_version"),  # tells which versions of a set are in use
+    )
+
+    record_id: Mapped[int] = mapped_column(
+        ForeignKey("records.id", ondelete="CASCADE"), primary_key=True
+    )
+    state: Mapped[str] = mapped_column(String, index=True)
+    # Grows with everything that makes older results wrong, so that a late one is not stored.
+    revision: Mapped[int] = mapped_column(default=0, server_default="0")
+    set_id: Mapped[int | None] = mapped_column(ForeignKey("metadata_sets.id", ondelete="SET NULL"))
+    set_version: Mapped[int | None]
+    fingerprint: Mapped[str | None] = mapped_column(String)  # `Recipe.fingerprint`
+    values: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # `Value.dump` by key
+    notes: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)
+    computed_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    # With ``due``: it is computed with the version that it has and not with the newest one, after
+    # a correction that brings other fields.
+    keeps_version: Mapped[bool] = mapped_column(default=False, server_default="0")
+
+
+def mark_due(session: Session, record_ids: Select[int]) -> None:
+    """Have the metadata of these records computed again."""
+    row = RecordMetadata
+    session.execute(
+        update(row)
+        .where(row.record_id.in_(record_ids))
+        .values(state="due", revision=row.revision + 1, keeps_version=False),
+        execution_options={"synchronize_session": False},
+    )
+
+
+class ManualValue(Base):
+    """A value that a user has set. No computation touches it."""
+
+    __tablename__ = "manual_values"
+
+    record_id: Mapped[int] = mapped_column(
+        ForeignKey("records.id", ondelete="CASCADE"), primary_key=True
+    )
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    value: Mapped[Any] = mapped_column(JSON)  # None: the field stays empty
+    by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    at: Mapped[datetime] = mapped_column(UtcDateTime)
+
+
+def is_set_of(source: Source) -> ColumnElement[bool]:
+    """The condition for the set that a source uses."""
+    if source.metadata_set_id is None:
+        return MetadataSet.builtin_key == DEFAULT_SET
+    return MetadataSet.id == source.metadata_set_id

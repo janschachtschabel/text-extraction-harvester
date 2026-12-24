@@ -1,0 +1,303 @@
+"""The lists of values: new ones, their entries, and what a template brings."""
+
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from starlette.testclient import TestClient
+
+from harvester.metadata.definition import Label, parse_definition
+from harvester.metadata.vocabulary import Entry, Vocabulary
+from ui.conftest import error_at, text_of
+from ui.test_sets import form_in, service_of
+from ui.test_sources import german, go
+
+
+def add(app: FastAPI, *words: str) -> int:
+    entries = [Entry(value=one, label=Label(de=one)) for one in words]
+    return service_of(app).create_vocabulary(Label(de="Farben", en="Colours"), entries)
+
+
+def vocabulary(app: FastAPI, list_id: int) -> Vocabulary:
+    return service_of(app).get_vocabulary(list_id).vocabulary
+
+
+def values(app: FastAPI, list_id: int) -> list[str]:
+    return [one.value for one in vocabulary(app, list_id).entries]
+
+
+def subjects(app: FastAPI) -> int:
+    lists = service_of(app).list_vocabularies()
+    return next(one.id for one in lists if one.vocabulary.key == "wlo:taxonid")
+
+
+def send(client: TestClient, path: str, file: tuple[str, bytes] = ("", b""), **form: str) -> Any:
+    return client.post(path, data=form, files={"file": file})
+
+
+def seen(client: TestClient, path: str) -> str:
+    mark = form_in(client.get(path).text, "/upload")["seen"][0]
+    assert isinstance(mark, str)
+    return mark
+
+
+def remove_entry(client: TestClient, path: str) -> Any:
+    """With yes to the question."""
+    return client.post(path, data=form_in(client.post(path).text, "/entry/remove"))
+
+
+def test_the_lists(app: FastAPI, ben: TestClient) -> None:
+    add(app, "Rot")
+    words = text_of(ben.get("/metadata/lists").text)
+    assert "Own lists Name Entries Used by Colours 1 entry no set yet" in words
+    assert "Subject 69 entries WLO Basic, WLO Basic with extensions" in words
+    words = text_of(german(app, ben).get("/metadata/lists").text)
+    assert "Fach 69 Einträge WLO Basis, WLO Basis mit Erweiterungen" in words
+
+
+def test_search_and_pages(app: FastAPI, ben: TestClient) -> None:
+    path = f"/metadata/lists/{subjects(app)}"
+    page = ben.get(path).text
+    assert page.count('scope="row"') == 50
+    assert "Sheet 1 of 2" in text_of(page) or "1 of 2" in text_of(page)
+    assert ben.get(f"{path}?page=2").text.count('scope="row"') == 19
+    assert ben.get(f"{path}?page=99").text.count('scope="row"') == 19
+    found = ben.get(f"{path}?text=MATHE").text
+    assert "Mathematics" in text_of(found)
+    assert found.count('scope="row"') < 5
+    assert "No entry fits." in text_of(ben.get(f"{path}?text=xyz").text)
+
+
+def test_a_list_of_a_template_is_copied(app: FastAPI, ben: TestClient) -> None:
+    list_id = subjects(app)
+    base = f"/metadata/lists/{list_id}"
+    assert "Add entry" not in text_of(ben.get(base).text)
+    for path in ("settings", "entry", "upload"):
+        assert ben.get(f"{base}/{path}").status_code == 403
+    assert ben.post(f"{base}/entry", data={"label_de": "x"}).status_code == 403
+    assert ben.post(f"{base}/remove", data={"sure": "yes"}).status_code == 403
+    page = go(ben, ben.post(f"{base}/copy"))
+    assert "Subject (copy)" in text_of(page)
+    assert "Add entry" in text_of(page)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Rot\nBlau\n\n", ["Rot", "Blau"]),
+        ("Methode, Konzept\nBild", ["Methode, Konzept", "Bild"]),
+        ("value\tlabel_de\nr\tRot\nb\tBlau", ["r", "b"]),
+        ("r;Rot\nb;Blau", ["r", "b"]),
+    ],
+)
+def test_pasted_entries(app: FastAPI, ben: TestClient, text: str, expected: list[str]) -> None:
+    answer = send(ben, "/metadata/lists/upload", name="Neu", text=text, closed="no")
+    go(ben, answer)
+    list_id = int(answer.headers["location"].split("/")[-1].split("?")[0])
+    assert values(app, list_id) == expected
+    assert vocabulary(app, list_id).name == Label(en="Neu")
+    assert not vocabulary(app, list_id).closed
+
+
+def test_files_of_entries(app: FastAPI, ben: TestClient) -> None:
+    table = ("Farben.csv", b"Wert;Deutsch;Englisch\nr;Rot;Red\n")
+    page = go(ben, send(ben, "/metadata/lists/upload", table))
+    assert "Farben" in text_of(page)
+    assert "Red" in text_of(page)
+    exported = ben.get(f"/metadata/lists/{add(app, 'Rot')}/file")
+    assert "Colours.json" in exported.headers["content-disposition"]
+    page = go(ben, send(ben, "/metadata/lists/upload", ("x.json", exported.content)))
+    assert "Colours" in text_of(page)
+
+
+@pytest.mark.parametrize(
+    ("form", "file", "field", "message"),
+    [
+        ({"name": "x"}, ("", b""), "text", "Füge Einträge ein"),
+        ({"name": "x", "text": "a"}, ("a.txt", b"b"), "text", "nicht beides"),
+        ({"text": "a"}, ("", b""), "name", "Gib einen Namen ein"),
+        ({"name": "x" * 301, "text": "a"}, ("", b""), "name", "zu lang"),
+        ({"name": "x"}, ("a.pdf", b"b"), "file", "Art von Datei"),
+        ({"name": "x"}, ("a.json", b"{"), "file", "nicht lesen"),
+        ({"name": "x", "text": "a\nA"}, ("", b""), "text", "Eintrag 2, Wert"),
+        ({}, ("a.json", b'[{"value": 1}]'), "file", "Eintrag 1"),
+    ],
+)
+def test_lists_that_do_not_work(
+    app: FastAPI,
+    ben: TestClient,
+    form: dict[str, str],
+    file: tuple[str, bytes],
+    field: str,
+    message: str,
+) -> None:
+    before = len(service_of(app).list_vocabularies())
+    answer = send(german(app, ben), "/metadata/lists/upload", file, **form)
+    assert answer.status_code == 422
+    assert message in error_at(answer.text, field)
+    assert len(service_of(app).list_vocabularies()) == before
+
+
+def test_more_entries(app: FastAPI, ben: TestClient) -> None:
+    list_id = add(app, "Rot", "Blau")
+    path = f"/metadata/lists/{list_id}/upload"
+    assert "They stay" in text_of(ben.get(path).text)
+    page = go(ben, send(ben, path, text="rot\nGrün\nGelb\ngrün", how="add"))
+    assert "2 entries taken. 2 were already there." in text_of(page)
+    assert values(app, list_id) == ["Rot", "Blau", "Grün", "Gelb"]
+    go(ben, send(ben, path, ("a.txt", b"Lila"), how="replace", seen=seen(ben, path)))
+    assert values(app, list_id) == ["Lila"]
+    assert send(ben, path, text="x", how="").status_code == 422
+    too_many = "\n".join(map(str, range(5000)))
+    answer = send(german(app, ben), path, text=too_many, how="add")
+    assert "Einträge: Das sind zu viele." in error_at(answer.text, "text")
+
+
+def test_entries_of_somebody_else_are_not_replaced_unseen(app: FastAPI, ben: TestClient) -> None:
+    list_id = add(app, "Rot", "Blau")
+    path = f"/metadata/lists/{list_id}/upload"
+    mine = seen(ben, path)
+    assert "The 2 old entries go." in text_of(ben.get(path).text)
+    ben.post(f"/metadata/lists/{list_id}/entry", data={"label_de": "Gelb"})
+
+    answer = send(german(app, ben), path, text="Lila\nGrau", how="replace", seen=mine)
+    assert answer.status_code == 409
+    words = text_of(answer.text)
+    assert "Jemand hat diese Liste inzwischen geändert. Jetzt hat sie 3 Einträge." in words
+    assert "Lila\nGrau" in answer.text
+    assert values(app, list_id) == ["Rot", "Blau", "Gelb"]
+    again = form_in(answer.text, "/upload")["seen"][0]
+    assert send(ben, path, text="Lila", how="replace", seen="").status_code == 409
+    assert send(ben, path, text="Lila", how="add", seen=mine).status_code == 303
+    assert send(ben, path, text="Lila", how="replace", seen=again).status_code == 409
+    go(ben, send(ben, path, text="Lila", how="replace", seen=seen(ben, path)))
+    assert values(app, list_id) == ["Lila"]
+
+
+@pytest.mark.parametrize("how", ["add", "replace"])
+def test_a_file_without_entries_changes_nothing(app: FastAPI, ben: TestClient, how: str) -> None:
+    list_id = add(app, "Rot")
+    path = f"/metadata/lists/{list_id}/upload"
+    answer = send(german(app, ben), path, ("a.json", b"[]"), how=how, seen=seen(ben, path))
+    assert answer.status_code == 422
+    assert error_at(answer.text, "file") == "Darin steht kein Eintrag."
+    assert values(app, list_id) == ["Rot"]
+
+
+def test_an_entry(app: FastAPI, ben: TestClient) -> None:
+    list_id = add(app, "Rot", "Blau")
+    base = f"/metadata/lists/{list_id}"
+    page = go(ben, ben.post(f"{base}/entry", data={"label_de": "Grün", "synonyms": "Lime\n\nLime"}))
+    assert "Grün Lime Grün" in text_of(page)
+    path = f"{base}/entry?value=Rot"
+    form = form_in(ben.get(path).text, "entry?value=Rot")
+    go(ben, ben.post(path, data=form | {"label_en": "Red", "value": "https://a.example/r"}))
+    assert vocabulary(app, list_id).entries[0].label == Label(de="Rot", en="Red")
+    assert values(app, list_id) == ["https://a.example/r", "Blau", "Grün"]
+
+    for data, field, message in (
+        ({}, "label_de", "Give the entry a name"),
+        ({"label_de": "blau"}, "label_de", "already in the list"),
+        ({"label_de": "x", "value": "Blau"}, "value", "already in the list"),
+    ):
+        answer = ben.post(f"{base}/entry", data=data)
+        assert answer.status_code == 422
+        assert message in error_at(answer.text, field)
+    answer = ben.post(f"{base}/entry", data={"label_de": "x", "synonyms": "y" * 501})
+    assert "Other words: The text is too long." in text_of(answer.text)
+
+    remove = f"{base}/entry/remove?value=Blau&text=a&page=1"
+    asked = ben.post(remove)
+    assert "Delete Blau?" in text_of(asked.text)
+    page = go(ben, ben.post(remove, data=form_in(asked.text, "/entry/remove?value=Blau")))
+    assert "The entry is deleted." in text_of(page)
+    assert values(app, list_id) == ["https://a.example/r", "Grün"]
+    assert ben.post(remove, data={"sure": "yes"}).status_code == 303
+    assert ben.get(f"{base}/entry?value=Blau").status_code == 303
+
+
+def test_an_entry_with_an_extension_stays(app: FastAPI, ben: TestClient) -> None:
+    list_id = add(app, "Rot", "Blau")
+    label = {"de": "X"}
+    service_of(app).create(
+        parse_definition(
+            {
+                "fields": [
+                    {"key": "c", "label": label, "type": "vocabulary"}
+                    | {"vocabulary": vocabulary(app, list_id).key}
+                ],
+                "extensions": [{"key": "e", "label": label, "type_value": "Rot"}],
+                "type_field": "c",
+            }
+        ),
+        "Mein Set",
+        "",
+        1,
+    )
+    base = f"/metadata/lists/{list_id}"
+    path = f"{base}/entry?value=Rot"
+    form = form_in(ben.get(path).text, "entry?value=Rot")
+    for answer in (
+        ben.post(path, data=form | {"value": "Red"}),
+        remove_entry(ben, f"{base}/entry/remove?value=Rot"),
+        send(ben, f"{base}/upload", text="Blau", how="replace", seen=seen(ben, f"{base}/upload")),
+    ):
+        assert answer.status_code == 409
+        assert "chooses an extension in a set: Mein Set." in text_of(answer.text)
+    assert values(app, list_id) == ["Rot", "Blau"]
+    assert ben.post(path, data=form | {"label_en": "Red"}).status_code == 303
+
+
+def test_an_entry_that_somebody_else_has_changed(app: FastAPI, ben: TestClient) -> None:
+    list_id = add(app, "Rot", "Blau")
+    path = f"/metadata/lists/{list_id}/entry?value=Rot"
+    mine = form_in(ben.get(path).text, "entry?value=Rot")
+    ben.post(path, data=mine | {"label_en": "Red"})
+    ben.post(f"/metadata/lists/{list_id}/entry", data={"label_de": "Grün"})
+
+    answer = ben.post(path, data=mine | {"label_en": "Crimson"})
+    assert answer.status_code == 409
+    assert "Name in English Red" in text_of(answer.text)
+    assert 'value="Crimson"' in answer.text
+    again = form_in(answer.text, "entry?value=Rot")
+    assert ben.post(path, data=again).status_code == 303
+    assert vocabulary(app, list_id).entries[0].label.en == "Crimson"
+    assert values(app, list_id) == ["Rot", "Blau", "Grün"]
+
+    remove = path.replace("entry?", "entry/remove?")
+    old = form_in(ben.post(remove).text, "/entry/remove")
+    ben.post(path, data=form_in(ben.get(path).text, "entry?value=Rot") | {"label_en": "Scarlet"})
+    asked = ben.post(remove, data=old)
+    assert asked.status_code == 409
+    assert "changed in the meantime" in text_of(asked.text)
+    assert remove_entry(ben, remove).status_code == 303
+    answer = ben.post(path, data=again)
+    assert answer.status_code == 409
+    assert "deleted this entry in the meantime" in text_of(answer.text)
+    ben.post(f"/metadata/lists/{list_id}/entry", data=form_in(answer.text, "/entry"))
+    assert values(app, list_id) == ["Blau", "Grün", "Rot"]
+
+
+def test_the_settings_and_the_end(app: FastAPI, ben: TestClient) -> None:
+    list_id = add(app, "Rot")
+    base = f"/metadata/lists/{list_id}"
+    page = ben.get(f"{base}/settings").text
+    form = {"seen": form_in(page, "/settings")["seen"][0], "name_de": "Töne", "closed": "no"}
+    assert "Other values, too" in text_of(go(ben, ben.post(f"{base}/settings", data=form)))
+    answer = ben.post(f"{base}/settings", data=form)
+    assert answer.status_code == 409
+    assert "Now it is: “Töne”, Other values, too." in text_of(answer.text)
+    form["seen"] = form_in(answer.text, "/settings")["seen"][0]
+    answer = ben.post(f"{base}/settings", data=form | {"name_de": ""})
+    assert error_at(answer.text, "name_de") == "Enter a name."
+
+    key = vocabulary(app, list_id).key
+    field = {"key": "a", "label": {"de": "A"}, "type": "vocabulary", "vocabulary": key}
+    set_id = service_of(app).create(parse_definition({"fields": [field]}), "Kunst", "", 1)
+    answer = ben.post(f"{base}/remove", data={"sure": "yes"})
+    assert answer.status_code == 409
+    assert "while a set uses it: Kunst" in text_of(answer.text)
+    service_of(app).remove(set_id)
+    assert "Delete Töne?" in text_of(ben.post(f"{base}/remove").text)
+    page = go(ben, ben.post(f"{base}/remove", data={"sure": "yes"}))
+    assert "The list is deleted." in text_of(page)

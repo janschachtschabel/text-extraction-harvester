@@ -1,0 +1,36 @@
+{#- The live part of sources.html. -#}
+{% from "_source_state.html" import state_pill %}
+{% for one in sources %}
+{% set source = one.card.source %}
+{% set name = "source-" ~ source.id %}
+<article class="card source-card" id="{{ name }}" aria-labelledby="{{ name }}-title">
+  <div class="card-head">
+    <h2 id="{{ name }}-title">{% if source.removing_at %}{{ source.name }}{% else %}<a id="{{ name }}-link" href="/sources/{{ source.id }}">{{ source.name }}</a>{% endif %}</h2>
+    <p class="state">{{ state_pill(t, one.stage) }}</p>
+  </div>
+  {% if one.stage == "removal_broken" %}
+  <p>{{ t("sources.removal_broken") }}{% if source.contract and user.role != "admin" %} {{ t("queue.tell_admin") }}{% endif %}</p>
+  {% if user.role == "admin" or not source.contract %}
+  <form method="post" action="/sources/{{ source.id }}/remove">
+    <input type="hidden" name="sure" value="yes">
+    <button class="secondary" id="{{ name }}-remove">{{ t("sources.remove_again") }}<span class="visually-hidden"> {{ source.name }}</span></button>
+  </form>
+  {% endif %}
+  {% elif one.stage == "removing" %}
+  <p class="muted">{{ t("sources.removing") }}</p>
+  {% else %}
+  <p class="muted source-address">{% if source.start_url %}{{ address(source.start_url).text }}{% else %}{{ t("sources.is_list") }}{% endif %}</p>
+  <ul class="counts">
+    <li>{{ t("source.count.found", count=num(one.card.found)) }}</li>
+    <li>{{ t("source.count.selected", count=num(one.card.selected)) }}</li>
+    <li>{{ t("source.count.read", count=num(one.card.read)) }}</li>
+    {% if one.card.failed %}<li class="count-failed">{{ t("source.count.failed", count=num(one.card.failed)) }}</li>{% endif %}
+  </ul>
+  {% endif %}
+</article>
+{% else %}
+<section class="card">
+  <h2>{{ t("sources.none_title") }}</h2>
+  <p>{{ t("sources.none_text") }}</p>
+</section>
+{% endfor %}

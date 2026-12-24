@@ -1,0 +1,120 @@
+# Harvest websites
+
+Deutsch: [Websites erschließen](../de/sources.md)
+
+This guide takes you from the address of a website to the finished file on your computer. If all you
+have is a list of addresses, you get there just as well.
+
+## Before you begin
+
+- The Harvester is [installed](install.md), and you are logged in.
+- At least one worker is connected. That is the service that opens and reads the pages. Only an
+  admin can connect it, under "Workers".
+
+## Read a website
+
+### 1. Enter the address
+
+1. Open "Sources" and press "New source".
+2. Enter the address of the website, for example `www.example.org`, and press "Find pages".
+
+The Harvester now looks for all pages of the website. Depending on its size this takes seconds or
+minutes. You need not wait: the search goes on when you leave the page.
+
+### 2. Choose the pages
+
+On the left you see the parts of the website, on the right the pages in them.
+
+- Tick everything that you want to read. A tick also counts for everything below it.
+- Open a part with the small arrow and take out again what does not fit.
+- Press the number behind a part to see its pages on the right. There you can also choose single
+  pages or filter by a word.
+- The overview of a part, for example `/courses/`, is a page of the part above it. If you want to
+  read it too, tick it on the right.
+
+A dash instead of a tick means: only some of this part is chosen. The Harvester remembers your
+ticks. When it later finds new pages in a part with a tick, they are included. About pages in
+entirely new parts it asks you: "3 pages are waiting for your decision."
+
+### 3. Choose the metadata
+
+1. Press "Continue with … pages".
+2. Choose a set. It says what you learn about every page. "Page data only" is chosen already and is
+   enough to begin with. For learning resources "WLO Basic" fits.
+3. Press "Continue". You can skip all else on this page and come back to it later.
+
+The guide [Metadata](metadata.md) says more.
+
+### 4. Start reading
+
+1. Choose what the text should look like. If in doubt, leave everything as it is.
+2. Below that you see how long it takes at least. Press "Start reading".
+
+The Harvester reads slowly, so that the website is not overloaded. Under "Runs" you see how far it
+is. There you can also pause, resume and cancel.
+
+### 5. Download the file
+
+1. Open "Results" and choose a format.
+2. Press "Create the file". With many pages this takes a moment.
+3. Press "Download".
+
+| Format | What for |
+|---|---|
+| Table for Excel (CSV) | To look at, sort and pass on |
+| Data for programs (JSON) | Everything in one file, for programs of your own |
+| Data, one line per page (JSONL) | The same for a very large number of pages |
+| One text file per page (ZIP) | To read the texts, with one file for all the details |
+
+Long texts do not fit into a cell of Excel. Remove the tick at "With the text of the pages" if you
+only need the table. Finished files are deleted after 30 days. The results stay, so you can create a
+new file at any time.
+
+In a table every column has a name of its own. If two would have the same one, the second gets a
+number: a field called "title", like a column of the Harvester, is in the column "title 2".
+
+While metadata are still being computed the file waits for them, at most 10 minutes. If it takes
+longer, the file is made all the same, and beside it you see how many pages were not finished.
+
+A table for Excel is safe to open only with the separator that you have chosen under "More settings".
+Only then is it certain that Excel runs nothing from foreign pages as a formula.
+
+## Read a list
+
+If you already have the addresses, you need no search.
+
+1. Open "Sources", "New source" and then "List or file".
+2. Paste the addresses, one per line, or rows that you have copied from Excel. Or choose a file:
+   Excel (xlsx), CSV, TXT or JSON.
+3. On the next page check which column holds the addresses, and press "Take these pages".
+4. Go on as above with "Choose the metadata". There you also say which column goes into which field.
+   If a column is called like a field, that is done already.
+
+All pages of the list are chosen at once. Other columns, for example a subject, are in the finished
+file, too. When you have a new version later, press "Upload a new list" at the source.
+
+## When something does not work
+
+| What you see | What you can do |
+|---|---|
+| The search did not work | The sentence beside it says why. A list of the addresses often helps |
+| The website may only answer at http:// | Press "Search with http://" |
+| The website may have more pages | Add the missing pages as a list, or raise the limit in the settings of the source. The worker has one, too; whoever runs it can change that (`SITE_MAX_PAGES`) |
+| Pages are missing | Enter overview pages in the settings, that is, pages with many links, and search again |
+| Pages were not read | On the right choose "Reading failed" under "Show": every page says why. The button at the top tries them again |
+| Not up to date | The last reading of this page did not work. The earlier text is still there |
+| Everything is waiting | No worker is ready. Tell an admin |
+
+## When a website wants no programs
+
+Many websites say what programs may read. The Harvester keeps to that. If you have an agreement with
+the owners, an admin can switch on "Full extraction" in the settings of the source under "More
+settings". The admin also writes down who has agreed and when.
+
+From then on only admins can change or delete this source and upload a new list. Everybody else can
+still search, choose pages and start reading.
+
+## Delete a source
+
+Open the source, then "Settings", and press "Delete the source". All pages, results and files of this
+source are gone then. Download first what you still need.

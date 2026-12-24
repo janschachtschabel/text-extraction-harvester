@@ -1,0 +1,139 @@
+{#- What was read: the files to download, and the list. -#}
+{% from "fields.html" import radios, checkbox %}
+{% from "_metadata_news.html" import metadata_news %}
+{% macro field_options(groups, chosen) %}
+{% for group in groups %}
+{% if group.title %}<optgroup label="{{ group.title }}">{% endif %}
+{% for one in group.fields %}<option value="{{ one.key }}"{% if one.key == chosen %} selected{% endif %}>{{ one.label.get(lang) }}</option>{% endfor %}
+{% if group.title %}</optgroup>{% endif %}
+{% endfor %}
+{% endmacro %}
+{% if counts.total %}
+{{ metadata_news(t, tn, source.id, news) }}
+<section class="card" id="files" aria-labelledby="files-title">
+  <h2 id="files-title">{{ t("files.title") }}</h2>
+  <form class="order" method="post" action="/sources/{{ source.id }}/files">
+    <div class="field">
+      <label for="format">{{ t("files.format") }}</label>
+      <select id="format" name="format">
+        {% for one in formats %}<option value="{{ one }}">{{ t("file_format." ~ one) }}</option>{% endfor %}
+      </select>
+    </div>
+    {{ checkbox("content", t("files.content"), true, t("files.content_hint")) }}
+    <button>{{ t("files.order") }}</button>
+    <details class="more" id="file-options">
+      <summary>{{ t("worker_form.more") }}</summary>
+      <div class="field">
+        <label for="only">{{ t("files.only") }}</label>
+        <select id="only" name="only">
+          <option value="selected">{{ t("files.only_selected") }}</option>
+          <option value="all">{{ t("files.only_all") }}</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="vocabulary">{{ t("files.vocabulary") }}</label>
+        <select id="vocabulary" name="vocabulary" aria-describedby="vocabulary-hint">
+          <option value="labels">{{ t("files.labels") }}</option>
+          <option value="values">{{ t("files.values") }}</option>
+        </select>
+        <p class="hint" id="vocabulary-hint">{{ t("files.vocabulary_hint") }}</p>
+      </div>
+      <div class="field">
+        <label for="headings">{{ t("files.headings") }}</label>
+        <select id="headings" name="headings" aria-describedby="headings-hint">
+          <option value="names">{{ t("files.names") }}</option>
+          <option value="keys">{{ t("files.keys") }}</option>
+        </select>
+        <p class="hint" id="headings-hint">{{ t("files.headings_hint") }}</p>
+      </div>
+      {{ checkbox("origins", t("files.origins"), true, t("files.origins_hint")) }}
+      <div class="field">
+        <label for="separator">{{ t("files.separator") }}</label>
+        <select id="separator" name="separator" aria-describedby="separator-hint">
+          <option value=";">{{ t("files.semicolon") }}</option>
+          <option value=",">{{ t("files.comma") }}</option>
+        </select>
+        <p class="hint" id="separator-hint">{{ t("files.separator_hint") }}</p>
+      </div>
+    </details>
+  </form>
+  <div class="live" id="live-files" tabindex="-1" data-live>
+  {% include "_files.html" %}
+  </div>
+</section>
+<section class="card" id="records" aria-labelledby="records-title">
+  <h2 id="records-title">{{ t("records.title") }}</h2>
+  <form class="filters" method="get" action="/sources/{{ source.id }}/results#records">
+    <div class="field">
+      <label for="filter-text">{{ t("pages.text") }}</label>
+      <input id="filter-text" name="text" type="search" value="{{ query.filter.text or '' }}" autocomplete="off" autocapitalize="none" spellcheck="false">
+    </div>
+    <div class="field">
+      <label for="filter-status">{{ t("records.status") }}</label>
+      <select id="filter-status" name="status">
+        <option value="">{{ t("queue.all") }}</option>
+        {% for one in statuses %}<option value="{{ one }}"{% if one == query.filter.status %} selected{% endif %}>{{ t("record_status." ~ one) }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="field">
+      <label for="filter-state">{{ t("records.state") }}</label>
+      <select id="filter-state" name="state">
+        <option value="">{{ t("queue.all") }}</option>
+        {% for one in states %}<option value="{{ one }}"{% if one == query.filter.state %} selected{% endif %}>{{ t("record_state." ~ one) }}</option>{% endfor %}
+      </select>
+    </div>
+    <details class="more more-filters" id="more-filters"{% if query.filter.missing or query.filter.origin or query.value %} open{% endif %}>
+      <summary>{{ t("records.metadata_filters") }}</summary>
+      <div class="filters">
+        <div class="field">
+          <label for="filter-missing">{{ t("records.missing") }}</label>
+          <select id="filter-missing" name="missing"><option value="">{{ t("queue.all") }}</option>{{ field_options(groups, query.filter.missing) }}</select>
+        </div>
+        <div class="field">
+          <label for="filter-origin">{{ t("records.origin") }}</label>
+          <select id="filter-origin" name="origin">
+            <option value="">{{ t("queue.all") }}</option>
+            {% for one in origins %}<option value="{{ one }}"{% if one == query.filter.origin %} selected{% endif %}>{{ t("origin_badge." ~ one) }}</option>{% endfor %}
+          </select>
+        </div>
+        {% if vocabulary_groups %}
+        <div class="field">
+          <label for="filter-field">{{ t("records.field") }}</label>
+          <select id="filter-field" name="field" hx-get="/sources/{{ source.id }}/results/words" hx-target="#words" hx-swap="innerHTML"><option value="">{{ t("source_columns.choose") }}</option>{{ field_options(vocabulary_groups, query.field) }}</select>
+        </div>
+        <div class="field">
+          <label for="filter-value">{{ t("records.value") }}</label>
+          <input id="filter-value" name="value" type="text" value="{{ query.value }}" list="words" autocomplete="off">
+          <datalist id="words">{% include "_result_words.html" %}</datalist>
+        </div>
+        {% endif %}
+      </div>
+    </details>
+    <details class="more more-filters" id="more-columns">
+      <summary>{{ t("records.columns") }}</summary>
+      <p class="muted">{{ t("records.columns_text") }}</p>
+      <div class="filters">
+        {% for number in range(4) %}
+        <div class="field">
+          <label for="column-{{ number + 1 }}">{{ t("records.column", number=number + 1) }}</label>
+          <select id="column-{{ number + 1 }}" name="column"><option value="">{{ t("records.no_column") }}</option>{{ field_options(groups, query.columns[number] if number < query.columns | length else "") }}</select>
+        </div>
+        {% endfor %}
+      </div>
+    </details>
+    <div class="row filter-actions">
+      <button class="secondary">{{ t("records.show") }}</button>
+      {% if query.is_filtered %}<a class="button secondary" href="/sources/{{ source.id }}/results#records">{{ t("records.show_all") }}</a>{% endif %}
+    </div>
+  </form>
+  <div class="live" id="live-records" tabindex="-1" data-live>
+  {% include "_records.html" %}
+  </div>
+</section>
+{% else %}
+<section class="card">
+  <h2>{{ t("records.none_title") }}</h2>
+  <p>{{ t("records.reading") if reading else t("records.none_text") }}</p>
+  {% if not reading %}<p class="card-action"><a class="button" href="/sources/{{ source.id }}{{ ('/metadata' if card.last_run is none else '/start') if card.unread }}">{{ tn("source.next" if card.last_run is none else "source.start", card.unread) if card.unread else t("records.to_pages") }}</a></p>{% endif %}
+</section>
+{% endif %}

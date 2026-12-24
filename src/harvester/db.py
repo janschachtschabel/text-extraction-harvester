@@ -1,0 +1,201 @@
+"""The database: SQLite in WAL mode behind SQLAlchemy, one writer at a time.
+
+The driver's own transaction handling is off (``isolation_level = None``); the engine's events
+send ``BEGIN`` themselves, or ``BEGIN IMMEDIATE`` for a writing transaction. A writer thus holds
+the write lock before it reads, so what it read is still true when it writes.
+"""
+
+import fcntl
+import os
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from alembic import command
+from alembic.config import Config
+from sqlalchemy import (
+    ColumnElement,
+    Connection,
+    DateTime,
+    Dialect,
+    Engine,
+    MetaData,
+    create_engine,
+    event,
+    func,
+)
+from sqlalchemy.engine import URL
+from sqlalchemy.orm import DeclarativeBase, InstrumentedAttribute, Session
+from sqlalchemy.types import TypeDecorator
+
+from harvester.settings import ConfigError
+
+_LOCK_FILE = "harvester.lock"
+_PRAGMAS = (
+    # First, since the switch to WAL may have to wait for a lock. Longer than the longest write:
+    # a decision about 200,000 pages at once takes seconds.
+    "PRAGMA busy_timeout=15000",
+    "PRAGMA journal_mode=WAL",
+    "PRAGMA synchronous=NORMAL",
+    "PRAGMA foreign_keys=ON",
+    "PRAGMA cache_size=-32000",  # KiB per connection, used only when needed
+)
+
+
+def utcnow() -> datetime:
+    return datetime.now(UTC)
+
+
+class Base(DeclarativeBase):
+    """The base of all models. Every constraint gets a name, so a migration can change it."""
+
+    metadata = MetaData(
+        naming_convention={
+            "ix": "ix_%(table_name)s_%(column_0_N_name)s",
+            "uq": "uq_%(table_name)s_%(column_0_N_name)s",
+            "ck": "ck_%(table_name)s_%(constraint_name)s",
+            "fk": "fk_%(table_name)s_%(column_0_N_name)s_%(referred_table_name)s",
+            "pk": "pk_%(table_name)s",
+        }
+    )
+
+
+class UtcDateTime(TypeDecorator[datetime]):
+    """A moment, stored in UTC and returned with its time zone; a naive value is refused."""
+
+    impl = DateTime
+    cache_ok = True
+
+    def process_bind_param(self, value: datetime | None, dialect: Dialect) -> datetime | None:
+        if value is None:
+            return None
+        if value.utcoffset() is None:
+            raise ValueError("a datetime without a time zone cannot be stored")
+        return value.astimezone(UTC).replace(tzinfo=None)
+
+    def process_result_value(self, value: datetime | None, dialect: Dialect) -> datetime | None:
+        return None if value is None else value.replace(tzinfo=UTC)
+
+
+def prepare_data_dir(folder: Path) -> None:
+    """Create ``DATA_DIR`` when it is missing; a ``ConfigError`` names it when it is unusable."""
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryFile(dir=folder):
+            pass
+    except OSError as error:
+        raise ConfigError(
+            f"DATA_DIR {folder}: the folder cannot be created or written to ({error.strerror})"
+        ) from None
+
+
+class DataDirInUseError(Exception):
+    """A running harvester uses the data folder; the text names it."""
+
+    def __init__(self, folder: Path) -> None:
+        super().__init__(f"a running harvester uses the data folder {folder}; stop it first")
+
+
+@contextmanager
+def hold_data_dir(folder: Path) -> Iterator[None]:
+    """Be the only process that serves or replaces the data in ``folder``. The system ends the
+    hold with the process, also after a crash; the empty lock file stays."""
+    path = folder / _LOCK_FILE
+    try:
+        handle = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    except OSError as error:  # for example a file that root has made
+        raise ConfigError(f"{path}: the file cannot be opened ({error.strerror})") from None
+    try:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise DataDirInUseError(folder) from None
+        except OSError as error:
+            raise ConfigError(f"{path}: the file cannot be locked ({error.strerror})") from None
+        yield
+    finally:
+        os.close(handle)
+
+
+def create_db_engine(path: Path) -> Engine:
+    """An engine on the SQLite file ``path``; the file is created on the first connection."""
+    # `hide_parameters`: the text of a database error reaches the log, password hashes must not.
+    engine = create_engine(URL.create("sqlite", database=str(path)), hide_parameters=True)
+
+    @event.listens_for(engine, "connect")
+    def on_connect(connection: Any, _record: object) -> None:
+        connection.isolation_level = None
+        for pragma in _PRAGMAS:
+            connection.execute(pragma)
+        connection.create_function("casefold", 1, _casefold, deterministic=True)
+
+    @event.listens_for(engine, "begin")
+    def on_begin(connection: Connection) -> None:
+        immediate = connection.get_execution_options().get("immediate", False)
+        connection.exec_driver_sql("BEGIN IMMEDIATE" if immediate else "BEGIN")
+
+    return engine
+
+
+def _casefold(value: str | None) -> str | None:
+    return None if value is None else value.casefold()
+
+
+def contains(
+    column: ColumnElement[Any] | InstrumentedAttribute[Any], text: str
+) -> ColumnElement[bool]:
+    """Whether ``text`` stands somewhere in the column, as it is and in whatever case. SQLite's
+    own functions know only the case of the letters A to Z."""
+    return func.instr(func.casefold(column), text.casefold()) > 0
+
+
+def migrate(engine: Engine) -> None:
+    """Bring the database to the newest schema, in one transaction.
+
+    SQLite changes a table by copying and dropping it. With enforced foreign keys the drop would
+    delete the rows that refer to the table, so they are off here and checked before the commit.
+    """
+    config = Config()
+    config.set_main_option("script_location", "harvester:migrations")
+    with engine.execution_options(immediate=True).connect() as connection:
+        # On the driver's connection, since the pragma does nothing inside a transaction.
+        driver: Any = connection.connection.driver_connection
+        driver.execute("PRAGMA foreign_keys=OFF")
+        try:
+            with connection.begin():
+                config.attributes["connection"] = connection
+                command.upgrade(config, "head")
+                broken = connection.exec_driver_sql("PRAGMA foreign_key_check").all()
+                if broken:
+                    tables = ", ".join(sorted({row[0] for row in broken}))
+                    raise RuntimeError(
+                        f"the migration leaves {len(broken)} rows that refer to a missing one, "
+                        f"in: {tables}"
+                    )
+        finally:
+            driver.execute("PRAGMA foreign_keys=ON")
+
+
+class Database:
+    """Sessions on an engine. Objects stay usable after their session has ended."""
+
+    def __init__(self, engine: Engine) -> None:
+        self.engine = engine
+        self._write_engine = engine.execution_options(immediate=True)
+
+    @contextmanager
+    def read(self) -> Iterator[Session]:
+        """A session that sees one state of the database. Changes made in it are discarded."""
+        with Session(self.engine, expire_on_commit=False) as session:
+            yield session
+
+    @contextmanager
+    def write(self) -> Iterator[Session]:
+        """A session that is the only writer from its start: committed at the end, rolled back
+        on an error. Keep it short, since every other writer waits (at most 15 s)."""
+        with Session(self._write_engine, expire_on_commit=False) as session, session.begin():
+            session.connection()  # take the write lock now, not at the first statement
+            yield session
