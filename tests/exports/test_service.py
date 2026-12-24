@@ -45,6 +45,7 @@ from harvester.sources.service import (
 from processes import environment, running
 from queue_tools import bad, good
 from sourcing import add_users, insert_records
+from speed import WAIT
 
 SITE = "https://example.org/"
 type MakeExports = Callable[[], ExportService]
@@ -112,7 +113,7 @@ def exports(make_exports: MakeExports) -> ExportService:
 
 
 def until(condition: Callable[[], object]) -> None:
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + WAIT
     while not condition():
         assert time.monotonic() < deadline
         time.sleep(0.005)
@@ -592,7 +593,7 @@ def test_the_server_runs_it(
     with running(env) as process:
         assert finished(exports, export_id).state == "ready"
         process.terminate()
-        assert process.wait(10) == 0
+        assert process.wait(WAIT) == 0
 
 
 _LARGE = """

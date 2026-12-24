@@ -1,7 +1,6 @@
 """Cutting the pages of a source into groups."""
 
 import random
-import time
 from collections import Counter
 from collections.abc import Collection
 from typing import Any
@@ -13,6 +12,7 @@ from conftest import Clock
 from harvester.db import Database
 from harvester.selection.groups import (
     MOST,
+    NAMED,
     Group,
     NodeCount,
     Sample,
@@ -28,6 +28,7 @@ from harvester.sources.tree import rule_for
 from harvester.sources.urls import node_of
 from selection.cases import CASES, Case
 from sourcing import add_users, insert_records
+from speed import cost_of
 
 SITE = "https://e.example"
 
@@ -177,6 +178,61 @@ def test_a_folder_for_every_article() -> None:
     }
 
 
+def equal_folders(count: int, pages: int) -> list[NodeCount]:
+    return [
+        NodeCount(f"e.example/{chr(97 + n % 26)}-{shape_free(n)}/", "link", pages)
+        for n in range(count)
+    ]
+
+
+def shape_free(n: int) -> str:
+    """A word of its own for each number, so that no two folders have names of one shape."""
+    return "".join(chr(97 + int(digit)) for digit in str(n))
+
+
+@pytest.mark.parametrize("count", [59, 60, 61, 99, 100, 101, 300, 5000])
+def test_no_folder_disappears_without_a_word(count: int) -> None:
+    rows = equal_folders(count, 40)
+    groups = cut(rows, {})
+    check(rows, groups)
+    assert len(groups) == min(count, MOST)
+    rest = [one for one in groups if one.is_rest]
+    if count <= MOST:
+        assert rest == []
+        return
+    (others,) = rest
+    left = count - (MOST - 1)
+    assert (others.key, others.pages, others.folders) == (("e.example/", ""), left * 40, left)
+    assert others.is_crowded is (left > NAMED)
+    # It names some of them, and none that has a group.
+    own = {one.node for one in groups}
+    assert len(others.names) == min(left, NAMED)
+    assert all(f"e.example/{name}/" not in own for name in others.names)
+    assert all((one.folders, one.is_crowded) == (0, False) for one in groups if one != others)
+
+
+def test_small_folders_use_only_the_room_that_is_left() -> None:
+    """Hundreds of small ones in one folder do not keep the others from being divided."""
+    rows = [NodeCount(f"e.example/r/{shape_free(n)}/", "link", 4) for n in range(900)]
+    rows += [NodeCount(f"e.example/shop/{one}/", "link", 700) for one in ("ware", "filter")]
+    rows += [NodeCount("e.example/r/tiny/", "link", 1)]
+    groups = cut(rows, {})
+    check(rows, groups)
+    found = by_key(groups)
+    assert {("e.example/shop/ware/", ""), ("e.example/shop/filter/", "")} <= found.keys()
+    assert len(groups) == MOST
+    assert ("e.example/r/tiny/", "") not in found
+
+
+def test_a_group_names_the_folders_in_it() -> None:
+    (years, *_) = cut(rows_of(CASES["news"]), {})
+    assert (years.folders, years.is_crowded) == (8, False)  # of one shape, so one kind of pages
+    assert sorted(years.names) == [str(year) for year in range(2019, 2027)]
+    rows = [NodeCount(f"e.example/r/dish-{shape_free(n)}/", "link", 1) for n in range(900)]
+    (dishes,) = cut(rows, {})
+    assert (dishes.node, dishes.folders, dishes.is_crowded) == ("e.example/r/", 900, False)
+
+
 @pytest.mark.parametrize(
     ("names", "same"),
     [
@@ -272,13 +328,11 @@ def test_200_000_pages(site: int, database: Database, clock: Clock, flat: bool) 
             session.connection().execute(
                 insert(Page), [row(n) for n in range(start, start + 20_000)]
             )
-    began = time.perf_counter()
     with database.read() as session:
         groups = cut(node_counts(session, site), {})
-        cut_after = time.perf_counter() - began
         shown = samples(session, site, groups)
-    took = time.perf_counter() - began
-    print(f"groups {cut_after:.2f} s, with samples {took:.2f} s")
+        cost = cost_of(lambda: samples(session, site, cut(node_counts(session, site), {})), 6)
+    print(f"groups with samples {cost:.2f} s")
     assert sum(one.pages for one in groups) == 200_000
     assert all(len(some) == 8 for some in shown.values())
-    assert took < 3
+    assert cost < 6

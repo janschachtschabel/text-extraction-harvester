@@ -90,6 +90,22 @@ def test_the_card(app: FastAPI, ben: TestClient, source_id: int, proposal_id: in
     assert "Blog 0 · Blog 1 · Blog 2" in text
 
 
+def test_folders_without_a_line_are_named(
+    app: FastAPI, ben: TestClient, database: Database, llm: FakeLlm
+) -> None:
+    connect(app, llm)
+    names = [f"{one}{two}" for one in "abcdefgh" for two in "abcdefghij"]
+    pages = [FoundPage(f"{SITE}{one}/{n}", "link", "T") for one in names for n in "xyz"]
+    llm.reply = verdicts(**dict.fromkeys((HOST.partition(".")[0], *names), "take"))
+    source_id = add_website(app, database, pages)
+    proposal_id = card_id(suggest(app, ben, source_id, wish="Alle Artikel"))
+    rest = line_of(app, proposal_id, f"{HOST}/")
+    text = text_of(ben.get(f"/sources/{source_id}").text)
+    assert (rest.folders, rest.choice) == (21, "ask")
+    listed = ", ".join(rest.folder_names)
+    assert f"21 folders in it without a line of their own: {listed} …" in text
+
+
 def test_a_line_and_a_page_are_corrected(
     app: FastAPI, ben: TestClient, database: Database, source_id: int, proposal_id: int
 ) -> None:

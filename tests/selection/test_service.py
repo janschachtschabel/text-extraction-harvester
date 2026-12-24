@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import json
+import time
 from collections import Counter
 from collections.abc import AsyncIterator, Callable, Iterable
 from datetime import timedelta
@@ -25,6 +26,7 @@ from harvester.llm.profiles import CheckResult, ProfileData
 from harvester.proposals.kinds import Line, Selection
 from harvester.queue.models import SitePause
 from harvester.secrets import SecretBox
+from harvester.selection import progress as progress_module
 from harvester.selection import service as module
 from harvester.selection.errors import JudgementNotFoundError, JudgementOpenError
 from harvester.selection.lines import proposed_lines
@@ -40,6 +42,7 @@ from selection.oracle import Oracle, answer, asks_for, between, user_text
 from selection.setting import ANNA, Judges
 from selection.test_question import HOSTILE
 from sourcing import insert_records
+from speed import WAIT, WHOLE
 
 SITE = "https://e.example"
 
@@ -49,11 +52,10 @@ def found(*paths: str, origin: str = "link") -> list[FoundPage]:
 
 
 async def until(condition: Callable[[], object]) -> None:
-    for _ in range(1000):
-        if condition():
-            return
+    deadline = time.monotonic() + WAIT
+    while not condition():
+        assert time.monotonic() < deadline, "it did not happen in time"
         await asyncio.sleep(0.01)
-    raise AssertionError("it did not happen in time")
 
 
 def many(folder: str, count: int) -> list[FoundPage]:
@@ -255,11 +257,7 @@ def test_forms(judges: Judges, llm: FakeLlm, mode: Any) -> None:
     profiles.record_check(1, CheckResult(mode=mode), profiles.get(1))
     source_id = judges.website(many("blog", 3) + many("shop", 3))
     good = verdicts(blog="take", shop="leave")
-    replies = [
-        Reply("I would take the blog."),
-        Reply('{"groups": [{"n": 1, "verdict"'),
-        Reply('{"groups": []}'),
-    ]
+    replies = [Reply("I would take the blog."), Reply('{"groups": [{"n": 1, "verdict"')]
 
     def once_more(body: dict[str, Any]) -> Reply:
         assert (body.get("response_format") or {}).get("type") == {
@@ -274,11 +272,9 @@ def test_forms(judges: Judges, llm: FakeLlm, mode: Any) -> None:
     # Prose and half an answer: each group is unsure, and nothing else is tried.
     lines = judges.selection(view.proposal_id).lines
     assert [(one.verdict, one.choice) for one in lines] == [("unsure", "ask")] * 2
-    assert view.calls == 2
+    assert [one.note for one in lines] == ["no_answer"] * 2
+    assert (view.calls, view.can_go_on) == (2, True)
     assert len(llm.bodies[1]["messages"]) == 4
-    view = judges.judge(source_id)  # none of the groups is named
-    lines = judges.selection(view.proposal_id).lines
-    assert [one.verdict for one in lines] == ["unsure"] * 2
     replies[:] = [Reply("Hm.")]
     view = judges.judge(source_id)
     lines = judges.selection(view.proposal_id).lines
@@ -318,7 +314,7 @@ def test_a_refused_page_does_not_stop_the_others(judges: Judges, llm: FakeLlm) -
     said = Counter(one.verdict for one in line.singles)
     assert said["take"] == 1
     assert said["unsure"] in (2, 3)  # those that were asked about with it
-    assert (line.note, view.can_go_on) == ("no_answer", False)
+    assert (line.note, view.can_go_on) == ("no_answer", True)
 
 
 # Errors of the endpoint, the cap
@@ -352,6 +348,162 @@ def test_without_a_profile(judges: Judges, llm: FakeLlm) -> None:
     judges.profiles.set_enabled(judges.profile_id, False)
     view = judges.judge(judges.website(many("blog", 3)))
     assert (view.state, view.reason) == ("failed", "profile_off")
+
+
+@pytest.mark.parametrize("answers_later", [True, False])
+def test_groups_that_the_model_leaves_out(
+    judges: Judges, llm: FakeLlm, answers_later: bool
+) -> None:
+    """As it happens in long lists: they are asked about once more, and only they."""
+    folders = [f"{a}{b}" for a in "abcd" for b in "abcdefghij"]
+    source_id = judges.website([page for one in folders for page in many(one, 3)])
+    good = verdicts(**dict.fromkeys(folders, "take"))
+    asked: list[int] = []
+
+    def lazy(body: dict[str, Any]) -> Reply:
+        asked.append(between(user_text(body), "groups").count(" (3 pages)"))
+        if len(asked) > 1 and answers_later:
+            return good(body)
+        rows = json.loads(str(good(body).content))["groups"]
+        return answer({"groups": rows[: len(rows) // 2]})
+
+    llm.reply = lazy
+    view = judges.judge(source_id)
+    assert asked == [40, 20]
+    lines = judges.selection(view.proposal_id).lines
+    said = Counter((one.verdict, one.note) for one in lines)
+    if answers_later:
+        assert (said, view.can_go_on) == ({("take", None): 40}, False)
+        return
+    # Nobody has looked at their pages, so the card does not say that they could not be read.
+    assert (said, view.can_go_on) == ({("take", None): 30, ("unsure", "no_answer"): 10}, True)
+    llm.reply = good
+    view = judges.judge(source_id, goes_on=view.id)
+    assert (view.calls, view.can_go_on) == (1, False)
+    assert {one.verdict for one in judges.selection(view.proposal_id).lines} == {"take"}
+
+
+def test_half_an_emoji_in_a_reason(judges: Judges, llm: FakeLlm) -> None:
+    source_id = judges.website(many("blog", 3) + many("m", 3))
+    good = verdicts(blog="take", m="mixed")
+
+    def half(body: dict[str, Any]) -> Reply:
+        text = str(good(body).content)
+        for word in ("blog", "Nein"):
+            text = text.replace(f'"{word}"', '"GEHEIM \\ud83d"')
+        return Reply(text)
+
+    llm.reply = half
+    view = judges.judge(source_id)
+    assert view.state == "done"
+    lines = by_node(judges.selection(view.proposal_id))
+    assert lines["e.example/blog/"].reason == "GEHEIM ?"
+    assert lines["e.example/m/"].singles[0].reason == "GEHEIM ?"
+
+
+def test_an_error_does_not_bring_texts_into_the_log(
+    judges: Judges, llm: FakeLlm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source_id = judges.website(many("blog", 3))
+    llm.reply = verdicts(blog="take")
+
+    def crashing(*_: Any) -> Any:
+        return Selection.model_validate({"lines": "GEHEIM"})
+
+    monkeypatch.setattr(module, "proposed_lines", crashing)
+    with capture_logs() as logs:
+        assert judges.judge(source_id).reason == "internal_error"
+    crashes = [one for one in logs if one["event"] == "judgement_crashed"]
+    assert [one["error"] for one in crashes] == ["ValidationError"] * 3
+    assert "GEHEIM" not in str(logs)
+    assert not any("exc_info" in one for one in logs)
+
+
+def test_an_endpoint_that_refuses_everything(judges: Judges, llm: FakeLlm) -> None:
+    """It does not get each page once more in smaller parts until the calls are used up."""
+    source_id = judges.website(many("m", 900))
+    good = verdicts(m="mixed")
+    llm.reply = lambda body: (
+        good(body) if asks_for(body) == "groups" else Reply(refusal="I cannot help with that.")
+    )
+    view = judges.judge(source_id)
+    assert view.calls <= 20
+    (line,) = judges.selection(view.proposal_id).lines
+    assert (len(line.singles), line.note, view.can_go_on) == (900, "no_answer", True)
+
+
+# More folders than groups
+
+
+def word(n: int) -> str:
+    return "".join(chr(97 + int(digit)) for digit in str(n))
+
+
+def test_what_is_in_folders_without_a_group_is_looked_at(judges: Judges, llm: FakeLlm) -> None:
+    """Eight samples of 50 folders say nothing about each of them."""
+    pages = [page for n in range(110) for page in found(f"/{word(n)}/gut-1", f"/{word(n)}/gut-2",
+                                                        f"/{word(n)}/gut-3")]  # fmt: skip
+    pages += many("zzautor", 3)
+    source_id = judges.website(pages)
+    by_folder = dict.fromkeys(("top", *map(word, range(110))), "take")
+    llm.reply = verdicts(**by_folder)
+    view = judges.judge(source_id)
+    lines = by_node(judges.selection(view.proposal_id))
+    assert (len(lines), view.calls) == (60, 3)  # 156 pages, one by one
+    rest = lines["e.example/"]
+    assert (rest.verdict, rest.choice, rest.folders, len(rest.folder_names)) == (
+        *("mixed", "ask", 52, 8),
+    )
+    judges.proposals.confirm(view.proposal_id or 0, ANNA)
+    now = judges.decisions(source_id)
+    assert {path for path, one in now.items() if one != "selected"} == {
+        f"/zzautor/000{n}-seite" for n in range(3)
+    }
+
+
+@pytest.mark.parametrize("verdict", ["take", "leave", "mixed"])
+def test_too_many_folders_and_pages_wait_for_a_decision(
+    judges: Judges, llm: FakeLlm, monkeypatch: pytest.MonkeyPatch, verdict: str
+) -> None:
+    monkeypatch.setattr(progress_module, "MOST_OF_A_CROWD", 100)
+    pages = [page for n in range(100) for page in found(f"/{word(n)}/1", f"/{word(n)}/2",
+                                                        f"/{word(n)}/3")]  # fmt: skip
+    source_id = judges.website(pages)
+    llm.reply = verdicts(**dict.fromkeys(("top", *map(word, range(100))), verdict))
+    view = judges.judge(source_id)
+    lines = by_node(judges.selection(view.proposal_id))
+    rest = lines["e.example/"]
+    assert (rest.verdict, rest.choice, rest.note) == ("unsure", "ask", "crowded")
+    assert (rest.pages, rest.folders, rest.singles) == (123, 41, ())
+    assert view.can_go_on is False
+    judges.proposals.confirm(view.proposal_id or 0, ANNA)
+    assert Counter(judges.decisions(source_id).values())["open"] == 123
+
+
+# In a chat
+
+
+def test_a_judgement_keeps_to_the_cap_of_its_chat(judges: Judges, llm: FakeLlm) -> None:
+    source_id = judges.website(many("m", 950))
+    llm.reply = verdicts(m="mixed")
+    with judges.database.write() as session:
+        chat = Chat(user_id=ANNA, title="C", created_at=judges.time(), active_at=judges.time())
+        session.add(chat)
+        session.flush()
+        # Of the 0.50 USD of the chat little is left.
+        spent = LlmUsage(chat_id=chat.id, purpose="chat", cost=Decimal("0.4965"), at=judges.time())
+        spent.tokens_input = spent.tokens_cached = spent.tokens_output = 0
+        session.add(spent)
+        chat_id = chat.id
+    view = judges.judge(source_id, chat_id=chat_id)
+    assert (view.state, view.can_go_on) == ("done", True)
+    assert 0 < view.calls < 11
+    assert judges.caller.used(chat_id=chat_id).cost <= Decimal("0.50")
+    # Once the user has raised it, the judgement goes on.
+    with judges.database.write() as session:
+        session.get_one(Chat, chat_id).cap = Decimal(1)
+    view = judges.judge(source_id, chat_id=chat_id, goes_on=view.id)
+    assert view.can_go_on is False
 
 
 def test_cap(judges: Judges, llm: FakeLlm, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -419,7 +571,7 @@ def test_begin_cancel_and_what_is_there(judges: Judges, llm: FakeLlm) -> None:
 
 def test_cancel_breaks_the_call_off(judges: Judges, llm: FakeLlm) -> None:
     source_id = judges.website(many("blog", 3))
-    llm.latency = 5
+    llm.latency = 2 * WAIT  # so that nothing but the cancel ends it
 
     async def test() -> None:
         async with judges.running():
@@ -428,7 +580,7 @@ def test_cancel_breaks_the_call_off(judges: Judges, llm: FakeLlm) -> None:
             judges.service.cancel(one)
             await until(lambda: not judges.service._tasks)
 
-    asyncio.run(asyncio.wait_for(test(), 4))
+    asyncio.run(asyncio.wait_for(test(), WAIT))
     assert judges.kinds() == []
 
 
@@ -455,7 +607,7 @@ def test_a_search_for_pages_comes_first(judges: Judges, llm: FakeLlm) -> None:
             judges.find(source_id, many("shop", 3))
             return await judges.over(one)
 
-    view = asyncio.run(asyncio.wait_for(test(), 20))
+    view = asyncio.run(asyncio.wait_for(test(), WHOLE))
     assert view.pages == 6
     assert view.proposal_id is not None
     with pytest.raises(Exception, match="expired"):
@@ -480,7 +632,7 @@ def test_source_removed_meanwhile(judges: Judges, llm: FakeLlm) -> None:
             return one
 
     with capture_logs() as logs:
-        one = asyncio.run(asyncio.wait_for(test(), 20))
+        one = asyncio.run(asyncio.wait_for(test(), WHOLE))
     assert not [entry for entry in logs if entry["log_level"] == "error"]
     with pytest.raises(JudgementNotFoundError):
         judges.service.get(one)
@@ -544,7 +696,7 @@ def test_restart_in_every_step(
         llm.reply = Oracle(LONG, LONG.wishes[0])
         judges.dispatcher.read.clear()
         one, was_stopped = asyncio.run(stopped_after(steps))
-        view = asyncio.run(asyncio.wait_for(goes_on(one), 20))
+        view = asyncio.run(asyncio.wait_for(goes_on(one), WHOLE))
         assert (view.state, len(judges.kinds())) == ("done", steps)  # one more each time
         assert len(set(judges.dispatcher.read)) == 3
         assert len(judges.dispatcher.read) == 3  # none twice
@@ -672,6 +824,32 @@ def test_whole_folder_of_misfits(judges: Judges, llm: FakeLlm) -> None:
     assert (now["/klein/x"], now["/blog/gut"]) == ("rejected", "selected")
 
 
+def test_misfits_beside_pages_that_wait_for_a_decision(judges: Judges, llm: FakeLlm) -> None:
+    """A rule for the folder would reject them, too, and nobody has judged them."""
+    source_id = judges.website(many("termine", 5))
+    judges.sources.decide_pages(source_id, range(1, 6), True)
+    judges.find(source_id, found("/termine/gut", "/termine/tief/gut"))
+    llm.reply = verdicts()
+    view = judges.judge(source_id, "Termine", among="selected")
+    (line,) = judges.selection(view.proposal_id).lines
+    assert (line.is_rule, line.choice, line.pages) == (False, "leave", 5)
+    judges.proposals.confirm(view.proposal_id or 0, ANNA)
+    assert Counter(judges.decisions(source_id).values()) == {"rejected": 5, "open": 2}
+
+
+def test_misfits_of_which_some_were_not_looked_at(
+    judges: Judges, llm: FakeLlm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source_id = judges.website(many("termine", 60))
+    judges.sources.decide_node(source_id, "e.example/", "", True)
+    llm.reply = verdicts()
+    monkeypatch.setattr(module, "CAP", Cap(Decimal("0.25"), 500_000, 1))
+    view = judges.judge(source_id, "Termine", among="selected")
+    assert not any(one.is_rule for one in judges.selection(view.proposal_id).lines)
+    judges.proposals.confirm(view.proposal_id or 0, ANNA)
+    assert Counter(judges.decisions(source_id).values()) == {"rejected": 50, "selected": 10}
+
+
 # What it may cost
 
 
@@ -713,7 +891,7 @@ class Queue(Harness):
                 self.register(fake, f"W{number}")
             async with self.running():
                 one = self.judges.service.begin(source_id, ANNA, "x")
-                async with asyncio.timeout(20):
+                async with asyncio.timeout(WHOLE):
                     while self.judges.service.get(one).finished_at is None:
                         await self.time.sleep(0.5)
                 return self.judges.service.get(one)

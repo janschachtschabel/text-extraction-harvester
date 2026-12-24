@@ -24,6 +24,8 @@ class ShownGroup:
     now: NowState  # how many of them are selected
     samples: Sequence[str] = ()
     is_rest: bool = False  # what the other groups leave in this folder
+    folders: int = 0  # that lie in it and are no groups, and the names of the largest
+    names: Sequence[str] = ()
 
 
 # Those of a source, or of one of its folders; empty: there is nothing to divide.
@@ -53,6 +55,8 @@ def judged_groups(database: Database) -> ListedGroups:
                 *(one.node, one.origin, one.pages, one.now),
                 samples=[page.title for page in shown[one.number]],
                 is_rest=one.is_rest,
+                folders=one.folders,
+                names=one.names,
             )
             for one in found
         ]

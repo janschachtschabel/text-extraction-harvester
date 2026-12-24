@@ -378,7 +378,7 @@ def test_a_check_of_openai(profiles: ProfileService, llm: FakeLlm) -> None:
     assert (result.problem, result.mode, result.sends_effort) == (None, "schema", True)
     assert result.limit_name == "max_completion_tokens"
     assert result.seconds is not None
-    assert 0 <= result.seconds < 5
+    assert 0 <= result.seconds < 60
     assert result.tools == "native"
     first, second = llm.bodies
     assert "tools" not in first

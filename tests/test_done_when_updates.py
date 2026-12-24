@@ -68,7 +68,7 @@ def reader(tmp_path: Path, fake: FakeWorker, clock: MovedClock) -> Iterator[Read
     )
     command: list[str | Path] = [sys.executable, MOVED_CLOCK]
     with (tmp_path / "log").open("w") as log, running(env, log, command):
-        wait_for(env["INTERNAL_PORT"], "/ready", 200, 15)
+        wait_for(env["INTERNAL_PORT"], "/ready", 200)
         reader = Reader(env["PUBLIC_PORT"])
         password = "correct horse"  # noqa: S105
         reader.send("/setup", name="jan", password=password, password_repeat=password)

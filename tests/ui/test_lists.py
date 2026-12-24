@@ -1,8 +1,8 @@
 """Long lists: the pager with its rows per page, the list of sources, and a wide tree."""
 
 import re
-import time
 from datetime import timedelta
+from functools import partial
 from typing import Any
 from urllib.parse import quote
 
@@ -16,6 +16,7 @@ from harvester.db import Database
 from harvester.sources.models import Source
 from harvester.sources.service import FoundPage, SourceDraft
 from queue_tools import OPTIONS, urls
+from speed import cost_of
 from ui.conftest import text_of
 from ui.queue_data import queue_of
 from ui.source_data import (
@@ -176,9 +177,10 @@ def test_a_thousand_sources_are_fast(app: FastAPI, ben: TestClient, database: Da
         with database.write() as session:
             service.add_found(session, source_id, [article(m) for m in range(100)])
     for path in ("/sources", "/sources?text=99&state=needs", "/sources?page=40"):
-        begun = time.perf_counter()
         assert ben.get(path).status_code == 200
-        assert time.perf_counter() - begun < 1, path
+        cost = cost_of(partial(ben.get, path), 1)
+        print(f"{path}: {cost:.2f} s")
+        assert cost < 1, path
 
 
 # A wide tree

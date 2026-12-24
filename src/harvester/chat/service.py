@@ -18,7 +18,6 @@ Only its user sees a chat, whatever role others have. What was said in it is nev
 
 import asyncio
 import contextlib
-import traceback
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
@@ -35,6 +34,7 @@ from sqlalchemy.orm import Session
 
 from harvester.accounts.models import User
 from harvester.chat import dialog, prompt
+from harvester.chat.caps import CAP, cap_of
 from harvester.chat.dialog import Answer, Call, Message, Role, Way, content, message_of, pending
 from harvester.chat.errors import ChatBusyError, ChatInputError, ChatNotFoundError
 from harvester.chat.groups import ListedGroups, judged_groups
@@ -49,12 +49,13 @@ from harvester.chat.tools import (
     problem_of,
 )
 from harvester.db import Database
-from harvester.llm.caller import Caller, Cap, Used
+from harvester.llm.caller import Caller, Used
 from harvester.llm.errors import AskError
 from harvester.llm.estimate import Estimator
+from harvester.logging import place_of
 from harvester.metadata.service import MetadataService
 from harvester.proposals.errors import ProposalNotFoundError
-from harvester.proposals.kinds import Selection
+from harvester.proposals.kinds import Line, Selection
 from harvester.proposals.service import ProposalService, ProposalView
 from harvester.queue.dispatcher import Dispatcher
 from harvester.queue.timing import Alarm, Sleep
@@ -78,6 +79,7 @@ type EventCode = Literal[
     "proposal_expired",
     "proposal_added",  # a judgement that a user had go on has made it; "proposal_id" is the card
     "search_over",  # for the pages of a source: "state", "found", "error"
+    "source_removed",  # while the chat waited for this search
     "stopped",  # by the user
     "limit",  # of calls or tools in one answer
     "ask_error",  # "reason" as in `AskError`
@@ -87,8 +89,6 @@ type EventCode = Literal[
 ]
 
 MAX_MESSAGE: Final = 4000  # characters
-CAP: Final = Decimal("0.50")  # USD, and by so much it is raised
-CAP_TOKENS: Final = 1_000_000  # take the place of `CAP` for a profile without prices
 MOST_CALLS: Final = 12  # of the model, in one answer
 MOST_TOOLS: Final = 20
 MAX_ANSWER: Final = 1500  # tokens
@@ -99,6 +99,7 @@ _STARTS: Final = 2  # of the service, that one answer survives
 _LOOK_EVERY: Final = 1.0  # seconds, at what a chat waits for
 _TRY_AGAIN: Final = 5.0  # seconds, after an error of the database
 _THREADS: Final = 4
+_REPEATS: Final = 2  # of the same call in one answer; the next one gets nothing new
 _MOST_LINES: Final = 15  # of a selection, that the model gets
 # An answer ends with these, and goes on when the user wants it to.
 _ENDS: Final = frozenset({"stopped", "limit", "ask_error", "interrupted"})
@@ -175,6 +176,7 @@ class _Look:
     calls: int  # of the model, in this answer
     tools: int
     has_misfit: bool  # arguments that did not fit, in this answer
+    done: Sequence[Call]  # calls that have a result, in this answer
     cap: Decimal
 
 
@@ -313,7 +315,8 @@ class ChatService:
         `ChatInputError`; `ChatBusyError` while the chat answers."""
         text = _clean(text)
         with self._database.read() as session:
-            facts = self._facts(session, _own(session, chat_id, user_id))
+            chat = _own(session, chat_id, user_id)
+            more = {"facts": self._facts(session, chat), **_subject(session, chat)}
         with self._database.write() as session:
             chat = _own(session, chat_id, user_id)
             query = select(ChatMessage.id).where(
@@ -327,7 +330,7 @@ class ChatService:
                 raise ChatInputError("too_long")
             if chat.state != "idle":
                 raise ChatBusyError
-            self._add(session, chat, "user", text, {"facts": facts}, once=once)
+            self._add(session, chat, "user", text, more, once=once)
             chat.title = chat.title or " ".join(text.split())[:_MAX_TITLE]
             chat.state, chat.tries = "working", 0
         _log.info("chat_asked", chat_id=chat_id, characters=len(text))
@@ -518,7 +521,7 @@ class ChatService:
                     is_new = False
                 chats = await self._in_thread(self._open_chats)
             except Exception as error:  # such as a lock of the database
-                _log.error("chats_not_read", **_place(error))
+                _log.error("chats_not_read", **place_of(error))
                 await self._sleep(_TRY_AGAIN)
                 continue
             for chat_id in chats:
@@ -558,7 +561,7 @@ class ChatService:
         except AskError as error:
             await self._give_up(chat_id, "ask_error", reason=error.reason)
         except Exception as error:
-            _log.error("chat_failed", chat_id=chat_id, **_place(error))
+            _log.error("chat_failed", chat_id=chat_id, **place_of(error))
             await self._give_up(chat_id, "interrupted")
 
     async def _give_up(self, chat_id: int, code: EventCode, **more: Any) -> None:
@@ -571,7 +574,7 @@ class ChatService:
         try:
             await self._in_thread(end)
         except Exception as error:  # the supervisor begins it once more
-            _log.error("chat_not_ended", chat_id=chat_id, **_place(error))
+            _log.error("chat_not_ended", chat_id=chat_id, **place_of(error))
             await self._sleep(_TRY_AGAIN)
 
     async def _answer(self, chat_id: int) -> None:
@@ -623,6 +626,7 @@ class ChatService:
         )
         turn = messages[begin:]
         results = [one for one in turn if one.role == "tool"]
+        finished = {one.call_id for one in results}
         return _Look(
             Context(
                 chat_id=chat_id,
@@ -638,6 +642,7 @@ class ChatService:
             calls=sum(one.role == "assistant" for one in turn),
             tools=len(results),
             has_misfit=any(one.more.get("misfit") for one in results),
+            done=[call for one in turn for call in one.calls if call.id in finished],
             cap=chat.cap or CAP,
         )
 
@@ -696,7 +701,7 @@ class ChatService:
             tools=request.tools,
             chat_id=context.chat_id,
             source_id=context.source_id,
-            cap=Cap(look.cap, int(CAP_TOKENS * look.cap / CAP), None),
+            cap=cap_of(look.cap),
         )
         if way == "steps":
             return dialog.read_step(done.text)
@@ -740,7 +745,10 @@ class ChatService:
     # The tools
 
     async def _carry_out(self, look: _Look, call: Call) -> None:
-        result = await self._tools.run(call.name, call.arguments, look.context, self._in_thread)
+        if sum(dialog.same_call(call, one) for one in look.done) >= _REPEATS:
+            result = Result(prompt.REPEATED)
+        else:
+            result = await self._tools.run(call.name, call.arguments, look.context, self._in_thread)
         with contextlib.suppress(_ChangedError):
             await self._in_thread(partial(self._store_result, look, call, result))
 
@@ -754,6 +762,7 @@ class ChatService:
                 result = replace(result, text=text)
         with self._database.write() as session:
             chat = self._still(session, look)
+            about |= _subject(session, chat)
             if result.judgement_id is not None:
                 waits = {"judgement": result.judgement_id, "call_id": call.id}
                 chat.waits_for = (chat.waits_for or {}) | waits
@@ -837,6 +846,8 @@ class ChatService:
             if search is not None:
                 more = {"state": search.state, "found": search.found, "error": search.error_code}
                 self._event(session, chat, "search_over", **more)
+            elif "discovery" in waits:
+                self._event(session, chat, "source_removed")
             chat.state, chat.waits_for = "working", None
         return False
 
@@ -944,6 +955,16 @@ def _ended(messages: Sequence[Message]) -> Message | None:
     return None
 
 
+def _subject(session: Session, chat: Chat) -> dict[str, Any]:
+    """What a message keeps about the source whose texts it may have; see `Toolbox._has_contract`.
+    The agreement itself, too, since the source may be removed."""
+    if chat.source_id is None:
+        return {}
+    source = session.get(Source, chat.source_id)
+    is_contract = source is not None and source.contract
+    return {"source_id": chat.source_id} | ({"contract": True} if is_contract else {})
+
+
 def _opens(session: Session, chat: Chat, source_id: int | None) -> None:
     source = None if source_id is None else session.get(Source, source_id)
     if source is not None:
@@ -953,18 +974,6 @@ def _opens(session: Session, chat: Chat, source_id: int | None) -> None:
 def _clean(text: str) -> str:
     """Without half characters, which JSON can carry and the database cannot."""
     return text.replace("\r\n", "\n").strip().encode("utf-8", "replace").decode()
-
-
-def _place(error: Exception) -> dict[str, Any]:
-    """Where an error comes from. Its text stays out of the log, since it may repeat what somebody
-    has written."""
-    frames = traceback.extract_tb(error.__traceback__)
-    ours = [one for one in frames if "harvester" in one.filename] or list(frames)
-    last = ours[-1] if ours else None
-    return {
-        "error": type(error).__name__,
-        "place": None if last is None else f"{last.filename.rpartition('/')[2]}:{last.lineno}",
-    }
 
 
 # What is shown
@@ -1018,17 +1027,42 @@ def _selection_text(selection: Selection) -> str:
     """The card with a selection, for the model."""
     pages = Counter[str]()
     for one in selection.lines:
-        pages[one.choice] += one.pages
+        pages += _counts(one)
     text = (
         "The user sees a card with the selection now. As it stands, it takes "
         f"{pages['take']} pages, leaves {pages['leave']} out, and {pages['ask']} wait for a "
-        "decision of the user, who can change every line. Its largest lines:"
+        "decision of the user, who can change every line."
     )
+    if unseen := sum(
+        one.pages - len(one.singles) for one in selection.lines if one.note == "limit"
+    ):
+        text += (
+            f" The judging has ended at its limit before it had looked at {unseen} pages. The user "
+            "can have it go on."
+        )
     names = {"take": "take", "leave": "leave out", "ask": "the user decides"}
     lines = [
         f"- {prompt.line(one.node or 'single pages', 120)}"
         f"{f' ({prompt.line(one.origin, 60)})' if one.origin else ''} | {one.pages} pages | "
-        f"{names[one.choice]} | {prompt.line(one.reason, 120)}"
+        f"{_choice_text(one, names)} | {prompt.line(one.reason, 120)}"
         for one in sorted(selection.lines, key=lambda one: -one.pages)[:_MOST_LINES]
     ]
-    return f"{text}\n<data>\n" + "\n".join(lines) + "\n</data>" if lines else text
+    return (
+        f"{text} Its largest lines:\n<data>\n" + "\n".join(lines) + "\n</data>" if lines else text
+    )
+
+
+def _counts(line: Line) -> Counter[str]:
+    """Its pages by what becomes of them: the single ones that are decided, the others as the line
+    says."""
+    counts = Counter(
+        "take" if one.take else "leave" for one in line.singles if one.take is not None
+    )
+    counts[line.choice if line.is_rule else "ask"] += line.pages - counts.total()
+    return counts
+
+
+def _choice_text(line: Line, names: Mapping[str, str]) -> str:
+    counts = _counts(line)
+    found = [f"{names[key]}: {counts[key]}" for key in names if counts[key]]
+    return ", ".join(found) if len(found) > 1 else names[line.choice]

@@ -237,7 +237,7 @@ def test_the_cap_holds_before_a_call(setting: Setting, llm: FakeLlm) -> None:
 
 def test_the_number_of_calls(setting: Setting, llm: FakeLlm) -> None:
     cap = Cap(Decimal(5), 0, 2)
-    llm.latency = 0.05
+    llm.latency = 0.5
     results = setting.together(*(setting.ask(cap=cap, judgement_id=1) for _ in range(5)))
     refused = [one for one in results if isinstance(one, AskError)]
     assert (len(refused), {one.reason for one in refused}) == (3, {"cap"})
@@ -258,7 +258,7 @@ def test_without_prices_the_tokens_count(setting: Setting, llm: FakeLlm) -> None
 
 
 def test_two_at_once_cannot_pass_the_cap_together(setting: Setting, llm: FakeLlm) -> None:
-    llm.latency = 0.1
+    llm.latency = 0.5
     llm.reply = lambda _: Reply("x", input=50, cached=0, output=500)  # all that it may
     cap = Cap(Decimal("0.0006"), 0, None)  # room for two
     results = setting.together(*(setting.ask(cap=cap) for _ in range(4)))
@@ -311,10 +311,26 @@ def test_what_is_booked_for_answers_without_a_number(setting: Setting, llm: Fake
     assert len(setting.rows()) == 3
 
 
+def test_a_judgement_in_a_chat_keeps_to_both_caps(setting: Setting, llm: FakeLlm) -> None:
+    llm.reply = lambda _: Reply("x", input=50, cached=0, output=500)
+    small, wide = Cap(Decimal("0.0006"), 0, None), Cap(Decimal(5), 0, 40)
+    setting.once(cap=small)  # by the chat
+    setting.once(cap=wide, chat_cap=small, judgement_id=2)
+    assert setting.fails(cap=wide, chat_cap=small, judgement_id=2).reason == "cap"
+    assert setting.caller.used(chat_id=1).cost <= small.usd
+    # And its own counts as before.
+    assert setting.fails(cap=Cap(Decimal(5), 0, 1), chat_cap=WIDE, judgement_id=2).reason == "cap"
+    # Several at once cannot pass it together.
+    llm.latency = 0.5
+    cap = Cap(Decimal("0.0012"), 0, None)
+    asked = (setting.ask(cap=wide, chat_cap=cap, judgement_id=2) for _ in range(4))
+    assert sum(isinstance(one, AskError) for one in setting.together(*asked)) == 2
+
+
 def test_the_cap_of_a_chat_sees_the_open_calls_of_its_judgements(
     setting: Setting, llm: FakeLlm
 ) -> None:
-    llm.latency = 0.3
+    llm.latency = 2
     llm.reply = lambda _: Reply("x", input=50, cached=0, output=500)
     cap = Cap(Decimal("0.0003"), 0, None)  # room for one
 
@@ -336,7 +352,7 @@ def test_calls_that_wait_go_to_the_profile_of_that_moment(setting: Setting, llm:
     """Whoever switches a host off does not want it to get another text."""
     with FakeLlm() as other:
         two = setting.profiles.create(ProfileData("Two", base_url=other.url), other.key).id
-        llm.latency = 0.3
+        llm.latency = 2
 
         async def all_of_them() -> list[Any]:
             calls = [asyncio.create_task(setting.ask()) for _ in range(6)]
@@ -348,7 +364,7 @@ def test_calls_that_wait_go_to_the_profile_of_that_moment(setting: Setting, llm:
 
         assert len(asyncio.run(all_of_them())) == 6
         assert (len(llm.bodies), len(other.bodies)) == (4, 2)
-    assert [one.profile_id for one in setting.rows()] == [1] * 4 + [two] * 2
+    assert sorted(one.profile_id or 0 for one in setting.rows()) == [1] * 4 + [two] * 2
 
 
 @pytest.mark.parametrize(
@@ -413,13 +429,13 @@ def test_what_it_was_for_goes_meanwhile(setting: Setting, llm: FakeLlm) -> None:
 def test_a_call_that_is_broken_off(setting: Setting, llm: FakeLlm) -> None:
     async def break_off() -> None:
         task = asyncio.create_task(setting.ask())
-        await asyncio.sleep(0.5)
-        assert len(llm.bodies) == 1
+        while not llm.bodies:  # noqa: ASYNC110
+            await asyncio.sleep(0.005)
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
 
-    llm.latency = 5
+    llm.latency = 60
     asyncio.run(break_off())
     llm.latency = 0
     # It holds nothing back.

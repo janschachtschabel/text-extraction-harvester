@@ -75,10 +75,11 @@ from starlette.types import Receive, Scope, Send
 
 from fakes import contract
 from fakes.site import FakePage, FakeSite, crawl
+from speed import WAIT
 
 PICTURE: Final = (Path(__file__).parent / "preview.webp").read_bytes()  # 800 by 500
 _VERSION: Final = contract.SPEC["info"]["version"]
-_WAIT_SECONDS: Final = 10
+_WAIT_SECONDS: Final = WAIT
 _WINDOW_SECONDS: Final = 60
 _OPEN_RETRY_AFTER: Final = 60
 _JOB_ID: Final = re.compile(r"[0-9a-f]{32}")

@@ -16,6 +16,7 @@ from harvester.llm.profiles import ProfileData
 from harvester.proposals.kinds import Selection
 from harvester.selection.service import SelectionService
 from selection.setting import NoWorkers
+from speed import WAIT
 
 
 def connect(app: FastAPI, llm: FakeLlm, **changes: Any) -> int:
@@ -43,16 +44,16 @@ def judging(app: FastAPI) -> Iterator[None]:
     try:
         yield
     finally:
-        asyncio.run_coroutine_threadsafe(service.stop(), loop).result(10)
+        asyncio.run_coroutine_threadsafe(service.stop(), loop).result(WAIT)
         loop.call_soon_threadsafe(loop.stop)
-        thread.join(10)
+        thread.join(WAIT)
         loop.close()
 
 
 def finish(app: FastAPI, source_id: int) -> None:
     """What the task in the background does with the judgement that is open."""
     service = _service(app)
-    until = time.monotonic() + 30
+    until = time.monotonic() + WAIT
     with judging(app):
         while (one := service.latest(source_id)) is None or one.finished_at is None:
             assert time.monotonic() < until

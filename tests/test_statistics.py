@@ -27,6 +27,7 @@ from harvester.sources.service import SourceDraft, SourceMetadata, SourceService
 from harvester.statistics import Figures, MonthFigure, Statistics, WorkerFigure
 from harvester.workers.models import Worker
 from sourcing import add_users, insert_records
+from speed import WAIT, cost_of
 
 NOW: Final = datetime(2026, 12, 24, 10, 30, tzinfo=UTC)
 
@@ -333,7 +334,7 @@ def test_slow_numbers_are_kept(
 
     def slow(session: Session, source_id: int | None, *more: Any) -> Figures:
         calls.append(source_id)
-        go_on.wait(10)
+        go_on.wait(WAIT)
         return count(session, source_id, *more)
 
     monkeypatch.setattr(module, "count", slow)
@@ -361,7 +362,9 @@ def test_slow_numbers_are_kept(
 
 
 @pytest.mark.xdist_group("measured")
-def test_200_000_records(database: Database, clock: Clock, sources: tuple[int, int]) -> None:
+def test_200_000_records(
+    database: Database, clock: Clock, sources: tuple[int, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """A page gets an answer in a second, and the numbers soon after."""
     first, _ = sources
     with database.write() as session:
@@ -393,15 +396,15 @@ def test_200_000_records(database: Database, clock: Clock, sources: tuple[int, i
             ),
             {"values": f"{{{kind}, {values}}}"},
         )
+    assert module.PATIENCE <= 1
+    monkeypatch.setattr(module, "PATIENCE", 0.0)  # so that they are kept on a fast computer, too
     statistics = Statistics(database, clock)
     started = time.perf_counter()
-    statistics.figures(first)
-    assert time.perf_counter() - started < module.PATIENCE + 0.5
-    found = statistics.figures(first, patience=60)
+    assert statistics.figures(first, patience=0.01) is None  # it does not wait for the end
+    found = statistics.figures(first, patience=WAIT)
     print("counted in", time.perf_counter() - started)
     assert found is not None
     assert (found.records, found.pages["success"]) == (200_000, 200_000)
     assert (found.fields[0].key, found.fields[0].filled) == ("title", 200_000)
-    started = time.perf_counter()
     assert statistics.figures(first) is found
-    assert time.perf_counter() - started < 0.1
+    assert cost_of(lambda: statistics.figures(first), 0.1) < 0.1

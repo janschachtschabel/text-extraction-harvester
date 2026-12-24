@@ -18,6 +18,7 @@
     <p class="proposal-name"><span class="node-name">{% for part in row.name.split("/") %}{% if not loop.first %}/<wbr>{% endif %}{{ part }}{% endfor %}</span>
       {% if row.link %}<a id="line-{{ proposal.id }}-{{ row.number }}-pages" href="{{ row.link }}">{{ row.count }}<span class="visually-hidden"> {{ row.name }}</span></a>{% else %}<span class="muted">{{ row.count }}</span>{% endif %}</p>
     {% if row.note or row.reason %}<p class="reason">{{ row.note or row.reason }}</p>{% endif %}
+    {% if row.folders %}<p class="reason">{{ row.folders }}</p>{% endif %}
     {% if row.samples %}<p class="samples">{{ row.samples | join(" · ") }}</p>{% endif %}
     {% if row.asks %}{{ choices(row, [("ask", "stay"), ("leave", "leave")] if part == "misfits_unsure" else [("take", "take"), ("leave", "leave"), ("ask", "later")]) }}{% endif %}
   </div>

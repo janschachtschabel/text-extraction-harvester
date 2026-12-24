@@ -23,7 +23,10 @@ ALL = [
 
 def test_the_cases_are_as_large_as_they_say() -> None:
     sizes = {name: len(case.pages) for name, case in CASES.items()}
-    assert sizes == {"wordpress": 1200, "news": 5000, "shop": 900, "wiki": 800, "school": 300}
+    assert sizes == {
+        **{"wordpress": 1200, "news": 5000, "shop": 900, "wiki": 800, "school": 300},
+        "portal": 1108,
+    }
     for case in CASES.values():
         assert len(case.labels) == len(case.pages)  # no address twice
         assert all(wish.takes <= set(case.labels.values()) for wish in case.wishes)

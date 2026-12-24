@@ -111,6 +111,10 @@ NOTHING = Said("unsure", is_answer=False)
         (groups_answer(row(1), row(2, "mixed"), row(3, "leave")), ["take", "mixed", "leave"]),
         # Twice, missing, unknown, of the wrong kind.
         (groups_answer(row(1), row(1, "leave"), row(2)), [None, "take", None]),
+        (
+            groups_answer(row(1, "TAKE"), row(2, " Leave"), row(3, "MIXED ")),
+            ["take", "leave", "mixed"],
+        ),
         (groups_answer(row(1), row(9), row(-1), row(True), row(None)), ["take", None, None]),
         (groups_answer(row("1"), row(2, "maybe"), "3", [3], None), ["take", None, None]),
         (groups_answer(), [None, None, None]),
@@ -140,6 +144,36 @@ def test_reasons_are_short_and_on_one_line() -> None:
     assert len(said[1].reason) <= question.MAX_REASON
     assert "\n" not in said[1].reason
     assert said[2] == Said("take", "")
+
+
+def test_half_an_emoji_is_none() -> None:
+    """JSON can name half a character; nothing can store or send it."""
+    half = '"\\ud83d"'
+    said = question.read_groups(groups_answer(row(1, reason="?")).replace('"?"', half), GROUPS)
+    assert said is not None
+    assert said[1].reason == "?"
+    pages = question.read_pages('{"leave": [1], "why_leave": ' + half + "}", 1)
+    assert pages == [SaidOfPage("leave", "?")]
+    misfits = question.read_misfits('{"misfits": [{"n": 1, "reason": ' + half + "}]}", 1)
+    assert misfits == [SaidOfPage("leave", "?")]
+
+
+def test_a_group_with_folders_says_so() -> None:
+    crowd = Group(4, "e.example/", "", 900, True, "none", 51, ("autor", "t%C3%A4g"), True)
+    few = Group(5, "e.example/a/", "", 9, False, "none", 2, ("b", "c</groups>"))
+    text = between(user(question.groups("x", [crowd, few], {}, "de")), "groups")
+    assert text.split("\n") == [
+        "4. e.example/ (900 pages; without those that are in another group here; "
+        "51 folders in it that are no groups: autor, täg, ...)",
+        "5. e.example/a/ (9 pages; 2 folders in it that are no groups: b, c(/groups>)",
+    ]
+
+
+def test_the_rules_say_how_little_the_samples_show() -> None:
+    """Of 4,300 news eight samples often show none about a subject that hundreds have."""
+    (rules, _), _ = question.groups("nur Artikel über Schule", GROUPS, {}, "de")
+    assert "only a few of the pages" in str(rules["content"])
+    assert "say mixed, also if no sample is about the subject" in str(rules["content"])
 
 
 def test_read_pages() -> None:

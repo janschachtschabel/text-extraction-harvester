@@ -221,3 +221,23 @@ def test_an_answer_in_steps(text: str, said: str, tool: str | None) -> None:
 @pytest.mark.parametrize("text", ["", '{"say": "Hal', "[1]{", '{"tool": null}', '{"say": ""}'])
 def test_no_answer_in_steps(text: str) -> None:
     assert dialog.read_step(text) is None
+
+
+@pytest.mark.parametrize("name", ["null", "None", " none ", "NULL", ""])
+def test_no_tool_as_a_word(name: str) -> None:
+    read = dialog.read_step(json.dumps({"say": "Fertig.", "tool": name, "arguments": None}))
+    assert read == dialog.Answer("Fertig.")
+
+
+@pytest.mark.parametrize("arguments", [r'"{\"wish\": \"\ud83d\"}"', r'{"wish": "\ud83d"}'])
+def test_half_an_emoji_in_a_step(arguments: str) -> None:
+    """Neither the database nor a page can take it."""
+    text = r'{"say": "Gut \ud83d", "tool": "list_\ud83dpages", "arguments": ' + arguments + "}"
+    read = dialog.read_step(text)
+    assert read is not None
+    (call,) = read.calls
+    assert (read.text, call.name) == ("Gut ?", "list_?pages")
+    assert dialog.arguments_of(call) == {"wish": "?"}
+    # As `tool_calls` can bring it: an escape within the text of the arguments.
+    native = Call("a", "list_pages", r'{"wish": "\ud83d"}')
+    assert dialog.arguments_of(native) == {"wish": "?"}

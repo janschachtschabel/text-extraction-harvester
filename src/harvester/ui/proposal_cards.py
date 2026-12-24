@@ -46,6 +46,7 @@ class Row:
     count: str
     reason: str
     samples: Sequence[str]
+    folders: str  # in it that have no line of their own
     note: str  # why the model has said nothing
     choice: LineChoice
     has_choice: bool  # False: it only says something
@@ -261,6 +262,7 @@ def _row(language: Language, view: ProposalView, line: Line) -> Row:
         count=count,
         reason=line.reason,
         samples=line.samples[:3],
+        folders=_folders(language, line),
         note=note_text(language, line.note) if line.note and line.note != "yours" else "",
         choice=line.choice,
         has_choice=has_choice,
@@ -268,6 +270,15 @@ def _row(language: Language, view: ProposalView, line: Line) -> Row:
         tick=tick,
         next=following,
     )
+
+
+def _folders(language: Language, line: Line) -> str:
+    if not line.folders:
+        return ""
+    names = ", ".join(map(readable, line.folder_names))
+    if line.folders > len(line.folder_names):
+        names += " …"
+    return translate_count(language, "proposal_line.folders", line.folders, names=names)
 
 
 def line_name(language: Language, line: Line) -> str:

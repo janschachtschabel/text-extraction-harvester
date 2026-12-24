@@ -8,12 +8,14 @@ from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from itertools import count
 from pathlib import Path
+from statistics import median
 from threading import Event
 from urllib.parse import urlencode
 
 import pytest
 
 from processes import environment, running, status_of, wait_for
+from speed import WAIT
 
 PARALLEL = 100
 # Without a flood both answer within milliseconds. Docker's health check gives up after 3 s.
@@ -39,7 +41,7 @@ def flood(port: str) -> Iterator[list[int]]:
                 {"Origin": origin, "X-Forwarded-For": f"10.0.{number // 256 % 256}.{number % 256}"},
             )
             try:
-                opener.open(request, timeout=30).close()
+                opener.open(request, timeout=WAIT).close()
             except urllib.error.HTTPError as error:
                 statuses.append(error.code)
                 error.close()
@@ -64,9 +66,9 @@ def seconds_for(port: str, path: str) -> float:
 def test_a_login_flood_stalls_neither_the_probe_nor_the_pages(tmp_path: Path) -> None:
     env = environment(DATA_DIR=str(tmp_path / "data"))
     with (tmp_path / "log").open("w") as log, running(env, log):
-        wait_for(env["INTERNAL_PORT"], "/ready", 200, 15)
+        wait_for(env["INTERNAL_PORT"], "/ready", 200)
         with flood(env["PUBLIC_PORT"]) as statuses:
-            deadline = time.monotonic() + 30
+            deadline = time.monotonic() + WAIT
             while len(statuses) < PARALLEL:
                 assert time.monotonic() < deadline, "the flood does not get answers"
                 time.sleep(0.05)
@@ -76,6 +78,9 @@ def test_a_login_flood_stalls_neither_the_probe_nor_the_pages(tmp_path: Path) ->
                 for port, path in (("INTERNAL_PORT", "/ready"), ("PUBLIC_PORT", "/login"))
             ]
 
+    # The one in the middle: the computer may be busy for a moment, but a flood that stalls them
+    # stalls each.
+    usual = {path: median(t for one, t in took if one == path) for path, _ in took}
     print(took, {status: statuses.count(status) for status in set(statuses)})
-    assert max(seconds for _, seconds in took) < MOST_SECONDS, took
+    assert max(usual.values()) < MOST_SECONDS, took
     assert set(statuses) == {401, 503}

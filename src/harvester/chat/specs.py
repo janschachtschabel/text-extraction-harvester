@@ -79,7 +79,8 @@ class ReadPage(Arguments):
 
 
 class ListSets(Arguments):
-    """The metadata sets with their fields, numbered, and the vocabularies with their keys."""
+    """The metadata sets with their fields, numbered, and the vocabularies with their keys. If the \
+user names a set to be used, call this first and then suggest_metadata with its number."""
 
 
 class SearchWeb(Arguments):
@@ -152,7 +153,9 @@ values has to be there already; otherwise take the type text and name the values
 instruction."""
 
     name: str
-    fields: list[DraftField] = Field(description="At most 50")
+    fields: list[DraftField] = Field(
+        description="At most 15, with short instructions. The user can add more in the editor"
+    )
 
 
 class SuggestReading(Arguments):

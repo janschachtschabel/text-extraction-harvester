@@ -45,6 +45,7 @@ from harvester.sources.errors import AdminNeededError, SourceNotFoundError
 from harvester.sources.models import Page, Source
 from harvester.sources.service import FoundPage, SourceDraft, SourceService, note_fit
 from sourcing import add_users, insert_records
+from speed import WAIT, cost_of, in_turns
 
 SITE: Final = "https://example.org/"
 ANNA, BEN = 1, 2
@@ -106,7 +107,7 @@ def feeds(make_feeds: MakeFeeds) -> FeedService:
     return feeds
 
 
-def until(condition: Callable[[], object], seconds: float = 10) -> None:
+def until(condition: Callable[[], object], seconds: float = WAIT) -> None:
     deadline = time.monotonic() + seconds
     while not condition():
         assert time.monotonic() < deadline
@@ -308,14 +309,14 @@ def test_the_old_file_is_there_while_a_new_one_is_built(
 
     def usage(_: object) -> Usage:
         building.set()
-        go_on.wait(10)
+        go_on.wait(WAIT)
         return Usage(10**12)
 
     monkeypatch.setattr(shutil, "disk_usage", usage)
     touch(database, 1, title="New", last_checked_at=clock())
     clock.advance(minutes=10)
     feeds.wake()
-    assert building.wait(10)
+    assert building.wait(WAIT)
     try:
         assert feeds.open(token).etag == first.etag
         assert urls(feeds.open(token).path.read_bytes()) == ["1", "2", "3", "4"]
@@ -693,7 +694,8 @@ def test_50_000_records_while_a_run_writes(
         session.execute(update(RecordText).values(content="word " * 400))
     feeds = make_feeds()
     _, token = feeds.create(source_id, "A", "json", ExportOptions(), ANNA)
-    stop, slowest = threading.Event(), [0.0]
+    stop = threading.Event()
+    waits: list[float] = []
 
     def run() -> None:
         page = 0
@@ -701,24 +703,26 @@ def test_50_000_records_while_a_run_writes(
             page = page % 50_000 + 1
             started = time.perf_counter()
             touch(database, page, title="New", last_changed_at=clock(), last_checked_at=clock())
-            slowest[0] = max(slowest[0], time.perf_counter() - started)
+            waits.append(time.perf_counter() - started)
             time.sleep(0.002)
 
     writer = threading.Thread(target=run)
     writer.start()
     try:
+        began = time.perf_counter()
         feeds.start()
-        until(lambda: feeds.list(source_id)[0].rows, 60)
+        until(lambda: feeds.list(source_id)[0].rows)
+        took = time.perf_counter() - began
     finally:
         stop.set()
         writer.join()
-    assert slowest[0] < 1  # nobody waits for the file
+    print(f"the file {took:.1f} s, a result waits {max(waits):.2f} s at most")
+    assert in_turns(waits, took)  # nobody waits for the file
     found = feeds.open(token)
     document = json.loads(found.path.read_bytes())
     assert document["count"] == len(document["records"]) == 50_000
-    started = time.perf_counter()
     some = json.loads(b"".join(changes(found, clock())))
-    assert time.perf_counter() - started < 1
+    assert cost_of(lambda: b"".join(changes(found, clock())), 1) < 1
     # One state of the database: what the file calls new is what it gives as changed.
     news = [one["url"] for one in document["records"] if one["title"] == "New"]
     assert [one["url"] for one in some["records"]] == news

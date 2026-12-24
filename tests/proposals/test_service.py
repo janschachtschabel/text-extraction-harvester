@@ -279,9 +279,12 @@ def test_a_newer_one_takes_the_place(
     assert caught.value.state == "replaced"
     loose = [add("source", {"kind": "website", "start_url": SITE}, None) for _ in range(2)]
     assert {proposals.get(one, BEN).state for one in loose} == {"open"}
+    # In a chat, too: one answer can propose two sources.
     mine = [
         add("source", {"kind": "website", "start_url": SITE}, None, chat_id=chat) for _ in range(2)
     ]
+    assert [proposals.get(one, BEN).state for one in mine] == ["open", "open"]
+    mine = [add("selection", SELECTION, site, chat_id=chat) for _ in range(2)]
     assert [proposals.get(one, BEN).state for one in mine] == ["replaced", "open"]
 
 

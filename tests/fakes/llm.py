@@ -38,7 +38,9 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-_WAIT_SECONDS: Final = 10
+from speed import WAIT
+
+_WAIT_SECONDS: Final = WAIT
 
 
 @dataclass(frozen=True)

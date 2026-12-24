@@ -107,19 +107,6 @@ class _Call:
     cost: Decimal
     is_over: bool = False
 
-    def used(self, session: Session) -> Used:
-        """By the one whose cap counts: the judgement, else the chat."""
-        if self.judgement_id is not None:
-            return _used(session, None, self.judgement_id)
-        return _used(session, self.chat_id, None)
-
-    def counts(self, other: "_Call") -> bool:
-        """Whether an open call counts for the same cap. For that of a chat these are also the
-        calls of its judgements, as in ``used``."""
-        if self.judgement_id is not None:
-            return other.judgement_id == self.judgement_id
-        return other.chat_id == self.chat_id
-
 
 class Caller:
     def __init__(
@@ -198,10 +185,11 @@ class Caller:
         judgement_id: int | None = None,
         source_id: int | None = None,
         cap: Cap,
+        chat_cap: Cap | None = None,
     ) -> Completion:
         """An answer, or `AskError`. The ``cap`` is that of the judgement, if there is one, else
-        that of the chat; so a judgement can carry its chat past the cap of this one.
-        ``source_id`` is only for the statistics."""
+        that of the chat. A judgement that was begun in a chat has ``chat_cap``, too, so it cannot
+        carry the chat past this one. ``source_id`` is only for the statistics."""
         if chat_id is None and judgement_id is None:
             raise ValueError("somebody has to have the cap: a chat or a judgement")
         async with self._place() as profile:
@@ -214,7 +202,7 @@ class Caller:
                 cost=cost(most, profile) or Decimal(0),
             )
             try:
-                await asyncio.to_thread(self._reserve, call, cap)
+                await asyncio.to_thread(self._reserve, call, cap, chat_cap)
                 return await self._ask(call, messages, schema, max_tokens, tools)
             finally:
                 call.is_over = True
@@ -297,20 +285,21 @@ class Caller:
             raise AskError(found)
         return found
 
-    def _reserve(self, call: _Call, cap: Cap) -> None:
+    def _reserve(self, call: _Call, cap: Cap, chat_cap: Cap | None) -> None:
         with self._booking:
-            with self._database.read() as session:
-                used = call.used(session)
             self._open = [one for one in self._open if not one.is_over]
-            others = [one for one in self._open if call.counts(one)]
-            if cap.calls is not None and used.calls + len(others) >= cap.calls:
-                raise AskError("cap")
-            if _has_prices(call.profile):
-                passes = used.cost + sum(one.cost for one in others) + call.cost > cap.usd
-            else:
-                passes = used.tokens + sum(one.tokens for one in others) + call.tokens > cap.tokens
-            if passes:
-                raise AskError("cap")
+            with self._database.read() as session:
+                if call.judgement_id is None:
+                    chat_cap = cap
+                else:
+                    used = _used(session, None, call.judgement_id)
+                    others = [one for one in self._open if one.judgement_id == call.judgement_id]
+                    _check(cap, used, others, call)
+                if chat_cap is not None and call.chat_id is not None:
+                    # With those of its judgements.
+                    used = _used(session, call.chat_id, None)
+                    others = [one for one in self._open if one.chat_id == call.chat_id]
+                    _check(chat_cap, used, others, call)
             self._open.append(call)
 
     def _book(self, call: _Call, usage: Usage, price: Decimal | None) -> None:
@@ -343,6 +332,18 @@ _FOR: Final[dict[str, Any]] = {
     "judgement_id": Judgement,
     "source_id": Source,
 }
+
+
+def _check(cap: Cap, used: Used, others: Sequence[_Call], call: _Call) -> None:
+    """`AskError` if the call could pass the cap, together with the open ones."""
+    if cap.calls is not None and used.calls + len(others) >= cap.calls:
+        raise AskError("cap")
+    if _has_prices(call.profile):
+        passes = used.cost + sum(one.cost for one in others) + call.cost > cap.usd
+    else:
+        passes = used.tokens + sum(one.tokens for one in others) + call.tokens > cap.tokens
+    if passes:
+        raise AskError("cap")
 
 
 def _has_prices(profile: Profile) -> bool:

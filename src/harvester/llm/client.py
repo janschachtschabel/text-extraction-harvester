@@ -256,7 +256,7 @@ def _count(said: int | None, most: int) -> int:
     return min(max(said or 0, 0), most)
 
 
-def _clean(text: str) -> str:
+def whole_signs(text: str) -> str:
     """Without half characters, which JSON can carry and neither the database nor another request
     can."""
     return text.encode("utf-8", "replace").decode()
@@ -284,9 +284,9 @@ def _read(answer: object, profile: Profile) -> Completion:
         raise LlmError("refused", usage=usage)
     if choice.finish_reason == "length":
         raise LlmError("cut_off", usage=usage)
-    model = _clean(body.model or profile.model)[:_MAX_MODEL]
+    model = whole_signs(body.model or profile.model)[:_MAX_MODEL]
     calls = _calls(message.tool_calls or ())
-    return Completion(_clean(message.content or ""), calls, usage, model, choice.finish_reason)
+    return Completion(whole_signs(message.content or ""), calls, usage, model, choice.finish_reason)
 
 
 def _calls(raw: Sequence[_Call]) -> tuple[ToolCall, ...]:
@@ -294,10 +294,10 @@ def _calls(raw: Sequence[_Call]) -> tuple[ToolCall, ...]:
     or the same one again."""
     calls: dict[str, ToolCall] = {}
     for one in raw:
-        call_id = _clean(one.id or "")
+        call_id = whole_signs(one.id or "")
         if not call_id or call_id in calls:
             call_id = f"call_{uuid4().hex[:24]}"
-        name, arguments = _clean(one.function.name), _clean(one.function.arguments or "")
+        name, arguments = whole_signs(one.function.name), whole_signs(one.function.arguments or "")
         calls[call_id] = ToolCall(call_id, name, arguments)
     return tuple(calls.values())
 

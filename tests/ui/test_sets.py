@@ -3,7 +3,6 @@
 import html
 import json
 import re
-import time
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import unquote, urlencode
@@ -18,6 +17,7 @@ from harvester.metadata.errors import SetChangedError
 from harvester.metadata.service import TEMPLATES, MetadataService, SetView
 from harvester.sources.models import Source
 from harvester.ui.i18n import CATALOGUES
+from speed import cost_of
 from ui.conftest import error_at, text_of
 from ui.source_data import HTMX, add_list
 from ui.test_sources import KIND, german, go, multipart
@@ -482,14 +482,10 @@ def test_the_largest_template_is_fast(app: FastAPI, ben: TestClient) -> None:
         lambda: ben.post(f"/metadata/sets/{set_id}/fields", data=data, headers=HTMX),
     ]
     for call in calls:
-        # The best of three, since something else may want the machine; what is slow by itself is
-        # so each time.
-        times = []
-        for _ in range(3):
-            began = time.monotonic()
-            assert call().status_code == 200
-            times.append(time.monotonic() - began)
-        assert min(times) < 1, times
+        assert call().status_code == 200
+        cost = cost_of(call, 1)
+        print(f"{cost:.2f} s")
+        assert cost < 1
 
 
 # Two people

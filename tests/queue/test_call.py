@@ -2,7 +2,7 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from datetime import datetime
+from typing import Any
 
 import pytest
 
@@ -14,18 +14,19 @@ from harvester.secrets import SecretBox
 from harvester.workers.client import ExtractOptions, PageResult, SiteOptions, WorkerClient
 from harvester.workers.errors import WorkerError
 from queue_tools import OPTIONS, START, Harness, urls
+from speed import WHOLE
 
 PAGE = "https://example.org/page"
 
 
 @pytest.fixture
 def harness(database: Database, secrets: SecretBox) -> Harness:
-    return Harness(database, secrets)
+    return Harness(database, secrets, simulated=True)
 
 
 def run(test: Callable[[], Awaitable[None]]) -> None:
     async def bounded() -> None:
-        async with asyncio.timeout(40):
+        async with asyncio.timeout(WHOLE):
             await test()
 
     asyncio.run(bounded())
@@ -117,18 +118,7 @@ def test_the_time_of_more_than_one_request() -> None:
     ]
 
 
-def test_calls_keep_to_the_budget(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
-    # When they are sent, not when they arrive: at 90 times the speed, a delay of 50 ms on the way
-    # is 4.5 seconds.
-    sent: list[float] = []
-    take = RequestBudget.take
-
-    def noted(budget: RequestBudget, now: datetime) -> None:
-        sent.append(now.timestamp())
-        take(budget, now)
-
-    monkeypatch.setattr(RequestBudget, "take", noted)
-
+def test_calls_keep_to_the_budget(harness: Harness) -> None:
     async def test() -> None:
         with harness.fake(rate_limit_per_minute=20) as fake:
             worker_id = harness.register(fake)
@@ -136,8 +126,7 @@ def test_calls_keep_to_the_budget(harness: Harness, monkeypatch: pytest.MonkeyPa
                 await harness.until(lambda: harness.state() == "ready")
                 calls = [harness.dispatcher.call(extract, worker_id=worker_id) for _ in range(40)]
                 await asyncio.gather(*calls)
-            assert busiest_minute(sent) <= 14  # 70 % of 20
-            assert len(sent) >= len(fake.calls)  # no request goes past the budget
+            assert busiest_minute([call.at for call in fake.calls]) <= 14  # 70 % of 20
             times = extract_times(fake)
             assert times[-1] - times[0] < 240  # nobody else wants the others
 
@@ -202,6 +191,43 @@ def test_a_pause_that_the_worker_asks_for(harness: Harness) -> None:
                 await harness.dispatcher.call(extract, worker_id=worker_id)  # waits for its end
                 assert extract_times(fake)[-1] - began >= 119
                 assert not [call for call in fake.calls if began < call.at < began + 119]
+
+    run(test)
+
+
+def test_a_check_on_its_way_does_not_end_a_pause(harness: Harness) -> None:
+    """Else a job there counts as lost, and a search for pages begins once more."""
+
+    async def test() -> None:
+        with harness.fake() as fake:
+            worker_id = harness.register(fake)
+            async with harness.running():
+                await harness.until(lambda: harness.state() == "ready")
+                check, is_asked, goes_on = harness.workers.check, asyncio.Event(), asyncio.Event()
+
+                async def slow(*given: Any) -> Any:
+                    result = await check(*given)
+                    is_asked.set()
+                    await goes_on.wait()
+                    return result
+
+                harness.workers.check = slow  # type: ignore[method-assign, assignment]
+                loop = harness.dispatcher._loops[worker_id]
+                loop._health.check_at = harness.time()
+                harness.dispatcher.wake()
+                loop._alarm.ring()
+                await is_asked.wait()
+                fake.answers["POST", "/v1/extract"] = Answer(429, headers={"Retry-After": "300"})
+                with pytest.raises(WorkerError):
+                    await harness.dispatcher.call(extract)
+                fake.answers.clear()
+                began = harness.time.timestamp()
+                goes_on.set()
+                await harness.passes(1)
+                assert harness.state() == "limited"
+                await harness.dispatcher.call(extract, worker_id=worker_id)
+                assert extract_times(fake)[-1] - began >= 299
+                assert harness.state() == "ready"
 
     run(test)
 

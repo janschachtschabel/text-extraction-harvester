@@ -19,6 +19,7 @@ from harvester.sources.service import FoundPage, SourceDraft, SourceService
 from harvester.updates.models import Update
 from harvester.workers.client import ExtractOptions, PageResult
 from sourcing import insert_records
+from speed import WAIT
 from ui.conftest import text_of
 
 SITE: Final = "https://school.example/"
@@ -146,7 +147,7 @@ def titles(page: str) -> list[str]:
 
 
 def until(condition: Callable[[], object]) -> None:
-    deadline = time.monotonic() + 10
+    deadline = time.monotonic() + WAIT
     while not condition():
         assert time.monotonic() < deadline
         time.sleep(0.01)

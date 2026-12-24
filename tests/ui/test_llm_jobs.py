@@ -40,6 +40,7 @@ from harvester.ui.llm_words import (
     read_cap,
 )
 from harvester.ui.templating import about_text, limit_text, usd_text
+from speed import WHOLE
 from ui.conftest import error_at, text_of
 from ui.source_data import HTMX, SITE, add_list, add_records, compute, sources_of, until
 
@@ -117,7 +118,7 @@ def work(app: FastAPI, clock: Clock) -> None:
         finally:
             await runner.stop()
 
-    asyncio.run(asyncio.wait_for(test(), 20))
+    asyncio.run(asyncio.wait_for(test(), WHOLE))
     compute(app)
 
 

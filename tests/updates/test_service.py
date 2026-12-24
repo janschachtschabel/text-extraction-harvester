@@ -28,6 +28,7 @@ from harvester.updates import service as service_module
 from harvester.updates.models import Change
 from harvester.updates.schedule import ScheduleInputError
 from harvester.updates.service import UpdateNotFoundError, UpdateOpenError
+from speed import WHOLE
 from updates.setting import HOME, HOST, SITEMAP, Updates, site, text
 
 GONE = [failed("target_http_error", upstream_status=410)]
@@ -48,7 +49,7 @@ def fake(tools: Updates) -> Iterator[FakeWorker]:
         yield fake
 
 
-def run(test: Callable[[], Awaitable[None]], seconds: float = 40) -> None:
+def run(test: Callable[[], Awaitable[None]], seconds: float = WHOLE) -> None:
     async def bounded() -> None:
         async with asyncio.timeout(seconds):
             await test()

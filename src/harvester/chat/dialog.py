@@ -22,7 +22,7 @@ from typing import Any, Final, Literal, cast
 from harvester.chat import prompt
 from harvester.chat.models import ChatMessage
 from harvester.chat.specs import SPECS, Spec
-from harvester.llm.client import PER_TOKEN
+from harvester.llm.client import PER_TOKEN, whole_signs
 
 type Role = Literal["user", "assistant", "tool", "event"]
 type Way = Literal["native", "steps"]
@@ -295,10 +295,21 @@ def arguments_of(call: Call) -> Mapping[str, Any]:
 
 
 def _parsed(text: str) -> object:
+    """Without half characters, which a text of JSON can name."""
     try:
-        return json.loads(text)
+        return json.loads(whole_signs(json.dumps(json.loads(text), ensure_ascii=False)))
     except (ValueError, RecursionError):
         return None
+
+
+def same_call(one: Call, other: Call) -> bool:
+    """Whether both ask for the same, however the arguments are written."""
+    if one.name != other.name:
+        return False
+    given = _parsed(one.arguments)
+    return one.arguments == other.arguments or (
+        given is not None and given == _parsed(other.arguments)
+    )
 
 
 # What comes back
@@ -328,11 +339,13 @@ def read_step(text: str) -> Answer | None:
     arguments = data.get("arguments") or "{}"
     if not isinstance(said, str) or not isinstance(tool, str | None):
         return None
-    if not tool:
-        return Answer(said.strip()) if said.strip() else None
+    said = whole_signs(said).strip()
+    # Where nobody keeps to the schema, some models write the null as a word.
+    if tool is None or tool.strip().casefold() in ("", "null", "none"):
+        return Answer(said) if said else None
     if not isinstance(arguments, str):
         arguments = json.dumps(arguments, ensure_ascii=False)
-    return Answer(said.strip(), (Call("", tool, arguments),))
+    return Answer(said, (Call("", whole_signs(tool).strip(), whole_signs(arguments)),))
 
 
 def plain_name(name: str) -> str:

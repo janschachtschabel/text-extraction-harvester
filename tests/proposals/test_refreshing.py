@@ -121,3 +121,16 @@ def test_single_pages() -> None:
     assert found.lines[-1].singles[0] == SinglePage(page_id=1, verdict="take", take=True)
     gone = lay([alone | {"singles": [single(9, True)]}], [place("/")])
     assert not [one for one in gone.lines if not one.is_rule]
+
+
+def test_misfits_in_a_folder_with_new_pages() -> None:
+    """Those wait for a decision, so the line is only about the pages that were judged."""
+    singles = [{"page_id": n, "take": False, "verdict": "leave"} for n in (1, 2)]
+    lines = [line(1, "/termine/", "leave", singles=singles)]
+    pages = {n: KnownPage("selected", False, None) for n in (1, 2)}
+    old = place("/termine/", 2)
+    (same,) = lay(lines, [old], pages=pages, among="selected").lines
+    assert (same.is_rule, same.pages) == (True, 2)
+    new = Place("e.example/termine/tief/", "link", 7, LATER, waiting=7)
+    (changed,) = lay(lines, [old, new], pages=pages, among="selected").lines
+    assert (changed.is_rule, changed.pages, changed.choice) == (False, 2, "leave")

@@ -52,6 +52,7 @@ from harvester.ui.i18n import LANGUAGES, translate
 from harvester.updates.models import Change, Update
 from processes import environment, running, wait_for
 from queue_tools import OPTIONS, Harness, tasks_of, urls
+from speed import WAIT
 from ui.queue_data import fill, set_task
 from ui.source_data import (
     SITE,
@@ -94,6 +95,7 @@ def clock() -> Clock:
 
 @pytest.fixture(scope="module")
 def chromium() -> Iterator[Browser]:
+    expect.set_options(timeout=WAIT * 1000)
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(
             executable_path=os.environ.get("HARVESTER_CHROMIUM") or None,
@@ -109,7 +111,7 @@ def port(tmp_path: Path) -> Iterator[str]:
     """The public port of a new service."""
     env = environment(DATA_DIR=str(tmp_path / "data"))
     with (tmp_path / "log").open("w") as log, running(env, log):
-        wait_for(env["INTERNAL_PORT"], "/ready", 200, 15)
+        wait_for(env["INTERNAL_PORT"], "/ready", 200)
         yield env["PUBLIC_PORT"]
 
 
@@ -129,7 +131,7 @@ def browsing(
         viewport={"width": width, "height": 844 if width < 720 else 900},
         **options,
     )
-    context.set_default_timeout(10_000)
+    context.set_default_timeout(WAIT * 1000)
     page = context.new_page()
     problems: list[str] = []
     page.on("pageerror", lambda error: problems.append(str(error)))
@@ -375,11 +377,11 @@ def test_from_the_first_worker_to_a_finished_run(
         engine.dispose()
         page.locator("#worker-1-check").click()  # wakes the dispatcher, as a new run will do
         page.click("nav >> text=Warteschlange")
-        expect(page.locator("#run-1 .counts")).to_contain_text("5 in Arbeit", timeout=20_000)
+        expect(page.locator("#run-1 .counts")).to_contain_text("5 in Arbeit", timeout=WAIT * 1000)
         fake.release()
-        expect(page.locator("#run-1 .pill")).to_have_text("Fertig", timeout=30_000)
+        expect(page.locator("#run-1 .pill")).to_have_text("Fertig", timeout=WAIT * 1000)
         expect(page.locator("#live-status")).to_have_text("Mein Vorgang ist fertig.")
-        expect(page.locator("#task-5-more")).to_have_count(1, timeout=10_000)
+        expect(page.locator("#task-5-more")).to_have_count(1, timeout=WAIT * 1000)
         expect(page.locator("tbody tr").first).to_contain_text("nur nach einer Anmeldung")
         look(page, "queue-finished")
 
@@ -404,7 +406,7 @@ def served(app: FastAPI, dispatcher: Dispatcher | None = None) -> Iterator[str]:
         yield f"http://127.0.0.1:{listener.getsockname()[1]}"
     finally:
         server.should_exit = True
-        thread.join(10)
+        thread.join(WAIT)
 
 
 @contextlib.contextmanager
@@ -417,9 +419,9 @@ def working(runner: LlmRunner) -> Iterator[None]:
     try:
         yield
     finally:
-        asyncio.run_coroutine_threadsafe(runner.stop(), loop).result(20)
+        asyncio.run_coroutine_threadsafe(runner.stop(), loop).result(WAIT)
         loop.call_soon_threadsafe(loop.stop)
-        thread.join(5)
+        thread.join(WAIT)
 
 
 @pytest.fixture
@@ -473,7 +475,7 @@ def test_a_worker_dies_while_a_run_is_under_way(
 
         south.die()
         north.release()
-        expect(page.locator("#run-1 .pill")).to_have_text("Fertig", timeout=40_000)
+        expect(page.locator("#run-1 .pill")).to_have_text("Fertig", timeout=WAIT * 1000)
         expect(page.locator("#run-1 .progress-text")).to_have_text("40 von 40 Seiten fertig")
         expect(page.locator("#run-1 .counts")).to_have_text("40 gelesen")
         assert harness.counts(run_id) == {"done": 40}
@@ -494,7 +496,7 @@ def test_the_first_run_fills_an_empty_queue(chromium: Browser, app: FastAPI, clo
         page.evaluate("window.sameVisit = true")
         store = app.state.queue
         store.create_run("Der erste", urls(3), OPTIONS)
-        expect(page.locator("#live-tasks tbody tr")).to_have_count(3, timeout=8_000)
+        expect(page.locator("#live-tasks tbody tr")).to_have_count(3, timeout=WAIT * 1000)
         expect(page.locator("#filter-run")).to_contain_text("Der erste")
         look(page, "queue-first-run")
 
@@ -585,15 +587,24 @@ def test_live_parts_by_themselves(
     """They ask every 5 seconds, not while the tab is hidden, and leave with the login."""
     app, origin = still
     asked: list[float] = []
+
+    def wait_for_more(page: Page, count: int) -> None:
+        deadline = time.monotonic() + WAIT
+        while len(asked) < count:
+            assert time.monotonic() < deadline
+            page.wait_for_timeout(50)
+
     with browsing(chromium, "de") as page:
         enter(page, app, origin)
         page.on(
             "request",
             lambda one: asked.append(time.monotonic()) if "/queue/tasks" in one.url else None,
         )
+        began = time.monotonic()
         page.goto(f"{origin}/queue?state=sent")
-        page.wait_for_timeout(11_500)
-        assert len(asked) == 2
+        wait_for_more(page, 2)
+        assert asked[0] - began > 4
+        assert 4 < asked[1] - asked[0] < 9
 
         page.evaluate(
             "Object.defineProperty(document, 'hidden', {value: true, configurable: true})"
@@ -604,7 +615,7 @@ def test_live_parts_by_themselves(
 
         app.state.accounts.set_active(1, True)
         app.state.accounts.reset_password(1)  # ends all sessions
-        page.wait_for_url(f"{origin}/login?next=%2Fqueue%3Fstate%3Dsent", timeout=8_000)
+        page.wait_for_url(f"{origin}/login?next=%2Fqueue%3Fstate%3Dsent", timeout=WAIT * 1000)
         expect(page.locator("form[action='/login']")).to_have_count(1)
 
 
@@ -701,7 +712,7 @@ def test_from_an_address_to_a_file(
         page.fill("#start_url", "school.example")
         page.keyboard.press("Enter")
 
-        expect(page.locator("#search-result")).to_be_visible(timeout=30_000)
+        expect(page.locator("#search-result")).to_be_visible(timeout=WAIT * 1000)
         expect(page.locator(".node-name").nth(1)).to_have_text("mathe")
         look(page, "source-found")
         maths = page.locator(".node", has_text="mathe").last
@@ -725,7 +736,7 @@ def test_from_an_address_to_a_file(
         look(page, "source-start-more")
         page.locator("#start-submit").click()
         expect(page.locator("#run-1 .pill")).to_have_text(
-            translate(language, "run_state.finished"), timeout=40_000
+            translate(language, "run_state.finished"), timeout=WAIT * 1000
         )
         look(page, "source-runs")
         page.click("#tab-results")
@@ -833,7 +844,7 @@ def test_the_tree_stays_as_it_is(
             more = [dataclasses.replace(article(0), url=f"{SITE}articles/new/{n}") for n in (1, 2)]
             sources_of(app).add_found(session, source_id, more)
         expect(page.get_by_role("checkbox", name=re.compile(r"\bnew\b"))).to_have_count(
-            1, timeout=8_000
+            1, timeout=WAIT * 1000
         )
         expect(old).to_have_count(1)
         assert rows.evaluate("one => one.scrollTop") == 300
@@ -1462,7 +1473,7 @@ def test_through_a_long_list(
         news = [FoundPage(f"{SITE}zuletzt/{n}", "link") for n in range(3)]
         with database.write() as session:
             sources_of(app).add_found(session, source_id, news)
-        expect(page.locator("#tree-rows")).to_contain_text("zuletzt", timeout=8_000)
+        expect(page.locator("#tree-rows")).to_contain_text("zuletzt", timeout=WAIT * 1000)
         assert box.evaluate("one => one.scrollTop") == 400
         assert titles.first.inner_text() == before
         assert page.evaluate("window.sameVisit")
@@ -1906,7 +1917,7 @@ def test_a_model_fills_the_fields(
         look(page, "ai-running")
         ai_runner = app.state.llm_runner
         with working(ai_runner):
-            expect(page.locator("#ai-1-cap")).to_be_visible(timeout=60_000)
+            expect(page.locator("#ai-1-cap")).to_be_visible(timeout=WAIT * 1000)
             look(page, "ai-cap-reached")
             page.goto(f"{base}/results")
             expect(page.locator("#live-ai-line")).to_contain_text(text("llm_line.paused"))
@@ -1918,7 +1929,7 @@ def test_a_model_fills_the_fields(
             page.fill("#ai-1-cap", "0,03")
             page.click("#ai-1-resume")
             expect(page.locator("#ai-1-pause")).to_be_visible()
-            expect(page.locator("#ai-1-cap")).to_be_visible(timeout=60_000)
+            expect(page.locator("#ai-1-cap")).to_be_visible(timeout=WAIT * 1000)
             page.click("#ai-1-stop")
             expect(page.locator("#confirm")).to_be_visible()
             look(page, "ai-stop")
@@ -1972,7 +1983,7 @@ def test_typing_a_limit_while_the_page_asks(
         page.keyboard.type("2")
         with database.write() as session:
             session.execute(update(LlmJob).values(records=501))
-        with page.expect_response(re.compile("/ai$"), timeout=10_000):
+        with page.expect_response(re.compile("/ai$"), timeout=WAIT * 1000):
             pass
         page.wait_for_timeout(300)  # what the answer would change
         page.keyboard.type("0")

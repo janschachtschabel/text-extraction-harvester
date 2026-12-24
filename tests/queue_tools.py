@@ -30,6 +30,7 @@ from harvester.workers.client import (
     WorkerLimits,
 )
 from harvester.workers.service import CheckResult, WorkerService, WorkerView
+from speed import WAIT
 
 OPTIONS: Final = ExtractOptions()
 START: Final = datetime(2026, 12, 24, 10, 30, tzinfo=UTC)
@@ -138,6 +139,7 @@ class SimulatedTime:
         self._sleeps: list[tuple[datetime, int, asyncio.Future[None]]] = []
         self._number = count()
         self._at_work = 0  # calls to a worker or a language model, and functions in a thread
+        self._stands = False
 
     def __call__(self) -> datetime:
         return self._now
@@ -146,10 +148,24 @@ class SimulatedTime:
         return self._now.timestamp()
 
     async def sleep(self, seconds: float) -> None:
+        if seconds <= 0:  # no wait at all, also while something is at work
+            await asyncio.sleep(0)
+            return
         end = asyncio.get_running_loop().create_future()
-        moment = self._now + timedelta(seconds=max(seconds, 0))
+        moment = self._now + timedelta(seconds=seconds)
         heappush(self._sleeps, (moment, next(self._number), end))
         await end
+
+    async def settle(self) -> None:
+        """Let what is at work end, unless it takes long: what the database says already, the
+        service may only learn when its thread is back. Meanwhile the clock stands still."""
+        self._stands = True
+        end = time.monotonic() + 0.3
+        while self._at_work and time.monotonic() < end:  # noqa: ASYNC110
+            await asyncio.sleep(0.001)
+        for _ in range(5):
+            await asyncio.sleep(0)
+        self._stands = False
 
     @contextlib.asynccontextmanager
     async def running(self) -> AsyncIterator[None]:
@@ -190,7 +206,7 @@ class SimulatedTime:
     async def _jump(self, loop: Any) -> None:
         while True:
             await asyncio.sleep(0)
-            if self._at_work:
+            if self._at_work or self._stands:
                 await asyncio.sleep(0.0002)
             elif not loop._ready and self._sleeps:  # nobody has anything left to do now
                 moment, _, end = heappop(self._sleeps)
@@ -246,11 +262,24 @@ class Harness:
             finally:
                 await self.dispatcher.stop()
 
-    async def until(self, condition: Callable[[], object], seconds: float = 15) -> None:
-        """Wait until ``condition`` holds, in real seconds."""
-        deadline = time.monotonic() + seconds
-        while not await asyncio.to_thread(condition):
-            assert time.monotonic() < deadline, f"it did not happen in time: {self.summary()}"
+    async def until(self, condition: Callable[[], object], seconds: float | None = None) -> None:
+        """Wait until ``condition`` holds: at most `WAIT` real seconds, or two hours of a simulated
+        clock."""
+        if isinstance(self.time, SimulatedTime):
+            deadline = self.time.timestamp() + (seconds or 7200)
+            while not condition():
+                assert self.time.timestamp() < deadline, f"not in time: {self.summary()}"
+                # Also while the clock stands still, as something is at work.
+                pause = asyncio.create_task(self.time.sleep(0.5))
+                while not pause.done() and not condition():
+                    await asyncio.wait([pause], timeout=0.005)
+                pause.cancel()
+                await self.time.settle()
+            return
+        end = time.monotonic() + (seconds or WAIT)
+        # To a bool in the thread: the empty list that it looks at may be filled a moment later.
+        while not await asyncio.to_thread(lambda: bool(condition())):
+            assert time.monotonic() < end, f"it did not happen in time: {self.summary()}"
             await asyncio.sleep(0.005)
 
     async def simulate_until(self, condition: Callable[[], object], seconds: float) -> None:

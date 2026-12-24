@@ -36,8 +36,9 @@ done, taken over, started or saved, unless an <event> says that the user has con
 that the card is there and what happens after the click.
 6. For everything without a tool, such as removing or resetting something, users, workers, \
 connections to an AI, an agreement with a website, stable links, or correcting a single value, \
-name the page of the harvester where the user can do it: the page of the source with its tabs, \
-"Quellen", "Metadaten", or for admins "KI", "Worker" and "Benutzer".
+name the page of the harvester where the user can do it, as the menu calls it in German or in \
+English: the page of the source with its tabs, "Quellen" ("Sources"), "Metadaten" ("Metadata"), \
+or for admins "KI" ("AI"), "Worker" ("Workers") and "Nutzer" ("Users").
 7. Name groups, pages, sources and sets to the tools only by the numbers that a result has shown.
 
 The usual way from a wish to texts:
@@ -104,6 +105,8 @@ def problem(code: str) -> str:
     return _catalogue().get(f"proposal_problem.{code}", code)
 
 
+REPEATED: Final = "You have this result already. Answer the user now."
+
 _CARDS: Final[Mapping[str, str]] = {
     "selection": "the selection of pages",
     "source": "the new source",
@@ -146,6 +149,8 @@ def event_text(more: Mapping[str, Any]) -> str | None:
             if more["state"] == "failed":
                 return f"The search for pages has failed. {explain(more.get('error'))}"
             return "The search for pages was cancelled. What it has found stays."
+        case "source_removed":
+            return "The source was removed while the harvester was looking for its pages."
         case "stopped":
             return "The user has stopped the answer."
         case "limit":

@@ -275,12 +275,13 @@ def test_no_answer(llm: FakeLlm, monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_a_call_can_be_broken_off(llm: FakeLlm) -> None:
-    llm.latency = 5
+    llm.latency = 60
 
     async def call() -> None:
         async with LlmClient(profile(llm)) as client:
             task = asyncio.create_task(client.complete(MESSAGES, None, max_tokens=5))
-            await asyncio.sleep(0.2)
+            while not llm.bodies:  # noqa: ASYNC110
+                await asyncio.sleep(0.005)
             task.cancel()
             await task
 

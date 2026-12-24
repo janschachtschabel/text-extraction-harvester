@@ -36,6 +36,7 @@ from harvester.sources.models import Page, Source
 from harvester.sources.service import FoundPage, SourceDraft
 from queue_tools import FastTime
 from sourcing import add_users
+from speed import WAIT, WHOLE
 
 SITE = "https://e.example"
 ANNA, BEN = 1, 2
@@ -83,7 +84,7 @@ class FakeSelection:
         if not self.waits:
             self.finish(row.id)
         if self.held is not None:
-            assert self.held.wait(10)
+            assert self.held.wait(WAIT)
         return row.id
 
     def finish(self, judgement_id: int, state: str = "done", reason: str | None = None) -> None:
@@ -179,9 +180,10 @@ class Stage:
         finally:
             await self.chats.stop_all()
 
-    async def until(self, condition: Callable[[], object], seconds: float = 15) -> None:
+    async def until(self, condition: Callable[[], object], seconds: float = WAIT) -> None:
         async with asyncio.timeout(seconds):
-            while not await asyncio.to_thread(condition):  # noqa: ASYNC110
+            # To a bool in the thread: the empty list that it looks at may be filled a moment later.
+            while not await asyncio.to_thread(lambda: bool(condition())):  # noqa: ASYNC110
                 await asyncio.sleep(0.005)
 
     def send(
@@ -249,7 +251,7 @@ class Stage:
             session.execute(update(Chat).where(Chat.id == self.chat_id).values(**values))
 
 
-def run(test: Awaitable[None], seconds: float = 60) -> None:
+def run(test: Awaitable[None], seconds: float = WHOLE) -> None:
     async def bounded() -> None:
         async with asyncio.timeout(seconds):
             await test

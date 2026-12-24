@@ -23,6 +23,7 @@ type LineNote = Literal[
     "limit",  # the cap was reached before
     "unread",  # its pages could not be looked at
     "no_answer",  # nothing usable came
+    "crowded",  # so many folders lie in it that a few samples say little, and too many pages
     "new",  # it was found after the judgement
     "yours",  # a rule that a user has made in the meantime
 ]
@@ -60,6 +61,8 @@ class Line(Strict):
     note: LineNote | None = None
     pages: int = Field(default=0, ge=0)  # how many it is about
     samples: tuple[str, ...] = Field(default=(), max_length=8)
+    folders: int = Field(default=0, ge=0)  # in it that have no line of their own
+    folder_names: tuple[str, ...] = Field(default=(), max_length=8)  # of the largest of these
     choice: LineChoice  # as the user has it now
     proposed: LineChoice | None = None  # and as it was at first; None: the same
     singles: tuple[SinglePage, ...] = ()

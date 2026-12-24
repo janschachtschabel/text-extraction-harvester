@@ -14,11 +14,11 @@ import re
 from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Final, Literal, cast
+from typing import Any, Final, Literal
 from urllib.parse import unquote, urlsplit
 
 from harvester.llm.answer import repair_message
-from harvester.llm.client import ChatMessage
+from harvester.llm.client import ChatMessage, whole_signs
 from harvester.proposals.kinds import Verdict
 from harvester.selection.groups import Group, Sample
 from harvester.sources.tree import host_name
@@ -46,8 +46,8 @@ _KINDS: Final = """\
 If the user asks for articles, contributions or all content, this means the pages with content of \
 their own: articles, news, guides, stories, recipes, interviews and the like. It does not mean \
 pages that only list or serve others: start pages, overviews, categories, tags, authors, search \
-results, filters, print views, older versions, image pages, logins, shopping carts, contact, \
-imprint and privacy. If the user asks for such pages by name, they fit."""
+results, filters, print views, older versions, image pages, user and discussion pages, logins, \
+shopping carts, contact, imprint and privacy. If the user asks for such pages by name, they fit."""
 _GROUPS: Final = f"""\
 You help a user to choose the pages of a website for a catalogue. The user message has the wish \
 of the user between <wish> and </wish>, and the pages of the website in groups between <groups> \
@@ -65,8 +65,12 @@ Rules:
 2. {_KINDS}
 3. Judge by the samples, the folder and the list from which the website has the pages. The user \
 sees your verdicts before anything happens, so an honest "unsure" is better than a guess.
-4. Give each number once, and only numbers that are there.
-5. reason: at most {MAX_REASON} characters for a layperson, what kind of pages these are, in the \
+4. The samples are only a few of the pages. If the wish names a subject and the group is general, \
+such as all news, say mixed, also if no sample is about the subject.
+5. A group can name folders that lie in it and are no groups here. If one of them seems to have \
+pages of another kind than the samples, such as authors or tags, say mixed.
+6. Give a verdict for every group, each number once, and only numbers that are there.
+7. reason: at most {MAX_REASON} characters for a layperson, what kind of pages these are, in the \
 language that the last line names.
 
 Answer with one JSON object: {{"groups": [{{"n": 1, "verdict": "take", "reason": "..."}}, ...]}}"""
@@ -230,7 +234,11 @@ def _heading(group: Group) -> str:
         parts.append(f'only those directly in this folder, from the list "{group.origin}"')
     elif group.is_rest:
         parts.append("without those that are in another group here")
-    return _line(f"{group.number}. {host_name(host)}/{_readable(path)} ({'; '.join(parts)})", 500)
+    if group.folders:
+        names = ", ".join(_line(_readable(one), 60) for one in group.names)
+        etc = ", ..." if group.folders > len(group.names) else ""
+        parts.append(f"{group.folders} folders in it that are no groups: {names}{etc}")
+    return _line(f"{group.number}. {host_name(host)}/{_readable(path)} ({'; '.join(parts)})", 1000)
 
 
 def _numbered(pages: Sequence[Sample]) -> list[str]:
@@ -284,12 +292,15 @@ def read_groups(text: str, groups: Collection[Group]) -> dict[int, Said] | None:
     data = _object_in(text, "groups")
     if data is None:
         return None
-    rows = [row for row in _rows(data["groups"]) if row.get("verdict") in _VERDICTS]
-    numbers = [_number(row.get("n")) for row in rows]
-    counts = Counter(numbers)
+    rows = [
+        (_number(row.get("n")), verdict, _reason(row.get("reason")))
+        for row in _rows(data["groups"])
+        if (verdict := _verdict(row.get("verdict"))) is not None
+    ]
+    counts = Counter(number for number, _, _ in rows)
     said = {
-        number: Said(cast(Verdict, row["verdict"]), _reason(row.get("reason")))
-        for number, row in zip(numbers, rows, strict=True)
+        number: Said(verdict, reason)
+        for number, verdict, reason in rows
         if number is not None and counts[number] == 1
     }
     nothing = Said("unsure", is_answer=False)
@@ -369,6 +380,13 @@ def _number(value: object) -> int | None:
     return value if type(value) is int else None
 
 
+def _verdict(value: object) -> Verdict | None:
+    """Some models write them with capitals or spaces."""
+    text = value.strip().casefold() if isinstance(value, str) else ""
+    return text if text in _VERDICTS else None
+
+
 def _reason(value: object) -> str:
     text = " ".join(value.split()) if isinstance(value, str) else ""
+    text = whole_signs(text)
     return text if len(text) <= MAX_REASON else f"{text[: MAX_REASON - 1].rstrip()}…"

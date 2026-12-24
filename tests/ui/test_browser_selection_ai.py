@@ -19,6 +19,7 @@ from harvester.sources.models import Discovery, Source
 from harvester.sources.service import FoundPage, note_fit
 from harvester.ui.i18n import translate
 from selection.oracle import answer, asks_for, between, user_text
+from speed import WAIT
 from ui.judging import connect, finish, judging
 from ui.source_data import SITE, add_discovery, add_website, decisions, page_ids
 from ui.test_browser import browsing, chromium, clock, enter, look, served
@@ -118,7 +119,7 @@ def test_from_the_wish_to_the_ticks(
         look(page, "suggest-2-works")
         with judging(app):
             # By itself: the page looks for it.
-            expect(page.locator(".proposal-heading")).to_be_visible(timeout=20_000)
+            expect(page.locator(".proposal-heading")).to_be_visible(timeout=WAIT * 1000)
         expect(page.locator("#live-status")).to_have_text(translate(language, "suggest.is_there"))
         look(page, "suggest-3-card")
 
@@ -147,7 +148,7 @@ def test_from_the_wish_to_the_ticks(
         page.fill("#suggest-misfit", "Termine")
         page.click("#misfits-submit")
         with judging(app):
-            expect(page.locator(".proposal-heading")).to_be_visible(timeout=20_000)
+            expect(page.locator(".proposal-heading")).to_be_visible(timeout=WAIT * 1000)
         look(page, "suggest-7-misfits")
         page.locator(".proposal-end form button.secondary").click()
 
@@ -199,7 +200,7 @@ def test_nothing_is_lost_while_the_page_loads_itself(
         session.execute(update(Discovery).values(state="running", finished_at=None))
 
     def polled() -> None:
-        with page.expect_response(re.compile("/view$"), timeout=10_000):
+        with page.expect_response(re.compile("/view$"), timeout=WAIT * 1000):
             pass
         page.wait_for_timeout(300)  # what the answer would change
 

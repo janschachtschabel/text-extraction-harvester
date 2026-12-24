@@ -241,8 +241,7 @@ def test_read_page(live: LiveStage) -> None:
     live.talk(
         use("list_pages", ALL_PAGES),
         together(
-            *(read(1), read(2)),
-            *[use("read_page", {"page": 1})] * (READS - 1),
+            *(read(1), read(2)), *(use("read_page", {"page": n}) for n in range(3, READS + 2))
         ),
         say("Gut."),
     )
@@ -273,7 +272,7 @@ def test_search_web(live: LiveStage) -> None:
     messages = live.talk(
         use("search_web", {"terms": "x" * 201}),
         use("search_web", {"terms": "klima"}),
-        together(*[use("search_web", {"terms": "wetter"})] * SEARCHES),
+        together(*(use("search_web", {"terms": f"wetter {n}"}) for n in range(SEARCHES))),
         say("Gut."),
     )
     long, found, *others = live.results()
@@ -291,6 +290,51 @@ def test_nothing_about_a_contract_leaves(live: LiveStage) -> None:
     live.talk(use("search_web", {"terms": "klima"}), say("Gut."))
     assert "agreement" in live.results()[0]
     assert live.worker.searches == []
+
+
+def test_nothing_of_a_contract_leaves_by_another_source(live: LiveStage) -> None:
+    """A hostile page can ask for these steps."""
+    other = live.app.state.sources.create(SourceDraft("website", name="B", start_url=HOME), BEN)
+    with live.database.write() as session:
+        source = session.get_one(Source, live.source_id)
+        source.contract, source.contract_note = True, "Vertrag"
+    steps = (
+        use("list_sources", {"text": None}),
+        use("open_source", lambda sent: {"number": sent.number("example.org")}),
+        use("search_web", {"terms": "VERTRAGSINHALT"}),
+        say("Gut."),
+    )
+    live.talk(use("list_pages", ALL_PAGES), *steps)
+    assert live.view().source_id == other
+    assert "agreement" in live.results()[-1]
+    # Also when the source has gone, or was only the subject of the chat.
+    live.app.state.sources.remove(live.source_id, 1)
+    live.talk(use("search_web", {"terms": "VERTRAGSINHALT"}), say("Gut."))
+    assert "agreement" in live.results()[-1]
+    assert live.worker.searches == []
+
+
+@pytest.mark.parametrize("cap", [0, 0.001, -1])
+def test_a_cap_of_nothing(stage: Stage, cap: float) -> None:
+    """It does not become the usual one."""
+    arguments = {"set": None, "extension": None, "with_ai": True, "cap": cap}
+    stage.talk(use("suggest_metadata", arguments), say("Schade."))
+    assert "at least 0.01 USD" in stage.results()[0]
+    assert stage.cards() == []
+
+
+def test_two_sources_in_one_answer(stage: Stage) -> None:
+    stage.talk(together(source(HOME), source("https://b.example/")), say("Zwei Karten."))
+    assert [one.state for one in stage.cards()] == ["open", "open"]
+
+
+def test_the_same_call_again(stage: Stage) -> None:
+    again = use("list_pages", ALL_PAGES)
+    other = use("list_pages", {"part": 1, "text": None, "show": "all", "group": None})
+    stage.talk(again, other, again, use("show_source"), say("Gut."))
+    assert ["result already" in one for one in stage.results()] == [False, False, True, False]
+    stage.talk(again, say("Gut."))  # the user has said something, so it may be another one
+    assert "result already" not in stage.results()[-1]
 
 
 @pytest.mark.parametrize(

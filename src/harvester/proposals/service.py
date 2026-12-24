@@ -178,7 +178,8 @@ class ProposalService:
     ) -> int:
         """Store a proposal in the transaction of the caller; returns its id. ``mark`` is what the
         payload was made from: that of the source for this kind, read before; None: as it is now.
-        An open one of the same kind for the same source and chat is replaced.
+        An open one of the same kind for the same source and chat is replaced; new sources and
+        new sets stand beside each other.
 
         `pydantic.ValidationError`, or the error of the service that would carry it out, if this
         could never go well."""
@@ -624,6 +625,8 @@ def _rivals(row: Proposal) -> list[ColumnElement[bool]]:
     """The other open ones of the same kind for the same source and chat."""
     if row.source_id is None and row.chat_id is None:
         return [false()]  # loose ones stand beside each other
+    if row.kind not in _OF_A_SOURCE:
+        return [false()]  # a new source beside another one is no other version of it
     return [
         *(Proposal.kind == row.kind, Proposal.state == "open", Proposal.id != (row.id or 0)),
         Proposal.source_id.is_not_distinct_from(row.source_id),
@@ -671,7 +674,10 @@ def _present(
     """What `laid_over` needs to know of the source."""
     is_live = (Page.source_id == source_id, Page.gone_at.is_(None))
     places = session.execute(
-        select(Page.node, Page.origin, func.count(), func.min(Page.first_seen_at))
+        select(
+            *(Page.node, Page.origin, func.count(), func.min(Page.first_seen_at)),
+            func.count().filter(Page.decision == "open"),
+        )
         .where(*is_live)
         .group_by(Page.node, Page.origin)
     )

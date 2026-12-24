@@ -38,11 +38,14 @@ from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from harvester.accounts.models import User
+from harvester.chat.caps import cap_of
 from harvester.chat.cards import name_card
+from harvester.chat.models import Chat
 from harvester.db import Database
 from harvester.llm.caller import AT_ONCE, Caller, Cap
 from harvester.llm.client import ChatMessage, Usage
 from harvester.llm.errors import AskError, AskReason
+from harvester.logging import place_of
 from harvester.proposals.kinds import MAX_WISH, Among, Line, Selection
 from harvester.proposals.models import Proposal
 from harvester.proposals.service import ProposalService
@@ -53,6 +56,7 @@ from harvester.selection.errors import JudgementNotFoundError, JudgementOpenErro
 from harvester.selection.groups import (
     EXCERPT,
     Group,
+    NodeCount,
     Sample,
     as_samples,
     cut,
@@ -89,6 +93,8 @@ _PER_GROUP: Final = 3  # pages that are looked at
 # The most of an answer, with what the model thinks.
 _ANSWER_TOKENS: Final = {"groups": 6000, "pages": 3000, "misfits": 4000}
 _HALVINGS: Final = 3  # of a question that is too large, or whose answer is
+# So many refusals in a row, and it is the endpoint, not a page. One page alone brings 4 at most.
+_REFUSALS: Final = 8
 _LONGEST_ANSWER: Final = 20_000  # signs that are sent back to be repaired
 _TITLES: Final = 3  # of a group on the card
 _MAX_TITLE: Final = 100  # signs there
@@ -151,6 +157,7 @@ class _Order:
     # What its steps have looked up, by the numbers of the groups.
     samples: dict[int, list[Sample]] = field(default_factory=dict)
     members: dict[int, list[int]] = field(default_factory=dict)
+    refusals: int = 0  # of the model, one after the other
 
 
 class _OverError(Exception):
@@ -358,7 +365,8 @@ class SelectionService:
             step=progress.step,
             step_done=progress.done,
             step_total=progress.total,
-            can_go_on=is_over and (progress.is_limited or row.state == "failed"),
+            can_go_on=is_over
+            and (progress.is_limited or progress.has_gaps or row.state == "failed"),
             created_at=row.created_at,
             finished_at=row.finished_at,
         )
@@ -403,12 +411,12 @@ class SelectionService:
         while True:
             try:
                 await self._in_thread(self._begin_for_new_hits)
-            except Exception:  # what is ordered goes on all the same
-                _log.exception("new_hits_not_looked_at")
+            except Exception as error:  # what is ordered goes on all the same
+                _log.error("new_hits_not_looked_at", **place_of(error))
             try:
                 orders = await self._in_thread(self._read)
-            except Exception:  # such as a lock of the database
-                _log.exception("judgements_not_read")
+            except Exception as error:  # such as a lock of the database
+                _log.error("judgements_not_read", **place_of(error))
                 await self._sleep(_AFTER_CRASH)
                 continue
             for one, task in self._tasks.items():
@@ -432,8 +440,8 @@ class SelectionService:
         async def run() -> None:
             try:
                 await self._judge_safely(order)
-            except Exception:  # such as a full disk; what is stored brings it back
-                _log.exception("judgement_task_failed", judgement_id=order.id)
+            except Exception as error:  # such as a full disk; what is stored brings it back
+                _log.error("judgement_task_failed", judgement_id=order.id, **place_of(error))
                 await self._sleep(_AFTER_CRASH)
 
         def ended(_: asyncio.Task[None]) -> None:
@@ -465,8 +473,10 @@ class SelectionService:
             except AskError as error:
                 await self._in_thread(self._fail, order, error.reason)
                 return
-            except Exception:
-                _log.exception("judgement_crashed", judgement_id=order.id, crash=crash)
+            except Exception as error:
+                _log.error(
+                    "judgement_crashed", judgement_id=order.id, crash=crash, **place_of(error)
+                )
                 await self._sleep(_AFTER_CRASH)
             # From what is stored, as after a restart.
             again = (await self._in_thread(self._read)).get(order.id)
@@ -495,7 +505,8 @@ class SelectionService:
         await self._in_thread(self._look_up_members, order)
         lines: list[Line] = []
         if not order.automatic:
-            lines = await self._in_thread(proposed_lines, progress, order.members)
+            waiting = await self._in_thread(self._waiting_places, order)
+            lines = await self._in_thread(proposed_lines, progress, order.members, waiting)
         await self._in_thread(self._finish, order, lines)
 
     # 1. What there is to judge
@@ -538,6 +549,9 @@ class SelectionService:
                 progress.groups = [Group(1, "", "", pages, True, "none")] if pages else []
                 return
             progress.groups = cut(counts, rules)
+            for one in progress.groups:  # what is taken over may be about another tree
+                if one.key in progress.said:
+                    progress.say(one, *progress.said[one.key])
             everything = counts if among == "all" else node_counts(session, order.source_id)
             decided = rule_counts(everything, rules)
             progress.rules = [OwnRule(*key, rules[key], decided[key]) for key in sorted(rules)]
@@ -585,6 +599,13 @@ class SelectionService:
             )
         order.members = {number: found[number] for number in numbers}
 
+    def _waiting_places(self, order: _Order) -> list[NodeCount]:
+        """Where pages wait for a decision, which a rule for misfits must not take from a user."""
+        if order.progress.kind != "misfits":
+            return []
+        with self._database.read() as session:
+            return node_counts(session, order.source_id, "open")
+
     # 2. One verdict for each group
 
     async def _ask_groups(self, order: _Order) -> None:
@@ -608,30 +629,39 @@ class SelectionService:
         *,
         were_read: bool = False,
     ) -> None:
+        """Once more about those that the answer leaves out, as it happens in long lists."""
         progress = order.progress
+        left_out: list[Group] = []
 
         async def keep(asked: Sequence[Group], said: dict[int, question.Said] | None) -> None:
+            settled = []
             for one in asked:
                 answer = None if said is None else said[one.number]
                 if answer is not None and answer.is_answer:
-                    progress.said[one.key] = (answer.verdict, answer.reason)
-                    progress.notes.pop(one.key, None)
-                elif one.key not in progress.said:
+                    progress.say(one, answer.verdict, answer.reason)
+                elif said is None or is_last:
                     progress.notes[one.key] = "no_answer"
+                else:
+                    left_out.append(one)
+                    continue
+                settled.append(one.key)
             if were_read:
-                progress.read |= {one.key for one in asked}
+                progress.read |= set(settled)
             else:
-                progress.done += len(asked)
+                progress.done += len(settled)
             await self._store(order)
 
-        await self._put(
-            order,
-            groups,
-            lambda some: question.groups(progress.wish, some, shown, progress.language),
-            question.read_groups,
-            keep,
-            "groups",
-        )
+        for is_last in (False, True):
+            asked, left_out = (left_out if is_last else groups), []
+            if asked:
+                await self._put(
+                    order,
+                    asked,
+                    lambda some: question.groups(progress.wish, some, shown, progress.language),
+                    question.read_groups,
+                    keep,
+                    "groups",
+                )
 
     # 3. A look at some pages
 
@@ -642,15 +672,17 @@ class SelectionService:
         unread = [
             one
             for one in progress.groups
-            if one.node and one.key not in progress.read and progress.notes.get(one.key) != "unread"
+            if one.node
+            and one.key not in progress.read
+            and progress.notes.get(one.key) not in ("unread", "crowded")
         ]
         if not unread:
             return
         await self._in_thread(self._look_up_samples, order)
         for one in unread:
             if all(page.is_bare for page in order.samples.get(one.number, ())):
-                progress.said[one.key] = ("unsure", "")  # whatever it has guessed
-        unsure = [one for one in unread if progress.verdict(one.key) in (None, "unsure")]
+                progress.say(one, "unsure", "")  # whatever it has guessed, or not
+        unsure = [one for one in unread if progress.verdict(one.key) == "unsure"]
         if not unsure:
             return
         chosen = {
@@ -799,6 +831,7 @@ class SelectionService:
         """Ask about the items, once more if the answer cannot be read, and in halves if they are
         too many for the model. ``keep`` gets None for those without a usable answer."""
         messages, schema = ask(items)
+        chat_cap = await self._in_thread(self._chat_cap, order)
 
         async def answer(messages: Sequence[ChatMessage]) -> str:
             done = await self._caller.ask(
@@ -810,7 +843,9 @@ class SelectionService:
                 judgement_id=order.id,
                 source_id=order.source_id,
                 cap=CAP,
+                chat_cap=chat_cap,
             )
+            order.refusals = 0
             return done.text
 
         said: A | None = None
@@ -823,12 +858,21 @@ class SelectionService:
         except AskError as error:
             if error.reason not in ("too_large", "cut_off", "refused"):
                 raise
-            if len(items) > 1 and halvings:
+            order.refusals += error.reason == "refused"
+            if len(items) > 1 and halvings and order.refusals < _REFUSALS:
                 half = len(items) // 2
                 for some in (items[:half], items[half:]):
                     await self._put(order, some, ask, parse, keep, about, halvings - 1)
                 return
         await keep(items, said)
+
+    def _chat_cap(self, order: _Order) -> Cap | None:
+        """That of its chat, as the user has raised it by now."""
+        if order.chat_id is None:
+            return None
+        with self._database.read() as session:
+            chat = session.get(Chat, order.chat_id)
+            return None if chat is None else cap_of(chat.cap)
 
     # What is written down
 

@@ -17,6 +17,7 @@ import pytest
 from fakes.site import FakePage, FakeSite
 from fakes.worker import FakeWorker, done, failed
 from processes import environment, running, wait_for
+from speed import WAIT
 
 SITE: Final = "https://school.example"
 TITLES: Final = {f"{SITE}/maths/fractions/{n}": f"Brüche {n}" for n in range(1, 6)}
@@ -53,7 +54,7 @@ class Reader:
             headers={"origin": origin, "accept-language": "en"},
             follow_redirects=True,
             trust_env=False,
-            timeout=20,
+            timeout=WAIT,
         )
 
     def get(self, path: str) -> str:
@@ -68,7 +69,7 @@ class Reader:
         return answer.text
 
     def wait(self, path: str, condition: Callable[[str], object]) -> str:
-        deadline = time.monotonic() + 60
+        deadline = time.monotonic() + WAIT
         while not condition(page := self.get(path)):
             assert time.monotonic() < deadline, page
             time.sleep(0.1)
@@ -88,7 +89,7 @@ class Reader:
 def reader(tmp_path: Path, fake: FakeWorker) -> Iterator[Reader]:
     env = environment(DATA_DIR=str(tmp_path / "data"))
     with (tmp_path / "log").open("w") as log, running(env, log):
-        wait_for(env["INTERNAL_PORT"], "/ready", 200, 15)
+        wait_for(env["INTERNAL_PORT"], "/ready", 200)
         reader = Reader(env["PUBLIC_PORT"])
         password = "correct horse"  # noqa: S105
         reader.send("/setup", name="jan", password=password, password_repeat=password)

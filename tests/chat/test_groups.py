@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 
 from chat.conftest import SITE, Stage
+from fakes.chat import say, use
 from harvester.chat.groups import ShownGroup, judged_groups
 from harvester.selection.groups import MOST
 from harvester.sources.service import FoundPage
@@ -33,6 +34,17 @@ def test_the_whole_source_and_a_folder_of_it(stage: Stage) -> None:
     assert keys(groups(stage.source_id, "e.example/shop/")) == shop
     assert groups(stage.source_id, "e.example/blog/tipps/") == []
     assert groups(stage.source_id, "e.example/nowhere/") == []
+
+
+def test_more_folders_than_groups(stage: Stage) -> None:
+    paths = [f"/{chr(97 + n // 10)}{chr(97 + n % 10)}/{page}" for n in range(80) for page in "xyz"]
+    stage.find(stage.source_id, *paths)
+    found = judged_groups(stage.database)(stage.source_id, None)
+    (rest,) = [one for one in found if one.is_rest]
+    assert rest.folders == len({path.split("/")[1] for path in paths}) + 2 - (len(found) - 1)
+    assert len(rest.names) == 8
+    stage.talk(use("list_groups", {"folder": None}), say("Gut."))
+    assert f"with {rest.folders} folders in it: {rest.names[0]}, " in stage.results()[0]
 
 
 def test_many_websites(stage: Stage) -> None:

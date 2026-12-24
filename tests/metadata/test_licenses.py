@@ -1,7 +1,5 @@
 """The one reader for licences, wherever they stand."""
 
-import time
-
 import pytest
 
 from harvester.metadata.licenses import (
@@ -11,6 +9,7 @@ from harvester.metadata.licenses import (
     read_license,
     read_version,
 )
+from speed import cost_of
 
 
 @pytest.mark.parametrize(
@@ -127,7 +126,6 @@ def test_a_cell_that_says_nothing_is_no_licence() -> None:
 
 
 def test_a_long_text_takes_no_time() -> None:
-    began = time.monotonic()
     for text in ("cc by" + "-nc" * 100_000, "namensnennung " * 50_000, " -" * 200_000):
         assert read_license(text) is None
-    assert time.monotonic() - began < 1
+        assert cost_of(lambda text=text: read_license(text), 1) < 1  # type: ignore[misc]

@@ -25,6 +25,7 @@ from harvester.sources.service import FoundPage, SourceDraft, SourceService
 from queue_tools import FastTime
 from selection.cases import Case
 from sourcing import add_users
+from speed import WHOLE
 
 ANNA = 1
 
@@ -108,7 +109,7 @@ class Judges:
                 one = await asyncio.to_thread(self.service.begin, source_id, ANNA, wish, **more)
                 return await self.over(one)
 
-        return asyncio.run(asyncio.wait_for(test(), 50))
+        return asyncio.run(asyncio.wait_for(test(), WHOLE))
 
     def selection(self, proposal_id: int | None) -> Selection:
         assert proposal_id is not None

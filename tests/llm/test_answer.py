@@ -2,7 +2,6 @@
 
 import json
 import re
-import time
 from typing import Any
 
 import pytest
@@ -14,6 +13,7 @@ from harvester.metadata.page_values import Facts
 from harvester.metadata.vocabulary import Matcher, parse_vocabulary
 from llm import licence_notices as notices
 from llm.tools import LABEL, MATCHERS, as_text, definition, field, page, template
+from speed import cost_of
 
 BASE = build(template("wlo_base"), "base", None, MATCHERS, 8000)
 EVENT = build(template("wlo_full"), "extension", "event", MATCHERS, 8000)
@@ -555,14 +555,13 @@ def test_two_million_characters() -> None:
     for piece in ("CC BY-SA 4.0 ", "[", "](", "_", "https://a.example/", "x", "\\", "*", "/"):
         text = "https:" + piece * (2_000_000 // len(piece))
         of = PageText(text=text, page_data={}, url="https://a.example/")
-        start = time.monotonic()
-        answer(
-            BASE,
-            of,
-            {KEY: quoted("CC BY", "CC BY"), AUTHOR: quoted("Anna Müller", "von Anna Müller")},
-        )
-        simple(field("a", "url"), "https://b.example/", of)
-        assert time.monotonic() - start < 20, piece
+        given = {KEY: quoted("CC BY", "CC BY"), AUTHOR: quoted("Anna Müller", "von Anna Müller")}
+
+        def check(of: PageText = of, given: dict[str, Any] = given) -> None:
+            answer(BASE, of, given)
+            simple(field("a", "url"), "https://b.example/", of)
+
+        assert cost_of(check, 20, tries=1) < 20, piece
 
 
 def test_a_json_that_is_no_text() -> None:

@@ -93,7 +93,10 @@ def test_from_one_sentence_to_the_selected_pages(stage: RealStage, way: str) -> 
             ARTICLES,
             check=lambda sent: _has(sent, "e.example/blog/ | 3 pages", "e.example/magazin/ | 3"),
         ),
-        say("Hier ist die Auswahl.", lambda sent: _has(sent, "takes 3 pages", "3 wait")),
+        say(
+            "Hier ist die Auswahl.",
+            lambda sent: _has(sent, "takes 5 pages", "leaves 4 out", "0 wait"),
+        ),
         say("Fertig.", lambda sent: _has(sent, "has confirmed", "selected 5")),
     )
     judge.hangs = True
@@ -192,7 +195,7 @@ def test_the_source_goes_while_its_pages_are_judged(stage: RealStage) -> None:
 
     async def test() -> None:
         async with stage.running():
-            stage.llm.latency = 0.2
+            stage.llm.latency = 1
             await asyncio.to_thread(stage.send)
             await stage.until(lambda: stage.view().waits == "judgement")
             await asyncio.to_thread(stage.app.state.sources.remove, stage.source_id, BEN)

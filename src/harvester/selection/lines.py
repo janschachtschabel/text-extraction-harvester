@@ -5,7 +5,7 @@ from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from typing import Any, Final
 
 from harvester.proposals.kinds import Line, LineChoice, LineNote, SinglePage, Verdict
-from harvester.selection.groups import Group
+from harvester.selection.groups import Group, NodeCount
 from harvester.selection.progress import OwnRule, Progress
 from harvester.sources.service import MAX_CHOICES
 from harvester.sources.tree import Rules, rule_for
@@ -22,16 +22,21 @@ _SAID: Final[Mapping[bool | None, LineChoice]] = {True: "take", False: "leave", 
 _ORDER: Final[tuple[Verdict, ...]] = ("unsure", "mixed", "take", "leave")
 
 
-def proposed_lines(progress: Progress, members: Mapping[int, Sequence[int]]) -> list[Line]:
+def proposed_lines(
+    progress: Progress,
+    members: Mapping[int, Sequence[int]],
+    waiting: Sequence[NodeCount] = (),
+) -> list[Line]:
     """The unsure ones first, then taken and left ones, each by size. ``members``: the pages of
-    the groups that were looked at one by one, by the numbers of the groups."""
+    the groups that were looked at one by one, by the numbers of the groups. ``waiting``: where
+    pages wait for a decision, for misfits."""
     match progress.kind:
         case "groups":
             rows = [_of_group(progress, one, members) for one in progress.groups]
         case "hits":
             rows = list(_of_hits(progress, [one for ids in members.values() for one in ids]))
         case "misfits":
-            rows = list(_of_misfits(progress, members))
+            rows = list(_of_misfits(progress, members, waiting))
     rows.sort(key=lambda row: (_ORDER.index(row["verdict"]), -row["pages"]))
     rows = _with_rules(rows, progress.rules)
     return [Line(number=number, **row) for number, row in enumerate(rows, 1)]
@@ -56,6 +61,7 @@ def _of_group(
         **{"verdict": verdict, "reason": reason, "note": note, "pages": group.pages},
         "samples": tuple(progress.titles.get(group.number, ())),
         **{"choice": _CHOICES[verdict], "singles": tuple(singles)},
+        **{"folders": group.folders, "folder_names": group.names},
     }
 
 
@@ -92,9 +98,10 @@ def _of_hits(progress: Progress, ids: Sequence[int]) -> Iterator[dict[str, Any]]
 
 
 def _of_misfits(
-    progress: Progress, members: Mapping[int, Sequence[int]]
+    progress: Progress, members: Mapping[int, Sequence[int]], waiting: Sequence[NodeCount]
 ) -> Iterator[dict[str, Any]]:
-    """Only what does not fit, or perhaps not. What the model has not looked at stays."""
+    """Only what does not fit, or perhaps not. What the model has not looked at stays, and so does
+    what waits for a decision: a rule for the folder would decide about it without a word."""
     for group in progress.groups:
         ids = members.get(group.number, ())
         singles = _singles(progress, ids)
@@ -104,6 +111,8 @@ def _of_misfits(
             group.node
             and not group.is_rest  # a rule for it would be one for the groups in it, too
             and len(ids) >= _LEAST_FOLDER
+            and len(singles) == len(ids)
+            and not any(_covers(group, one) for one in waiting)
             and len(wrong) >= _WHOLE * len(ids)
         ):
             # The others are named, too, so that they stay; a doubt removes nothing.
@@ -118,6 +127,12 @@ def _of_misfits(
                     yield _only_pages(group.node, group.origin, verdict, some, note)
         if left := len(ids) - len(singles):
             yield _unseen(group.node, group.origin, left)
+
+
+def _covers(group: Group, place: NodeCount) -> bool:
+    if group.origin:
+        return (place.node, place.origin) == group.key
+    return place.node.startswith(group.node)
 
 
 def _only_pages(

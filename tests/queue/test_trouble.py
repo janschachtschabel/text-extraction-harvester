@@ -14,11 +14,12 @@ from harvester.queue.scheduler import Scheduler
 from harvester.secrets import SecretBox
 from harvester.workers.service import CheckResult
 from queue_tools import OPTIONS, Harness, tasks_of, urls
+from speed import WHOLE
 
 
 def run(test: Callable[[], Awaitable[None]]) -> None:
     async def bounded() -> None:
-        async with asyncio.timeout(40):
+        async with asyncio.timeout(WHOLE):
             await test()
 
     asyncio.run(bounded())
@@ -68,7 +69,7 @@ def busiest_minute(fake: FakeWorker) -> int:
 def test_a_poison_page_ends_alone(
     database: Database, secrets: SecretBox, status: int | None
 ) -> None:
-    harness = Harness(database, secrets, scale=180)
+    harness = Harness(database, secrets, simulated=True)
     bad = urls(6)[2]
 
     async def test() -> None:
@@ -102,7 +103,7 @@ def test_a_poison_page_ends_alone(
 def test_batches_that_are_taken_do_not_hide_a_job_that_cannot_be_read(
     database: Database, secrets: SecretBox
 ) -> None:
-    harness = Harness(database, secrets)
+    harness = Harness(database, secrets, simulated=True)
     bad = "https://bad.example/"
 
     async def test() -> None:
@@ -165,7 +166,7 @@ def test_a_worker_whose_jobs_are_all_unreadable(database: Database, secrets: Sec
 def test_a_worker_with_unreadable_jobs_is_tried_with_one_page_after_a_start(
     database: Database, secrets: SecretBox
 ) -> None:
-    harness = Harness(database, secrets)
+    harness = Harness(database, secrets, simulated=True)
 
     async def test() -> None:
         with harness.fake() as fake:
@@ -184,7 +185,7 @@ def test_a_worker_with_unreadable_jobs_is_tried_with_one_page_after_a_start(
 def test_a_trial_that_is_lost_is_not_repeated_at_once(
     database: Database, secrets: SecretBox, ending: str
 ) -> None:
-    harness = Harness(database, secrets, scale=240)
+    harness = Harness(database, secrets, simulated=True)
 
     async def test() -> None:
         with harness.fake() as fake:
@@ -218,7 +219,7 @@ def test_a_trial_that_is_lost_is_not_repeated_at_once(
 def test_eight_runs_and_few_requests(
     database: Database, secrets: SecretBox, rate_limit: int
 ) -> None:
-    harness = Harness(database, secrets, scale=150)
+    harness = Harness(database, secrets, simulated=True)
 
     async def test() -> None:
         with harness.fake(rate_limit_per_minute=rate_limit) as fake:
@@ -229,10 +230,9 @@ def test_eight_runs_and_few_requests(
                 for n in range(8)
             ]
             async with harness.running():
-                await harness.until(lambda: harness.finished(*runs), 25)
+                await harness.until(lambda: harness.finished(*runs))
             assert not refused
-            # One more, since a request may arrive a little sooner than the one a minute before.
-            assert busiest_minute(fake) <= int(0.7 * rate_limit) + 1
+            assert busiest_minute(fake) <= int(0.7 * rate_limit)
             assert len(fake.visits) == 16
 
     run(test)
@@ -242,7 +242,7 @@ def test_eight_runs_and_few_requests(
 def test_one_request_a_minute_is_enough(
     database: Database, secrets: SecretBox, rate_limit: int
 ) -> None:
-    harness = Harness(database, secrets, scale=300)
+    harness = Harness(database, secrets, simulated=True)
 
     async def test() -> None:
         with harness.fake(rate_limit_per_minute=rate_limit, latency=30) as fake:
@@ -252,7 +252,7 @@ def test_one_request_a_minute_is_enough(
                 for n in range(2)
             ]
             async with harness.running():
-                await harness.until(lambda: harness.finished(*runs), 12)
+                await harness.until(lambda: harness.finished(*runs))
             assert len(fake.visits) == 6
 
     run(test)
@@ -264,7 +264,7 @@ def test_one_request_a_minute_is_enough(
 def test_slots_are_free_only_when_the_worker_has_dropped_the_jobs(
     database: Database, secrets: SecretBox
 ) -> None:
-    harness = Harness(database, secrets)
+    harness = Harness(database, secrets, simulated=True)
 
     async def test() -> None:
         with harness.fake() as fake:
@@ -297,7 +297,7 @@ def test_a_limited_worker_is_not_ready_before_its_time(
     database: Database, secrets: SecretBox
 ) -> None:
     """One batch is refused with a wait while another one is on its way and accepted."""
-    harness = Harness(database, secrets)
+    harness = Harness(database, secrets, simulated=True)
 
     async def test() -> None:
         with harness.fake() as fake:
@@ -314,7 +314,7 @@ def test_a_limited_worker_is_not_ready_before_its_time(
                 await harness.until(lambda: harness.state() == "ready")
                 (loop,) = harness.dispatcher._loops.values()
                 submit, record = loop._submit, loop._record
-                states: list[str] = []
+                states: list[tuple[str, float]] = []
                 refused = asyncio.Event()
 
                 async def in_order(batch: Any) -> None:
@@ -328,18 +328,22 @@ def test_a_limited_worker_is_not_ready_before_its_time(
 
                 async def noted(result: Any) -> None:
                     await record(result)
-                    states.append(loop._state)
+                    states.append((loop._state, harness.time.timestamp()))
 
                 loop._submit = in_order  # type: ignore[method-assign]
                 loop._record = noted  # type: ignore[method-assign]
                 harness.store.create_run("Limited", ["https://limited.example/"], OPTIONS)
                 run_id = harness.store.create_run("Run", urls(1), OPTIONS)
                 harness.dispatcher.wake()
-                await harness.until(lambda: harness.state() == "limited")
-                began = harness.time.timestamp()
+
+                def times(state: str) -> list[float]:
+                    return [at for one, at in states if one == state]
+
+                await harness.until(lambda: times("limited"))
                 await harness.until(lambda: len(fake.batches) == 1)
-                await harness.until(lambda: harness.state() == "ready")
-                assert harness.time.timestamp() - began >= 55
+                # Ready for a moment only: the page that it refuses is sent at once.
+                await harness.until(lambda: times("ready"))
+                assert times("ready")[0] - times("limited")[0] >= 60
                 await harness.until(lambda: harness.finished(run_id))
 
     run(test)
@@ -349,7 +353,7 @@ def test_a_limited_worker_is_not_ready_before_its_time(
 
 
 def test_the_time_on_hold_does_not_count_for_a_job(database: Database, secrets: SecretBox) -> None:
-    harness = Harness(database, secrets, scale=300)
+    harness = Harness(database, secrets, simulated=True)
 
     async def test() -> None:
         with harness.fake() as fake:
@@ -375,7 +379,7 @@ def test_a_round_is_repeated_after_an_error_of_the_database(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    harness = Harness(database, secrets)
+    harness = Harness(database, secrets, simulated=True)
 
     async def test() -> None:
         errors: list[Exception] = []
@@ -411,7 +415,7 @@ def test_a_round_is_repeated_after_an_error_of_the_database(
 
 
 def test_a_page_for_a_browser_waits_for_one(database: Database, secrets: SecretBox) -> None:
-    harness = Harness(database, secrets)
+    harness = Harness(database, secrets, simulated=True)
 
     async def test() -> None:
         with harness.fake() as plain, harness.fake() as able:

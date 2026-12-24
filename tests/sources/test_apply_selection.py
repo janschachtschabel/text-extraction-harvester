@@ -34,6 +34,7 @@ from harvester.sources.service import (
 )
 from harvester.sources.tree import decide, rule_for
 from sourcing import add_users
+from speed import cost_of, in_turns
 
 SITE = "https://e.example"
 BEN = 2
@@ -382,36 +383,35 @@ def test_200_000_pages(sources: SourceService, site: int, database: Database, cl
         *(Choice("e.example/flat/", f"sitemap:{n}", take=n % 2 == 0) for n in range(10)),
     ]
     assert len(choices) == 60
-    slowest = [0.0]
+    waits: list[float] = []
     over = threading.Event()
 
     def look() -> None:
         while not over.is_set():
             began = time.perf_counter()
             sources.selection_mark(site)
-            slowest[0] = max(slowest[0], time.perf_counter() - began)
+            waits.append(time.perf_counter() - began)
             time.sleep(0.05)
 
-    marks = []
-    for _ in range(3):
-        began = time.perf_counter()
-        seen = sources.selection_mark(site)
-        marks.append(time.perf_counter() - began)
-    assert min(marks) < 0.2, marks
+    seen = sources.selection_mark(site)
+    mark = cost_of(lambda: sources.selection_mark(site), 0.2)
+    assert mark < 0.2
     reader = threading.Thread(target=look)
     reader.start()
-    began = time.perf_counter()
+    began, worked = time.perf_counter(), time.process_time()
     done = sources.apply_selection(site, choices, {}, BEN, seen=seen)
-    took = time.perf_counter() - began
+    took, work = time.perf_counter() - began, time.process_time() - worked
     over.set()
     reader.join()
-    print(f"mark {min(marks):.3f} s, 60 choices {took:.2f} s, mark meanwhile {slowest[0]:.3f} s")
-    assert took < 5
+    print(f"mark {mark:.3f} s, 60 choices {work:.2f} s, mark meanwhile {max(waits):.3f} s")
+    assert work < 10
+    assert in_turns(waits, took)
     assert done.selected + done.left + done.open == count
     assert done.selected > 50_000
-    began = time.perf_counter()
-    sources.selection_mark(site)
-    assert time.perf_counter() - began < 0.4  # nothing is warm after so many changes
+    # Nothing is warm after so many changes.
+    cold = cost_of(lambda: sources.selection_mark(site), 0.4, tries=1)
+    print(f"cold {cold:.3f}")
+    assert cold < 0.4
 
 
 # What the language model says

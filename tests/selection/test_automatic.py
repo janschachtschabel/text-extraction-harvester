@@ -19,6 +19,7 @@ from harvester.selection import service as module
 from harvester.sources.search import SearchOrder, Take
 from harvester.sources.service import SourceDraft
 from selection.oracle import answer, between, user_text
+from speed import WHOLE
 from updates.setting import Updates
 
 URL = "https://hits.example/{}".format
@@ -55,7 +56,7 @@ def fake(tools: Updates) -> Iterator[FakeWorker]:
         yield fake
 
 
-def run(test: Callable[[], Awaitable[None]], seconds: float = 40) -> None:
+def run(test: Callable[[], Awaitable[None]], seconds: float = WHOLE) -> None:
     async def bounded() -> None:
         async with asyncio.timeout(seconds):
             await test()
@@ -214,7 +215,7 @@ def test_a_restart_and_a_cancelled_update(tools: Updates, fake: FakeWorker, llm:
     async def test() -> None:
         source_id = order(tools)
         fake.hits["klima"] = [URL("gut1")]
-        llm.latency = 0.3
+        llm.latency = 1
 
         def is_judging() -> bool:
             return tools.view(1).is_judging

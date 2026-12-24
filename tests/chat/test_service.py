@@ -19,16 +19,25 @@ from conftest import in_parallel
 from fakes.chat import Sent, raw, say, together, use
 from fakes.llm import Reply, failure
 from harvester.accounts.models import User
+from harvester.chat.caps import CAP, CAP_TOKENS
 from harvester.chat.errors import ChatBusyError, ChatInputError, ChatNotFoundError
 from harvester.chat.models import Chat
-from harvester.chat.service import CAP, CAP_TOKENS, MAX_MESSAGE, MOST_CALLS, MOST_TOOLS
+from harvester.chat.service import (
+    MAX_MESSAGE,
+    MOST_CALLS,
+    MOST_TOOLS,
+    ChatService,
+    _selection_text,
+)
 from harvester.llm.client import Completion, ToolCall, Usage
 from harvester.llm.models import LlmUsage
 from harvester.llm.profiles import ProfileData
 from harvester.proposals.errors import ProposalOverError
+from harvester.proposals.kinds import Selection
 from harvester.selection.models import Judgement
-from harvester.sources.models import Page, Source
+from harvester.sources.models import Discovery, Page, Source
 from harvester.ui.proposal_words import ask_error_text
+from speed import WAIT
 
 ARTICLES = use("suggest_selection", {"wish": "alle Artikel", "among": "all"})
 
@@ -229,14 +238,22 @@ def _is_asked(stage: Stage, times: int) -> bool:
     return len(stage.llm.bodies) >= times
 
 
-def test_an_answer_that_never_ends(stage: Stage) -> None:
+def test_an_answer_that_never_ends(stage: Stage, monkeypatch: pytest.MonkeyPatch) -> None:
     """It may be why the process ends, so the third start leaves it to the user."""
-    stage.llm.latency = 5
+    stage.llm.latency = 2 * WAIT
+    after_start, has_begun = ChatService._after_start, threading.Event()
+
+    def noted(self: ChatService) -> None:
+        after_start(self)
+        has_begun.set()
+
+    monkeypatch.setattr(ChatService, "_after_start", noted)
 
     async def test() -> None:
         for number in range(3):
             async with stage.running():
                 if not number:
+                    await stage.until(has_begun.is_set)  # else this start counts, too
                     await asyncio.to_thread(stage.send)
                 await stage.until(partial(_is_asked, stage, number + 1))
         async with stage.running():
@@ -500,7 +517,7 @@ def test_stop_in_a_call(stage: Stage) -> None:
     stage.llm.reply = lambda body: Reply(
         "Pünktlich." if "Neu" in body["messages"][-1]["content"] else "Zu spät."
     )
-    stage.llm.latency = 0.5
+    stage.llm.latency = 1.5
 
     async def test() -> None:
         async with stage.running():
@@ -509,7 +526,7 @@ def test_stop_in_a_call(stage: Stage) -> None:
             await asyncio.to_thread(stage.chats.stop, stage.chat_id, BEN)
             stage.llm.latency = 0
             await stage.ask("Neu")
-            await asyncio.sleep(0.6)
+            await asyncio.sleep(2)
 
     run(test())
     assert [one.text for one in stage.messages()] == ["Hallo", "", "Neu", "Pünktlich."]
@@ -615,6 +632,48 @@ def test_source_removed_while_it_waits(stage: Stage) -> None:
     stage.script.done()
     with stage.database.read() as session:
         assert session.scalar(select(func.count()).select_from(Judgement)) == 0
+
+
+def test_source_removed_while_its_pages_are_searched(stage: Stage) -> None:
+    with stage.database.write() as session:
+        search = Discovery(source_id=stage.source_id, state="running", created_at=stage.clock())
+        session.add(search)
+        session.flush()
+        waits = {"discovery": search.id}
+    stage.play(say("Schade.", lambda sent: _has(sent, "was removed while")))
+    stage.set_chat(state="waiting", waits_for=waits)
+
+    async def test() -> None:
+        async with stage.running():
+            await asyncio.sleep(0.05)
+            assert stage.view().waits == "discovery"
+            with stage.database.write() as session:  # the search was over, and nobody has looked
+                session.execute(delete(Source))
+            await stage.idle()
+
+    run(test())
+    stage.script.done()
+    assert events(stage) == ["source_removed"]
+
+
+def test_the_numbers_of_a_card_with_single_pages() -> None:
+    """The model tells them to the user, so they are those of the card."""
+
+    def single(n: int, take: bool | None) -> dict[str, Any]:
+        verdict = "unsure" if take is None else "take" if take else "leave"
+        return {"page_id": n, "take": take, "verdict": verdict}
+
+    singles = [single(n, None if n > 690 else n > 200) for n in range(1, 696)]
+    mixed = {"number": 1, "node": "e.example/", "verdict": "mixed", "choice": "ask"}
+    shop = {"number": 2, "node": "e.example/shop/", "verdict": "take", "choice": "take"}
+    lines = [mixed | {"pages": 700, "singles": singles}, shop | {"pages": 10}]
+    text = _selection_text(Selection.model_validate({"lines": lines}))
+    assert "takes 500 pages, leaves 200 out, and 10 wait" in text
+    assert "e.example/ | 700 pages | take: 490, leave out: 200, the user decides: 10 |" in text
+    assert "limit" not in text
+    lines[0]["note"] = "limit"
+    text = _selection_text(Selection.model_validate({"lines": lines}))
+    assert "ended at its limit before it had looked at 5 pages" in text
 
 
 @pytest.mark.parametrize(

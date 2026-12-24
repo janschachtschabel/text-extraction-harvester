@@ -493,7 +493,12 @@ class Toolbox:
             if one.is_rest and one.node:
                 name += " (the rest of this folder)"
             samples = "; ".join(line(text, 80) for text in one.samples)
-            text = f"{name} | {one.pages} pages, {one.now} selected | such as: {samples}"
+            text = f"{name} | {one.pages} pages, {one.now} selected"
+            if one.folders:
+                etc = ", ..." if one.folders > len(one.names) else ""
+                names = ", ".join(line(text, 40) for text in one.names)
+                text += f", with {one.folders} folders in it: {names}{etc}"
+            text += f" | such as: {samples}"
             ref = (source_id, one.node, one.origin, one.is_rest)
             lines.number(numbers, "group", ref, text)
         text = "Groups, each with its folder, where its pages were found, and examples:"
@@ -626,10 +631,10 @@ class Toolbox:
             raise RefusalError(f"No more than {SEARCHES} searches in one answer.")
         if not arguments.terms or len(arguments.terms) > MAX_SEARCH:
             raise RefusalError(f"The terms need 1 to {MAX_SEARCH} characters.")
-        if await asyncio.to_thread(self._has_contract, context.source_id):
+        if await asyncio.to_thread(self._has_contract, context):
             raise RefusalError(
-                "There is an agreement with the website of this source, so nothing about it goes "
-                "to a search engine."
+                "There is an agreement with the website of a source that this chat is or was "
+                "about, so nothing from this chat goes to a search engine. A new chat can search."
             )
         body = search_payload(line(arguments.terms), most=_MOST_HITS)
         try:
@@ -650,8 +655,17 @@ class Toolbox:
             return Result("Nothing was found.")
         return Result("What the search engines name:", str(lines))
 
-    def _has_contract(self, source_id: int | None) -> bool:
-        return source_id is not None and self._sources.get(source_id).contract
+    def _has_contract(self, context: Context) -> bool:
+        """Of any source whose texts may be in this chat, also if it is about another one now."""
+        messages = context.messages
+        if any(one.more.get("contract") for one in messages):
+            return True
+        ids = {one.more.get("source_id") for one in messages} | {context.source_id}
+        query = select(Source.id).where(
+            Source.id.in_([one for one in ids if one is not None]), Source.contract
+        )
+        with self._database.read() as session:
+            return session.scalar(query.limit(1)) is not None
 
     # Cards
 
@@ -720,13 +734,21 @@ class Toolbox:
         extension = arguments.extension or extension
         uses_ai = source.llm_enabled if arguments.with_ai is None else arguments.with_ai
         cap = None if arguments.cap is None else _usd(arguments.cap)
+        if cap is not None and cap <= 0:
+            raise RefusalError(
+                "There is no card: the cap has to be at least 0.01 USD. For no cost at all set "
+                "with_ai to false and cap to null."
+            )
         text = "The user sees a card for the metadata now, with the old and the new values."
         if uses_ai:
             cap = cap or source.llm_cap or _USUAL_CAP
             try:
                 self._estimates.for_records(source.id, 1)
             except NoProfileError:
-                text += ' But no AI is ready for metadata. An admin chooses one on the page "KI".'
+                text += (
+                    " But no AI is ready for metadata. An admin chooses one on the page "
+                    '"KI" ("AI").'
+                )
         change = MetadataChange(set_id=set_id, extension=extension, llm=uses_ai, cap=cap)
         return Result(text, card=Card("metadata", change, source.id))
 

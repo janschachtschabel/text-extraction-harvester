@@ -22,6 +22,7 @@ class Place:
     origin: str
     pages: int
     first_seen_at: datetime  # of the oldest one
+    waiting: int = 0  # how many of them are open
 
 
 @dataclass(frozen=True)
@@ -49,6 +50,7 @@ def laid_over(
       line that asks. In a folder that was judged as a whole it follows this verdict.
     - A rule that would be replaced without a word gets a line, too, and says what it says now.
     - A single page that a user has decided in the meantime is left out.
+    - A folder of misfits becomes its single pages once other pages in it wait for a decision.
 
     With very many rules of users it can have more lines than `Selection` allows."""
     numbers = iter(range(max((one.number for one in selection.lines), default=0) + 1, 10**9))
@@ -89,6 +91,11 @@ def laid_over(
         if (found := rule_for(keys, place.node, place.origin)) is not None:
             counts[found] += place.pages
     split = _split(lines)
+    if selection.among == "selected":
+        for place in places:
+            above = rule_for(keys, place.node, place.origin) if place.waiting else None
+            if above is not None and lines[above].singles:
+                lines[above] = lines[above].model_copy(update={"is_rule": False})
     rest = iter([one for one in selection.lines if not one.is_rule])
     kept: list[Line] = [lines[key] for key in added]
     kept += [lines[one.node, one.origin] if one.is_rule else next(rest) for one in selection.lines]

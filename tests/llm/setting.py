@@ -30,6 +30,7 @@ from harvester.workers.client import PageResult
 from llm.tools import field
 from queue_tools import FastTime, SimulatedTime, page_data
 from sourcing import add_users
+from speed import WAIT, WHOLE
 
 TITLE = field("t", page_sources=["title"], origins=["page"])
 SHORT = field("s", origins=["llm"])
@@ -193,14 +194,14 @@ class LlmSetting:
                 await self.runner.stop()
                 await asyncio.to_thread(self.computing.stop)
 
-    async def until(self, condition: Callable[[], object], seconds: float = 20) -> None:
+    async def until(self, condition: Callable[[], object], seconds: float = WAIT) -> None:
         """Wait until it holds, in real seconds."""
         deadline = time.monotonic() + seconds
         while not condition():
             assert time.monotonic() < deadline, f"not in time: {self.summary()}"
             await asyncio.sleep(0.005)
 
-    async def over(self, *job_ids: int, seconds: float = 20) -> None:
+    async def over(self, *job_ids: int, seconds: float = WAIT) -> None:
         """Until the jobs are done, paused or stopped."""
         ids = job_ids or (1,)
         await self.until(lambda: all(self.job(one).state != "active" for one in ids), seconds)
@@ -216,7 +217,7 @@ class LlmSetting:
                 await self.over(*job_ids)
                 await self.time.sleep(1)  # what follows is later, also by a clock that stands still
 
-        asyncio.run(asyncio.wait_for(test(), 25))
+        asyncio.run(asyncio.wait_for(test(), WHOLE))
 
 
 def llm_fake() -> Iterator[FakeLlm]:

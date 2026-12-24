@@ -15,7 +15,7 @@ from collections import Counter
 from collections.abc import Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from heapq import heapify, heappop, heappush
-from typing import Final, Literal
+from typing import Any, Final, Literal
 
 from sqlalchemy import ColumnElement, and_, func, select
 from sqlalchemy.orm import Session
@@ -29,9 +29,11 @@ from harvester.sources.urls import words_of
 MOST: Final = 60
 SAME_SHAPE: Final = 5  # folders with names of one shape, from which they stay together
 EXCERPT: Final = 300  # signs of the text of a page
-# Of the folders that do not all fit, only those that are worth a group of their own.
-_LEAST_PAGES: Final = 3
+NAMED: Final = 8  # folders without a group of their own, that their group names
+# Folders that do not all fit: first those that are a real part of their group, in all groups; then
+# the largest others, as long as there is room. Smaller ones never use it up.
 _LEAST_SHARE: Final = 0.01
+_LEAST_PAGES: Final = 3
 _ELSEWHERE: Final = ""  # the node of the group for the hosts that are too many
 
 _MONTHS: Final = frozenset(
@@ -69,6 +71,10 @@ class Group:
     pages: int
     is_rest: bool  # other groups lie in it, and their pages are not of this one
     now: NowState  # how many of its pages are selected
+    folders: int = 0  # that lie in it and have no group of their own
+    names: tuple[str, ...] = ()  # of the largest of these, as paths below the node
+    # For want of room it holds more folders than it can name, so a few samples say little of it.
+    is_crowded: bool = False
 
     @property
     def key(self) -> tuple[str, str]:
@@ -117,6 +123,7 @@ def cut(rows: Iterable[NodeCount], rules: Rules, most: int = MOST) -> list[Group
       of too many rules those with the most pages.
     - Folders with names of one shape, such as years, stay together in the rest, so the next year
       follows them. The pages beside them are groups by origin.
+    - Folders for which there is no room stay in the rest, which counts and names them.
     - A host whose pages all lie in one folder is this folder.
     - Of more hosts than fit, the smaller ones are one group without a rule."""
     top = _tree(rows)
@@ -169,6 +176,26 @@ def cut(rows: Iterable[NodeCount], rules: Rules, most: int = MOST) -> list[Group
                 folders[folder.path] = folder
                 heappush(waiting, (-counts[key][0], folder.path))
 
+    # What is left of the room goes to the largest of the small parts, wherever they lie.
+    small: list[tuple[int, str, str]] = []
+    places: dict[str, _Folder] = {}
+
+    def offer(group: _Folder) -> None:
+        for count, folder, origin in _all_parts(group):
+            if count >= _LEAST_PAGES:
+                places[folder.path] = folder
+                heappush(small, (-count, folder.path, origin))
+
+    for folder in folders.values():
+        offer(folder)
+    while small and sum(pages > 0 for pages, _ in counts.values()) < most:
+        _, path, origin = heappop(small)
+        folder = places[path]
+        key = claim(folder, origin)
+        if not origin:
+            folders[path] = folder
+            offer(folder)
+
     keys = {key for key, (pages, _) in counts.items() if pages}
     split = {
         "/".join(node.split("/")[:end]) + "/"
@@ -184,6 +211,7 @@ def cut(rows: Iterable[NodeCount], rules: Rules, most: int = MOST) -> list[Group
             pages=counts[node, origin][0],
             is_rest=not origin and (node in split or node == _ELSEWHERE),
             now=_state(*counts[node, origin]),
+            **({} if origin or node == _ELSEWHERE else _inside(folders[node])),
         )
         for number, (node, origin) in enumerate(order, 1)
     ]
@@ -249,30 +277,58 @@ def _ruled(top: _Folder, rules: Rules) -> list[tuple[_Folder, str]]:
     return [(folder, origin) for _, _, origin, folder in found]
 
 
-def _parts(folder: _Folder, room: int) -> list[tuple[_Folder, str]]:
-    """What to take out of a group, so that the rest of it is still one: folders and origins. At
-    most ``room`` groups more than before."""
-    pages = folder.free[0]
+def _open(folder: _Folder) -> tuple[_Folder, list[_Folder]]:
+    """The folder that holds all that is left of a group, and those in it that are no groups."""
     while True:
         inner = [one for one in folder.inside.values() if not one.is_group and one.free[0]]
         if folder.direct or len(inner) != 1:
-            break
-        folder = inner[0]  # which holds all of it
+            return folder, inner
+        folder = inner[0]
+
+
+def _alone(folder: _Folder, inner: Sequence[_Folder]) -> list[_Folder]:
+    """Those without many others of the same shape."""
     shapes = Counter(shape(_name(one)) for one in folder.inside.values())
-    alone = [one for one in inner if (same := shape(_name(one))) is None or _is_few(shapes[same])]
+    return [one for one in inner if (same := shape(_name(one))) is None or _is_few(shapes[same])]
+
+
+def _inside(group: _Folder) -> dict[str, Any]:
+    """What a group says about the folders in it that have no group of their own."""
+    folder, inner = _open(group)
+    inner.sort(key=lambda one: (-one.free[0], one.path))
+    crowd = sum(one.free[0] >= _LEAST_PAGES for one in _alone(folder, inner))
+    return {
+        "folders": len(inner),
+        "names": tuple(one.path[len(group.path) : -1] for one in inner[:NAMED]),
+        "is_crowded": crowd > NAMED,
+    }
+
+
+def _parts(folder: _Folder, room: int) -> list[tuple[_Folder, str]]:
+    """What to take out of a group, so that the rest of it is still one: folders and origins. At
+    most ``room`` groups more than before."""
+    pages, parts = folder.free[0], _all_parts(folder)
+    leaves_none = sum(count for count, _, _ in parts) == pages
+    if len(parts) - leaves_none > room:
+        least = max(_LEAST_PAGES, pages * _LEAST_SHARE)
+        parts = [one for one in parts[: max(room, 0)] if one[0] >= least]
+    return [(one, origin) for _, one, origin in parts]
+
+
+def _all_parts(folder: _Folder) -> list[tuple[int, _Folder, str]]:
+    """The largest first, with their pages."""
+    pages = folder.free[0]
+    folder, inner = _open(folder)
+    alone = _alone(folder, inner)
     has_same = len(alone) < len(inner)
     parts: list[tuple[int, _Folder, str]] = [(one.free[0], one, "") for one in alone]
     beside = sum(count for count, _ in folder.direct.values())
     if has_same or (len(folder.direct) > 1 and beside >= SPLIT_FROM):
         parts += [(count, folder, origin) for origin, (count, _) in folder.direct.items()]
     parts.sort(key=lambda one: (-one[0], one[1].path, one[2]))
-    leaves_none = sum(count for count, _, _ in parts) == pages
-    if len(parts) - leaves_none > room:
-        least = max(_LEAST_PAGES, pages * _LEAST_SHARE)
-        parts = [one for one in parts[: max(room, 0)] if one[0] >= least]
-    if len(parts) == 1 and leaves_none and parts[0][0] == pages:
+    if len(parts) == 1 and parts[0][0] == pages:
         return []  # the same group under another name
-    return [(one, origin) for _, one, origin in parts]
+    return parts
 
 
 def _is_few(count: int) -> bool:

@@ -308,6 +308,20 @@ def _school() -> Iterator[LabelledPage]:
         yield LabelledPage(f"{home}/{_slug(title)}", "link", title, "about")
 
 
+def _portal() -> Iterator[LabelledPage]:
+    """More folders of one size than there are groups, and a small one of another kind."""
+    home = "https://stadtteil-portal.example"
+    for n in range(110):
+        place = f"{_PLACES[n % 13]}-{_THINGS[n // 13]}"
+        for number in range(10):
+            title = f"{_THINGS[number]} in {place} {_EVENTS[n % 7]}"
+            url = f"{home}/{_slug(place)}/{_slug(title)}-{number}"
+            yield LabelledPage(url, "link", title, "article")
+    for number in range(8):
+        title = f"{_NAMES[number]} {_THINGS[number]}: alle Beiträge"
+        yield LabelledPage(f"{home}/zz-autor/{_slug(title)}", "link", title, "author")
+
+
 CASES: Final[dict[str, Case]] = {
     "wordpress": Case(
         list(_wordpress()),
@@ -332,4 +346,5 @@ CASES: Final[dict[str, Case]] = {
             Wish("alles außer Terminen und Personen", {"worksheet", "about", "menu", "report"}),
         ],
     ),
+    "portal": Case(list(_portal()), [Wish("alle Artikel", {"article"})]),
 }
