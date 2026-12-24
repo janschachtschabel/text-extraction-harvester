@@ -10,7 +10,7 @@ from starlette.testclient import TestClient
 from conftest import Clock
 from harvester.accounts.service import Language
 from harvester.db import Database
-from harvester.records.models import Record
+from harvester.records.models import Record, RecordText
 from harvester.sources.files import found_pages, read_table
 from harvester.sources.models import Page
 from harvester.ui.i18n import CATALOGUES
@@ -101,9 +101,8 @@ def test_a_page_with_its_text(
     assert texts["page_field.canonical_url"] in words
 
     with database.write() as session:
-        session.execute(
-            update(Record).values(content="a" * 200_001, warnings=["new_warning"], language=None)
-        )
+        session.execute(update(Record).values(warnings=["new_warning"], language=None))
+        session.execute(update(RecordText).values(content="a" * 200_001))
         failed = {"read_state": "failed", "error_code": "timeout"}
         session.execute(update(Page).values(**failed))
     words = text_of(client.get(path).text)
@@ -114,7 +113,8 @@ def test_a_page_with_its_text(
     assert "new_warning" in words
 
     with database.write() as session:
-        session.execute(update(Record).values(content="", title=None, page_data={}))
+        session.execute(update(Record).values(title=None, page_data={}))
+        session.execute(update(RecordText).values(content=""))
     assert texts["record.no_text"] in text_of(client.get(path).text)
     assert client.get(f"/sources/{school}/results/999").status_code == 404
     other = add_list(app, ["https://a.example/1"])

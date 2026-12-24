@@ -4,13 +4,13 @@ import asyncio
 from typing import Any
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from conftest import Clock
 from harvester.app import create_public_app
 from harvester.db import Database
 from harvester.queue.models import Run, Task
-from harvester.records.models import Record
+from harvester.records.models import Record, RecordText
 from harvester.records.service import (
     RecordCounts,
     RecordFilter,
@@ -81,6 +81,11 @@ def record(database: Database) -> Record:
         return session.scalars(select(Record)).one()
 
 
+def text(database: Database) -> str:
+    with database.read() as session:
+        return session.scalars(select(RecordText.content)).one()
+
+
 def page(database: Database, page_id: int = 1) -> Page:
     with database.read() as session:
         found = session.get(Page, page_id)
@@ -99,7 +104,7 @@ def test_the_first_reading(database: Database, clock: Clock, source_id: int) -> 
     one = record(database)
     assert (one.page_id, one.source_id, one.run_id) == (1, source_id, 1)
     assert (one.status, one.state, one.format) == ("new", "partial", "text")
-    assert (one.title, one.content, one.final_url) == ("Title", "Text", SITE + "x")
+    assert (one.title, text(database), one.final_url) == ("Title", "Text", SITE + "x")
     assert (one.page_data, one.warnings) == (metadata, ["w"])
     assert one.first_read_at == one.last_changed_at == one.last_checked_at == clock()
     seen = page(database)
@@ -122,7 +127,7 @@ def test_the_same_page_only_moves_the_check(
     store(database, clock, again)
 
     one = record(database)
-    assert (one.status, one.content, one.run_id) == ("unchanged", "One  two\n", 2)
+    assert (one.status, text(database), one.run_id) == ("unchanged", "One  two\n", 2)
     # What does not count as a change is fresh all the same.
     assert (one.page_data, one.final_url, one.warnings) == (second, SITE + "x", ["w"])
     assert (one.state, one.mode_used) == ("success", "browser")
@@ -161,7 +166,7 @@ def test_another_text_replaces_the_record(database: Database, clock: Clock, sour
 
     one = record(database)
     assert (one.id, one.status, one.run_id) == (before.id, "changed", 2)
-    assert (one.title, one.content, one.page_data) == ("Other", "New", {"title": "x"})
+    assert (one.title, text(database), one.page_data) == ("Other", "New", {"title": "x"})
     assert one.content_hash != before.content_hash
     assert (one.first_read_at, one.last_changed_at) == (began, clock())
 
@@ -176,7 +181,7 @@ def test_a_failure_keeps_the_record_and_marks_it_as_old(
     store(database, clock, bad("not_found"))
 
     after = records.get(1)
-    assert (after.content, after.status, after.last_checked_at) == (
+    assert (text(database), after.status, after.last_checked_at) == (
         "Text",
         "new",
         before.last_checked_at,
@@ -206,7 +211,7 @@ def test_a_much_shorter_partial_reading_counts_as_a_failure(
     store(database, clock, short(3))
 
     after = records.get(1)
-    assert (after.content, after.title, after.run_id) == ("Text", "Title", before.run_id)
+    assert (text(database), after.title, after.run_id) == ("Text", "Title", before.run_id)
     assert after.last_checked_at == before.last_checked_at
     assert (after.outdated, after.error_code) == (True, "content_too_short")
     assert page(database).read_state == "failed"
@@ -230,7 +235,7 @@ def test_a_success_may_be_much_shorter(database: Database, clock: Clock, source_
     store(database, clock, read(word_count=100))
     store(database, clock, read(word_count=1, content="Moved."))
 
-    assert record(database).content == "Moved."
+    assert text(database) == "Moved."
 
 
 def test_a_failure_without_a_record(database: Database, clock: Clock, source_id: int) -> None:
@@ -284,6 +289,20 @@ def test_the_app_stores_results(database: Database, secrets: SecretBox) -> None:
 
     assert app.state.dispatcher._ledger._handler is store_result
     assert isinstance(app.state.records, RecordService)
+
+
+def test_the_id_of_a_removed_record_is_not_used_again(
+    database: Database, clock: Clock, source_id: int
+) -> None:
+    store(database, clock, read())
+    first = record(database).id
+    with database.write() as session:
+        session.execute(delete(Record))
+        assert session.scalars(select(RecordText)).all() == []  # it goes with the record
+
+    store(database, clock, read())
+
+    assert record(database).id > first
 
 
 # Reading

@@ -7,12 +7,12 @@ from datetime import datetime
 from typing import Any, Final
 
 from fastapi import FastAPI
-from sqlalchemy import insert, select, update
+from sqlalchemy import select, update
 
 from harvester.db import Database
-from harvester.records.models import Record
 from harvester.sources.models import Discovery, Page
 from harvester.sources.service import FoundPage, SourceDraft, SourceService
+from sourcing import insert_records
 from ui.conftest import text_of
 
 SITE: Final = "https://school.example/"
@@ -76,8 +76,8 @@ def add_records(
     now, ids = clock(), page_ids(database, source_id)
     wanted = [ids[url] for url in urls]
     with database.write() as session:
-        session.execute(
-            insert(Record),
+        insert_records(
+            session,
             [
                 {
                     **{"page_id": page_id, "source_id": source_id, "status": "new"},

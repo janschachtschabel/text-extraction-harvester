@@ -147,6 +147,7 @@ def test_a_website_from_start_to_end(tools: Tools) -> None:
                     "discovery": "sitemap_first",
                     "apis": True,
                     "metadata": False,
+                    "cache": False,
                     "compliance": "enforce",
                 }
             ]

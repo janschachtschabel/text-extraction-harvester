@@ -207,7 +207,6 @@ def upgrade() -> None:
         sa.Column("first_read_at", sa.DateTime(), nullable=False),
         sa.Column("last_changed_at", sa.DateTime(), nullable=False),
         sa.Column("last_checked_at", sa.DateTime(), nullable=False),
-        sa.Column("content", sa.String(), nullable=False),
         sa.CheckConstraint("state IN ('success', 'partial')", name=op.f("ck_records_state")),
         sa.CheckConstraint(
             "status IN ('new', 'changed', 'unchanged')", name=op.f("ck_records_status")
@@ -226,8 +225,21 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_records")),
         sa.UniqueConstraint("page_id", name=op.f("uq_records_page_id")),
+        sqlite_autoincrement=True,
     )
     op.create_index(op.f("ix_records_source_id"), "records", ["source_id"])
+    op.create_table(
+        "record_texts",
+        sa.Column("record_id", sa.Integer(), nullable=False),
+        sa.Column("content", sa.String(), nullable=False),
+        sa.ForeignKeyConstraint(
+            ["record_id"],
+            ["records.id"],
+            name=op.f("fk_record_texts_record_id_records"),
+            ondelete="CASCADE",
+        ),
+        sa.PrimaryKeyConstraint("record_id", name=op.f("pk_record_texts")),
+    )
     for table, column, target in _REFERENCES:
         with op.batch_alter_table(table) as batch:
             batch.add_column(sa.Column(column, sa.Integer(), nullable=True))
@@ -247,5 +259,8 @@ def downgrade() -> None:
             batch.drop_index(op.f(f"ix_{table}_{column}"))
             batch.drop_constraint(op.f(f"fk_{table}_{column}_{target}"), type_="foreignkey")
             batch.drop_column(column)
-    for table in ("records", "selection_rules", "pages", "exports", "discoveries", "sources"):
+    for table in (
+        *("record_texts", "records", "selection_rules", "pages"),
+        *("exports", "discoveries", "sources"),
+    ):
         op.drop_table(table)

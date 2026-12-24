@@ -20,7 +20,7 @@ from threading import Event, Thread
 from typing import Any, BinaryIO, Final, Literal
 
 import structlog
-from sqlalchemy import ColumnElement, delete, func, select, update
+from sqlalchemy import ColumnElement, delete, func, literal, select, update
 from sqlalchemy.orm import Session
 
 from harvester.db import Database
@@ -36,7 +36,7 @@ from harvester.exports.writers import (
     write_zip,
 )
 from harvester.queue.models import Run
-from harvester.records.models import Record
+from harvester.records.models import Record, RecordText
 from harvester.records.service import TITLE, page_fields
 from harvester.sources.errors import SourceNotFoundError
 from harvester.sources.models import Page, Source
@@ -285,23 +285,27 @@ class ExportService:
                 count=len(page_ids),
                 columns=_columns(session, wanted),
             )
-            records = self._records(session, page_ids)
+            records = self._records(session, page_ids, with_text=options.content)
             _WRITERS[export.format](records, head, target, options)
         name = f"{slug(source.name) or 'export'}-{now:%Y-%m-%d}.{export.format}"
         return {"rows": len(page_ids), "file_name": name}
 
-    def _records(self, session: Session, page_ids: Sequence[int]) -> Iterator[ExportRecord]:
+    def _records(
+        self, session: Session, page_ids: Sequence[int], *, with_text: bool
+    ) -> Iterator[ExportRecord]:
+        content = RecordText.content if with_text else literal("")
         for start in range(0, len(page_ids), _CHUNK):
             if self._stopping.is_set():
                 raise _StoppedError
             query = (
-                select(Record, TITLE, Page.url, Page.first_seen_at, Page.extra)
+                select(Record, TITLE, Page.url, Page.first_seen_at, Page.extra, content)
                 .join_from(Record, Page)
+                .join(RecordText, RecordText.record_id == Record.id)
                 .where(Page.id.in_(page_ids[start : start + _CHUNK]))
                 .order_by(Page.id)
                 .execution_options(yield_per=20)  # a text can be large
             )
-            for record, title, url, first_seen_at, extra in session.execute(query):
+            for record, title, url, first_seen_at, extra, text in session.execute(query):
                 if shutil.disk_usage(self._folder).free < _KEEP_FREE:  # a text can be large
                     raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
                 yield ExportRecord(
@@ -314,7 +318,7 @@ class ExportService:
                     last_checked=_day(record.last_checked_at),
                     last_changed=_day(record.last_changed_at),
                     content_format=record.format,
-                    content=record.content,
+                    content=text,
                     language=record.language,
                     word_count=record.word_count,
                     page=page_fields(record.page_data),

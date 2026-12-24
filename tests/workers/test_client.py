@@ -162,6 +162,7 @@ def test_the_default_payload() -> None:
         "mode": "auto",
         "format": "markdown",
         "links": False,
+        "cache": False,  # else a page read again within an hour would be the old one
     }
 
 

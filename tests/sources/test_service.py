@@ -207,21 +207,19 @@ def test_the_cards(sources: SourceService, database: Database, site: int, clock:
 def add_record(database: Database, clock: Clock, source_id: int, page_id: int) -> None:
     now = clock()
     with database.write() as session:
-        session.add(
-            Record(
-                page_id=page_id,
-                source_id=source_id,
-                status="new",
-                state="success",
-                word_count=1,
-                format="text",
-                content_hash="",
-                first_read_at=now,
-                last_changed_at=now,
-                last_checked_at=now,
-                content="Text",
-            )
+        record = Record(
+            page_id=page_id,
+            source_id=source_id,
+            status="new",
+            state="success",
+            word_count=1,
+            format="text",
+            content_hash="",
+            first_read_at=now,
+            last_changed_at=now,
+            last_checked_at=now,
         )
+        session.add(record)
 
 
 def test_a_removal_that_breaks_off_goes_on(

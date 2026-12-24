@@ -92,6 +92,7 @@ class ExtractOptions(BaseModel):
             "mode": self.mode,
             "format": self.format,
             "links": self.links,
+            "cache": False,  # a reading shows the website as it is now
         }
         if self.languages:
             body["languages"] = list(self.languages)
@@ -139,6 +140,7 @@ class SiteOptions(BaseModel):
             "discovery": "sitemap_first",
             "apis": True,
             "metadata": False,
+            "cache": False,  # as in ``ExtractOptions.payload``
         }
         if self.contract or enforce:
             body["compliance"] = "ignore" if self.contract else "enforce"

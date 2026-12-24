@@ -1,4 +1,4 @@
-"""The table of the records."""
+"""The tables of the records."""
 
 from datetime import datetime
 from typing import Any
@@ -16,6 +16,8 @@ class Record(Base):
     __table_args__ = (
         CheckConstraint("status IN ('new', 'changed', 'unchanged')", name="status"),
         CheckConstraint("state IN ('success', 'partial')", name="state"),
+        # The id of a removed row is never used again, so nothing reaches another record by it.
+        {"sqlite_autoincrement": True},
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -37,4 +39,15 @@ class Record(Base):
     first_read_at: Mapped[datetime] = mapped_column(UtcDateTime)
     last_changed_at: Mapped[datetime] = mapped_column(UtcDateTime)
     last_checked_at: Mapped[datetime] = mapped_column(UtcDateTime)
-    content: Mapped[str] = mapped_column(String)  # the last one: SQLite reads through it
+
+
+class RecordText(Base):
+    """The text of a record. SQLite reads through a long value to the columns behind it, so it has
+    a table of its own, and the lists never touch it."""
+
+    __tablename__ = "record_texts"
+
+    record_id: Mapped[int] = mapped_column(
+        ForeignKey("records.id", ondelete="CASCADE"), primary_key=True
+    )
+    content: Mapped[str] = mapped_column(String)

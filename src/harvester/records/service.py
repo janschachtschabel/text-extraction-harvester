@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from harvester.db import Database, contains
 from harvester.queue.models import Run, Task
-from harvester.records.models import Record
+from harvester.records.models import Record, RecordText
 from harvester.sources.models import Page
 from harvester.workers.client import PageResult
 
@@ -89,7 +89,8 @@ def _store(session: Session, page: Page, run_id: int, result: PageResult, now: d
         "page_data": page_data,
         "last_checked_at": now,
     }
-    if known is not None and known.content_hash == content_hash:
+    is_same = known is not None and known.content_hash == content_hash
+    if is_same:
         values["status"] = "unchanged"
     else:
         options = session.scalars(select(Run.options).where(Run.id == run_id)).one()
@@ -101,16 +102,20 @@ def _store(session: Session, page: Page, run_id: int, result: PageResult, now: d
             "content_type": data.content_type,
             "content_hash": content_hash,
             "last_changed_at": now,
-            "content": content,
         }
     if known is None:
         first = {"page_id": page.id, "source_id": page.source_id, "first_read_at": now}
-        session.execute(insert(Record).values(values | first))
-    else:
-        session.execute(
-            update(Record).where(Record.id == known.id).values(values),
-            execution_options={"synchronize_session": False},
-        )
+        record_id = session.scalars(
+            insert(Record).values(values | first).returning(Record.id)
+        ).one()
+        session.execute(insert(RecordText).values(record_id=record_id, content=content))
+        return
+    changes = [update(Record).where(Record.id == known.id).values(values)]
+    if not is_same:
+        text = update(RecordText).where(RecordText.record_id == known.id)
+        changes.append(text.values(content=content))
+    for change in changes:
+        session.execute(change, execution_options={"synchronize_session": False})
 
 
 def _hash(content: str, title: str | None, page_data: Mapping[str, Any]) -> str:
@@ -223,12 +228,13 @@ class RecordService:
         return RecordPage(items, total, page, pages)
 
     def get(self, record_id: int) -> RecordView:
-        query = select(*_ROW, Record, Page.extra).join_from(Record, Page)
+        query = select(*_ROW, Record, Page.extra, RecordText.content).join_from(Record, Page)
+        query = query.join(RecordText, RecordText.record_id == Record.id)
         with self._database.read() as session:
             found = session.execute(query.where(Record.id == record_id)).one_or_none()
         if found is None:
             raise RecordNotFoundError
-        *row, record, extra = found
+        *row, record, extra, content = found
         values: dict[str, Any] = dict(zip(RecordRow.__dataclass_fields__, row, strict=True))
         for name in ("run_id", "final_url", "format", "content_type", "mode_used", "warnings"):
             values[name] = getattr(record, name)
@@ -236,7 +242,7 @@ class RecordService:
             **values,
             page=page_fields(record.page_data),
             imported=extra or {},
-            content=record.content,
+            content=content,
         )
 
     def counts(self, source_id: int) -> RecordCounts:

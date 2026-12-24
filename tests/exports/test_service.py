@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 import pytest
-from sqlalchemy import insert, update
+from sqlalchemy import update
 
 from conftest import Clock
 from harvester.app import create_public_app
@@ -23,7 +23,7 @@ from harvester.exports import service as module
 from harvester.exports.service import ExportNotFoundError, ExportService, ExportView
 from harvester.exports.writers import ExportOptions
 from harvester.queue.models import Run, Task
-from harvester.records.models import Record
+from harvester.records.models import RecordText
 from harvester.records.service import store_result
 from harvester.secrets import SecretBox
 from harvester.settings import Settings
@@ -31,7 +31,7 @@ from harvester.sources.errors import SourceNotFoundError
 from harvester.sources.service import FoundPage, SourceDraft, SourceService
 from processes import environment, running
 from queue_tools import bad, good
-from sourcing import add_users
+from sourcing import add_users, insert_records
 
 SITE = "https://example.org/"
 type MakeExports = Callable[[], ExportService]
@@ -56,8 +56,8 @@ def source_id(database: Database, clock: Clock, sources: SourceService) -> int:
 def add_records(database: Database, clock: Clock, source_id: int, pages: range) -> None:
     now = clock()
     with database.write() as session:
-        session.execute(
-            insert(Record),
+        insert_records(
+            session,
             [
                 {
                     **{"page_id": page_id, "source_id": source_id, "status": "new"},
@@ -240,7 +240,7 @@ def test_an_export_while_a_run_writes(
         page_id = next(left)
         add_records(database, clock, source_id, range(page_id, page_id + 1))
         with database.write() as session:
-            session.execute(update(Record).values(content=f"New {page_id}"))
+            session.execute(update(RecordText).values(content=f"New {page_id}"))
 
     on_every_piece(monkeypatch, write)
     document = json.loads(built(exports, source_id).read_bytes())
@@ -475,7 +475,7 @@ def test_the_memory_for_20_000_records(
     add_records(database, clock, source_id, range(5, 20_001))
     with database.write() as session:
         text = "".join(f"word{n} " for n in range(600))[:5000]
-        session.execute(update(Record).values(content=Record.title + text))
+        session.execute(update(RecordText).values(content="Title " + text))
     database.engine.dispose()
 
     done = subprocess.run(  # noqa: S603
