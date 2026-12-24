@@ -1,0 +1,9 @@
+{#- What the language model costs for so many pages, and where their texts go: `Offer`. -#}
+{% macro llm_cost(t, tn, num, about, offer, user) %}
+{% if not offer.has_prices %}{{ t("llm_offer.no_prices") }}{% if user.role == "admin" %} <a href="/llm">{{ t("llm_offer.to_prices") }}</a>{% endif %}
+{% elif offer.estimate %}{{ tn("llm_offer.cost", offer.pages, amount=about(offer.cost)) }}{% endif %}
+{% endmacro %}
+{#- For what only an admin can solve. #}
+{% macro llm_help(t, user, id="llm-help") %}
+{% if user.role == "admin" %}<a id="{{ id }}" href="/llm">{{ t("llm_offer.to_llm") }}</a>{% else %}{{ t("queue.tell_admin") }}{% endif %}
+{% endmacro %}

@@ -23,9 +23,10 @@ import pytest
 import uvicorn
 from fastapi import FastAPI
 from playwright.sync_api import Browser, Page, expect, sync_playwright
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from conftest import Clock
+from fakes import answers
 from fakes.llm import FakeLlm
 from fakes.site import FakePage, FakeSite
 from fakes.worker import FakeWorker, done, failed
@@ -34,9 +35,11 @@ from harvester.app import create_public_app
 from harvester.db import Database, create_db_engine, utcnow
 from harvester.llm.models import LlmJob
 from harvester.llm.profiles import ProfileData
+from harvester.llm.runner import LlmRunner
 from harvester.previews.models import Preview
 from harvester.queue.dispatcher import Dispatcher
 from harvester.queue.store import QueueStore
+from harvester.records.models import Record, RecordText
 from harvester.secrets import SecretBox
 from harvester.settings import Settings
 from harvester.sources.models import Page as PageRow
@@ -394,6 +397,21 @@ def served(app: FastAPI, dispatcher: Dispatcher | None = None) -> Iterator[str]:
     finally:
         server.should_exit = True
         thread.join(10)
+
+
+@contextlib.contextmanager
+def working(runner: LlmRunner) -> Iterator[None]:
+    """The runner of the language model at work, in a loop of its own."""
+    loop = asyncio.new_event_loop()
+    thread = threading.Thread(target=loop.run_forever, daemon=True)
+    thread.start()
+    loop.call_soon_threadsafe(runner.start)
+    try:
+        yield
+    finally:
+        asyncio.run_coroutine_threadsafe(runner.stop(), loop).result(20)
+        loop.call_soon_threadsafe(loop.stop)
+        thread.join(5)
 
 
 @pytest.fixture
@@ -1441,6 +1459,128 @@ def test_from_a_key_to_a_connected_model(
         look(page, "llm-remove")
         page.locator("#confirm-yes").click()
         expect(page.locator("#llm-1")).to_have_count(0)
+
+
+@pytest.fixture
+def thousand(app: FastAPI, database: Database, clock: Clock) -> Iterator[tuple[FastAPI, str, int]]:
+    """A list of 1,000 pages that have been read with a set that a model can fill."""
+    clock.time = utcnow()
+    app.state.accounts.complete_setup("jan", PASSWORD, None)
+    addresses = [f"{SITE}artikel/{n}" for n in range(1000)]
+    source_id = add_list(app, addresses, "Schule am See")
+    wlo = next(one for one in app.state.metadata.list_sets() if one.builtin_key == "wlo_base")
+    sources_of(app).change_metadata(source_id, SourceMetadata(wlo.id), 1)
+    add_records(database, clock, source_id, addresses)
+    with database.write() as session:
+        session.execute(update(Record).values(page_data={}, language="de"))
+        session.execute(update(RecordText).values(content=answers.TEXT))
+    compute(app)
+    with served(app) as origin:
+        yield app, origin, source_id
+
+
+@pytest.mark.parametrize(("language", "width"), [("de", 1440), ("en", 1440), ("de", 390)])
+def test_a_model_fills_the_fields(
+    chromium: Browser, thousand: tuple[FastAPI, str, int], language: Language, width: int
+) -> None:
+    """From the tick with its cost over a pause to the evidence of a value."""
+    app, origin, source_id = thousand
+    app.state.accounts.set_language(1, language)
+    base = f"{origin}/sources/{source_id}"
+
+    def text(key: str, **params: object) -> str:
+        return translate(language, key, **params)
+
+    with FakeLlm() as llm, browsing(chromium, language, width) as page:
+        llm.reply = answers.everything
+        enter(page, app, origin)
+        page.goto(f"{base}/metadata")
+        expect(page.locator("#ai")).to_contain_text(text("llm_choice.not_connected"))
+        look(page, "ai-not-connected")
+        app.state.llm_profiles.create(ProfileData("OpenAI", base_url=llm.url), llm.key)
+
+        page.reload()
+        expect(page.locator("#llm_cap")).to_be_hidden()
+        look(page, "ai-choice")
+        page.check("#llm")
+        expect(page.locator("#llm_cap")).to_be_visible()
+        look(page, "ai-chosen")
+        page.fill("#llm_cap", "0")
+        page.click("#metadata-save")
+        expect(page.locator("#llm_cap-problem")).to_be_visible()
+        look(page, "ai-cap-problem")
+        page.fill("#llm_cap", "0,02")
+        page.click("#metadata-save")
+        look(page, "ai-saved")
+        page.goto(f"{base}/start?which=all")
+        expect(page.locator("#ai-estimate")).to_be_visible()
+        look(page, "ai-estimate")
+
+        page.goto(f"{base}/recompute")
+        look(page, "ai-recompute")
+        page.click("#recompute-start")
+        expect(page.locator("#ai-1 progress")).to_be_visible()
+        look(page, "ai-running")
+        ai_runner = app.state.llm_runner
+        with working(ai_runner):
+            expect(page.locator("#ai-1-cap")).to_be_visible(timeout=60_000)
+            look(page, "ai-cap-reached")
+            page.goto(f"{base}/results")
+            expect(page.locator("#live-ai-line")).to_contain_text(text("llm_line.paused"))
+            look(page, "ai-results")
+            page.goto(origin)
+            expect(page.locator("#attention")).to_contain_text("Schule am See")
+            look(page, "ai-start")
+            page.locator("#attention a").click()
+            page.fill("#ai-1-cap", "0,03")
+            page.click("#ai-1-resume")
+            expect(page.locator("#ai-1-pause")).to_be_visible()
+            expect(page.locator("#ai-1-cap")).to_be_visible(timeout=60_000)
+            page.click("#ai-1-stop")
+            expect(page.locator("#confirm")).to_be_visible()
+            look(page, "ai-stop")
+            page.locator("#confirm-yes").click()
+            expect(page.locator("#ai-1 .pill")).to_have_text(text("llm_job_state.stopped"))
+        page.locator("#ai-1-more summary").click()
+        look(page, "ai-figures")
+
+        compute(app)
+        page.goto(f"{base}/results?origin=llm&column=ccm:taxonid&column=ccm:commonlicense_key")
+        look(page, "ai-results-filtered")
+        page.locator("#records table a").first.click()
+        expect(page.locator("[id='field-ccm:commonlicense_key'] .origin-llm")).to_be_visible()
+        look(page, "ai-record")
+        page.locator("[id='to-ccm:commonlicense_key']").click()
+        expect(page.locator("mark:target")).to_be_in_viewport()
+        page.click("#ask-again")
+        expect(page.locator("#ask")).to_contain_text(text("record_ai.answered"))
+        look(page, "ai-asked-again")
+
+
+def test_a_model_fills_without_a_script(
+    chromium: Browser, thousand: tuple[FastAPI, str, int]
+) -> None:
+    app, origin, source_id = thousand
+    base = f"{origin}/sources/{source_id}"
+    with FakeLlm() as llm, browsing(chromium, "de", java_script_enabled=False) as page:
+        app.state.llm_profiles.create(ProfileData("OpenAI", base_url=llm.url), llm.key)
+        enter(page, app, origin)
+        page.goto(f"{base}/metadata")
+        page.check("#llm")
+        page.fill("#llm_cap", "2,50")
+        page.click("#metadata-save")
+        page.goto(f"{base}/recompute")
+        page.check("#how-all")
+        page.click("#recompute-start")
+        page.click("#ai-1-pause")
+        page.click("#ai-1-resume")
+        page.click("#ai-1-stop")
+        page.click("main button")
+        expect(page.locator("#ai-1 .pill")).to_have_text("Beendet")
+        page.goto(f"{base}/results")
+        page.locator("#records table a").first.click()
+        page.click("#ask-again")
+        expect(page.locator("#ask")).to_contain_text("KI liest diese Seite gerade.")
 
 
 def test_a_model_without_a_script(chromium: Browser, still: tuple[FastAPI, str]) -> None:

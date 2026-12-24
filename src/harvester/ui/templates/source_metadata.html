@@ -1,11 +1,12 @@
 {#- Which metadata the pages get. ``step``: on the way to a new source, else a tab. -#}
 {% from "_metadata_news.html" import metadata_news %}
-{% if saved %}<p class="notice notice-good" role="status">{{ t("saved.title") }}</p>{% endif %}
-{{ metadata_news(t, tn, source.id, news) }}
+{% if saved %}<div class="notice notice-good" role="status"><p>{{ t("saved.title") }}{% if source.llm_enabled and card.read and offer.state == "ready" %} {{ t("source_metadata.llm_next") }} <a id="ai-now" href="/sources/{{ source.id }}/recompute">{{ t("source_metadata.llm_now") }}</a>{% endif %}</p></div>{% endif %}
+{{ metadata_news(t, tn, source, news) }}
 {% if source.contract and user.role != "admin" %}
 <section class="card" aria-labelledby="set-title">
   <h2 id="set-title">{{ t("source_metadata.title") }}</h2>
   {% for one in sets if one.chosen %}<p><strong>{{ one.name }}</strong><br>{{ one.text }}</p>{% endfor %}
+  <p>{{ t("source_metadata.llm_on") if source.llm_enabled else t("source_metadata.llm_off") }}</p>
   <p class="notice notice-warn">{{ t("source_metadata.contract") }}</p>
   {% if step %}<p class="card-action"><a class="button" href="/sources/{{ source.id }}/start">{{ t("source_metadata.next") }}</a></p>{% endif %}
 </section>
@@ -28,7 +29,7 @@
       {% endfor %}
     </fieldset>
     <p data-without-script><button class="secondary" name="action" value="show">{{ t("source_metadata.show_fields") }}</button></p>
-    <p class="muted">{{ t("source_metadata.llm_later") }} <a href="/metadata">{{ t("source_metadata.to_sets") }}</a></p>
+    <p class="muted"><a href="/metadata">{{ t("source_metadata.to_sets") }}</a></p>
     <div class="live" id="live-fields" tabindex="-1" data-live hx-target="#live-fields" hx-swap="innerHTML" hx-sync="#live-fields:queue all">
     {% include "_source_metadata_fields.html" %}
     </div>

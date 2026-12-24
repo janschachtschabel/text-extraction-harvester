@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Final, get_args
+from typing import Any, Final, Literal, get_args
 from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter
@@ -35,8 +35,9 @@ from harvester.ui.forms import (
 )
 from harvester.ui.i18n import translate
 from harvester.ui.lists import Place, other_rows, pager_of, place_of
+from harvester.ui.llm_words import line_values
 from harvester.ui.metadata_words import metadata_of
-from harvester.ui.record_metadata import shown_metadata, value_texts
+from harvester.ui.record_metadata import evidence_in, record_ai, shown_metadata, value_texts
 from harvester.ui.routes_previews import preview_values, previews_of
 from harvester.ui.session import CurrentUser, base_url, for_live_part, language_of, see_other
 from harvester.ui.source_page import (
@@ -61,6 +62,9 @@ FORMATS: Final[tuple[ExportFormat, ...]] = ("csv", "json", "jsonl", "zip")
 STATUSES: Final[tuple[RecordStatus, ...]] = get_args(RecordStatus.__value__)
 STATES: Final[tuple[RecordState, ...]] = get_args(RecordState.__value__)
 VALUE_ORIGINS: Final[tuple[ValueOrigin, ...]] = (*ORIGINS, "manual")
+LLM_STATES: Final[tuple[Literal["waiting", "failed"], ...]] = ("waiting", "failed")
+# What came of asking the model again without a call; texts `record_ai.<note>`.
+_ASK_NOTES: Final = frozenset({"answered", "full", "no_profile"})
 
 
 def exports_of(request: Request) -> ExportService:
@@ -110,13 +114,17 @@ class Query:
     @property
     def filters_set(self) -> int:
         some = self.filter
-        values = (some.text, some.status, some.state, some.missing, some.origin, some.field_value)
+        values = (
+            *(some.text, some.status, some.state, some.missing, some.origin, some.field_value),
+            some.llm,
+        )
         return sum(value is not None for value in values)
 
     def path(self, part: str = "", *, page: int = 1) -> str:
         values: dict[str, Any] = {
             **{"text": self.filter.text, "status": self.filter.status, "state": self.filter.state},
             **{"missing": self.filter.missing, "origin": self.filter.origin},
+            "ai": self.filter.llm,
             **{"field": self.value and self.field, "value": self.value},
             "column": self.columns,
             "page": page if page > 1 else None,
@@ -145,6 +153,7 @@ def _query(request: Request, source_id: int, fields: Mapping[str, FieldDef]) -> 
             missing=missing if missing in fields else None,
             origin=next((one for one in VALUE_ORIGINS if one == values.get("origin")), None),
             field_value=wanted,
+            llm=next((one for one in LLM_STATES if one == values.get("ai")), None),
         ),
         place_of(request, values),
         [one for one in dict.fromkeys(columns) if one in fields][:_MOST_COLUMNS],
@@ -234,6 +243,7 @@ def _record_values(
         "query": query,
         "pager": pager_of(records, rows, lambda page: query.path(page=page), card="records"),
         "reading": card.last_run is not None and card.last_run.state == "active",
+        "llm_working": line_values(request, card.source)["llm_working"],
         "columns": columns,
         "cells": _cells(request, records.items, columns, known),
         "pictures": _pictures(request, records.items, fields.values(), known),
@@ -262,12 +272,13 @@ def _results_page(request: Request, source_id: int, problem: Problem | None = No
     ):
         return elsewhere
     values |= _record_values(request, query, fields) | _file_values(request, source_id)
-    values |= preview_values(request, values["source"])
+    values |= preview_values(request, values["source"]) | line_values(request, values["source"])
     values |= {
         "formats": FORMATS,
         "statuses": STATUSES,
         "states": STATES,
         "origins": VALUE_ORIGINS,
+        "llm_states": LLM_STATES,
         "groups": groups,
         "vocabulary_groups": [
             FieldGroup(group.title, some)
@@ -322,13 +333,6 @@ def result_words(request: Request, _user: CurrentUser, source_id: RowId) -> Resp
     return render(request, "_result_words.html", values=words)
 
 
-@router.post("/sources/{source_id}/recompute")
-def recompute(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
-    """Have the metadata of a changed set computed again."""
-    runner_of(request).recompute(source_id)
-    return see_other(f"/sources/{source_id}/results#records")
-
-
 # One page
 
 
@@ -346,17 +350,22 @@ def _record_page(
     raw: Any = None,
     problem: Problem | None = None,
 ) -> Response:
+    source, shown = sources_of(request).get(record.source_id), record.content[:_MOST_SHOWN]
+    evidence = evidence_in(shown, record)
+    note = request.query_params.get("note")
     values: dict[str, Any] = {
         "record": record,
-        "source": sources_of(request).get(record.source_id),
-        "shown": shown_metadata(request, record, edit, raw),
+        "source": source,
+        "shown": shown_metadata(request, record, edit, raw, evidence.places),
+        "ai": record_ai(request, record, source),
+        "ask_note": note if note in _ASK_NOTES else None,
         "edit": edit,
         "path": f"/sources/{record.source_id}/results/{record.id}",
     }
     if for_live_part(request):
         return render(request, "_record_metadata.html", **values)
     values |= {
-        "content": record.content[:_MOST_SHOWN],
+        "content": evidence.parts,
         "cut": len(record.content) > _MOST_SHOWN,
     }
     return render(request, "record.html", problem=problem, **values)
@@ -426,8 +435,10 @@ def order_file(request: Request, user: CurrentUser, source_id: RowId, form: Sent
         vocabulary="values" if form["vocabulary"] == "values" else "labels",
         language=language_of(request),
         origins=form["origins"] == "on",
+        evidence=form["evidence"] == "on",
         headings="keys" if form["headings"] == "keys" else "names",
         origin_word=translate(language_of(request), "files.origin_word"),
+        evidence_word=translate(language_of(request), "files.evidence_word"),
         base_url=base_url(request),
     )
     exports_of(request).begin(source_id, format_, options, user.id)

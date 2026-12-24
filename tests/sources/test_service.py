@@ -5,6 +5,7 @@ import time
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from datetime import timedelta
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -12,12 +13,15 @@ from sqlalchemy import select, update
 
 from conftest import Clock, in_parallel
 from harvester.db import Database
+from harvester.llm.errors import ProfileNotFoundError
+from harvester.llm.profiles import ProfileData, ProfileService
 from harvester.metadata.definition import parse_definition
 from harvester.metadata.errors import ExtensionNotFoundError, SetNotFoundError
 from harvester.metadata.service import MetadataService
 from harvester.queue.models import Run, Task
 from harvester.queue.store import QueueStore
 from harvester.records.models import Record
+from harvester.secrets import SecretBox
 from harvester.sources import service as module
 from harvester.sources.errors import (
     AdminNeededError,
@@ -34,6 +38,7 @@ from harvester.sources.service import (
     FoundPage,
     PageFilter,
     SourceDraft,
+    SourceLlm,
     SourceMetadata,
     SourceService,
 )
@@ -1037,3 +1042,35 @@ def test_the_metadata_of_a_source_have_the_rights_of_its_settings(
         sources.change_metadata(site, SourceMetadata(), ANNA)
     with pytest.raises(SourceNotFoundError):
         sources.change_metadata(99, SourceMetadata(), ANNA)
+
+
+def test_the_language_model_of_a_source(
+    sources: SourceService, database: Database, secrets: SecretBox, clock: Clock, site: int
+) -> None:
+    view = sources.get(site)
+    assert (view.llm_enabled, view.llm_profile_id, view.llm_cap) == (False, None, None)
+    profiles = ProfileService(database, secrets, clock)
+    profile = profiles.create(ProfileData("One"), "sk-1").id
+    chosen, metadata = SourceLlm(True, profile, Decimal("0.5")), SourceMetadata()
+    seen = sources.metadata_mark(site)
+    sources.change_metadata(site, metadata, BEN, llm=chosen, seen=seen)
+    view = sources.get(site)
+    assert (view.llm_enabled, view.llm_profile_id, view.llm_cap) == (True, profile, Decimal("0.5"))
+    with pytest.raises(SourceChangedError):  # somebody else had the page before that
+        sources.change_metadata(site, metadata, ANNA, llm=SourceLlm(False, None, None), seen=seen)
+    sources.change_metadata(site, metadata, BEN)  # says nothing about it
+    assert sources.get(site) == view
+
+    for cap in ("0", "-1", "100001"):
+        with pytest.raises(SourceInputError) as error:
+            sources.change_metadata(site, metadata, BEN, llm=SourceLlm(True, None, Decimal(cap)))
+        assert error.value.problem == "llm_cap_invalid"
+    with pytest.raises(ProfileNotFoundError):
+        sources.change_metadata(site, metadata, BEN, llm=SourceLlm(True, 99, None))
+    assert sources.get(site) == view
+
+    sources.update(site, replace(WEBSITE, contract=True, contract_note="Mail"), ANNA)
+    with pytest.raises(AdminNeededError):
+        sources.change_metadata(site, metadata, BEN, llm=SourceLlm(True, None, None))
+    sources.change_metadata(site, metadata, ANNA, llm=SourceLlm(True, None, None))
+    assert sources.get(site).llm_cap is None

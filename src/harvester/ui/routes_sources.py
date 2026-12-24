@@ -43,6 +43,7 @@ from harvester.ui.forms import (
 )
 from harvester.ui.i18n import translate
 from harvester.ui.lists import Place, other_rows, pager_of, place_of, sheet_of
+from harvester.ui.llm_words import job_values, offer_of
 from harvester.ui.removals import begin_removal
 from harvester.ui.routes_queue import run_cards, runs_of
 from harvester.ui.routes_selection import pages_page
@@ -81,6 +82,7 @@ _FIELDS: Final[dict[InputProblem, str]] = {
     "contract_note_missing": "contract_note",
     "pages_per_minute_range": "pages_per_minute",
     "pages_at_once_range": "pages_at_once",
+    "llm_cap_invalid": "llm_cap",
 }
 _LIMITS: Final = {
     "most_pages": MAX_PAGES,
@@ -496,6 +498,8 @@ def _start_page(
             # Without its fields the form is that of a user, who cannot change it.
             contract=form["contract"] == "on" if form["mode"] else card.source.contract,
         ),
+        "offer": offer_of(request, card.source, pages) if card.source.llm_enabled else None,
+        "read_again": pages > values["fresh"],
     }
     if for_live_part(request):
         return render(request, "_estimate.html", **values)
@@ -550,11 +554,17 @@ def _run_values(request: Request, source_id: int) -> dict[str, Any]:
     return run_cards(*runs, f"/sources/{source_id}/runs")
 
 
+def runs_page(request: Request, source_id: int, problem: Problem | None = None) -> Response:
+    values = head_values(request, source_id, "runs") | _run_values(request, source_id)
+    values |= job_values(request, values["source"])
+    values["reading_already"] = request.query_params.get("note") == "reading"
+    values["asked_already"] = request.query_params.get("note") == "asked"
+    return source_page(request, "source_runs.html", values, problem)
+
+
 @router.get("/sources/{source_id}/runs")
 def source_runs(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
-    values = head_values(request, source_id, "runs") | _run_values(request, source_id)
-    values["reading_already"] = request.query_params.get("note") == "reading"
-    return source_page(request, "source_runs.html", values)
+    return runs_page(request, source_id)
 
 
 @router.get("/sources/{source_id}/runs/live")

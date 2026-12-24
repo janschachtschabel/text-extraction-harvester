@@ -11,7 +11,7 @@ import re
 import shutil
 import unicodedata
 import zipfile
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -41,6 +41,8 @@ class ExportOptions:
     # What a CSV file calls the fields: as people do, in the ``language``, or by their keys.
     headings: Literal["names", "keys"] = "names"
     origin_word: str = "Herkunft"  # in the ``language``, for the headings with names
+    evidence: bool = False  # with the words of the page that prove a value of the LLM
+    evidence_word: str = "Beleg"  # as ``origin_word``
     base_url: str = ""  # of this service, before the address of a preview
 
 
@@ -57,6 +59,7 @@ class ExportHead:
     fields: Sequence[str]
     columns: Sequence[str]
     names: Mapping[str, Label] = field(default_factory=dict)  # of the fields, as far as known
+    quoted: Collection[str] = ()  # the fields that may have evidence
 
 
 @dataclass(frozen=True)
@@ -99,6 +102,9 @@ def _as_dict(record: ExportRecord, fields: Iterable[str], options: ExportOptions
             key: {"origin": one.origin} | ({"detail": one.detail} if one.detail else {})
             for key, one in values.items()
         }
+    if options.evidence:
+        quotes = {key: one.evidence for key, one in values.items() if one.evidence}
+        entry["evidence"] = quotes
     entry["labels"] = {key: one.shown(options.language) for key, one in values.items() if one.label}
     return entry | {"page": record.page, "import": record.imported}
 
@@ -150,15 +156,19 @@ def write_csv(
         labels = (head.names.get(key, Label()).get(options.language) or key for key in head.fields)
         names = [_free(" ".join(label.split()), taken, " ") for label in labels]
         origins = [f"{name} ({options.origin_word})" for name in names]
+        evidence = [f"{name} ({options.evidence_word})" for name in names]
         between = " "
     else:
         names = [_free(key, taken) for key in head.fields]
         origins = [f"{name}__origin" for name in names]
+        evidence = [f"{name}__evidence" for name in names]
         between = "_"
-    if options.origins:
-        origins = [_free(name, taken, between) for name in origins]
-        names = [name for pair in zip(names, origins, strict=True) for name in pair]
-    table.writerow([_cell(name) for name in fields + names + after])
+    headings: list[str] = []
+    for key, name, origin, quote in zip(head.fields, names, origins, evidence, strict=True):
+        headings.append(name)
+        headings += [_free(origin, taken, between)] if options.origins else []
+        headings += [_free(quote, taken, between)] if _is_quoted(key, head, options) else []
+    table.writerow([_cell(name) for name in fields + headings + after])
     for record in records:
         values = [getattr(record, name) for name in fields]
         for key in head.fields:
@@ -169,9 +179,15 @@ def write_csv(
             values.append(shown)
             if options.origins:
                 values.append(one and one.origin)
+            if _is_quoted(key, head, options):
+                values.append(one and one.evidence)
         values += [record.page[name] for name in PAGE_FIELDS]
         values += [record.imported.get(column) for column in head.columns]
         table.writerow([_cell(value) for value in values])
+
+
+def _is_quoted(key: str, head: ExportHead, options: ExportOptions) -> bool:
+    return options.evidence and key in head.quoted
 
 
 def _free(name: str, taken: set[str], between: str = "_") -> str:

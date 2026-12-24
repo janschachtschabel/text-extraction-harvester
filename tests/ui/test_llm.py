@@ -334,7 +334,7 @@ def test_a_profile_in_use_stays(
     ("costs", "words"),
     [
         (["1.2", "0.03"], "Cost this month 1.23 USD 6 pages, 2,000 tokens read, 200 written"),
-        (["0.001"], "less than 0.01 USD 3 pages"),
+        (["0.001"], "less than 1 cent 3 pages"),
         ([None], "unknown, since the prices are missing 3 pages"),
         ([None, "2"], "at least 2.00 USD"),
     ],

@@ -1,0 +1,4 @@
+{#- The sources for which the language model works right now, in one sentence. -#}
+{% macro llm_working(t, tn, open) %}
+{% if open.working %}<p>{{ t("llm_open.working") }} {% for name, id in open.working %}<a href="/sources/{{ id }}/runs#ai">{{ name }}</a>{{ ", " if not loop.last }}{% endfor %}{% if open.more_working %} {{ tn("sets.more_names", open.more_working) }}{% endif %}</p>{% endif %}
+{% endmacro %}

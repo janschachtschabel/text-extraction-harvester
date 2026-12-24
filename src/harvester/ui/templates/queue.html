@@ -1,5 +1,6 @@
 {% extends "frame.html" %}
 {% from "fields.html" import form_problem %}
+{% from "_llm_open.html" import llm_working %}
 {% block title %}{{ t("nav.queue") }}{% endblock %}
 {% block heading %}{{ t("nav.queue") }}{% endblock %}
 {% block content %}
@@ -7,6 +8,7 @@
 {{ form_problem(problem) }}
 <p class="notice notice-warn" data-stale hidden>{{ t("live.stale") }}</p>
 <p class="visually-hidden" role="status" id="live-status"></p>
+{{ llm_working(t, tn, open_jobs) }}
 {% if all_runs %}
 {% include "_queue_content.html" %}
 {% else %}

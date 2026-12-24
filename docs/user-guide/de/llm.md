@@ -1,0 +1,84 @@
+# Leere Felder mit KI füllen
+
+English: [Fill empty fields with AI](../en/llm.md)
+
+Viele Seiten sagen nicht, zu welchem Fach sie gehören oder worum es kurz gesagt geht. Künstliche
+Intelligenz (KI) liest den Text der Seite und füllt solche Felder. Sie ist zuerst ausgeschaltet: Du
+schaltest sie bei jeder Quelle selbst ein, denn sie kostet etwas.
+
+## Eine KI verbinden
+
+Das macht ein Admin, einmal für alle. Du brauchst einen Schlüssel von OpenAI oder von einem anderen
+Anbieter mit der gleichen Schnittstelle. Auch ein eigener Server geht.
+
+1. Öffne oben „KI“ und drücke „KI verbinden“.
+2. Trage den Schlüssel ein und drücke „Verbindung testen“.
+3. Klappt der Test, drücke „Speichern“.
+
+Die Preise des Modells stehen unter „Preise“. Prüfe sie beim Anbieter: Nur mit richtigen Preisen
+stimmen die Schätzung und die Grenze.
+
+## Einschalten
+
+1. Wähle bei der Quelle unter „Metadaten“ das Set „WLO Basis“ oder ein eigenes.
+2. Setze den Haken bei „Leere Felder mit KI füllen“. Daneben steht, was es etwa kostet und an welche
+   Adresse die Texte der Seiten gehen.
+3. Trage ein, was du höchstens ausgeben willst. Vorgegeben sind 5 USD.
+
+Beim Start siehst du Kosten und Grenze noch einmal. Sind die Seiten schon gelesen, drücke „Auch bei
+den schon gelesenen“ oder später „Neu berechnen“.
+
+## Was die KI darf
+
+- Sie füllt nur leere Felder. Was deine Liste, die Seite oder du selbst sagst, geht vor.
+- Bei Feldern mit einer Liste wählt sie nur daraus.
+- Lizenz und Autor übernimmt der Harvester nur mit einem Beleg: dem Satz der Seite, in dem es steht.
+  Drücke bei der Seite „Im Text zeigen“, um ihn zu lesen.
+
+KI kann sich irren. Alle ihre Werte haben die Herkunft „KI“, und du findest sie unter „Ergebnisse“ mit
+„Nach Metadaten filtern“. Sieh dir einige an und korrigiere, was nicht stimmt.
+
+## Kosten und Grenze
+
+Unter „Vorgänge“ siehst du, wie weit die KI ist, was sie bisher gekostet hat und wie viele Felder sie
+im Schnitt füllt. Unter „Genaue Zahlen“ stehen auch die Kosten für 1.000 Seiten. Lies zuerst etwa 100
+Seiten: Dann weißt du, was der Rest kostet und ob dir das Ergebnis gefällt.
+
+Die Schätzung vor dem Start ist ungefähr. Nach den ersten Antworten rechnet sie mit deinen echten
+Zahlen.
+
+- Die Grenze gilt jedes Mal, wenn du lesen oder neu berechnen lässt.
+- Eine unveränderte Seite fragt der Harvester mit denselben Einstellungen kein zweites Mal.
+- Was ein Anbieter berechnet, steht am Ende auf seiner Rechnung. Bricht eine Verbindung ab oder dauert
+  eine Antwort zu lange, kann er sie trotzdem berechnen. Der Harvester erfährt davon nichts und zählt
+  sie nicht mit. Setze deshalb auch beim Anbieter eine Grenze.
+
+## Wenn die KI anhält
+
+Sie sagt immer, warum, bei der Quelle und auf der Startseite. Was sie schon gefüllt hat, bleibt.
+
+| Grund | Was hilft |
+|---|---|
+| Deine Grenze ist erreicht | Trage eine höhere ein und drücke „Fortsetzen“, oder drücke „Beenden“ |
+| Das Guthaben ist aufgebraucht | Ein Admin lädt es beim Anbieter auf. Drücke dann „Fortsetzen“ |
+| Der Schlüssel wird nicht angenommen | Ein Admin trägt ihn unter „KI“ neu ein |
+| Der Anbieter hat einen Fehler oder ist nicht zu erreichen | Warte ein paar Minuten und drücke „Fortsetzen“ |
+| Viele Antworten waren unbrauchbar | Ein Admin wählt unter „KI“ ein anderes Modell |
+
+## Neu berechnen
+
+Hast du ein Set oder die Einstellungen geändert, wählst du unter „Neu berechnen“:
+
+- **Leere Felder:** KI liest nur Seiten, bei denen etwas fehlt.
+- **Alles neu:** KI liest alle Seiten, die sie mit den jetzigen Einstellungen noch nicht gelesen hat.
+- **Nur ohne KI:** Das kostet nichts.
+
+Vorher siehst du, wie viele Anfragen es sind und was sie etwa kosten. Für eine einzelne Seite gibt es
+beim Ergebnis „Mit KI neu lesen“.
+
+## Datenschutz
+
+Der Text und die Angaben jeder Seite gehen an die Adresse, die beim Haken steht, und nirgends sonst
+hin. Schalte KI nicht ein, wenn die Seiten nicht dorthin dürfen, etwa weil sie persönliche Daten
+enthalten. Der Schlüssel ist verschlüsselt gespeichert und erscheint auf keiner Seite und in keiner
+Datei.

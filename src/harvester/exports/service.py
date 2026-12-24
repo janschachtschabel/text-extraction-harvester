@@ -308,6 +308,7 @@ class ExportService:
                 fields=_fields(session, wanted, chosen, source.extension),
                 columns=_columns(session, wanted),
                 names=_names(session, chosen),
+                quoted=_quoted(session, wanted) if options.evidence else (),
             )
             records = self._records(session, page_ids, options)
             _WRITERS[export.format](records, head, target, options)
@@ -404,6 +405,14 @@ def _fields(
     every = (*definition.fields, *(one for more in definition.extensions for one in more.fields))
     known = dict.fromkeys(one.key for one in every if one.key in found | always)
     return [*known, *sorted(found - known.keys())]
+
+
+def _quoted(session: Session, wanted: Sequence[ColumnElement[bool]]) -> set[str]:
+    """The keys of the fields that have evidence in at least one record."""
+    entry = func.json_each(RecordMetadata.values).table_valued("key", "value")
+    query = select(entry.c.key).distinct().select_from(RecordMetadata).join(Record).join(Page)
+    has_some = func.json_extract(entry.c.value, "$.evidence").is_not(None)
+    return set(session.scalars(query.join(entry, true()).where(*wanted, has_some)))
 
 
 def _names(session: Session, chosen: MetadataSet) -> dict[str, Label]:

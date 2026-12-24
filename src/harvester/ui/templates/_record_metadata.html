@@ -22,14 +22,22 @@
 </form>
 {% endmacro %}
 {% macro edit_link(one, text) %}<a class="edit-link" id="edit-{{ one.key }}" href="{{ path }}?{{ {'edit': one.key} | urlencode }}#field-{{ one.key | urlencode }}">{{ text }}<span class="visually-hidden"> ({{ one.label }})</span></a>{% endmacro %}
-{% if record.metadata.due and not edit %}
+{% if (record.metadata.due or ai and ai.is_waiting and not ai.pause) and not edit %}
 <div hidden data-poll hx-get="{{ path }}" hx-target="#live-metadata" hx-trigger="every 2s, refresh"></div>
 {% endif %}
 <section class="card known" aria-labelledby="known-title">
   <h2 id="known-title">{{ t("record_meta.title") }}</h2>
-  <p class="muted">{{ t("record_meta.set", name=shown.set_name, number=num(shown.version)) }}</p>
+  <p class="muted">{{ t("record_meta.set", name=shown.set_name, number=num(shown.version)) }}{% if shown.model %} · {{ t("record_meta.model", name=shown.model) }}{% endif %}</p>
   {% if record.metadata.due %}<p class="notice" role="status">{{ t("record_meta.due") }}</p>
   {% elif record.metadata.stale %}<p class="notice notice-warn">{{ t("record_meta.stale") }} <a href="/sources/{{ record.source_id }}/results">{{ t("record_meta.to_results") }}</a></p>{% endif %}
+  {% if ai %}
+  <div class="record-ai" id="ask">
+    {% if ask_note %}<p class="notice" role="status">{{ t("record_ai." ~ ask_note) }}</p>{% endif %}
+    {% if ai.is_waiting %}<p role="status">{{ t("record_ai.paused") if ai.pause else t("record_ai.waiting") }} <a id="ask-job" href="/sources/{{ record.source_id }}/runs#ai">{{ t("llm_line.to_job") }}</a></p>
+    {% elif ai.failure %}<p class="field-problem">{{ t("record_ai.failed") }} {{ ai.failure }}</p>{% endif %}
+    {% if ai.may_ask and not ask_note %}<form method="post" action="{{ path }}/ask"><button class="secondary small" id="ask-again" aria-describedby="ask-hint">{{ t("record_ai.ask") }}</button> <span class="hint" id="ask-hint">{{ t("record_ai.hint", host=ai.host) }}</span></form>{% endif %}
+  </div>
+  {% endif %}
   {% for group in shown.groups %}
   {% if group.title %}<h3>{{ group.title }}</h3>{% endif %}
   <dl class="values">
@@ -48,6 +56,7 @@
           {% if one.at %}<span>{{ one.by or t("record_meta.somebody") }}, {{ when(one.at) }}</span>{% elif one.detail %}<span>{{ one.detail }}</span>{% endif %}
           {{ edit_link(one, t("record_meta.correct")) }}</div>
         {% elif one.required %}<p><span class="pill pill-warn">{{ t("record_meta.needed") }}</span></p>{% endif %}
+        {% if one.evidence %}<p class="evidence">{{ t("record_meta.evidence") }} <q>{{ one.evidence | truncate(300) }}</q>{% if one.evidence_at %} <a id="to-{{ one.key }}" href="{{ path }}#{{ one.evidence_at }}">{{ t("record_meta.evidence_show") }}<span class="visually-hidden"> ({{ one.label }})</span></a>{% endif %}</p>{% endif %}
         {% if one.note %}<p class="record-note">{{ t("record_note." ~ one.note_kind, text=one.note) }}</p>{% endif %}
         {% if not one.origin %}{{ edit_link(one, t("record_meta.enter")) }}{% endif %}
         {% if one.at %}

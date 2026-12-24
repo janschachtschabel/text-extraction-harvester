@@ -66,7 +66,8 @@ was faster. Then delete the project together with its data (the volume), deploy 
 To read pages, the harvester needs at least one worker. That is the service
 [text-extraction](https://github.com/janschachtschabel/text-extraction), which opens the pages.
 Connect it under "Workers". How you then get from a website to a finished file is in
-[Harvest websites](sources.md).
+[Harvest websites](sources.md). If you want AI to fill in metadata, connect it under "AI", see
+[Fill empty fields with AI](llm.md).
 
 ### 6. Close the port
 

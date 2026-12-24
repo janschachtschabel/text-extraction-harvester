@@ -10,7 +10,10 @@
 {% endfor %}
 {% endmacro %}
 {% if counts.total %}
-{{ metadata_news(t, tn, source.id, news) }}
+{{ metadata_news(t, tn, source, news) }}
+<div class="live" id="live-ai-line" tabindex="-1" data-live>
+{% include "_llm_line.html" %}
+</div>
 <section class="card" id="files" aria-labelledby="files-title">
   <h2 id="files-title">{{ t("files.title") }}</h2>
   <form class="order" method="post" action="/sources/{{ source.id }}/files">
@@ -48,6 +51,7 @@
         <p class="hint" id="headings-hint">{{ t("files.headings_hint") }}</p>
       </div>
       {{ checkbox("origins", t("files.origins"), true, t("files.origins_hint")) }}
+      {{ checkbox("evidence", t("files.evidence"), false, t("files.evidence_hint")) }}
       <div class="field">
         <label for="separator">{{ t("files.separator") }}</label>
         <select id="separator" name="separator" aria-describedby="separator-hint">
@@ -84,7 +88,7 @@
         {% for one in states %}<option value="{{ one }}"{% if one == query.filter.state %} selected{% endif %}>{{ t("record_state." ~ one) }}</option>{% endfor %}
       </select>
     </div>
-    <details class="more more-filters" id="more-filters"{% if query.filter.missing or query.filter.origin or query.value %} open{% endif %}>
+    <details class="more more-filters" id="more-filters"{% if query.filter.missing or query.filter.origin or query.filter.llm or query.value %} open{% endif %}>
       <summary>{{ t("records.metadata_filters") }}</summary>
       <div class="filters">
         <div class="field">
@@ -98,6 +102,15 @@
             {% for one in origins %}<option value="{{ one }}"{% if one == query.filter.origin %} selected{% endif %}>{{ t("origin_badge." ~ one) }}</option>{% endfor %}
           </select>
         </div>
+        {% if source.llm_enabled or query.filter.llm %}
+        <div class="field">
+          <label for="filter-ai">{{ t("records.ai") }}</label>
+          <select id="filter-ai" name="ai">
+            <option value="">{{ t("queue.all") }}</option>
+            {% for one in llm_states %}<option value="{{ one }}"{% if one == query.filter.llm %} selected{% endif %}>{{ t("records.ai_" ~ one) }}</option>{% endfor %}
+          </select>
+        </div>
+        {% endif %}
         {% if vocabulary_groups %}
         <div class="field">
           <label for="filter-field">{{ t("records.field") }}</label>

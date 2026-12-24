@@ -16,6 +16,7 @@ type InputProblem = Literal[
     "contract_note_missing",
     "pages_per_minute_range",
     "pages_at_once_range",
+    "llm_cap_invalid",
 ]
 
 type FileProblem = Literal[

@@ -16,8 +16,8 @@ source under "Metadata".
 | WLO Basic | Also subject, type of content and more, as WirLernenOnline needs them. Good for learning resources |
 | WLO Basic with extensions | Also fields of their own for events, persons, organisations and more |
 
-What a page does not say stays empty. Later AI will fill in such fields; it does nothing yet. Until
-then the next sections help you.
+What a page does not say stays empty. AI can fill such fields; you switch it on at the source. How that
+works and what it costs is in [Fill empty fields with AI](llm.md).
 
 ## Fill more fields
 
@@ -60,7 +60,7 @@ Open a page under "Results". Every value says its origin:
 | the same for all | A value that counts for all pages of the source |
 | from the page | The page says so itself, mostly invisible, for search engines |
 | place on the page | A selector has found it |
-| AI | Artificial intelligence has read it in the text. This comes later |
+| AI | Artificial intelligence has read it in the text |
 | by hand | Somebody has entered or corrected it |
 
 If there are several values, the first one in this order counts. In a set of your own you can change
@@ -112,6 +112,6 @@ All files have the metadata. The table has a column for every field and beside i
 for example "Subject" and "Subject (origin)". If two fields have the same name, the second one gets a
 number: "Subject 2".
 
-Under "More settings" you leave the origins out. For another program you choose identifiers instead of
+Under "More settings" you leave the origins out, or take the evidence of AI in. For another program you choose identifiers instead of
 words there, and "Technical names" for the columns: then they are called `ccm:taxonid` and
 `ccm:taxonid__origin`, for example. The JSON files always have the technical names.

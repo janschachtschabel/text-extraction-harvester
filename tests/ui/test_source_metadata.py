@@ -80,7 +80,7 @@ def test_the_way_to_a_new_source(ben: TestClient, app: FastAPI, new: int) -> Non
     assert re.search(r'aria-current="step"><span class="step-number">3', page)
     assert 'id="tab-metadata"' not in page
     assert re.search(r'type="radio"[^>]*checked[^>]*>\s*<label[^>]*>Page data only', page)
-    assert "AI will fill in later" in words
+    assert "This set only takes what the pages say themselves" in words
     for section in ("columns", "fixed", "selectors"):  # all of it can stay folded
         assert re.search(rf'<details class="fold" id="{section}">', page)
 

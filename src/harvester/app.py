@@ -9,6 +9,7 @@ from harvester.accounts.service import AccountService
 from harvester.db import Database, utcnow
 from harvester.exports.service import ExportService
 from harvester.llm.estimate import Estimator
+from harvester.llm.figures import LlmFigures
 from harvester.llm.jobs import JobService
 from harvester.llm.profiles import ProfileService
 from harvester.llm.runner import LlmRunner
@@ -80,6 +81,7 @@ def create_public_app(
     llm_runner = app.state.llm_runner = LlmRunner(database, profiles, metadata_runner, now=now)
     app.state.llm_jobs = JobService(database, now, on_change=llm_runner.wake)
     app.state.llm_estimates = Estimator(database, metadata, profiles)
+    app.state.llm_figures = LlmFigures(database, metadata, profiles)
     app.state.discoveries = DiscoveryService(database, sources, dispatcher, now=now)
     app.state.kept_keys = KeptKeys[WorkerCheck](now)
     app.state.kept_llm_keys = KeptKeys[LlmCheck](now)

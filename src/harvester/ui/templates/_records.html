@@ -1,7 +1,7 @@
 {#- One page of what was read, a live part while more is read. -#}
 {% from "_list.html" import both_ends, rows_box %}
 {% from "_pager.html" import pager_bar %}
-{% if reading or counts.due %}
+{% if reading or counts.due or llm_working %}
 <div hidden data-poll hx-get="{{ query.path('/live', page=records.page) }}" hx-target="#live-records" hx-trigger="every 5s, refresh"></div>
 {% endif %}
 {% if counts.due %}<p class="muted" role="status">{{ tn("records.computing", counts.due) }}</p>{% endif %}

@@ -13,6 +13,7 @@ from harvester.accounts.errors import AccountError, SetupClosedError
 from harvester.queue.store import RunState
 from harvester.ui.forms import Form, Problem, SentForm, explain, missing, not_repeated
 from harvester.ui.i18n import known_language, translate
+from harvester.ui.llm_words import open_jobs
 from harvester.ui.routes_llm import kept_llm_keys_of
 from harvester.ui.routes_workers import kept_keys_of, queue_of, worker_summary
 from harvester.ui.security import local_or_start
@@ -41,6 +42,7 @@ _RUNNING: Final[tuple[RunState, ...]] = ("active",)
 def start(request: Request, user: CurrentUser) -> Response:
     is_admin = user.role == "admin"
     summary = worker_summary(request)
+    sources = {one.source.id: one.source.name for one in sources_of(request).list_sources()}
     running = queue_of(request).runs(states=_RUNNING, limit=1000)
     return render(
         request,
@@ -50,7 +52,8 @@ def start(request: Request, user: CurrentUser) -> Response:
         workers=summary if is_admin else [],
         running=len(running),
         failed=queue_of(request).failed_pages(),
-        source_count=len(sources_of(request).list_sources()),
+        source_count=len(sources),
+        open_jobs=open_jobs(request, sources),
     )
 
 

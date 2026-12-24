@@ -127,6 +127,30 @@ def test_the_metadata_in_json() -> None:
     assert (one["metadata"]["l"], one["labels"]["l"]) == (["u:1", "x"], ["One", "x"])
 
 
+def test_the_evidence_of_the_llm() -> None:
+    of_llm = Value("CC BY", None, "llm", "gpt-6-luna", evidence="It is CC BY.")
+    record = replace(RECORD, metadata={**RECORD.metadata, "o": of_llm})
+    (one,) = json.loads(written(write_json, [record]))["records"]
+    assert one["origins"]["o"] == {"origin": "llm", "detail": "gpt-6-luna"}
+    assert "evidence" not in one
+    (one,) = json.loads(written(write_json, [record], evidence=True))["records"]
+    assert one["evidence"] == {"o": "It is CC BY."}
+
+    head = replace(HEAD, quoted={"o"})
+    target = io.BytesIO()
+    write_csv([record], head, target, ExportOptions(evidence=True))
+    (row,) = rows(target.getvalue())
+    assert (row["o"], row["o (Herkunft)"], row["o (Beleg)"]) == ("CC BY", "llm", "It is CC BY.")
+    assert "Titel (Beleg)" not in row  # no page has any
+    target = io.BytesIO()
+    write_csv([record], head, target, ExportOptions(evidence=True, headings="keys", origins=False))
+    (row,) = rows(target.getvalue())
+    assert row["o__evidence"] == "It is CC BY."
+    assert "o__origin" not in row
+    (row,) = rows(written(write_csv, [record]))
+    assert "o (Beleg)" not in row
+
+
 def test_json_without_records() -> None:
     assert json.loads(written(write_json, []))["records"] == []
 

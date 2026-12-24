@@ -2104,6 +2104,83 @@ div.notice {
   font-size: 15px;
 }
 
+/* The language model: the choice, its jobs, and what it has read */
+.llm-choice {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.llm-choice > p,
+.llm-choice .more {
+  margin-bottom: 0;
+}
+
+.llm-choice .choice label {
+  font-weight: 600;
+}
+
+.llm-more {
+  margin: 8px 0 0 32px;
+}
+
+/* A browser that does not know :has() shows it all the time. */
+.llm-choice:has(#llm:not(:checked)) .llm-more {
+  display: none;
+}
+
+.amount {
+  max-width: 9rem;
+}
+
+.llm-start p,
+.llm-line {
+  margin-bottom: 16px;
+}
+
+.progress-text + .notice {
+  margin-top: 12px;
+}
+
+.raise {
+  align-items: center;
+}
+
+.raise label {
+  margin: 0;
+}
+
+#live-ai,
+#live-ai-line,
+.record-ai {
+  margin-bottom: 20px;
+}
+
+#live-ai:not(:has(*)),
+#live-ai-line:not(:has(*)) {
+  margin: 0;
+}
+
+.record-ai p,
+.record-ai form {
+  margin: 0 0 8px;
+}
+
+.values dd > .evidence {
+  font-size: 14px;
+  color: var(--muted);
+}
+
+mark {
+  border-radius: 4px;
+  background: var(--warn-wash);
+  color: inherit;
+}
+
+mark:target {
+  outline: 2px solid var(--warn);
+}
+
 .records .cell {
   min-width: 9rem;
   max-width: 260px;

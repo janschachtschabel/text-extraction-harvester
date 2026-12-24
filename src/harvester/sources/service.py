@@ -13,6 +13,7 @@ from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, S
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
+from decimal import Decimal
 from typing import Any, Final, Literal, cast
 
 import structlog
@@ -36,6 +37,8 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from harvester.accounts.models import User
 from harvester.db import Database, contains
+from harvester.llm.errors import ProfileNotFoundError
+from harvester.llm.models import LlmProfile
 from harvester.metadata.definition import SetDefinition
 from harvester.metadata.errors import (
     ExtensionNotFoundError,
@@ -87,6 +90,7 @@ MAX_DEPTH: Final = 10
 MAX_OVERVIEW_URLS: Final = 50
 MAX_PER_MINUTE: Final = 6000
 MAX_AT_ONCE: Final = 200
+MAX_CAP: Final = 100_000  # USD
 PAGE_SIZE: Final = 50
 LINK: Final = "link"  # the origin that says the least
 _WEAK_ORIGINS: Final = {LINK: 0, "feed": 1, "overview": 1}  # any other one says more
@@ -148,6 +152,18 @@ class SourceView:
     import_map: Mapping[str, str]
     preview: PreviewMode
     preview_public: bool
+    llm_enabled: bool  # the next three: as in `SourceLlm`
+    llm_profile_id: int | None
+    llm_cap: Decimal | None
+
+
+@dataclass(frozen=True)
+class SourceLlm:
+    """Whether a language model fills what stays empty, and what one job of it may cost."""
+
+    enabled: bool = False
+    profile_id: int | None = None  # None: the one for metadata
+    cap: Decimal | None = None  # USD
 
 
 @dataclass(frozen=True)
@@ -352,6 +368,8 @@ def _metadata_of(source: Source) -> str:
     settings = [
         *(source.metadata_set_id, source.extension, source.fixed_values, source.selectors),
         list(source.import_map.items()),
+        *(source.llm_enabled, source.llm_profile_id),
+        None if source.llm_cap is None else str(source.llm_cap.normalize()),
     ]
     return json.dumps(settings, sort_keys=True)
 
@@ -520,15 +538,25 @@ class SourceService:
             return _metadata_mark(session, _source(session, source_id))
 
     def change_metadata(
-        self, source_id: int, metadata: SourceMetadata, by: int, *, seen: str | None = None
+        self,
+        source_id: int,
+        metadata: SourceMetadata,
+        by: int,
+        *,
+        llm: SourceLlm | None = None,
+        seen: str | None = None,
     ) -> None:
-        """What the records say already stays until they are computed again. `SetNotFoundError`,
+        """What the records say already stays until they are computed again, and the LLM is asked
+        about them only by a job. ``llm`` None: as it is; `ProfileNotFoundError`, and
+        `SourceInputError` with a cap that makes no sense. `SetNotFoundError`,
         `ExtensionNotFoundError`, `MetadataInputError` with too many selectors, and the rights
         and `SourceBusyError` as in ``update``. `SourceChangedError` if ``seen`` is not the
         ``metadata_mark`` any more, unless what is there is the same already, as after a double
         click."""
         if len(metadata.selectors) > MAX_SELECTORS:
             raise MetadataInputError("too_many_selectors")
+        if llm is not None and llm.cap is not None and not 0 < llm.cap <= MAX_CAP:
+            raise SourceInputError("llm_cap_invalid")
         with self._database.write() as session:
             self.refuse_changing(session, source_id)
             source = _source(session, source_id)
@@ -550,6 +578,11 @@ class SourceService:
                 key: selector.model_dump() for key, selector in metadata.selectors.items()
             }
             source.import_map = dict(metadata.import_map)
+            if llm is not None:
+                if llm.profile_id is not None and not session.get(LlmProfile, llm.profile_id):
+                    raise ProfileNotFoundError
+                source.llm_enabled, source.llm_profile_id = llm.enabled, llm.profile_id
+                source.llm_cap = llm.cap
             if has_changed and _metadata_of(source) != before:
                 raise SourceChangedError  # which takes all of this back
             flag_modified(source, "import_map")  # another order alone would not be stored

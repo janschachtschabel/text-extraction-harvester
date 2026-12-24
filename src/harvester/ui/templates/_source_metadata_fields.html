@@ -18,6 +18,7 @@
 {% endif %}
 {% endmacro %}
 <input type="hidden" name="shown_set" value="{{ draft.chosen.id }}">
+{% include "_llm_choice.html" %}
 {% if extensions %}
 <div class="field">
   <label for="extension">{{ t("source_metadata.extension") }}</label>

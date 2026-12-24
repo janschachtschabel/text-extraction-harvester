@@ -69,7 +69,8 @@ Lösche dann das Projekt samt seinen Daten (dem Volume), stelle es neu bereit un
 Damit der Harvester Seiten lesen kann, braucht er mindestens einen Worker. Das ist der Dienst
 [text-extraction](https://github.com/janschachtschabel/text-extraction), der die Seiten öffnet.
 Verbinde ihn unter „Worker“. Wie du dann von einer Website zur fertigen Datei kommst, steht in
-[Websites erschließen](sources.md).
+[Websites erschließen](sources.md). Willst du Metadaten mit KI füllen, verbinde sie unter „KI“, siehe
+[Leere Felder mit KI füllen](llm.md).
 
 ### 6. Den Port schließen
 
