@@ -116,7 +116,8 @@ class UpdateView:
     waits: UpdateWait | None  # only while ``state`` is "waiting"
     error_code: str | None  # why it has failed, as of a page or a discovery
     ai_note: AiNote | None  # it is done, but the language model has not finished
-    # Not all new hits were judged: why, as of a judgement; those are still open.
+    # Not all new hits were judged: why, as of a judgement, or "no_answer" or "cancelled"; those
+    # are still open.
     hits_note: str | None
     is_judging: bool  # which of the new hits fit
     figures: Figures  # at the end; before that only what is known already
@@ -747,6 +748,7 @@ _VIEW: Final = (
     select(
         *(Update, Source.name, _IS_BUSY, Judgement.state, Judgement.reason),
         func.json_extract(Judgement.progress, "$.is_limited"),
+        func.json_extract(Judgement.progress, "$.has_gaps"),
     )
     .join(Source, Source.id == Update.source_id)
     .outerjoin(Judgement, Judgement.id == Update.judgement_id)
@@ -806,8 +808,13 @@ def _view(
     judged: str | None,
     why_not: str | None,
     is_limited: bool | None,
+    has_gaps: bool | None,
 ) -> UpdateView:
     reason = row.reason
+    if judged == "done":
+        why_not = "cap" if is_limited else "no_answer" if has_gaps else None
+    elif judged == "cancelled" and row.state != "cancelled":
+        why_not = "cancelled"
     waits: UpdateWait | None = None
     if row.state == "waiting":
         waits = "source_busy" if is_busy else "other_updates"
@@ -822,7 +829,7 @@ def _view(
         waits=waits,
         error_code=None if is_note else reason,
         ai_note=cast(AiNote, reason.removeprefix(_AI)) if reason and is_note else None,
-        hits_note=why_not or ("cap" if judged == "done" and is_limited else None),
+        hits_note=why_not,
         is_judging=row.state == "finding" and judged in ("waiting", "judging"),
         figures=Figures(**row.counts),
         discovery_id=row.discovery_id,

@@ -63,15 +63,15 @@ def report_of(language: Language, view: UpdateView) -> Report:
         error_text(language, code, "what") if has_failed else "",
         error_text(language, code, "do") if has_failed else "",
         _ai_text(language, view.ai_note),
-        _hits_text(language, view.hits_note),
+        hits_text(language, view.hits_note),
     )
 
 
-def _hits_text(language: Language, note: str | None) -> str:
+def hits_text(language: Language, note: str | None) -> str:
     if note is None:
         return ""
-    if note == "cap":  # nobody can raise it, but the next update goes on
-        return translate(language, "suggest.hits_cap")
+    if note in ("cap", "no_answer", "cancelled"):  # the next update goes on by itself
+        return translate(language, f"hits_note.{note}")
     return ask_error_text(language, cast(AskReason, note))
 
 

@@ -487,7 +487,7 @@ def test_the_migration_to_the_chat_keeps_the_rules(engine: Engine) -> None:
     rules = "SELECT id, node, take FROM selection_rules ORDER BY id"
     known = [(1, "a.example/", 1), (2, "a.example/x/", 0)]
     assert rows(rules) == known
-    assert rows("SELECT wish, check_fit FROM sources") == [(None, 0)]
+    assert rows("SELECT wish, check_fit FROM sources") == [(None, None)]
     assert rows("SELECT doubt, title, decision FROM pages") == [(None, None, "open")]
     assert rows("SELECT id, state, judgement_id FROM updates") == [(6, "done", None)]
     assert rows("SELECT seq FROM sqlite_sequence WHERE name = 'updates'") == [(8,)]

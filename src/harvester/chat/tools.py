@@ -66,6 +66,7 @@ from harvester.proposals.kinds import (
     NewSet,
     NewSource,
     Reading,
+    ReadingKind,
     ScheduleValues,
     Search,
     SettingsChange,
@@ -787,8 +788,24 @@ class Toolbox:
         )
 
     def _suggest_reading(self, arguments: SuggestReading, context: Context) -> Result:
-        card = self._sources.card(self._subject(context))
-        source, what = card.source, arguments.what
+        source_id = self._subject(context)
+        reading, costs, is_readable = self._reading(source_id, arguments.what)
+        text = f"The user sees a card now that begins it: {reading_text(reading)}, {costs}."
+        if not is_readable:
+            text += " But no worker can read these pages. An admin can add one."
+        return Result(text, card=Card("reading", reading, source_id))
+
+    def reading(self, source_id: int, what: ReadingKind) -> Reading | None:
+        """What a card about reading would say now; None: there could be no such card."""
+        try:
+            return self._reading(source_id, what)[0]
+        except (RefusalError, SourceNotFoundError):
+            return None
+
+    def _reading(self, source_id: int, what: ReadingKind) -> tuple[Reading, str, bool]:
+        """With the cost in words, and whether a worker can read the pages."""
+        card = self._sources.card(source_id)
+        source = card.source
         if source.removing_at is not None:
             raise RefusalError("This source is being removed.")
         if card.running:
@@ -816,15 +833,12 @@ class Toolbox:
                 costs = "unknown cost of the AI" if cost is None else f"about {cost:.2f} USD"
             except NoProfileError:
                 costs = "no AI is ready for the metadata"
-        most = "" if what == "new" else "at most "
-        text = (
-            f"The user sees a card now that begins it: {most}{pages} pages, {minutes} minutes or "
-            f"more, {costs}."
-        )
-        if not workers:
-            text += " But no worker can read these pages. An admin can add one."
-        reading = Reading(what=what, pages=pages, minutes=minutes, cost=cost)
-        return Result(text, card=Card("reading", reading, source.id))
+        return Reading(what=what, pages=pages, minutes=minutes, cost=cost), costs, bool(workers)
+
+
+def reading_text(reading: Reading) -> str:
+    most = "" if reading.what == "new" else "at most "
+    return f"{most}{reading.pages} pages, {reading.minutes} minutes or more"
 
 
 @dataclass(frozen=True)

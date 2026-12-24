@@ -221,9 +221,7 @@ def upgrade() -> None:
         sqlite_where=sa.text("doubt IS NOT NULL"),
     )
     op.add_column("sources", sa.Column("wish", sa.String(), nullable=True))
-    op.add_column(
-        "sources", sa.Column("check_fit", sa.Boolean(), server_default="0", nullable=False)
-    )
+    op.add_column("sources", sa.Column("check_fit", sa.Boolean(), nullable=True))
     # Also a copy: SQLAlchemy does not see "ON DELETE" at a column that was added. It would forget
     # the ids that were used once, so the last one is put back.
     last = op.get_bind().scalar(sa.text("SELECT seq FROM sqlite_sequence WHERE name = 'updates'"))

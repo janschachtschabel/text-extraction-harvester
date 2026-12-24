@@ -298,9 +298,8 @@ def test_from_a_sentence_to_the_right_pages(
         use("suggest_metadata", lambda sent: _metadata(sent.number("WLO Basis"))),
         use("suggest_reading", {"what": "new"}),
         say(f"{SAID}: Zwei Karten."),
-        # The card about reading is from before the change of the metadata.
-        use("suggest_reading", {"what": "new"}, check=lambda sent: _has(sent, "metadata")),
-        say(f"{SAID}: Jetzt kann es losgehen."),
+        # The card about reading has followed the change of the metadata.
+        say(f"{SAID}: Jetzt kann es losgehen.", lambda sent: _has(sent, "metadata", "up to date")),
         say(f"{SAID}: Es läuft."),
     )
     llm.reply = model = Model(script, fits)

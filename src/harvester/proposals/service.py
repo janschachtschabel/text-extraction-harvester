@@ -394,6 +394,34 @@ class ProposalService:
             return
         raise SourceBusyError
 
+    def open_reading(self, chat_id: int, source_id: int) -> tuple[int, Reading] | None:
+        """The card about reading that is still open in the chat."""
+        query = select(Proposal).where(
+            *(Proposal.chat_id == chat_id, Proposal.source_id == source_id),
+            *(Proposal.kind == "reading", Proposal.state == "open"),
+            Proposal.created_at > self._now() - KEPT_OPEN,
+        )
+        with self._database.read() as session:
+            row = session.scalar(query.order_by(Proposal.id.desc()).limit(1))
+            return None if row is None else (row.id, Reading.model_validate(row.payload))
+
+    def reading_mark(self, source_id: int) -> str:
+        """For ``renew_reading``; read it before the figures."""
+        with self._database.read() as session:
+            return _mark(session, "reading", source_id) or ""
+
+    def renew_reading(self, proposal_id: int, reading: Reading, mark: str) -> bool:
+        """New figures for an open card about reading, after the source has changed. ``mark``: see
+        ``reading_mark``. False: it is not open any more."""
+        with self._database.write() as session:
+            row = session.get(Proposal, proposal_id)
+            if row is None or row.kind != "reading" or row.state != "open":
+                return False
+            row.payload, row.mark, row.created_at = as_json(reading), mark, self._now()
+            row.result = None
+        _log.info("proposal_renewed", proposal_id=proposal_id)
+        return True
+
     def _refreshable(self, row: Proposal) -> int:
         """Its source."""
         if row.kind != "selection":

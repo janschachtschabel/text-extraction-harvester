@@ -13,6 +13,7 @@ from starlette.responses import Response
 from harvester.accounts.service import UserView
 from harvester.previews.paths import PreviewMode
 from harvester.proposals.kinds import MAX_WISH
+from harvester.selection.service import CAP
 from harvester.sources.errors import (
     AdminNeededError,
     FileError,
@@ -235,7 +236,8 @@ def _new_page(
         limits=_LIMITS,
         hit_languages=_LANGUAGES,
         search_missing=able_workers(request, search=True)[1],
-        has_model=caller_of(request).state().ready,
+        judge=caller_of(request).state(),
+        judge_calls=CAP.calls,
     )
 
 
@@ -676,7 +678,7 @@ def settings_page(
         "limits": _LIMITS,
         "links": links_to_stop(request, values["source"]),
         "hit_languages": _LANGUAGES,
-        "has_model": caller_of(request).state().ready,
+        **{"judge": caller_of(request).state(), "judge_calls": CAP.calls},
         "schedule": schedule,
         "saved": next(
             (one for one in ("1", "schedule") if one == request.query_params.get("saved")), ""

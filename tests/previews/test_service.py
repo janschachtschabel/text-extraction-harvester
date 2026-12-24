@@ -404,7 +404,7 @@ def test_pages_with_an_image_after_a_change_of_the_setting(setting: Setting, fai
     assert shots(setting) == []
 
 
-@pytest.mark.parametrize("change", [{"gone_at": START}, {"decision": "rejected"}])
+@pytest.mark.parametrize("change", [{"gone_at": START}, {"decision": "rejected"}, {"doubt": ""}])
 def test_pages_that_the_source_no_longer_has(
     setting: Setting, database: Database, change: dict[str, object]
 ) -> None:

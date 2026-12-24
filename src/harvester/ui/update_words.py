@@ -10,11 +10,13 @@ from starlette.requests import Request
 from harvester.accounts.service import Language
 from harvester.llm.errors import JobNotFoundError
 from harvester.queue.store import RunView
-from harvester.sources.service import SourceView
+from harvester.selection.service import CAP
+from harvester.sources.service import SourceLlm, SourceView
 from harvester.ui.forms import Form, Problem, whole_number
 from harvester.ui.i18n import format_number, translate, translate_count
 from harvester.ui.lists import Place, Sheet, pager_of
 from harvester.ui.llm_words import jobs_of, profile_for
+from harvester.ui.proposal_cards import caller_of
 from harvester.ui.routes_workers import queue_of
 from harvester.ui.session import language_of, settings_of
 from harvester.ui.source_page import discoveries_of, updates_of
@@ -163,33 +165,52 @@ def schedule_values(request: Request, source: SourceView, form: Form) -> dict[st
     except ScheduleInputError:
         return values
     values["next_at"] = updates_of(request).next_after(schedule)
-    if source.llm_enabled:
-        cost = schedule_cost(request, schedule.every, source.llm_profile_id, source.llm_cap)
-        values["schedule_cost"] = cost
+    choice = SourceLlm(source.llm_enabled, source.llm_profile_id, source.llm_cap)
+    values["schedule_cost"] = schedule_cost(request, source, schedule.every, choice)
     return values
 
 
 @dataclass(frozen=True)
 class ScheduleCost:
-    """What the language model could cost on a schedule: `_schedule_cost.html`."""
+    """What the language models could cost on a schedule, for the metadata and for new hits that
+    they judge: `_schedule_cost.html`."""
 
-    problem: Literal["no_prices", "no_limit"] | None = None  # why nobody can say it
+    # Why nobody can say it. "no_prices" and "no_limit" are about the metadata.
+    problem: Literal["no_prices", "no_limit", "no_prices_hits"] | None = None
     times: int = 0  # in a month, at most
-    each: str = ""
-    most: str = ""
+    each: str = ""  # for the metadata; empty: they cost nothing
+    hits: str = ""  # for the new hits, in the same way
+    most: str = ""  # in a month, all together
+    calls: int = 0  # for the new hits of one update, with "no_prices_hits"
 
 
 def schedule_cost(
-    request: Request, every: str, profile_id: int | None, cap: Decimal | None
+    request: Request, source: SourceView, every: str, llm: SourceLlm
 ) -> ScheduleCost | None:
-    """For a source that uses the language model with this choice. None: it has no schedule."""
+    """With this choice for the metadata. None: there is no schedule, or nothing that costs."""
     if every not in _A_MONTH:
         return None
-    profile = profile_for(request, profile_id)
-    if profile is not None and profile.price_input is None:
-        return ScheduleCost("no_prices")
-    if cap is None:
-        return ScheduleCost("no_limit")
+    judge = caller_of(request).state()
+    has_judge = source.search is not None and source.search.take == "fitting" and judge.ready
+    if not llm.enabled and not has_judge:
+        return None
+    each = hits = Decimal(0)
+    if llm.enabled:
+        profile = profile_for(request, llm.profile_id)
+        if profile is not None and profile.price_input is None:
+            return ScheduleCost("no_prices")
+        if llm.cap is None:
+            return ScheduleCost("no_limit")
+        each = llm.cap
+    if has_judge:
+        if not judge.has_prices:
+            return ScheduleCost("no_prices_hits", calls=CAP.calls or 0)
+        hits = CAP.usd
     language, times = language_of(request), _A_MONTH[every]
-    most = (cap * times).quantize(Decimal("0.01"))
-    return ScheduleCost(None, times, limit_text(language, cap), limit_text(language, most))
+    most = ((each + hits) * times).quantize(Decimal("0.01"))
+    return ScheduleCost(
+        times=times,
+        each=limit_text(language, each) if each else "",
+        hits=limit_text(language, hits) if hits else "",
+        most=limit_text(language, most),
+    )

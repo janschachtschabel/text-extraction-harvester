@@ -545,15 +545,50 @@ def test_an_address_that_is_not_from_the_user_is_named(
 
 
 def test_a_newer_card_puts_the_older_one_away(
-    app: FastAPI, llm: FakeLlm, german: TestClient
+    app: FastAPI, database: Database, llm: FakeLlm, german: TestClient
 ) -> None:
-    chat_id = new_chat(app)
-    old = add_card(app, chat_id, "source", SOURCE_CARD)
+    source_id = add_website(app, database)
+    chat_id = new_chat(app, source_id=source_id)
+    old = add_card(app, chat_id, "settings", {"format": "text"}, source_id=source_id)
     last = messages_of(german.get(f"/chats/{chat_id}").text)[-1].removeprefix("message-")
-    new = add_card(app, chat_id, "source", SOURCE_CARD | {"start_url": "https://b.example/"})
+    new = add_card(app, chat_id, "settings", {"pages_per_minute": 20}, source_id=source_id)
     part = german.get(f"/chats/{chat_id}/new?after={last}", headers=HTMX).text
     assert re.search(rf'id="proposal-{old}" hx-swap-oob="innerHTML"', part)
     assert re.search(rf'id="proposal-{new}"[^>]*data-live', part)
+
+
+@pytest.mark.parametrize("kind", ["metadata", "settings"])
+def test_a_card_about_reading_follows_another_card(
+    app: FastAPI, database: Database, llm: FakeLlm, german: TestClient, kind: Kind
+) -> None:
+    source_id = add_website(app, database)
+    sources_of(app).decide_node(source_id, "school.example/", "", True)
+    pages = sources_of(app).card(source_id).selected
+    chat_id = new_chat(app, source_id=source_id)
+    payload = {"set_id": 2, "extension": None, "llm": True, "cap": "2.5"}
+    if kind == "settings":
+        payload = {"pages_per_minute": 1}
+    change = add_card(app, chat_id, kind, payload, source_id=source_id)
+    old = {"what": "new", "pages": 999, "minutes": 1}
+    reading = add_card(app, chat_id, "reading", old, source_id=source_id)
+    other_chat = new_chat(app, source_id=source_id)
+    other = add_card(app, other_chat, "reading", old, source_id=source_id)
+    last = messages_of(german.get(f"/chats/{chat_id}").text)[-1].removeprefix("message-")
+    german.post(f"/proposals/{change}/confirm")
+
+    renewed = app.state.proposals.get(reading, 1).payload
+    assert renewed.pages == pages
+    if kind == "metadata":
+        assert renewed.cost  # with the AI that the card has switched on
+    else:
+        assert renewed.minutes == pages
+    assert app.state.proposals.get(other, 1).payload.pages == 999  # that is another chat
+    part = german.get(f"/chats/{chat_id}/new?after={last}", headers=HTMX).text
+    card = part[part.index(f'id="proposal-{reading}" hx-swap-oob="innerHTML"') :]
+    assert f"/proposals/{reading}/confirm" in card
+    assert f"{pages} Seiten" in text_of(card)
+    german.post(f"/proposals/{reading}/confirm")
+    assert app.state.proposals.get(reading, 1).state == "accepted"
 
 
 def test_a_card_that_another_tab_has_confirmed(

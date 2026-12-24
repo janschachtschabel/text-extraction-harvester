@@ -29,12 +29,15 @@ from harvester.queue.models import Run, Task
 from harvester.records.models import Record
 from harvester.sources.errors import SourceNotFoundError
 from harvester.sources.models import Page, Source
+from harvester.sources.service import is_given_out
 from harvester.workers.models import Worker
 
-type PageState = Literal["success", "partial", "failed", "unread", "unselected", "gone"]
+type PageState = Literal[
+    "success", "partial", "failed", "unread", "kept_back", "unselected", "gone"
+]
 
 PAGE_STATES: Final[tuple[PageState, ...]] = (
-    *("success", "partial", "failed", "unread", "unselected", "gone"),
+    *("success", "partial", "failed", "unread", "kept_back", "unselected", "gone"),
 )
 DAYS: Final = 30
 MONTHS: Final = 12
@@ -186,6 +189,7 @@ def _pages(session: Session, source_id: int | None) -> dict[PageState, int]:
     state = case(
         (Page.gone_at.is_not(None), "gone"),
         (Page.decision != "selected", "unselected"),
+        (~is_given_out(), "kept_back"),
         else_=func.coalesce(Page.read_state, "unread"),
     )
     query = select(state, func.count()).group_by(state)
@@ -200,7 +204,7 @@ def _errors(session: Session, source_id: int | None) -> list[tuple[str, int]]:
     code = func.coalesce(Page.error_code, "unknown")
     query = (
         select(code, number)
-        .where(Page.decision == "selected", Page.gone_at.is_(None), Page.read_state == "failed")
+        .where(is_given_out(), Page.gone_at.is_(None), Page.read_state == "failed")
         .group_by(code)
         .order_by(number.desc(), code)
     )

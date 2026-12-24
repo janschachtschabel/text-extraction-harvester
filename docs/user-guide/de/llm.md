@@ -42,7 +42,8 @@ den schon gelesenen“ oder später „Neu berechnen“.
 Wenn sie für die Felder liest, kann sie auch prüfen, ob eine Seite zu dem passt, was du willst. Setze dafür auf
 der Karte mit den vorgeschlagenen Seiten den Haken bei „Beim Lesen prüfen, ob jede Seite passt“, bevor du
 „Übernehmen“ drückst. Was vielleicht nicht passt, zeigt sie dir, und es fehlt in den Ergebnissen, bis du
-entscheidest.
+entscheidest. Sie prüft Seiten, die neu sind oder sich geändert haben, aber nicht die, die du einzeln
+genommen hast. Änderst du, was du haben willst, verschwinden ihre Zweifel.
 
 KI kann sich irren. Alle ihre Werte haben die Herkunft „KI“, und du findest sie unter „Ergebnisse“ mit
 „Weitere Filter“. Sieh dir einige an und korrigiere, was nicht stimmt.

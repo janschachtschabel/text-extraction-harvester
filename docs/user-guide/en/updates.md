@@ -29,8 +29,9 @@ by then stays.
 "Never" switches the schedule off again. Every source begins with "Never".
 
 If AI fills the fields of the source, you also see there what it costs at most in a month. The limit that
-you have set at the metadata counts for each update by itself. The metadata page says the
-same. If the prices of the model are missing, no limit works, and both places say so.
+you have set at the metadata counts for each update by itself. If AI chooses the new hits of a search, too,
+that is in the same sum: at most 0.25 USD for each update. The metadata page says the same. If the prices
+of the model are missing, nobody can say what it costs, and both places say so.
 
 If the server was off at the agreed time, the Harvester makes up for the update as soon as it runs again,
 but only once. If a source has an agreement, only admins change its schedule.

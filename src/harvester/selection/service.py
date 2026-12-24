@@ -128,6 +128,7 @@ class JudgementView:
     step_done: int = 0
     step_total: int = 0
     can_go_on: bool = False  # it is over and has left something out: see ``goes_on`` of `begin`
+    left_out: Literal["cap", "no_answer"] | None = None  # why it has, although it is done
     created_at: datetime | None = None
     finished_at: datetime | None = None
 
@@ -348,6 +349,9 @@ class SelectionService:
         used = self._caller.used(judgement_id=row.id)
         proposal = select(Proposal.id).where(Proposal.judgement_id == row.id)
         is_over = row.state not in _OPEN
+        left_out: Literal["cap", "no_answer"] | None = None
+        if is_over and (progress.is_limited or progress.has_gaps):
+            left_out = "cap" if progress.is_limited else "no_answer"
         return JudgementView(
             state=cast(JudgementState, row.state),
             reason=cast(JudgementReason | None, row.reason),
@@ -365,8 +369,8 @@ class SelectionService:
             step=progress.step,
             step_done=progress.done,
             step_total=progress.total,
-            can_go_on=is_over
-            and (progress.is_limited or progress.has_gaps or row.state == "failed"),
+            can_go_on=left_out is not None or row.state == "failed",
+            left_out=left_out,
             created_at=row.created_at,
             finished_at=row.finished_at,
         )
@@ -531,11 +535,9 @@ class SelectionService:
             user = None if order.by is None else session.get(User, order.by)
             progress.language = cast(Language, (user and user.language) or "de")
             progress.kind = kind = _kind_of(source, order.among)
-            progress.wish = order.wish or source.wish or ""
+            progress.wish = order.wish or _wish_of(source)
             if kind == "misfits":
                 progress.wish, progress.chosen_for = order.wish, source.wish or ""
-            elif kind == "hits" and not progress.wish:
-                progress.wish = " / ".join(SearchOrder.of(source.search or {}).terms)
             progress.mark = selection_mark(session, order.source_id)
             progress.judged_at = self._now()
             among = _taking_part(kind, order.among)
@@ -945,13 +947,16 @@ class SelectionService:
         _log.warning("judgement_over", judgement_id=order.id, state="failed", reason=reason)
 
     def _decide(self, session: Session, order: _Order) -> None:
-        """Nothing is rejected: what does not fit, or may not, waits for a user."""
+        """Nothing is rejected: what does not fit, or may not, waits for a user. If the source has
+        another wish by now, this may fit it, and the next search asks again."""
         progress = order.progress
+        source = session.get(Source, order.source_id)
+        is_same = source is not None and _wish_of(source) == progress.wish
         take = [one for one, (verdict, _) in progress.pages.items() if verdict == "take"]
         doubts = {
             one: progress.why(one)
             for one, (verdict, _) in progress.pages.items()
-            if verdict in ("leave", "unsure")
+            if is_same and verdict in ("leave", "unsure")
         }
         decide_hits(session, order.source_id, take, doubts, self._now())
 
@@ -962,16 +967,19 @@ _LAST_SEARCH: Final = (
     .correlate(Source)
     .scalar_subquery()
 )
-# Search orders that take what fits, whose last search is over and newer than the last judgement,
-# and who has begun the search.
+# Search orders that take what fits, whose last search has come to its end and is newer than the
+# last judgement, and who has begun the search.
 _WITH_NEW_HITS: Final = (
     select(Source.id, func.coalesce(Discovery.created_by, Source.created_by))
     .join(Discovery, Discovery.id == _LAST_SEARCH)
     .where(
         *(Source.kind == "search", Source.search["take"].as_string() == "fitting"),
-        *(Source.removing_at.is_(None), Discovery.finished_at.is_not(None)),
-        # An update judges them itself, and waits for it.
-        ~exists().where(Update.source_id == Source.id, Update.finished_at.is_(None)),
+        *(Source.removing_at.is_(None), Discovery.state == "finished"),
+        # An update has the hits of its own search judged, unless it was cancelled before.
+        ~exists().where(
+            Update.source_id == Source.id,
+            or_(Update.finished_at.is_(None), Update.discovery_id == Discovery.id),
+        ),
         ~exists().where(
             Judgement.source_id == Source.id,
             or_(
@@ -989,6 +997,13 @@ _WITH_NEW_HITS: Final = (
 
 def _takes_fitting(source: Source) -> bool:
     return source.kind == "search" and SearchOrder.of(source.search or {}).take == "fitting"
+
+
+def _wish_of(source: Source) -> str:
+    """Of a search order without one it is what it looks for."""
+    if source.wish or source.kind != "search":
+        return source.wish or ""
+    return " / ".join(SearchOrder.of(source.search or {}).terms)
 
 
 def _kind_of(source: Source, among: Among) -> Kind:

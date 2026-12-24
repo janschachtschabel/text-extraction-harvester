@@ -1,7 +1,8 @@
-{#- What the AI of a source could cost on its schedule: `ScheduleCost`. It stands at the schedule and
+{#- What the AI could cost for a source on its schedule: `ScheduleCost`. It stands at the schedule and
     at the metadata. ``set_limit``: with the way to the limit. -#}
 {% if schedule_cost %}
 {% if schedule_cost.problem == "no_prices" %}<p class="notice notice-warn">{{ t("schedule.no_prices") }} {% if user.role == "admin" %}<a href="/llm">{{ t("llm_offer.to_prices") }}</a>{% else %}{{ t("queue.tell_admin") }}{% endif %}</p>
+{% elif schedule_cost.problem == "no_prices_hits" %}<p class="notice notice-warn">{{ t("schedule.no_prices_hits", calls=schedule_cost.calls) }} {% if user.role == "admin" %}<a href="/llm">{{ t("llm_offer.to_prices") }}</a>{% else %}{{ t("queue.tell_admin") }}{% endif %}</p>
 {% elif schedule_cost.problem %}<p class="notice notice-warn">{{ t("schedule.no_limit") }}{% if set_limit is defined %} <a href="/sources/{{ source.id }}/metadata">{{ t("schedule.set_limit") }}</a>{% endif %}</p>
-{% else %}<p>{{ t("schedule.cost", most=schedule_cost.most) }} <span class="muted">{{ tn("schedule.cost_why", schedule_cost.times, each=schedule_cost.each) }}</span></p>{% endif %}
+{% else %}<p>{{ t("schedule.cost", most=schedule_cost.most) }} <span class="muted">{{ tn("schedule.cost_why" ~ ("_both" if schedule_cost.each and schedule_cost.hits else "_hits" if schedule_cost.hits else ""), schedule_cost.times, each=schedule_cost.each, hits=schedule_cost.hits) }}</span></p>{% endif %}
 {% endif %}

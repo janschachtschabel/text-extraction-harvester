@@ -511,3 +511,71 @@ def test_hits_that_a_model_decides_about(
         assert unjudged_hits(session, source_id) == [ids[3]]
     card = sources.card(source_id)
     assert (card.doubtful, card.kept_back) == (1, 0)
+
+
+@pytest.mark.parametrize("way", ["settings", "card"])
+def test_another_wish_ends_the_doubts(
+    sources: SourceService, database: Database, clock: Clock, way: str
+) -> None:
+    draft = SourceDraft("website", start_url=SITE)
+    source_id = sources.create(draft, BEN, wish="Artikel")
+    add(sources, source_id, "/a/1", "/a/2", "/b/1")
+    sources.decide_node(source_id, "e.example/a/", "", True)
+
+    def change(wish: str) -> None:
+        clock.advance(hours=1)
+        if way == "settings":
+            sources.update(source_id, draft, BEN, wish=wish)
+        else:
+            apply(sources, source_id, wish=wish)
+
+    with database.write() as session:
+        ids = [one.id for one in session.scalars(select(Page).order_by(Page.id))]
+        note_fit(session, source_id, {ids[0]: "Ein Termin"}, clock())
+        decide_hits(session, source_id, [], {ids[2]: "Ein Termin"}, clock())
+    change("Artikel")  # the same one
+    now = pages(database, source_id)
+    assert [one.doubt for one in now.values()] == ["Ein Termin", None, "Ein Termin"]
+    change("Termine")
+    now = pages(database, source_id)
+    assert [one.doubt for one in now.values()] == [None] * 3
+    # Only the first one is among the results again.
+    assert [one.moved_at == clock() for one in now.values()] == [True, False, False]
+
+
+def test_a_page_that_is_found_again_with_a_doubt(
+    sources: SourceService, site: int, database: Database, clock: Clock
+) -> None:
+    add(sources, site, "/a/1", "/a/2")
+    sources.decide_node(site, "e.example/a/", "link", True)
+    apply(sources, site, [Choice("e.example/a/", "sitemap", False)])
+    ids = [one.id for one in pages(database, site).values()]
+    with database.write() as session:
+        note_fit(session, site, dict.fromkeys(ids, "Ein Termin"), clock())
+    kept_back_at = clock()
+    clock.advance(hours=1)
+    add(sources, site, "/a/1")
+    one = pages(database, site)["a/1"]
+    assert (one.decision, one.doubt, one.moved_at) == ("selected", "Ein Termin", kept_back_at)
+    # A better origin brings it under another rule. It was not given out before either.
+    add(sources, site, "/a/1", origin="sitemap")
+    one = pages(database, site)["a/1"]
+    assert (one.decision, one.doubt, one.moved_at) == ("rejected", None, kept_back_at)
+    assert sources.card(site).doubtful == 1
+    # And a user who adds the page by hand has decided about it.
+    with database.write() as session:
+        sources.add_found(session, site, [FoundPage(f"{SITE}/a/2", "hand")], decision="selected")
+    two = pages(database, site)["a/2"]
+    assert (two.decision, two.decided_by, two.doubt) == ("selected", "user", None)
+    assert two.moved_at == clock()
+
+
+def test_a_page_that_a_user_has_taken_on_a_card_is_never_doubted(
+    sources: SourceService, site: int, database: Database, clock: Clock
+) -> None:
+    add(sources, site, "/a/1", "/a/2")
+    ids = [one.id for one in pages(database, site).values()]
+    apply(sources, site, [Choice("e.example/a/", "", True)], {ids[0]: True}, wish="Artikel")
+    with database.write() as session:
+        note_fit(session, site, dict.fromkeys(ids, "Ein Termin"), clock())
+    assert [one.doubt for one in pages(database, site).values()] == [None, "Ein Termin"]

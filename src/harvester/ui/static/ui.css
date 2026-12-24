@@ -2721,6 +2721,15 @@ form:has(#take-all:checked) .only-fitting {
   margin-bottom: 0;
 }
 
+/* It is also there without the tick, as a search order can cost something, too. */
+.llm-choice > .live {
+  margin-top: 16px;
+}
+
+.llm-choice > .live > p {
+  margin-bottom: 16px;
+}
+
 .llm-choice .choice label {
   font-weight: 600;
 }

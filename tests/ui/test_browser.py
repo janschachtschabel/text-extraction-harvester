@@ -1162,6 +1162,7 @@ def test_long_lists_stay_short(
         page.goto(f"{origin}/metadata/lists/{subjects}")
         look(page, "long-words")
         page.locator("#copy").click()
+        page.wait_for_url("**note=copied")  # with its styles, else it is too wide for a moment
         look(page, "long-own-words")
 
 

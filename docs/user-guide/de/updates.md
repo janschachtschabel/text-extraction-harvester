@@ -29,8 +29,9 @@ abbrechen. Was bis dahin gelesen ist, bleibt.
 Mit „Nie“ schaltest du den Zeitplan wieder ab. Jede Quelle beginnt mit „Nie“.
 
 Füllt KI die Felder der Quelle, steht dort auch, was das im Monat höchstens kostet. Die Grenze, die du
-bei den Metadaten gesetzt hast, gilt für jede Aktualisierung einzeln. Dort steht dasselbe. Fehlen
-die Preise des Modells, wirkt keine Grenze, und das steht an beiden Stellen.
+bei den Metadaten gesetzt hast, gilt für jede Aktualisierung einzeln. Wählt die KI auch neue Treffer einer
+Suche aus, ist das in derselben Summe: höchstens 0,25 USD je Aktualisierung. Bei den Metadaten steht
+dasselbe. Fehlen die Preise des Modells, weiß niemand, was es kostet, und das steht an beiden Stellen.
 
 War der Server zur vereinbarten Zeit aus, holt der Harvester die Aktualisierung nach, sobald er wieder
 läuft, aber nur einmal. Hat eine Quelle eine Vereinbarung, ändern nur Admins ihren Zeitplan.

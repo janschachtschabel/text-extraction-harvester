@@ -123,6 +123,7 @@ class Progress:
             "whys": list(self.whys),
             "pages": {str(page_id): list(said) for page_id, said in self.pages.items()},
             **{"is_limited": self.is_limited, "goes_on": self.goes_on},
+            "has_gaps": self.has_gaps,  # for others, who read only this
         }
 
     @classmethod

@@ -46,6 +46,7 @@ from harvester.queue.store import site_of
 from harvester.records.models import Record
 from harvester.sources.errors import SourceNotFoundError
 from harvester.sources.models import Page, Source
+from harvester.sources.service import is_given_out
 from harvester.workers.client import ScreenshotResult
 
 KEEP_FREE: Final = 100_000_000  # bytes on the disk, for the database
@@ -109,8 +110,8 @@ def _needs_one() -> ColumnElement[bool]:
 
 
 def _is_there() -> ColumnElement[bool]:
-    """Whether the page still belongs to the source."""
-    return and_(Page.gone_at.is_(None), Page.decision == "selected")
+    """Whether the page still belongs to the source, and others get it."""
+    return and_(Page.gone_at.is_(None), is_given_out())
 
 
 _STATE: Final = (

@@ -177,7 +177,9 @@ class SourceView:
     schedule_day: int | None
     next_update_at: datetime | None  # None: it has no schedule
     wish: str | None  # which pages a user wants, in own words
-    check_fit: bool  # whether the language model says of each page that is read if it fits
+    # Whether the language model says of each page that is read if it fits; None: nobody has
+    # chosen yet, so it does not.
+    check_fit: bool | None
 
 
 @dataclass(frozen=True)
@@ -585,6 +587,13 @@ def _is_one_of(column: ColumnExpressionArgument[Any], values: Collection[str | i
 _CAN_BE_MISSED: Final = and_(
     Page.origin.not_in(("file", "hand", "feed")), Page.origin.not_like("search:%")
 )
+# A page keeps its doubt if it is found again, unless something else is decided about it, or a
+# user has decided.
+_STAYS_IN_DOUBT: Final = and_(
+    Page.doubt.is_not(None),
+    Page.decision == bindparam("new_decision"),
+    bindparam("new_decided_by").is_distinct_from("user"),
+)
 _REFRESH: Final = (
     update(Page)
     .where(Page.id == bindparam("page_id"))
@@ -598,6 +607,7 @@ _REFRESH: Final = (
         extra=func.coalesce(bindparam("new_extra", type_=Page.extra.type), Page.extra),
         decision=bindparam("new_decision"),
         decided_by=bindparam("new_decided_by"),
+        doubt=case((_STAYS_IN_DOUBT, Page.doubt)),
         last_seen_at=bindparam("seen_at", type_=Page.last_seen_at.type),
         missed=0,
         gone_at=case((bindparam("stays_gone"), Page.gone_at)),
@@ -606,7 +616,8 @@ _REFRESH: Final = (
             (
                 or_(
                     and_(Page.gone_at.is_not(None), not_(bindparam("stays_gone"))),
-                    (Page.decision == "selected") != (bindparam("new_decision") == "selected"),
+                    and_(Page.decision == "selected", Page.doubt.is_(None))  # `is_given_out`
+                    != and_(bindparam("new_decision") == "selected", not_(_STAYS_IN_DOUBT)),
                 ),
                 bindparam("seen_at", type_=Page.last_seen_at.type),
             ),
@@ -662,7 +673,7 @@ class SourceService:
         with self._database.write() as session:
             stopped = self._update(session, source_id, draft, by)
             if wish is not None:
-                _source(session, source_id).wish = wish or None
+                _change_wish(session, source_id, wish, self._now())
         _log.info(
             "source_changed", source_id=source_id, contract=draft.contract, links_stopped=stopped
         )
@@ -1246,7 +1257,7 @@ class SourceService:
             ):
                 counts["kept" if kept else decision] += count
             if wish is not None:
-                _source(session, source_id).wish = wish
+                _change_wish(session, source_id, wish, now)
         done = Applied(counts["selected"], counts["rejected"], counts["open"], counts["kept"])
         _log.info(
             "source_selection_applied",
@@ -1577,6 +1588,20 @@ def _page_views(source_id: int) -> Select[Any]:
     columns["title"] = shown_title()
     columns["is_news"] = func.coalesce(is_news(source_id), false())
     return select(*columns.values())
+
+
+def _change_wish(session: Session, source_id: int, wish: str, now: datetime) -> None:
+    """Every doubt was an answer to the wish before, so it goes with it."""
+    source = _source(session, source_id)
+    if (source.wish or "") == wish:
+        return
+    source.wish = wish or None
+    session.execute(
+        update(Page)
+        .where(Page.source_id == source_id, Page.doubt.is_not(None))
+        .values(doubt=None, moved_at=case((Page.decision == "selected", now), else_=Page.moved_at)),
+        execution_options={"synchronize_session": False},
+    )
 
 
 def note_fit(

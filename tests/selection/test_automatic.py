@@ -16,8 +16,10 @@ from harvester.proposals.models import Proposal
 from harvester.secrets import SecretBox
 from harvester.selection import question
 from harvester.selection import service as module
+from harvester.sources.models import Discovery
 from harvester.sources.search import SearchOrder, Take
-from harvester.sources.service import SourceDraft
+from harvester.sources.service import FoundPage, SourceDraft
+from harvester.updates.models import Update
 from selection.oracle import answer, between, user_text
 from speed import WHOLE
 from updates.setting import Updates
@@ -251,5 +253,110 @@ def test_a_judgement_of_a_user_comes_first(tools: Updates, fake: FakeWorker, llm
             assert view.state == "done"
             assert tools.judgements.get(own).state == "done"
             assert found(tools, source_id) == {"gut1": ("selected", None)}
+
+    run(test)
+
+
+def test_a_cancelled_update_costs_nothing(tools: Updates, fake: FakeWorker, llm: FakeLlm) -> None:
+    async def test() -> None:
+        source_id = order(tools)
+        async with tools.running():
+            fake.hits["klima"] = [URL("gut1")]
+            llm.failures = [failure(500) for _ in range(20)]
+            await tools.update(source_id)
+            assert found(tools, source_id)["gut1"] == ("open", None)
+            llm.failures = []
+            calls = len(llm.bodies)
+
+            await tools.later(days=1)
+            second = tools.updates.begin(source_id, 1)
+            await tools.until(lambda: tools.view(second).state == "finding")
+            tools.updates.cancel(second)
+            assert (await tools.over(second)).state == "cancelled"
+            await tools.passes(60)
+            assert len(llm.bodies) == calls
+            assert found(tools, source_id)["gut1"] == ("open", None)
+
+    run(test)
+
+
+@pytest.mark.parametrize(
+    ("state", "of_update", "begins"),
+    [
+        ("finished", False, True),
+        ("finished", True, False),  # the update was cancelled before it had them judged
+        ("cancelled", False, False),
+        ("failed", False, False),
+    ],
+)
+def test_which_searches_are_followed_by_a_judgement(
+    tools: Updates, state: str, of_update: bool, begins: bool
+) -> None:
+    source_id = order(tools)
+    now = tools.time()
+    with tools.database.write() as session:
+        tools.sources.add_hits(session, source_id, [FoundPage(URL("gut"), "search:klima")], 10)
+        search = Discovery(source_id=source_id, state=state, created_at=now, finished_at=now)
+        session.add(search)
+        session.flush()
+        if of_update:
+            session.add(
+                Update(
+                    **{"source_id": source_id, "trigger": "user", "state": "cancelled"},
+                    **{"read_all": False, "counts": {}, "created_at": now, "finished_at": now},
+                    discovery_id=search.id,
+                )
+            )
+    tools.judgements._begin_for_new_hits()
+    assert (tools.judgements.latest(source_id) is not None) == begins
+
+
+def test_no_usable_answer(tools: Updates, fake: FakeWorker, llm: FakeLlm) -> None:
+    async def test() -> None:
+        source_id = order(tools)
+        fake.hits["klima"] = [URL("gut1")]
+        llm.reply = lambda _: Reply("garbage")
+        async with tools.running():
+            view = await tools.update(source_id)
+        assert (view.state, view.hits_note) == ("done", "no_answer")
+        assert found(tools, source_id) == {"gut1": ("open", None)}
+
+    run(test)
+
+
+def test_somebody_cancels_the_judgement(tools: Updates, fake: FakeWorker, llm: FakeLlm) -> None:
+    async def test() -> None:
+        source_id = order(tools)
+        fake.hits["klima"] = [URL("gut1")]
+        llm.latency = 1
+        async with tools.running():
+            update_id = tools.updates.begin(source_id, 1)
+            await tools.until(lambda: tools.view(update_id).is_judging)
+            judgement = tools.judgements.latest(source_id)
+            assert judgement is not None
+            tools.judgements.cancel(judgement.id)
+            view = await tools.over(update_id)
+        assert (view.state, view.hits_note) == ("done", "cancelled")
+
+    run(test)
+
+
+def test_the_wish_changes_during_the_judgement(
+    tools: Updates, fake: FakeWorker, llm: FakeLlm
+) -> None:
+    """What does not fit the old wish may fit the new one."""
+
+    async def test() -> None:
+        source_id = order(tools)
+        fake.hits["klima"] = [URL("schlecht1")]
+
+        def reply(body: dict[str, Any]) -> Reply:
+            tools.set_source(source_id, wish="Alle Termine")
+            return verdicts(body)
+
+        llm.reply = reply
+        async with tools.running():
+            await tools.update(source_id)
+        assert found(tools, source_id) == {"schlecht1": ("open", None)}
 
     run(test)

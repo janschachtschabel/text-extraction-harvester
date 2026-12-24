@@ -41,7 +41,9 @@ Before the start you see the cost and the limit once more. If the pages have bee
 
 While it reads for the fields, it can also check whether a page fits what you want. For that, tick
 "Check while reading whether each page fits" on the card with the suggested pages before you press "Take over".
-What may not fit is shown to you and stays out of the results until you decide.
+What may not fit is shown to you and stays out of the results until you decide. It checks pages that are
+new or have changed, but not those that you have taken one by one. If you change what you want, its
+doubts go away.
 
 AI can be wrong. All its values have the origin "AI", and you find them under "Results" with "More
 filters". Look at some of them and correct what is not right.

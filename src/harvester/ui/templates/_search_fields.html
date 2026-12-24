@@ -1,13 +1,14 @@
 {#- What a search order asks for: for a new one and for the settings. Needs ``form``, ``problem``,
-    ``limits``, ``hit_languages`` and ``has_model``: whether a language model can choose. -#}
+    ``limits``, ``hit_languages``, ``judge``: the `ChatState` of the model that can choose, and
+    ``judge_calls``, the most that it is asked. -#}
 {% from "fields.html" import field, text_area, radios, select %}
 {{ text_area("terms", t("search_order.terms"), problem, value=form["terms"], hint=t("search_order.terms_hint", most=limits.most_terms), rows=4) }}
 <details class="more" id="search-more"{% if problem is not none and problem.field in ("wish", "period", "search_language", "most_new", "allowed", "blocked") %} open{% endif %}>
   <summary>{{ t("worker_form.more") }}</summary>
-  {% set with_model = has_model or form["take"] == "fitting" %}
+  {% set with_model = judge.ready or form["take"] == "fitting" %}
   {{ radios("take", t("search_order.take"), [
     ("review", t("search_order.take.review"), ""),
-  ] + ([("fitting", t("search_order.take.fitting"), t("search_order.take.fitting_hint"))] if with_model else []) + [
+  ] + ([("fitting", t("search_order.take.fitting"), t("search_order.take.fitting_hint") ~ " " ~ (t("search_order.take.fitting_cost") if judge.has_prices or not judge.ready else t("search_order.take.fitting_calls", calls=judge_calls)))] if with_model else []) + [
     ("all", t("search_order.take.all"), t("search_order.take.all_hint")),
   ], form["take"]) }}
   {% if with_model %}

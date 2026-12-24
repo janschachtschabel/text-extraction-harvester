@@ -47,6 +47,7 @@ from harvester.chat.tools import (
     SelectionJudge,
     Toolbox,
     problem_of,
+    reading_text,
 )
 from harvester.db import Database
 from harvester.llm.caller import Caller, Used
@@ -400,6 +401,8 @@ class ChatService:
         more: dict[str, Any] = {"kind": proposal.kind, "proposal_id": proposal.id}
         is_source = state == "accepted" and proposal.kind == "source"
         search = None
+        if state == "accepted" and proposal.kind in ("metadata", "settings"):
+            more |= self._renew_reading(proposal)
         if is_source and proposal.source_id is not None:
             search = self._discoveries.latest(proposal.source_id)
         with self._database.write() as session:
@@ -425,6 +428,22 @@ class ChatService:
                 more["problem"] = proposal.problem
             self._event(session, chat, cast(EventCode, f"proposal_{state}"), **more)
         self._ring()
+
+    def _renew_reading(self, proposal: ProposalView) -> dict[str, Any]:
+        """The open card about reading follows a change of the metadata or the settings, so the
+        user does not have to ask for it again. For the event: which one, and what it says."""
+        chat_id, source_id = proposal.chat_id, proposal.source_id
+        if chat_id is None or source_id is None:
+            return {}
+        found = self._proposals.open_reading(chat_id, source_id)
+        if found is None:
+            return {}
+        card, before = found
+        mark = self._proposals.reading_mark(source_id)
+        reading = self._tools.reading(source_id, before.what)
+        if reading is None or not self._proposals.renew_reading(card, reading, mark):
+            return {}
+        return {"renewed": card, "reading": reading_text(reading)}
 
     # What is written down
 

@@ -258,8 +258,11 @@ def _over_now(
     news: Sequence[MessageView],
     next: str,
 ) -> list[ProposalCard]:
-    """The cards further up that a new one has replaced, or that another tab has decided."""
+    """The cards further up that a new one has replaced, that another tab has decided, or that say
+    something else now."""
     decided = {one.values["proposal_id"] for one in news if one.event in _DECIDED}
+    # The one about reading has new figures after a change of the source.
+    decided |= {one.values["renewed"] for one in news if "renewed" in one.values}
     new = {one.proposal_id for one in news if one.proposal_id is not None}
     known = {one.proposal_id for one in messages if one.proposal_id is not None} - new
     wanted = (known if new else set()) | (decided - new)

@@ -123,8 +123,11 @@ def confirm(request: Request, user: CurrentUser, proposal_id: RowId, form: SentF
         return answer
     view = service.get(proposal_id, user.id)
     if form["asks_fit"] and view.source_id is not None:
-        with contextlib.suppress(SourceBusyError):  # it is being removed
-            sources_of(request).check_fit(view.source_id, form["check_fit"] == "on")
+        source, on = sources_of(request).get(view.source_id), form["check_fit"] == "on"
+        # Without the model of the source nobody could choose it, so an empty box says nothing.
+        if on or source.llm_enabled or source.check_fit is not None:
+            with contextlib.suppress(SourceBusyError):  # it is being removed
+                sources_of(request).check_fit(view.source_id, on)
     if for_live_part(request):
         return _card(request, view, form, changed=True)
     return _back(view, form, decided=proposal_id)

@@ -68,9 +68,9 @@
     {% if selection.may_check_fit %}
     <input type="hidden" name="asks_fit" value="1">
     <div class="choice">
-      <input type="checkbox" id="check-fit-{{ proposal.id }}" name="check_fit" value="on" data-keep{% if card.has_llm %} checked{% endif %} aria-describedby="check-fit-{{ proposal.id }}-hint">
+      <input type="checkbox" id="check-fit-{{ proposal.id }}" name="check_fit" value="on" data-keep{% if selection.checks_fit %} checked{% endif %} aria-describedby="check-fit-{{ proposal.id }}-hint">
       <label for="check-fit-{{ proposal.id }}">{{ t("fit.check") }}</label>
-      <p class="hint" id="check-fit-{{ proposal.id }}-hint">{{ t("fit.check_hint") if card.has_llm else t("fit.needs_llm") }}</p>
+      <p class="hint" id="check-fit-{{ proposal.id }}-hint">{{ t("fit.check_hint") }}{% if not card.has_llm %} {{ t("fit.needs_llm") }}{% endif %}</p>
     </div>
     {% endif %}
   </form>

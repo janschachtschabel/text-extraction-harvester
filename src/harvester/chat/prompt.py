@@ -134,7 +134,12 @@ def event_text(more: Mapping[str, Any]) -> str | None:
                     f" The set has the number {next(iter(numbers))}. If this chat is about a "
                     "source, offer to use the set for it (suggest_metadata)."
                 )
-            if more.get("kind") == "metadata":
+            if reading := more.get("reading"):
+                text += (
+                    f" The card about reading is up to date with it and still open: {reading}. Do "
+                    "not suggest it again; the user only has to press its button."
+                )
+            elif more.get("kind") == "metadata":
                 text += (
                     " A card about reading from before this cannot be used any more; call "
                     "suggest_reading again if the user wanted to begin."

@@ -17,6 +17,7 @@ from harvester.workers.client import Format, Mode, Scope
 
 type Kind = Literal["selection", "source", "metadata", "set", "settings", "reading"]
 type Verdict = Literal["take", "leave", "mixed", "unsure"]
+type ReadingKind = Literal["new", "update", "update_all"]
 type LineChoice = Literal["take", "leave", "ask"]
 # Why a line is as it is, where the model has said nothing about it; texts `proposal_note.<key>`.
 type LineNote = Literal[
@@ -189,7 +190,7 @@ class SettingsChange(SettingsValues):
 
 
 class Reading(Strict):
-    what: Literal["new", "update", "update_all"]
+    what: ReadingKind
     pages: int = Field(ge=0)  # as it was shown, with the next two
     minutes: int = Field(ge=0)
     cost: Decimal | None = Field(default=None, ge=0)  # USD; None: unknown, or no model is asked

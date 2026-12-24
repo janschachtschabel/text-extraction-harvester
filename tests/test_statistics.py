@@ -130,13 +130,17 @@ def test_the_pages_and_the_errors(
             {"read_state": None},
             {"decision": "open", "read_state": None},
             {"decision": "rejected"},
+            {"doubt": ""},
+            {"doubt": "x", "read_state": "failed", "error_code": "timeout"},
+            {"decision": "open", "read_state": None, "doubt": "x"},
             {"gone_at": NOW, "read_state": "failed", "error_code": "not_found"},
         ]
         for number, values in enumerate(kinds):
             add_page(session, first, number, **values)
         add_page(session, second, 1)
     found = figures(database, clock, first)
-    pages = {"success": 1, "partial": 1, "failed": 3, "unread": 1, "unselected": 2, "gone": 1}
+    pages = {"success": 1, "partial": 1, "failed": 3, "unread": 1}
+    pages |= {"kept_back": 2, "unselected": 3, "gone": 1}
     assert found.pages == pages
     assert found.errors == [("timeout", 2), ("x", 1)]
     assert figures(database, clock).pages == pages | {"success": 2}

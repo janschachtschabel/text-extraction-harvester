@@ -73,7 +73,7 @@ class Source(Base):
     search: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
     wish: Mapped[str | None] = mapped_column(String)  # which pages a user wants, in own words
     # Whether the language model also says of each page that it reads if it fits the wish.
-    check_fit: Mapped[bool] = mapped_column(default=False, server_default="0")
+    check_fit: Mapped[bool | None]  # None: nobody has chosen yet
 
 
 class Page(Base):

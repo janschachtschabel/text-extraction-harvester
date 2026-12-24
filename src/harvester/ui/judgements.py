@@ -23,6 +23,8 @@ from harvester.ui.proposal_cards import (
 )
 from harvester.ui.proposal_words import ask_error_text, done_text
 from harvester.ui.session import language_of, visitor
+from harvester.ui.source_page import updates_of
+from harvester.ui.update_report import hits_text
 
 _TOLD_FOR: Final = timedelta(hours=1)  # that one has ended without a proposal
 _SOON: Final = timedelta(seconds=15)  # after a search, until the model has begun
@@ -146,6 +148,9 @@ def _ending(
         if one.automatic:
             text = f"{translate(language, 'suggest.hits_left')} {text}"
         return Ending(text, True, goes_on)
+    if one.state == "done" and one.automatic and one.left_out is not None:
+        left = translate(language, "suggest.hits_left")
+        return Ending(f"{left} {hits_text(language, one.left_out)}", False, None)
     if one.state != "done" or one.automatic or one.proposal_id is not None:
         return None
     key = "suggest.no_misfit" if one.among == "selected" else "suggest.no_pages"
@@ -166,11 +171,15 @@ def _begins_soon(
     ended = search.view.finished_at
     if (
         ended is None
+        or search.view.state != "finished"
         or ended < request.app.state.now() - _SOON
         or values["card"].found <= values["card"].selected
     ):
         return False
-    return judgement is None or judgement.created_at is None or judgement.created_at < ended
+    if judgement is not None and judgement.created_at is not None and judgement.created_at >= ended:
+        return False
+    last = updates_of(request).list(values["source"].id, limit=1)
+    return not last or last[0].discovery_id != search.view.id  # an update has done it already
 
 
 def _decided(request: Request, language: Language, source_id: int, user_id: int) -> str:

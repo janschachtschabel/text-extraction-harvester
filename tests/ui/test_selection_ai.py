@@ -11,7 +11,7 @@ from sqlalchemy import update
 from starlette.testclient import TestClient
 
 from conftest import Clock
-from fakes.llm import FakeLlm, failure
+from fakes.llm import FakeLlm, Reply, failure
 from harvester.accounts.service import AccountService, Language
 from harvester.db import Database
 from harvester.sources.models import Source
@@ -26,6 +26,7 @@ from ui.source_data import (
     HTMX,
     SITE,
     add_discovery,
+    add_update,
     add_website,
     decisions,
     page_ids,
@@ -286,3 +287,59 @@ def test_a_doubt_is_for_the_user(
     page = ben.get(path).text
     assert "may not fit" not in text_of(page)
     assert 'value="doubtful"' not in page
+
+
+def test_what_the_choice_of_a_search_costs(
+    app: FastAPI, ben: TestClient, database: Database, llm: FakeLlm
+) -> None:
+    profile_id = connect(app, llm)
+    add_searcher(app)
+    settings = f"/sources/{add_search(app, database)}/settings"
+    for path in ("/sources/new", settings):
+        page = text_of(ben.get(path).text)
+        assert "at most 0.25 USD per search" in page
+        assert "also the hits that are open already" in page
+    app.state.llm_profiles.remove(profile_id)
+    connect(app, llm, price_input=None, price_cached=None, price_output=None)
+    for path in ("/sources/new", settings):
+        page = text_of(ben.get(path).text)
+        assert "0.25 USD" not in page
+        assert "at most 40 requests per search" in page
+
+
+def test_a_search_whose_hits_the_model_could_not_judge(
+    app: FastAPI, ben: TestClient, database: Database, llm: FakeLlm, clock: Clock
+) -> None:
+    """Without an update, which would say it."""
+    connect(app, llm)
+    hit = {"url": "https://hits.example/gut"}
+    source_id = add_search(app, database, hit, take="fitting")
+    add_discovery(database, clock, source_id, finished_at=clock())
+    llm.reply = lambda _: Reply("garbage")
+    finish(app, source_id)
+    page = text_of(ben.get(f"/sources/{source_id}").text)
+    assert CATALOGUES["en"]["suggest.hits_left"] in page
+    assert CATALOGUES["en"]["hits_note.no_answer"] in page
+
+
+@pytest.mark.parametrize("state", ["cancelled", "failed"])
+def test_the_page_does_not_wait_after_a_search_that_was_not_finished(
+    app: FastAPI, ben: TestClient, database: Database, llm: FakeLlm, clock: Clock, state: str
+) -> None:
+    connect(app, llm)
+    hit = {"url": "https://hits.example/gut"}
+    source_id = add_search(app, database, hit, take="fitting")
+    add_discovery(database, clock, source_id, finished_at=clock(), state=state)
+    assert "every 2s" not in ben.get(f"/sources/{source_id}").text
+
+
+def test_the_page_does_not_wait_after_the_search_of_an_update(
+    app: FastAPI, ben: TestClient, database: Database, llm: FakeLlm, clock: Clock
+) -> None:
+    connect(app, llm)
+    hit = {"url": "https://hits.example/gut"}
+    source_id = add_search(app, database, hit, take="fitting")
+    add_discovery(database, clock, source_id, finished_at=clock())
+    search = app.state.discoveries.latest(source_id)
+    add_update(database, clock, source_id, state="cancelled", discovery_id=search.id)
+    assert "every 2s" not in ben.get(f"/sources/{source_id}").text

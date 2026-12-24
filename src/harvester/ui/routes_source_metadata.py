@@ -355,9 +355,10 @@ def _form_values(
 
 def _schedule_cost(request: Request, source: SourceView, llm: _Llm) -> ScheduleCost | None:
     cap = read_cap(llm.cap)
-    if not llm.enabled or cap == 0:  # 0: what was entered is no limit
+    if llm.enabled and cap == 0:  # what was entered is no limit
         return None
-    return schedule_cost(request, source.schedule, llm.profile_id, cap)
+    choice = SourceLlm(llm.enabled, llm.profile_id, cap)
+    return schedule_cost(request, source, source.schedule, choice)
 
 
 def _set_id(draft: _Draft) -> int | None:

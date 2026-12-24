@@ -310,6 +310,43 @@ def test_the_check_while_reading(
     assert not sources_of(app).get(source_id).check_fit
 
 
+def test_the_tick_of_the_check_is_what_was_chosen(
+    app: FastAPI, ben: TestClient, database: Database, source_id: int, proposal_id: int
+) -> None:
+    path = f"/sources/{source_id}"
+
+    def next_card() -> tuple[int, bool]:
+        page = suggest(app, ben, source_id, wish="Alle Artikel")
+        found = re.search(r'<input[^>]*name="check_fit"[^>]*>', page)
+        assert found
+        return card_id(page), " checked" in found[0]
+
+    def switch_ai(on: bool) -> None:
+        with database.write() as session:
+            session.execute(update(Source).values(llm_enabled=on))
+
+    assert "new or have changed" in text_of(ben.get(path).text)
+    # Without the AI of the source nobody could choose it, so that is no answer.
+    ben.post(f"/proposals/{proposal_id}/confirm", data={"asks_fit": "1"})
+    switch_ai(True)
+    card, is_ticked = next_card()
+    assert is_ticked
+    ben.post(f"/proposals/{card}/confirm", data={"asks_fit": "1", "check_fit": "on"})
+
+    switch_ai(False)  # only for now
+    card, is_ticked = next_card()
+    assert is_ticked
+    ben.post(f"/proposals/{card}/confirm", data={"asks_fit": "1", "check_fit": "on"})
+    switch_ai(True)
+    assert sources_of(app).get(source_id).check_fit
+
+    ben.post(f"{path}/check-fit", data={"on": ""})
+    card, is_ticked = next_card()
+    assert not is_ticked
+    ben.post(f"/proposals/{card}/confirm", data={"asks_fit": "1"})
+    assert not sources_of(app).get(source_id).check_fit
+
+
 def test_many_single_pages(
     app: FastAPI, ben: TestClient, database: Database, llm: FakeLlm, source_id: int
 ) -> None:

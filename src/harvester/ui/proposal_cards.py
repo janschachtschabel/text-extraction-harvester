@@ -73,6 +73,7 @@ class SelectionCard:
     is_misfits: bool
     parts: Sequence[CardPart]
     may_check_fit: bool  # the pages can also be checked while they are read
+    checks_fit: bool  # as it was chosen, else what would be possible
     goes_on: int | None  # the judgement that can go on with what it has not looked at
 
 
@@ -211,6 +212,7 @@ def _selection_card(
         may_check_fit=not is_misfits
         and source.kind != "search"
         and bool(payload.wish or source.wish),
+        checks_fit=source.llm_enabled if source.check_fit is None else source.check_fit,
         goes_on=_goes_on(request, view),
     )
 
