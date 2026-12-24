@@ -183,9 +183,15 @@ class MetadataService:
     def create(self, definition: SetDefinition, name: str, description: str, by: int | None) -> int:
         definition = parse_definition(definition)
         with self._database.write() as session:
-            refuse(_unknown_in(definition, _vocabularies(session, definition)))
-            values = _checked_names(session, name, description)
+            values = self.check_new(session, definition, name, description)
             return self._add_set(session, definition, *values, by)
+
+    def check_new(
+        self, session: Session, definition: SetDefinition, name: str, description: str
+    ) -> tuple[str, str]:
+        """The name and the description as ``create`` would store them, or its error."""
+        refuse(_unknown_in(definition, _vocabularies(session, definition)))
+        return _checked_names(session, name, description)
 
     def save(
         self,

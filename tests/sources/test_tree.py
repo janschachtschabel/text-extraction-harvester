@@ -41,7 +41,7 @@ def shape(rows: Iterable[TreeNode]) -> list[tuple[str, int, bool]]:
 
 
 def test_the_most_specific_rule_wins() -> None:
-    rules = {
+    rules: dict[tuple[str, str], bool | None] = {
         ("a.org/", ""): True,
         ("a.org/b/", ""): False,
         ("a.org/b/", "feed"): True,
@@ -55,6 +55,20 @@ def test_the_most_specific_rule_wins() -> None:
     assert decide(rules, "a.org/b/c/", "link") == "selected"
     assert decide(rules, "b.org/", "link") == "open"
     assert decide(rules, "a.org.evil/", "link") == "open"
+
+
+def test_a_rule_that_asks_shadows_the_one_above() -> None:
+    rules: dict[tuple[str, str], bool | None] = {
+        ("e/", ""): True,
+        ("e/blog/", ""): None,
+        ("e/blog/", "feed"): False,
+        ("e/blog/2021/", ""): False,
+    }
+    assert decide(rules, "e/blog/2020/", "link") == "open"
+    assert decide(rules, "e/blog/", "link") == "open"
+    assert decide(rules, "e/blog/", "feed") == "rejected"
+    assert decide(rules, "e/blog/2021/x/", "link") == "rejected"
+    assert decide(rules, "e/x/", "link") == "selected"
 
 
 def test_the_roots_are_the_hosts(

@@ -3,6 +3,7 @@
 All methods of the service use the database and block, so async code calls them in a thread.
 """
 
+import asyncio
 import json
 import re
 import time
@@ -15,12 +16,13 @@ from typing import Any, Final, Literal, cast
 from urllib.parse import urlsplit
 
 import structlog
-from sqlalchemy import func, select, update
+from sqlalchemy import func, literal, select, update
 from sqlalchemy.orm import Session
 
 from harvester.db import Database
-from harvester.llm.client import Effort, LimitName, LlmClient, Mode, Profile
+from harvester.llm.client import Effort, LimitName, LlmClient, Mode, Profile, ToolUse
 from harvester.llm.errors import (
+    ChatProblem,
     CheckProblem,
     InputProblem,
     LlmError,
@@ -29,7 +31,7 @@ from harvester.llm.errors import (
     ProfileNotFoundError,
     Setting,
 )
-from harvester.llm.models import LlmJob, LlmProfile
+from harvester.llm.models import LlmJob, LlmProfile, LlmUsage
 from harvester.secrets import SecretBox, SecretUnreadableError
 from harvester.sources.models import Source
 from harvester.workers.errors import WorkerInputError
@@ -81,6 +83,7 @@ class CheckResult:
     seconds: float | None = None  # until the answer
     sends_effort: bool = True  # False: the endpoint does not take the effort of the profile
     limit_name: LimitName = "max_completion_tokens"
+    tools: ToolUse | None = None  # None: a check from before this was asked
 
 
 @dataclass(frozen=True)
@@ -108,18 +111,31 @@ class ProfileView(ProfileData):
     @property
     def host(self) -> str:
         """Where the texts of the pages go."""
-        return urlsplit(self.base_url).hostname or self.base_url
+        return host_of(self.base_url)
 
 
 @dataclass(frozen=True)
 class Spent:
-    """What the jobs of a profile have used."""
+    """What the jobs of a profile, the chats and the selections have used."""
 
-    records: int
+    records: int  # only the jobs have some
     tokens_input: int
     tokens_output: int
     cost: Decimal
     unpriced: bool  # a part of it had no prices, so ``cost`` is only the rest
+
+    def __add__(self, other: "Spent") -> "Spent":
+        return Spent(
+            self.records + other.records,
+            self.tokens_input + other.tokens_input,
+            self.tokens_output + other.tokens_output,
+            self.cost + other.cost,
+            self.unpriced or other.unpriced,
+        )
+
+
+def host_of(base_url: str) -> str:
+    return urlsplit(base_url).hostname or base_url
 
 
 def _clean_url(raw: str) -> str:
@@ -254,6 +270,25 @@ class ProfileService:
         except (LlmInputError, SecretUnreadableError):
             return None
 
+    def for_chat(self, session: Session) -> Profile | None:
+        """The profile for the chat and the selection. None as for the metadata; `chat` says
+        why."""
+        found = self.chat(session)
+        return found if isinstance(found, Profile) else None
+
+    def chat(self, session: Session) -> Profile | ChatProblem:
+        row = session.scalar(select(LlmProfile).where(LlmProfile.for_chat))
+        if row is None:
+            return "no_profile"
+        if not row.enabled:
+            return "profile_off"
+        try:
+            return self._open(row)
+        except LlmInputError:
+            return "no_key"
+        except SecretUnreadableError:
+            return "key_unreadable"
+
     def _open(self, row: LlmProfile) -> Profile:
         if row.api_key is None:
             raise LlmInputError("key_missing")
@@ -265,6 +300,7 @@ class ProfileService:
             mode=found.mode,
             sends_effort=found.sends_effort,
             limit_name=found.limit_name,
+            tools=found.tools,
         )
 
     def draft(self, data: ProfileData, key: str, profile_id: int | None = None) -> Profile:
@@ -373,8 +409,23 @@ class ProfileService:
         _log.info("llm_profile_checked", profile_id=profile_id, problem=result.problem)
         return True
 
+    def note_tools(self, used: Profile, tools: ToolUse) -> bool:
+        """Store what a call with ``used`` has shown about tools. Not if there was no check of the
+        profile as it is now, whose result this is a part of; then the answer is False."""
+        with self._database.write() as session:
+            row = session.get(LlmProfile, used.id)
+            if row is None or row.check_result is None:
+                return False
+            checked = ("base_url", "model", "reasoning_effort")
+            if any(getattr(row, name) != getattr(used, name) for name in checked):
+                return False
+            row.check_result = row.check_result | {"tools": tools}
+        _log.info("llm_profile_tools_noted", profile_id=used.id, tools=tools)
+        return True
+
     def spent_this_month(self) -> dict[int, Spent]:
-        """By profile: the jobs that began since the first of the month (UTC)."""
+        """By profile: the jobs that began since the first of the month (UTC), and the calls of
+        the chats and the selections since then."""
         begin = self._now().replace(day=1, hour=0, minute=0, second=0, microsecond=0)
         job, used = LlmJob, LlmJob.tokens_input + LlmJob.tokens_output
         query = (
@@ -389,12 +440,31 @@ class ProfileService:
             .where(job.created_at >= begin)
             .group_by(job.profile_id)
         )
+        call = LlmUsage
+        others = (
+            select(
+                call.profile_id,
+                literal(0),
+                func.sum(call.tokens_input),
+                func.sum(call.tokens_output),
+                func.sum(call.cost),
+                func.max(call.cost.is_(None)),
+            )
+            .where(call.at >= begin)
+            .group_by(call.profile_id)
+        )
+        spent: dict[int, Spent] = {}
         with self._database.read() as session:
-            return {
-                profile_id: Spent(records, read, written, cost or Decimal(0), bool(unpriced))
-                for profile_id, records, read, written, cost, unpriced in session.execute(query)
-                if profile_id is not None
-            }
+            for profile_id, records, read, written, cost, unpriced in (
+                *session.execute(query),
+                *session.execute(others),
+            ):
+                if profile_id is None:
+                    continue
+                more = Spent(records, read, written, cost or Decimal(0), bool(unpriced))
+                known = spent.get(profile_id)
+                spent[profile_id] = more if known is None else known + more
+        return spent
 
     # The last method: inside of the class its name hides the type.
     def list(self) -> Sequence[ProfileView]:
@@ -418,6 +488,24 @@ _FORM: Final = {
     "additionalProperties": False,
 }
 _CHECK_TOKENS: Final = 2000  # room for a model that thinks although it should not
+_TOOL_QUESTION: Final = [
+    {"role": "system", "content": "Use the tool to answer the question."},
+    {"role": "user", "content": "How is the weather in Paris now?"},
+]
+_TOOL: Final = {
+    "type": "function",
+    "function": {
+        "name": "weather",
+        "description": "Tells the weather in a city now.",
+        "parameters": {
+            "type": "object",
+            "properties": {"city": {"type": "string"}},
+            "required": ["city"],
+            "additionalProperties": False,
+        },
+    },
+}
+_TOOL_SECONDS: Final = 15
 
 
 def _fits(text: str) -> bool:
@@ -433,8 +521,37 @@ def _fits(text: str) -> bool:
 
 
 async def check(profile: Profile) -> CheckResult:
-    """Ask a tiny question in the best way that the endpoint may know, then in simpler ones. It
-    costs a few tokens and uses no database."""
+    """Ask a tiny question in the best way that the endpoint may know, then in simpler ones, and
+    then one that needs a tool. It costs a few tokens and uses no database."""
+    result = await _check_form(profile)
+    if result.problem is not None:
+        return result
+    found = replace(
+        profile,
+        mode=result.mode,
+        sends_effort=result.sends_effort,
+        limit_name=result.limit_name,
+    )
+    return replace(result, tools=await _check_tools(found))
+
+
+async def _check_tools(profile: Profile) -> ToolUse:
+    """Whether the model calls a tool when it has to. A server that knows none refuses this or
+    says nothing about it, so whatever is no such call means that the chat asks in steps."""
+    try:
+        async with asyncio.timeout(_TOOL_SECONDS), LlmClient(profile) as client:
+            answer = await client.complete(
+                _TOOL_QUESTION, None, max_tokens=_CHECK_TOKENS, tools=[_TOOL]
+            )
+        (call,) = answer.tool_calls
+        arguments = json.loads(call.arguments)
+    except (LlmError, TimeoutError, ValueError, RecursionError):  # not one call, or no JSON
+        return "steps"
+    is_fine = isinstance(arguments, dict) and isinstance(arguments.get("city"), str)
+    return "native" if call.name == "weather" and is_fine else "steps"
+
+
+async def _check_form(profile: Profile) -> CheckResult:
     efforts = (True, False) if profile.reasoning_effort is not None else (False,)
     tries: list[dict[Setting, Any]] = [
         {"mode": mode, "effort": effort, "limit": limit}

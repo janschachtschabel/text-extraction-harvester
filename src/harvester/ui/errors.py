@@ -21,6 +21,7 @@ from harvester.metadata.errors import (
     VocabularyChangedError,
     VocabularyNotFoundError,
 )
+from harvester.proposals.errors import ProposalNotFoundError
 from harvester.queue.store import RunNotFoundError
 from harvester.records.service import RecordNotFoundError
 from harvester.sources.errors import AdminNeededError, SourceNotFoundError
@@ -110,6 +111,6 @@ def add_error_pages(app: FastAPI) -> None:
         *(UserNotFoundError, WorkerNotFoundError, RunNotFoundError),
         *(RecordNotFoundError, ExportNotFoundError, ProfileNotFoundError),
         *(SetNotFoundError, VocabularyNotFoundError, JobNotFoundError, FeedNotFoundError),
-        UpdateNotFoundError,
+        *(UpdateNotFoundError, ProposalNotFoundError),
     ):
         app.add_exception_handler(error, _not_found)

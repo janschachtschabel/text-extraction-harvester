@@ -71,6 +71,9 @@ class Source(Base):
     schedule_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     # `search.SearchOrder` as JSON; only a search order has it.
     search: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
+    wish: Mapped[str | None] = mapped_column(String)  # which pages a user wants, in own words
+    # Whether the language model also says of each page that it reads if it fits the wish.
+    check_fit: Mapped[bool] = mapped_column(default=False, server_default="0")
 
 
 class Page(Base):
@@ -87,6 +90,7 @@ class Page(Base):
         Index(None, "source_id", "node"),
         # Begins with (source_id, decision); the rest counts the pages without reading the rows.
         Index(None, "source_id", "decision", "gone_at", "read_state"),
+        Index(None, "source_id", "moved_at"),  # the last move, for `selection_mark`
         # As for the sources.
         {"sqlite_autoincrement": True},
     )
@@ -121,11 +125,13 @@ class Page(Base):
     # When it last joined or left the pages that others get: it was selected or left out, or came
     # back after it was gone. ``gone_at`` says when it went. For whoever asks what has changed.
     moved_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    # Why the language model thinks that it does not fit the wish, until a user has decided.
+    doubt: Mapped[str | None] = mapped_column(String)
 
 
 class SelectionRule(Base):
-    """Take or leave the pages of a node and below; with an ``origin`` only those of this origin
-    that lie directly in the node. The most specific rule wins."""
+    """Take or leave the pages of a node and below, or ask about each of them; with an ``origin``
+    only those of this origin that lie directly in the node. The most specific rule wins."""
 
     __tablename__ = "selection_rules"
     __table_args__ = (UniqueConstraint("source_id", "node", "origin"),)
@@ -134,7 +140,7 @@ class SelectionRule(Base):
     source_id: Mapped[int] = mapped_column(ForeignKey("sources.id", ondelete="CASCADE"))
     node: Mapped[str] = mapped_column(String)
     origin: Mapped[str] = mapped_column(String, default="")
-    take: Mapped[bool]
+    take: Mapped[bool | None]  # None: they stay open, whatever a rule above says
 
 
 class Discovery(Base):

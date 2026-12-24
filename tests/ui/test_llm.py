@@ -68,7 +68,14 @@ def test_only_admins(anna: TestClient, ben: TestClient, profiles: ProfileService
     for path in ("/llm", "/llm/new", "/llm/1/edit"):
         assert ben.get(path).status_code == 403
         assert anna.get(path).status_code == 200
-    for path in ("/llm", "/llm/1", "/llm/1/check", "/llm/1/enabled", "/llm/1/metadata"):
+    for path in (
+        "/llm",
+        "/llm/1",
+        "/llm/1/check",
+        "/llm/1/enabled",
+        "/llm/1/metadata",
+        "/llm/1/chat",
+    ):
         assert ben.post(path).status_code == 403
     assert ben.post("/llm/1/remove", data={"sure": "yes"}).status_code == 403
     assert len(profiles.list()) == 1
@@ -80,7 +87,7 @@ def test_a_profile_that_does_not_exist(anna: TestClient, llm: FakeLlm) -> None:
     data = entry(anna, llm, "save") | {"enabled": "true", "sure": "yes"}
     for one in ("7", "x"):
         assert anna.get(f"/llm/{one}/edit").status_code == 404
-        for action in ("", "/check", "/enabled", "/metadata", "/remove"):
+        for action in ("", "/check", "/enabled", "/metadata", "/chat", "/remove"):
             assert anna.post(f"/llm/{one}{action}", data=data).status_code == 404
 
 
@@ -116,7 +123,7 @@ def test_test_then_save(anna: TestClient, llm: FakeLlm, profiles: ProfileService
     (view,) = profiles.list()
     assert (view.state, view.for_metadata) == ("ready", True)
     assert profiles.get(1).key == KEY
-    assert len(llm.bodies) == 1
+    assert len(llm.bodies) == 2  # the second one was about tools
     shown = card(anna.get("/llm?done=added").text)
     assert "Ready" in shown
     assert "Texts of pages are sent to 127.0.0.1" in shown
@@ -303,14 +310,34 @@ def test_the_other_buttons(anna: TestClient, profiles: ProfileService) -> None:
     assert anna.post("/llm/1/enabled", data={"enabled": "maybe"}).status_code == 422
     answer = anna.post("/llm/2/metadata")
     page = anna.get(answer.headers["location"]).text
-    assert "only sources that choose it" in card(page, 1)
     assert "Used for Metadata" in card(page, 2)
+
+    assert "Used for Chat and selection" in card(anna.get("/llm").text, 1)
+    answer = anna.post("/llm/2/chat")
+    page = anna.get(answer.headers["location"]).text
+    assert "now used for chat and selection" in text_of(page)
+    assert "only sources that choose it" in card(page, 1)
+    assert "Used for Metadata, chat and selection" in card(page, 2)
+    assert 'action="/llm/1/chat"' in page
+    assert 'action="/llm/2/chat"' not in page
 
     asked = anna.post("/llm/2/remove", data={"sure": ""})
     assert "Remove Two?" in text_of(asked.text)
     anna.post("/llm/2/remove", data={"sure": "yes"})
     assert [one.name for one in profiles.list()] == ["One"]
     assert "No connection is chosen for metadata" in text_of(anna.get("/llm").text)
+    assert "No connection is chosen for chat and selection" in text_of(anna.get("/llm").text)
+
+
+def test_what_the_check_says_about_tools(
+    anna: TestClient, llm: FakeLlm, profiles: ProfileService
+) -> None:
+    anna.post("/llm", data=entry(anna, llm, "save"))
+    anna.post("/llm/1/check")
+    assert "It can call tools directly" in card(anna.get("/llm").text)
+    llm.ignored.add("tools")
+    anna.post("/llm/1/check")
+    assert "The chat works here in simple steps" in card(anna.get("/llm").text)
 
 
 def test_a_profile_in_use_stays(

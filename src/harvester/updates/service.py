@@ -210,7 +210,8 @@ class UpdateService:
         await self._in_thread(lambda: None)
         self._executor.shutdown(wait=False, cancel_futures=True)
 
-    def _wake(self) -> None:
+    def wake(self) -> None:
+        """Look at once at what there is to do."""
         if self._loop is not None and self._tasks:
             with contextlib.suppress(RuntimeError):  # the loop has just been closed
                 self._loop.call_soon_threadsafe(self._alarm.ring)
@@ -241,7 +242,7 @@ class UpdateService:
             )
             session.add(row)
         _log.info("update_begun", update_id=row.id, source_id=source_id, trigger="user")
-        self._wake()
+        self.wake()
         return row.id
 
     def cancel(self, update_id: int) -> None:
@@ -277,7 +278,7 @@ class UpdateService:
                         row.counts = counts or row.counts
                         _end(session, row, "cancelled", None, self._now())
                     break
-        self._wake()
+        self.wake()
 
     def set_schedule(
         self, source_id: int, schedule: Every, at: str | None, day: int | None, by: int
@@ -290,18 +291,22 @@ class UpdateService:
             source = session.get(Source, source_id)
             if source is None:
                 raise SourceNotFoundError
-            if source.removing_at is not None:
-                raise SourceBusyError
-            if source.contract:
-                user = session.get(User, by)
-                if user is None or user.role != "admin":
-                    raise AdminNeededError
-            source.schedule, source.schedule_at = wanted.every, wanted.at
-            source.schedule_day = wanted.day
-            source.next_update_at = next_after(wanted, self._now(), self._zone)
-            source.schedule_by = None if wanted.every == "never" else by
+            self.change_schedule(session, source, wanted, by)
         _log.info("source_schedule_changed", source_id=source_id, schedule=wanted.every)
-        self._wake()
+        self.wake()
+
+    def change_schedule(self, session: Session, source: Source, wanted: Schedule, by: int) -> None:
+        """The same in the transaction of the caller, who calls ``wake`` after it."""
+        if source.removing_at is not None:
+            raise SourceBusyError
+        if source.contract:
+            user = session.get(User, by)
+            if user is None or user.role != "admin":
+                raise AdminNeededError
+        source.schedule, source.schedule_at = wanted.every, wanted.at
+        source.schedule_day = wanted.day
+        source.next_update_at = next_after(wanted, self._now(), self._zone)
+        source.schedule_by = None if wanted.every == "never" else by
 
     def next_after(self, schedule: Schedule) -> datetime | None:
         """When an update with this schedule would come next, to show it before it is saved."""

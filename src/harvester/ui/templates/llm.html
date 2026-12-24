@@ -20,6 +20,9 @@
 {% if not profiles | selectattr("for_metadata") | list %}
 <p class="notice notice-warn">{{ t("llm.none_chosen") }}</p>
 {% endif %}
+{% if not profiles | selectattr("for_chat") | list %}
+<p class="notice notice-warn">{{ t("llm.none_for_chat") }}</p>
+{% endif %}
 {% endif %}
 {% for profile in profiles %}
 {% set name = "llm-" ~ profile.id %}
@@ -38,13 +41,17 @@
   {% endif %}
   <dl class="facts">
     <div><dt>{{ t("llm.model") }}</dt><dd>{{ profile.model }}</dd></div>
-    <div><dt>{{ t("llm.used_for") }}</dt><dd>{{ t("llm.for_metadata") if profile.for_metadata else t("llm.for_nothing") }}</dd></div>
+    <div><dt>{{ t("llm.used_for") }}</dt><dd>
+      {%- if profile.for_metadata and profile.for_chat %}{{ t("llm.for_both") }}
+      {%- elif profile.for_metadata %}{{ t("llm.for_metadata") }}
+      {%- elif profile.for_chat %}{{ t("llm.for_chat") }}
+      {%- else %}{{ t("llm.for_nothing") }}{% endif %}</dd></div>
     <div><dt>{{ t("llm.this_month") }}</dt><dd>
       {%- if not used or not (used.tokens_input or used.tokens_output) %}{{ t("llm.nothing_yet") }}
       {%- elif used.unpriced and not used.cost %}{{ t("llm.cost_unknown") }}
       {%- elif used.unpriced %}{{ t("llm.at_least", amount=usd(used.cost)) }}
       {%- else %}{{ usd(used.cost) }}{% endif %}
-      {%- if used and used.tokens_input %}<span class="aside-line">{{ tn("llm.pages", used.records) }}, {{ t("llm.tokens", read=num(used.tokens_input), written=num(used.tokens_output)) }}</span>{% endif %}</dd></div>
+      {%- if used and used.tokens_input %}<span class="aside-line">{% if used.records %}{{ tn("llm.pages", used.records) }}, {% endif %}{{ t("llm.tokens", read=num(used.tokens_input), written=num(used.tokens_output)) }}</span>{% endif %}</dd></div>
     {% if profile.price_input is none %}
     <div><dt>{{ t("llm.prices") }}</dt><dd>{{ t("llm.no_prices") }}</dd></div>
     {% endif %}
@@ -59,6 +66,9 @@
     <a class="button secondary" id="{{ name }}-edit" href="/llm/{{ profile.id }}/edit">{{ t("workers.edit") }}{{ named }}</a>
     {% if not profile.for_metadata %}
     <form method="post" action="/llm/{{ profile.id }}/metadata"><button class="secondary" id="{{ name }}-metadata">{{ t("llm.use") }}{{ named }}</button></form>
+    {% endif %}
+    {% if not profile.for_chat %}
+    <form method="post" action="/llm/{{ profile.id }}/chat"><button class="secondary" id="{{ name }}-chat">{{ t("llm.use_chat") }}{{ named }}</button></form>
     {% endif %}
     <form method="post" action="/llm/{{ profile.id }}/enabled">
       <input type="hidden" name="enabled" value="{{ 'false' if profile.enabled else 'true' }}">

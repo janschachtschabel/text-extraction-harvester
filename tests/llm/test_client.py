@@ -107,6 +107,42 @@ def test_without_a_schema_and_with_tools(llm: FakeLlm) -> None:
     assert llm.bodies[0]["messages"] == MESSAGES
 
 
+def test_every_call_of_a_tool_has_an_id_of_its_own(llm: FakeLlm) -> None:
+    """Some servers leave it empty or out, or give all the same one."""
+    calls = tuple(
+        {"function": {"name": "find", "arguments": "{}"}, **more}
+        for more in (
+            {"id": ""},
+            {},
+            {"id": "c"},
+            {"id": "c"},
+        )
+    )
+    llm.reply = lambda _: Reply(None, tool_calls=calls)
+    ids = [one.id for one in ask(profile(llm), None, [{}]).tool_calls]
+    assert len(set(ids)) == 4
+    assert all(ids)
+    assert ids[2] == "c"
+
+
+@pytest.mark.parametrize(
+    ("message", "about"),
+    [
+        ("Unsupported: 'tools'", "tools"),
+        ("tool_choice is not known", "tools"),
+        ("Function tools with reasoning_effort are not supported", "tools"),
+        ("Unsupported: 'reasoning_effort'", "effort"),
+        ("Bad request", None),
+    ],
+)
+def test_a_server_that_takes_no_tools(llm: FakeLlm, message: str, about: str | None) -> None:
+    llm.failures = [failure(400, None, message)] * 2
+    with pytest.raises(LlmError) as caught:
+        ask(profile(llm), None, [{}])
+    assert (caught.value.kind, caught.value.about) == ("bad_request", about)
+    assert error_of(profile(llm)).about != "tools"  # there were none
+
+
 def test_what_the_check_found_out_decides_what_is_sent(llm: FakeLlm) -> None:
     ask(profile(llm, sends_effort=False, limit_name="max_tokens"))
     ask(profile(llm, reasoning_effort=None))

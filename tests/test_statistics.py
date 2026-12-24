@@ -14,7 +14,7 @@ from sqlalchemy.orm import Session
 from conftest import Clock
 from harvester import statistics as module
 from harvester.db import Database
-from harvester.llm.models import LlmJob
+from harvester.llm.models import LlmJob, LlmUsage
 from harvester.metadata.definition import Label, parse_definition
 from harvester.metadata.models import RecordMetadata
 from harvester.metadata.service import MetadataService
@@ -301,6 +301,19 @@ def test_the_cost(database: Database, clock: Clock, sources: tuple[int, int]) ->
     ]
     assert figures(database, clock, first).months == mine
     january = MonthFigure(date(2026, 1, 1), 1, Decimal(2), False)
+    assert figures(database, clock).months == [*mine, january]
+
+    with database.write() as session:  # each row is a call for a chat or a selection
+        for source, cost, at in (
+            (first, "0.25", datetime(2026, 11, 3, tzinfo=UTC)),
+            (None, "0.5", datetime(2026, 1, 9, tzinfo=UTC)),
+        ):
+            tokens = {"tokens_input": 9, "tokens_cached": 0, "tokens_output": 1}
+            row = LlmUsage(purpose="chat", source_id=source, cost=Decimal(cost), at=at, **tokens)
+            session.add(row)
+    mine[1] = MonthFigure(date(2026, 11, 1), 2, Decimal("0.75"), False)
+    january = MonthFigure(date(2026, 1, 1), 2, Decimal("2.5"), False)
+    assert figures(database, clock, first).months == mine
     assert figures(database, clock).months == [*mine, january]
 
 

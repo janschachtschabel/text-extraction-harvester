@@ -39,9 +39,10 @@ router = APIRouter()
 
 type LlmCheck = tuple[Profile, CheckResult]  # what was checked, and what came out
 
-_CHECK_SECONDS: Final = 45  # somebody waits in front of the form
+_CHECK_SECONDS: Final = 60  # somebody waits in front of the form; tools take 15 of them
 _ENABLED: Final = {"true": True, "false": False}
-_DONE: Final = frozenset({"added", "changed", "removed", "chosen"})  # texts `llm.done.<key>`
+# The texts are `llm.done.<key>`.
+_DONE: Final = frozenset({"added", "changed", "removed", "chosen", "chosen_chat"})
 _PRICES: Final = ("price_input", "price_cached", "price_output")
 _FIELDS: Final[dict[InputProblem, str]] = {
     "name_invalid": "name",
@@ -333,6 +334,12 @@ def enable_profile(
 def use_for_metadata(request: Request, _admin: AdminUser, profile_id: RowId) -> Response:
     profiles_of(request).use_for(profile_id, "metadata")
     return see_other(f"/llm?done=chosen#llm-{profile_id}")
+
+
+@router.post("/llm/{profile_id}/chat")
+def use_for_chat(request: Request, _admin: AdminUser, profile_id: RowId) -> Response:
+    profiles_of(request).use_for(profile_id, "chat")
+    return see_other(f"/llm?done=chosen_chat#llm-{profile_id}")
 
 
 @router.post("/llm/{profile_id}/remove")

@@ -9,6 +9,7 @@ from harvester.accounts.service import AccountService
 from harvester.db import Database, utcnow
 from harvester.exports.service import ExportService
 from harvester.feeds.service import FeedService
+from harvester.llm.caller import Caller
 from harvester.llm.estimate import Estimator
 from harvester.llm.figures import LlmFigures
 from harvester.llm.jobs import JobService
@@ -18,6 +19,7 @@ from harvester.metadata.runner import MetadataRunner
 from harvester.metadata.service import MetadataService
 from harvester.previews.runner import PreviewRunner
 from harvester.previews.service import PreviewService
+from harvester.proposals.service import ProposalService
 from harvester.queue.dispatcher import Dispatcher
 from harvester.queue.store import QueueStore
 from harvester.records.service import RecordService, store_result
@@ -95,7 +97,7 @@ def create_public_app(
     )
     discoveries = DiscoveryService(database, sources, dispatcher, now=now)
     app.state.discoveries = discoveries
-    app.state.updates = UpdateService(
+    updates = app.state.updates = UpdateService(
         database,
         sources,
         discoveries,
@@ -106,6 +108,11 @@ def create_public_app(
         keep_changes=timedelta(days=settings.keep_changes_days) or None,
         on_run=dispatcher.wake,
     )
+    app.state.llm_caller = Caller(database, profiles, now)
+    proposals = app.state.proposals = ProposalService(
+        *(database, now, sources, discoveries, metadata, updates), on_run=dispatcher.wake
+    )
+    proposals.settle_interrupted()
     app.state.kept_keys = KeptKeys[WorkerCheck](now)
     app.state.kept_llm_keys = KeptKeys[LlmCheck](now)
     app.state.uploads = Uploads(settings.data_dir)

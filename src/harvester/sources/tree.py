@@ -22,6 +22,8 @@ from harvester.updates.models import Update
 
 type NodeState = Literal["all", "some", "none"]
 type Decision = Literal["open", "selected", "rejected"]
+# By node and origin: take, leave, or ask (None) about every page.
+type Rules = Mapping[tuple[str, str], bool | None]
 
 MAX_ROWS: Final = 200  # below one node, if nobody says how many; one more row counts the others
 SPLIT_FROM: Final = 20  # pages directly in a node, from which their origins get rows
@@ -69,20 +71,30 @@ def covered(node: str, origin: str) -> ColumnElement[bool]:
     return and_(Page.node == node, Page.origin == origin) if origin else below(node)
 
 
-def decide(rules: Mapping[tuple[str, str], bool], node: str, origin: str) -> Decision:
+def decide(rules: Rules, node: str, origin: str) -> Decision:
     """What the most specific of the rules says about a page: the longest node wins, then a rule
-    with an origin."""
-    take = rules.get((node, origin))
-    while take is None and node:
-        take = rules.get((node, ""))
-        node = node[: node.rfind("/", 0, -1) + 1]
+    with an origin. If this one asks, the page is open, and no rule above it counts."""
+    rule = rule_for(rules, node, origin)
+    take = None if rule is None else rules[rule]
     return "open" if take is None else "selected" if take else "rejected"
 
 
+def rule_for(rules: Rules, node: str, origin: str) -> tuple[str, str] | None:
+    """The key of the most specific rule about a page. None: there is no rule at all, which is
+    something else than one that asks."""
+    if (node, origin) in rules:
+        return node, origin
+    while node:
+        if (node, "") in rules:
+            return node, ""
+        node = node[: node.rfind("/", 0, -1) + 1]
+    return None
+
+
 def is_news(source_id: int) -> ColumnElement[bool]:
-    """A page that waits for a decision: no rule covers it, and it was found by the first update
-    or the first reading of the source, or after them. What was there before and was not ticked
-    was left out on purpose."""
+    """A page that waits for a decision: no rule decides about it, and it was found by the first
+    update or the first reading of the source, or after them. What was there before and was not
+    ticked was left out on purpose."""
     began = _began([source_id])
     return _is_news(
         select(began.c.ran).scalar_subquery(), select(began.c.updated).scalar_subquery()

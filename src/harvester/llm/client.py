@@ -2,9 +2,9 @@
 compatible servers have.
 
 A call returns a `Completion` or raises `LlmError`; it is never tried again here. Older servers
-differ in three things, which `profiles.check` finds out and the `Profile` then carries: how the
-form of the answer is asked for (`Mode`), whether they take ``reasoning_effort``, and the name of
-the limit of the answer.
+differ in four things, which `profiles.check` finds out and the `Profile` then carries: how the
+form of the answer is asked for (`Mode`), whether they take ``reasoning_effort``, the name of the
+limit of the answer, and whether the model calls tools.
 """
 
 import asyncio
@@ -19,6 +19,7 @@ from email.utils import parsedate_to_datetime
 from importlib.metadata import version
 from typing import Any, Final, Literal, Self
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import openai
 from openai import AsyncOpenAI, DefaultAsyncHttpx2Client
@@ -32,6 +33,8 @@ type Mode = Literal["schema", "json", "plain"]
 type Effort = Literal["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 # The second is the old name; OpenAI's reasoning models refuse it, some older servers know no other.
 type LimitName = Literal["max_completion_tokens", "max_tokens"]
+# How a chat uses tools: as the interface has them, or as plain answers in a form.
+type ToolUse = Literal["native", "steps"]
 type ChatMessage = Mapping[str, Any]
 
 TOTAL_SECONDS: float = 120
@@ -72,6 +75,7 @@ _TOO_LARGE: Final = re.compile(
     r"context_length_exceeded|request too large|request_too_large|prompt is too long|"
     r"maximum context length|exceeds? the (?:available )?context"
 )
+_TOOLS: Final = re.compile(r"\btools\b|tool_choice|function")
 _WRONG_KEY: Final = re.compile(r"api key not valid|api_key_invalid|invalid api key")
 
 
@@ -94,6 +98,7 @@ class Profile:
     mode: Mode | None = None  # None: not checked yet, so the strict one is tried
     sends_effort: bool = True  # False: the endpoint does not take this effort
     limit_name: LimitName = "max_completion_tokens"
+    tools: ToolUse | None = None  # None: not checked yet
 
 
 @dataclass(frozen=True)
@@ -247,12 +252,22 @@ def _read(answer: object, profile: Profile) -> Completion:
         raise LlmError("refused", usage=usage)
     if choice.finish_reason == "length":
         raise LlmError("cut_off", usage=usage)
-    calls = tuple(
-        ToolCall(one.id, one.function.name, one.function.arguments)
-        for one in message.tool_calls or ()
-    )
     model = _clean(body.model or profile.model)[:_MAX_MODEL]
+    calls = _calls(message.tool_calls or ())
     return Completion(_clean(message.content or ""), calls, usage, model, choice.finish_reason)
+
+
+def _calls(raw: Sequence[_Call]) -> tuple[ToolCall, ...]:
+    """Each with an id of its own, which the answers to them have to name. Some servers send none,
+    or the same one again."""
+    calls: dict[str, ToolCall] = {}
+    for one in raw:
+        call_id = _clean(one.id)
+        if not call_id or call_id in calls:
+            call_id = f"call_{uuid4().hex[:24]}"
+        name, arguments = _clean(one.function.name), _clean(one.function.arguments)
+        calls[call_id] = ToolCall(call_id, name, arguments)
+    return tuple(calls.values())
 
 
 def _retry_after(header: str | None) -> float | None:
@@ -281,8 +296,11 @@ def _wait(headers: Mapping[str, str]) -> float | None:
     return wait
 
 
-def _setting_in(text: str) -> Setting | None:
-    """The setting that a refusal is about."""
+def _setting_in(text: str, *, had_tools: bool) -> Setting | None:
+    """The setting that a refusal is about. Tools come first: some models take them only without
+    another setting, and there is a way without them."""
+    if had_tools and _TOOLS.search(text):
+        return "tools"
     if "reasoning_effort" in text or "reasoning effort" in text:
         return "effort"
     if "max_completion_tokens" in text or "max_tokens" in text:
@@ -292,7 +310,7 @@ def _setting_in(text: str) -> Setting | None:
     return None
 
 
-def _refusal(error: openai.APIStatusError) -> LlmError:
+def _refusal(error: openai.APIStatusError, *, had_tools: bool) -> LlmError:
     status = error.status_code
     # Only searched here and never kept.
     text = f"{error.param} {str(error.body)[:5000]}".lower()
@@ -311,7 +329,7 @@ def _refusal(error: openai.APIStatusError) -> LlmError:
         kind,
         _wait(error.response.headers),
         status=status,
-        about=_setting_in(text) if kind == "bad_request" else None,
+        about=_setting_in(text, had_tools=had_tools) if kind == "bad_request" else None,
     )
 
 
@@ -364,7 +382,7 @@ class LlmClient:
         except (TimeoutError, openai.APITimeoutError):
             raise LlmError("timeout") from None
         except openai.APIStatusError as error:
-            raise _refusal(error) from None
+            raise _refusal(error, had_tools=bool(tools)) from None
         except openai.APIConnectionError:
             raise LlmError("unreachable") from None
         except (openai.OpenAIError, ValueError, RecursionError):  # JSON that is none

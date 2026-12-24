@@ -82,10 +82,11 @@ class AdminNeededError(SourceError):
 
 
 class SourceChangedError(SourceError):
-    """Somebody has changed the metadata of the source, or its set, since a form was opened."""
+    """Somebody has changed what a form or a proposal was made from: the metadata of the source or
+    their set, its settings, its pages or the decisions about them."""
 
     def __init__(self) -> None:
-        super().__init__("the metadata of the source have changed")
+        super().__init__("the source has changed")
 
 
 class SourceBusyError(SourceError):

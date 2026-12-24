@@ -71,6 +71,7 @@ from harvester.sources.search import SearchOrder, checked, covers, domain_of
 from harvester.sources.tree import (
     MAX_ROWS,
     Decision,
+    Rules,
     TreeNode,
     below,
     children,
@@ -79,6 +80,7 @@ from harvester.sources.tree import (
     decide,
     find,
     is_news,
+    rule_for,
     shown_title,
 )
 from harvester.sources.urls import clean_url, name_of, node_of, url_key
@@ -95,6 +97,7 @@ type SourceKind = Literal["website", "list", "search"]
 type ReadState = Literal["success", "partial", "failed"]
 
 MAX_PAGES: Final = 200_000  # of a source
+SETTINGS: Final = ("name", "format", "mode", "preview", "languages", "pages_per_minute")
 MAX_DEPTH: Final = 10
 MAX_OVERVIEW_URLS: Final = 50
 MAX_PER_MINUTE: Final = 6000
@@ -171,6 +174,8 @@ class SourceView:
     schedule_at: str | None
     schedule_day: int | None
     next_update_at: datetime | None  # None: it has no schedule
+    wish: str | None  # which pages a user wants, in own words
+    check_fit: bool  # whether the language model says of each page that is read if it fits
 
 
 @dataclass(frozen=True)
@@ -297,6 +302,25 @@ class PageView:
 
 
 @dataclass(frozen=True)
+class Choice:
+    """What to do with a row of the tree, now and later, as `decide_node` takes it."""
+
+    node: str
+    origin: str
+    take: bool | None  # None: its pages are open, and wait for a decision one by one
+
+
+@dataclass(frozen=True)
+class Applied:
+    """The pages that `SourceService.apply_selection` was about, without those that are gone."""
+
+    selected: int = 0
+    left: int = 0
+    open: int = 0
+    kept: int = 0  # in none of the others: a user has decided about each of them before
+
+
+@dataclass(frozen=True)
 class PagePage:
     items: Sequence[PageView]
     total: int
@@ -366,6 +390,11 @@ def _checked(draft: SourceDraft) -> dict[str, Any]:
     }
 
 
+def check_draft(draft: SourceDraft) -> None:
+    """`SourceInputError` if no source can be made from it."""
+    _checked(draft)
+
+
 def _options(
     source: SourceDraft | Source, selectors: Mapping[str, Mapping[str, Any]] | None = None
 ) -> ExtractOptions:
@@ -405,6 +434,48 @@ def _metadata_of(source: Source) -> str:
 def _metadata_mark(session: Session, source: Source) -> str:
     version = session.scalar(select(MetadataSet.version).where(is_set_of(source)))
     return hashlib.sha256(f"{version} {_metadata_of(source)}".encode()).hexdigest()[:16]
+
+
+def selection_mark(session: Session, source_id: int) -> str:
+    """See `SourceService.selection_mark`."""
+    _source(session, source_id)
+    rules = sorted((*key, take) for key, take in _rules(session, source_id).items())
+    is_gone = Page.gone_at.is_not(None)
+    pages = session.execute(
+        # The newest id tells when one page has come and another one has gone.
+        select(Page.decision, is_gone, func.count(), func.max(Page.id))
+        .where(Page.source_id == source_id)
+        .group_by(Page.decision, is_gone)
+        .order_by(Page.decision, is_gone)
+    )
+    counts = [list(row) for row in pages]
+    moved_at = session.scalar(select(func.max(Page.moved_at)).where(Page.source_id == source_id))
+    text = json.dumps([rules, counts, None if moved_at is None else moved_at.isoformat()])
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def metadata_mark(session: Session, source_id: int) -> str:
+    """See `SourceService.metadata_mark`."""
+    return _metadata_mark(session, _source(session, source_id))
+
+
+def settings_mark(session: Session, source_id: int) -> str:
+    """Another one whenever one of the settings is that ``change_settings`` or a schedule sets."""
+    source = _source(session, source_id)
+    names = (*SETTINGS, "schedule", "schedule_at", "schedule_day")
+    text = json.dumps([getattr(source, name) for name in names])
+    return hashlib.sha256(text.encode()).hexdigest()[:16]
+
+
+def _draft_of(source: Source) -> SourceDraft:
+    values = {name: getattr(source, name) for name in SourceDraft.__dataclass_fields__}
+    order = None if source.search is None else SearchOrder.of(source.search)
+    return SourceDraft(**values | {"search": order})
+
+
+def check_settings(session: Session, source_id: int, changes: Mapping[str, Any]) -> None:
+    """`SourceInputError` if ``SourceService.change_settings`` would not take these."""
+    _checked(replace(_draft_of(_source(session, source_id)), **changes))
 
 
 def _require_admin(session: Session, user_id: int) -> None:
@@ -553,13 +624,14 @@ class SourceService:
 
     # Sources
 
-    def create(self, draft: SourceDraft, by: int) -> int:
-        """A list gets its pages afterwards, with ``replace_list``."""
+    def create(self, draft: SourceDraft, by: int, *, wish: str | None = None) -> int:
+        """A list gets its pages afterwards, with ``replace_list``. ``wish``: which pages the user
+        wants, in own words."""
         values, now = _checked(draft), self._now()
         with self._database.write() as session:
             if draft.contract:
                 _require_admin(session, by)
-            source = Source(**values, created_by=by, created_at=now, updated_at=now)
+            source = Source(**values, wish=wish, created_by=by, created_at=now, updated_at=now)
             session.add(source)
         _log.info("source_created", source_id=source.id, kind=draft.kind, contract=draft.contract)
         return source.id
@@ -570,25 +642,52 @@ class SourceService:
         anybody may have made them. `SourceBusyError` while
         the source is being removed or gets a new list, which may be one that contract mode, set
         in between, reserves for admins."""
-        values = _checked(draft)
         with self._database.write() as session:
-            self.refuse_changing(session, source_id)
-            source = _source(session, source_id)
-            if draft.kind != source.kind:
-                raise ValueError("the kind of a source does not change")
-            if draft.contract or source.contract:
-                _require_admin(session, by)
-            before = _blocked(source)
-            stopped = 0
-            if draft.contract and not source.contract:
-                stopped = _stop_feeds(session, source_id, self._now())
-            for name, value in values.items():
-                setattr(source, name, value)
-            _leave_domains(session, source_id, set(_blocked(source)) - set(before), self._now())
-            source.updated_at = self._now()
+            stopped = self._update(session, source_id, draft, by)
         _log.info(
             "source_changed", source_id=source_id, contract=draft.contract, links_stopped=stopped
         )
+
+    def change_settings(
+        self,
+        source_id: int,
+        changes: Mapping[str, Any],
+        by: int,
+        *,
+        seen: str,
+        on_changed: Callable[[Session, Source], None] = lambda *_: None,
+    ) -> None:
+        """Change only these of the `SETTINGS`, as ``update`` does it. ``on_changed`` changes more
+        of the source in the same transaction, such as its schedule. `SourceChangedError` if
+        ``seen`` is not the `settings_mark` any more."""
+        if not changes.keys() <= set(SETTINGS):
+            raise ValueError("not all of these are settings")
+        with self._database.write() as session:
+            if settings_mark(session, source_id) != seen:
+                raise SourceChangedError
+            source = _source(session, source_id)
+            self._update(session, source_id, replace(_draft_of(source), **changes), by)
+            on_changed(session, source)
+        _log.info("source_settings_changed", source_id=source_id, names=sorted(changes))
+
+    def _update(self, session: Session, source_id: int, draft: SourceDraft, by: int) -> int:
+        """Returns how many stable links this stops."""
+        values = _checked(draft)
+        self.refuse_changing(session, source_id)
+        source = _source(session, source_id)
+        if draft.kind != source.kind:
+            raise ValueError("the kind of a source does not change")
+        if draft.contract or source.contract:
+            _require_admin(session, by)
+        before = _blocked(source)
+        stopped = 0
+        if draft.contract and not source.contract:
+            stopped = _stop_feeds(session, source_id, self._now())
+        for name, value in values.items():
+            setattr(source, name, value)
+        _leave_domains(session, source_id, set(_blocked(source)) - set(before), self._now())
+        source.updated_at = self._now()
+        return stopped
 
     def block_domain(self, source_id: int, domain: str) -> None:
         """No hit of this domain any more: the known ones are left out, and new ones do not come
@@ -612,7 +711,7 @@ class SourceService:
         """Another one whenever the metadata of the source or the version of its set are, for
         ``change_metadata``. Read it before what a form shows."""
         with self._database.read() as session:
-            return _metadata_mark(session, _source(session, source_id))
+            return metadata_mark(session, source_id)
 
     def change_metadata(
         self,
@@ -937,7 +1036,7 @@ class SourceService:
             if decision is not None:
                 return decision, "user"
             by_rule = decide(rules, node, origin)
-            if by_rule == "open" and takes_all:
+            if takes_all and rule_for(rules, node, origin) is None:
                 return "selected", "user"  # who has said so once for all new hits
             return by_rule, None if by_rule == "open" else "rule"
 
@@ -1054,6 +1153,77 @@ class SourceService:
         with self._database.write() as session:
             _source(session, source_id)
             _set_decision(session, _matching(source_id, filter), take, "user", self._now())
+
+    def selection_mark(self, source_id: int) -> str:
+        """Another one whenever a rule, the pages or the decisions about them are, for
+        ``apply_selection``. Read it before what a proposal is made from."""
+        with self._database.read() as session:
+            return selection_mark(session, source_id)
+
+    def apply_selection(
+        self,
+        source_id: int,
+        choices: Sequence[Choice],
+        pages: Mapping[int, bool],
+        by: int,
+        *,
+        seen: str,
+        wish: str | None = None,
+    ) -> Applied:
+        """Decide about folders and single pages at once. A choice replaces the rules of its
+        folder and below it, and of two choices the more specific one counts, in whatever order
+        they come. Pages that a user has decided one by one keep that, unless ``pages`` names
+        them; these are decided like in ``decide_pages`` and change no rule. Pages of another
+        source are ignored. ``wish``: see ``create``; None leaves it as it is.
+
+        `SourceChangedError` if ``seen`` is not the ``selection_mark`` any more, and
+        `SourceBusyError` as in ``update``."""
+        rules = {(one.node, one.origin): one.take for one in choices}
+        if any(node.find("/") < 1 or not node.endswith("/") for node, _ in rules):
+            raise NodeNotFoundError
+        now, rule = self._now(), SelectionRule
+        with self._database.write() as session:
+            self.refuse_changing(session, source_id)
+            if selection_mark(session, source_id) != seen:
+                raise SourceChangedError
+            for node, origin in _outermost(rules):
+                old = (
+                    (rule.node == node, rule.origin == origin)
+                    if origin
+                    else (below(node, rule.node),)
+                )
+                session.execute(delete(rule).where(rule.source_id == source_id, *old))
+            session.add_all(
+                rule(source_id=source_id, node=node, origin=origin, take=take)
+                for (node, origin), take in rules.items()
+            )
+            is_named = _is_one_of(Page.id, pages)
+            is_kept = and_(Page.decided_by.is_not_distinct_from("user"), ~is_named)
+            is_meant = or_(false(), *(covered(*key) for key in _outermost(rules)))
+            if rules:
+                others = (Page.decided_by.is_distinct_from("user"), ~is_named)
+                _decide_by(session, source_id, rules, others, now)
+            for take in (True, False):
+                some = [page_id for page_id, taken in pages.items() if taken is take]
+                if some:
+                    chosen = (Page.source_id == source_id, _is_one_of(Page.id, some))
+                    _set_decision(session, chosen, take, "user", now)
+            counts: Counter[str] = Counter()
+            for decision, kept, count in session.execute(
+                select(Page.decision, is_kept, func.count())
+                .where(Page.source_id == source_id, Page.gone_at.is_(None), or_(is_meant, is_named))
+                .group_by(Page.decision, is_kept)
+            ):
+                counts["kept" if kept else decision] += count
+            if wish is not None:
+                _source(session, source_id).wish = wish
+        done = Applied(counts["selected"], counts["rejected"], counts["open"], counts["kept"])
+        _log.info(
+            "source_selection_applied",
+            **{"source_id": source_id, "user_id": by},
+            **{"choices": len(rules), "pages": len(pages)},
+        )
+        return done
 
     def finds_few(self, session: Session, source_id: int, since: datetime) -> bool:
         """Whether a discovery that began at ``since`` has seen fewer than half of the pages that
@@ -1228,7 +1398,7 @@ def _cards(session: Session, sources: Sequence[Source]) -> list[SourceCard]:
     ]
 
 
-def _rules(session: Session, source_id: int) -> dict[tuple[str, str], bool]:
+def _rules(session: Session, source_id: int) -> dict[tuple[str, str], bool | None]:
     rule = SelectionRule
     query = select(rule.node, rule.origin, rule.take).where(rule.source_id == source_id)
     return {(node, origin): take for node, origin, take in session.execute(query)}
@@ -1340,6 +1510,44 @@ def _set_decision(
     session.execute(
         update(Page)
         .where(*pages, changes)
+        .values(decision=decision, decided_by=by, moved_at=case((moves, now), else_=Page.moved_at)),
+        execution_options={"synchronize_session": False},
+    )
+
+
+def _outermost(rules: Rules) -> list[tuple[str, str]]:
+    """Without those that lie in the folder of another one. Together they cover the same pages."""
+    found: list[tuple[str, str]] = []
+    folder = ""
+    for node, origin in sorted(rules):  # so a folder comes before what lies in it
+        if folder and node.startswith(folder):
+            continue
+        found.append((node, origin))
+        if not origin:
+            folder = node
+    return found
+
+
+def _decide_by(
+    session: Session,
+    source_id: int,
+    rules: Rules,
+    others: Iterable[ColumnElement[bool]],
+    now: datetime,
+) -> None:
+    """Give the pages that the rules cover what these say. In one statement, since a page that a
+    wider rule leaves and a narrower one takes has not moved in between."""
+    # The first condition that is true counts, so the most specific rule comes first.
+    ordered = sorted(rules, key=lambda key: (-len(key[0]), not key[1]))
+    words = {True: "selected", False: "rejected", None: "open"}
+    decision = case(*((covered(*key), words[rules[key]]) for key in ordered))
+    by = case((decision == "open", None), else_="rule")
+    moves = (Page.decision == "selected") != (decision == "selected")
+    changes = or_(Page.decision != decision, Page.decided_by.is_distinct_from(by))
+    is_meant = or_(*(covered(*key) for key in _outermost(rules)))
+    session.execute(
+        update(Page)
+        .where(Page.source_id == source_id, is_meant, *others, changes)
         .values(decision=decision, decided_by=by, moved_at=case((moves, now), else_=Page.moved_at)),
         execution_options={"synchronize_session": False},
     )

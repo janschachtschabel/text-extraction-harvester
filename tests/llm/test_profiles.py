@@ -4,6 +4,7 @@ import asyncio
 import json
 from collections.abc import Iterator
 from dataclasses import replace
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -15,13 +16,14 @@ from sqlalchemy import update
 from conftest import Clock, in_parallel
 from fakes.llm import FakeLlm, Reply, failure
 from harvester.db import Database
+from harvester.llm import profiles as module
 from harvester.llm.errors import (
     CheckProblem,
     LlmInputError,
     ProfileInUseError,
     ProfileNotFoundError,
 )
-from harvester.llm.models import LlmJob, LlmProfile
+from harvester.llm.models import LlmJob, LlmProfile, LlmUsage
 from harvester.llm.profiles import (
     CheckResult,
     ProfileData,
@@ -321,10 +323,20 @@ def test_what_it_cost_this_month(
         add_job(database, clock, source, profile_id=one.id, done=3, cost=Decimal(cost), **used)
     add_job(database, clock, source, profile_id=two.id, done=1, cost=None, **used)
 
+    for days, price, profile in ((-24, 5, one), (0, 1, one), (0, None, two)):
+        with database.write() as session:
+            session.add(
+                LlmUsage(
+                    **{"profile_id": profile.id, "purpose": "chat", "tokens_cached": 0},
+                    **{"cost": None if price is None else Decimal(price), **used},
+                    at=clock() + timedelta(days=days),
+                )
+            )
+
     spent = profiles.spent_this_month()
-    assert round(spent[one.id].cost, 10) == Decimal("0.3")
-    assert replace(spent[one.id], cost=Decimal(0)) == Spent(6, 200, 20, Decimal(0), False)
-    assert spent[two.id] == Spent(1, 100, 10, Decimal(0), True)
+    assert round(spent[one.id].cost, 10) == Decimal("1.3")
+    assert replace(spent[one.id], cost=Decimal(0)) == Spent(6, 300, 30, Decimal(0), False)
+    assert spent[two.id] == Spent(1, 200, 20, Decimal(0), True)
 
 
 def test_the_keys_as_a_whole(profiles: ProfileService, database: Database, tmp_path: Path) -> None:
@@ -367,7 +379,10 @@ def test_a_check_of_openai(profiles: ProfileService, llm: FakeLlm) -> None:
     assert result.limit_name == "max_completion_tokens"
     assert result.seconds is not None
     assert 0 <= result.seconds < 5
-    assert len(llm.bodies) == 1
+    assert result.tools == "native"
+    first, second = llm.bodies
+    assert "tools" not in first
+    assert "response_format" not in second
 
 
 @pytest.mark.parametrize("names_it", [True, False])
@@ -399,7 +414,7 @@ def test_a_check_of_an_older_server(
     assert result.problem is None
     assert (result.mode, result.sends_effort, result.limit_name) == expected
     if names_it:
-        assert len(llm.bodies) <= 4
+        assert len(llm.bodies) <= 4 + 1  # and the one about the tools
 
 
 def test_a_server_that_ignores_what_it_does_not_know(
@@ -448,6 +463,108 @@ def test_a_check_that_fails(
 def test_a_check_with_a_nested_answer(profiles: ProfileService, llm: FakeLlm) -> None:
     llm.reply = lambda _: Reply('{"capital": ' + "[" * 50_000 + "}")
     assert run_check(profiles, llm).problem == "no_json"
+
+
+def weather(**arguments: Any) -> dict[str, Any]:
+    return {"name": "weather", "arguments": json.dumps(arguments)}
+
+
+def test_check_finds_tools(profiles: ProfileService, llm: FakeLlm) -> None:
+    assert run_check(profiles, llm).tools == "native"
+    llm.refused = {"tools"}
+    for names_it in (True, False):
+        llm.names_it = names_it
+        found = run_check(profiles, llm)
+        assert (found.problem, found.mode, found.tools) == (None, "schema", "steps")
+    llm.refused, llm.ignored = set(), {"tools"}
+    found = run_check(profiles, llm)
+    assert (found.problem, found.tools) == (None, "steps")
+
+
+@pytest.mark.parametrize(
+    "functions",
+    [
+        [{"name": "other", "arguments": '{"city": "Paris"}'}],
+        [weather(town="Paris")],
+        [weather(city=3)],
+        [{"name": "weather", "arguments": "Paris"}],
+        [{"name": "weather", "arguments": "[" * 50_000}],
+        [weather(city="Paris"), weather(city="Lyon")],
+    ],
+)
+def test_a_call_that_does_not_fit_is_none(
+    profiles: ProfileService, llm: FakeLlm, functions: list[dict[str, Any]]
+) -> None:
+    capital = Reply(json.dumps({"capital": "Paris", "country": "France"}))
+    calls = tuple({"type": "function", "function": one} for one in functions)
+    llm.reply = lambda body: Reply(tool_calls=calls) if "tools" in body else capital
+    assert run_check(profiles, llm).tools == "steps"
+
+
+def test_a_slow_answer_about_tools_does_not_fail_the_check(
+    profiles: ProfileService, llm: FakeLlm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(module, "_TOOL_SECONDS", 0.05)
+
+    def slow_later(body: dict[str, Any]) -> Reply:
+        llm.latency = 0.5
+        return Reply(json.dumps({"capital": "Paris", "country": "France"}))
+
+    llm.reply = slow_later
+    assert (run_check(profiles, llm).problem, run_check(profiles, llm).tools) == (None, "steps")
+
+
+def test_which_profile_the_chat_uses(profiles: ProfileService, database: Database) -> None:
+    def asks() -> tuple[str | None, object]:
+        with database.read() as session:
+            found, why = profiles.for_chat(session), profiles.chat(session)
+        return None if found is None else found.name, None if found else why
+
+    assert asks() == (None, "no_profile")
+    one, two = profiles.create(data()), profiles.create(data("Two"), KEY)
+    assert asks() == (None, "no_key")  # the other one does not take its place
+    profiles.use_for(two.id, "chat")
+    assert asks() == ("Two", None)
+    assert [view.for_metadata for view in profiles.list()] == [True, False]
+    profiles.set_enabled(two.id, False)
+    assert asks() == (None, "profile_off")
+    profiles.set_enabled(two.id, True)
+    with database.write() as session:
+        session.execute(update(LlmProfile).values(api_key="broken"))
+    assert asks() == (None, "key_unreadable")
+    profiles.remove(two.id)
+    assert asks() == (None, "no_profile")
+    assert profiles.view(one.id).for_chat is False
+
+
+def test_what_a_call_has_shown_about_tools(profiles: ProfileService) -> None:
+    view = profiles.create(data(), KEY)
+    used = profiles.get(view.id)
+    assert used.tools is None
+    assert not profiles.note_tools(used, "steps")  # it would look like a check
+    assert profiles.view(view.id).state == "unchecked"
+    profiles.record_check(view.id, replace(GOOD, tools="native"), used)
+    assert profiles.get(view.id).tools == "native"
+    assert profiles.note_tools(used, "steps")
+    assert profiles.view(view.id).check == replace(GOOD, tools="steps")
+    profiles.record_check(view.id, CheckResult(problem="server"), used)
+    assert profiles.get(view.id).tools == "steps"
+    profiles.update(view.id, data(model="x"))
+    profiles.record_check(view.id, GOOD, profiles.get(view.id))
+    assert not profiles.note_tools(used, "steps")  # it was another model
+    profiles.remove(view.id)
+    assert not profiles.note_tools(used, "steps")
+
+
+def test_a_check_from_before_there_were_tools(
+    profiles: ProfileService, database: Database, clock: Clock
+) -> None:
+    view = profiles.create(data(), KEY)
+    old = {"problem": None, "seconds": 1.0, "sends_effort": True, "limit_name": "max_tokens"}
+    with database.write() as session:
+        row = session.get_one(LlmProfile, view.id)
+        row.mode, row.check_result, row.checked_at = "json", old, clock()
+    assert (profiles.view(view.id).state, profiles.get(view.id).tools) == ("ready", None)
 
 
 def test_a_check_needs_a_key(profiles: ProfileService) -> None:
