@@ -467,6 +467,10 @@ def test_found_pages() -> None:
         (f"Titel;Adresse\nEins;{A}\nZwei;{B}", 2, [A, B]),
         (f"Eins;{A}", 2, [A]),
         (f"{A};x=1\n{B}", 1, [f"{A};x=1", B]),  # an address may have a semicolon
+        (f"{A};x=1\n{B};x=2", 1, [f"{A};x=1", f"{B};x=2"]),  # and so may all of them
+        (f"{A};x=1", 1, [f"{A};x=1"]),
+        (f"{A};Eins und mehr\n{B};Zwei", 1, [f"{A};Eins%20und%20mehr", f"{B};Zwei"]),
+        (f"URL;Titel\n{A};Eins\n{B};Zwei", 2, [A, B]),
         (f"{A},b\n{B}", 1, [f"{A},b", B]),
     ],
 )

@@ -329,7 +329,10 @@ def discover_with_http(request: Request, user: CurrentUser, source_id: RowId) ->
     address = source.start_url or ""
     if address.startswith("https://"):
         draft = replace(_draft_of(source), start_url=f"http://{address.removeprefix('https://')}")
-        service.update(source_id, draft, user.id)
+        try:
+            service.update(source_id, draft, user.id)
+        except SourceBusyError:
+            return pages_page(request, source_id, _busy(request))
     return discover(request, user, source_id)
 
 
@@ -453,6 +456,8 @@ def start_run(request: Request, user: CurrentUser, source_id: RowId, form: SentF
             service.update(source_id, draft, user.id)
         except SourceInputError as error:
             return _start_page(request, source_id, form, _input_problem(request, error))
+        except SourceBusyError:
+            return _start_page(request, source_id, form, _busy(request))
     try:
         service.start_run(source_id, user.id, only_unread=form["which"] != "all")
     except NothingToReadError:
@@ -530,6 +535,8 @@ def change_source(
         service.update(source_id, draft, user.id)
     except SourceInputError as error:
         return _settings_page(request, source_id, form, _input_problem(request, error))
+    except SourceBusyError:
+        return _settings_page(request, source_id, form, _busy(request))
     return see_other(f"/sources/{source_id}/settings?saved=1")
 
 

@@ -18,6 +18,7 @@ from harvester.sources.errors import SourceBusyError
 from harvester.sources.files import read_table
 from harvester.sources.models import Source
 from harvester.sources.service import PageFilter, SourceDraft, SourceService
+from harvester.ui.i18n import CATALOGUES
 from harvester.ui.uploads import Uploads
 from queue_tools import ready_worker
 from ui.conftest import ORIGIN, browse, error_at, text_of
@@ -605,6 +606,12 @@ def test_busy_is_an_answer(app: FastAPI, ben: TestClient, monkeypatch: pytest.Mo
     answer = ben.post(path, data={"url_column": "0"})
     assert answer.status_code == 409
     assert ben.get(path).status_code == 200
+
+    monkeypatch.setattr(SourceService, "update", busy)
+    for page in ("settings", "start"):
+        answer = ben.post(f"/sources/{source_id}/{page}", data=READ | {"name": "N", "which": "all"})
+        assert answer.status_code == 409, page
+        assert CATALOGUES["en"]["problem.source_in_use"] in answer.text
 
 
 def test_a_page_of_a_source_that_is_gone(ben: TestClient) -> None:

@@ -289,6 +289,7 @@ def test_nothing_begins_while_a_source_changes(
         for call in (
             lambda: sources.remove(paper, BEN),
             lambda: sources.replace_list(paper, found("/x"), BEN),
+            lambda: sources.update(paper, SourceDraft("list", "Andere", max_pages=1), BEN),
             lambda: sources.start_run(paper, BEN, only_unread=False),
             lambda: sources._queue.retry_failed(run_id),
             lambda: add(sources, database, paper, found("/x")),

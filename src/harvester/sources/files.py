@@ -60,11 +60,10 @@ def read_table(name: str, content: bytes) -> Table:
 def read_pasted(text: str) -> Table:
     """Read what somebody has put into a text field: an address in every line, or cells that were
     copied from a spreadsheet."""
-    # A tab is in no address. A semicolon may be in some, but hardly in all of them.
-    cut = [line for line in text.splitlines() if ";" in line]
-    widths = {line.count(";") for line in text.splitlines() if line.strip()}
-    is_table = "\t" in text or (
-        bool(cut) and (len(widths) == 1 or any(clean_url(line) is None for line in cut))
+    # A tab is in no address. A semicolon may be in any of them, so it separates cells only if a
+    # line with one is no address as a whole.
+    is_table = "\t" in text or any(
+        ";" in line and clean_url(line) is None for line in text.splitlines()
     )
     return read_table("pasted.csv" if is_table else "pasted.txt", text.encode("utf-8", "replace"))
 

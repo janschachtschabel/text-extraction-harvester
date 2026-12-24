@@ -421,9 +421,12 @@ class SourceService:
         return source.id
 
     def update(self, source_id: int, draft: SourceDraft, by: int) -> None:
-        """Change everything but the kind. The pages and the rules stay."""
+        """Change everything but the kind. The pages and the rules stay. `SourceBusyError` while
+        the source is being removed or gets a new list, which may be one that contract mode, set
+        in between, reserves for admins."""
         values = _checked(draft)
         with self._database.write() as session:
+            self.refuse_changing(session, source_id)
             source = _source(session, source_id)
             if draft.kind != source.kind:
                 raise ValueError("the kind of a source does not change")
