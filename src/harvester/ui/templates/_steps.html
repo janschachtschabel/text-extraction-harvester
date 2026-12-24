@@ -1,0 +1,8 @@
+{#- The way to a new source: ``step`` is the one that the reader is at. -#}
+{% macro steps(t, step) %}
+<ol class="steps" aria-label="{{ t('steps.label') }}">
+  {% for key in ("address", "pages", "start") %}
+  <li{% if loop.index == step %} aria-current="step"{% elif loop.index < step %} class="step-done"{% endif %}><span class="step-number">{{ loop.index }}</span> {{ t("steps." ~ key) }}</li>
+  {% endfor %}
+</ol>
+{% endmacro %}

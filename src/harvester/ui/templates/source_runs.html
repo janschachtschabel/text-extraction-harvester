@@ -1,0 +1,7 @@
+{#- The runs of a source. -#}
+{% if reading_already %}<p class="notice notice-good" role="status">{{ t("source.reading_already") }}</p>{% endif %}
+<h2 class="visually-hidden">{{ t("source_tab.runs") }}</h2>
+<div class="live" id="live-runs" tabindex="-1" data-live hx-get="/sources/{{ source.id }}/runs/live" hx-trigger="every 5s, refresh" hx-swap="innerHTML">
+{% include "_queue_runs.html" %}
+</div>
+{% include "_search_result.html" %}

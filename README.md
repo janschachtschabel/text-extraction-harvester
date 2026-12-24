@@ -9,8 +9,10 @@ one volume, pages in German and English.
 
 ## Status
 
-In development: package 1 of 8. You can install it, create the main admin, log in and manage users.
-**It does not harvest any website yet.** The [packages](docs/packages.md) show what comes next.
+In development: packages 1 to 3 of 8. You enter the address of a website or a list, choose the pages,
+have them read and download the result as a table, JSON or ZIP. Metadata of your own, automatic
+updates and the selection by chat are still missing. The [packages](docs/packages.md) show what comes
+next.
 
 ## Start
 
@@ -25,8 +27,13 @@ Then open http://localhost:8090 at once: the first visitor becomes the main admi
 For a server, HTTPS, updates and backups see the
 [installation guide](docs/user-guide/en/install.md). It also covers Hostinger, step by step.
 
+To read pages you need a running
+[text-extraction](https://github.com/janschachtschabel/text-extraction) service. Connect it under
+"Workers".
+
 ## More
 
+- [Harvest websites](docs/user-guide/en/sources.md), from the address to the file
 - [Installation guide](docs/user-guide/en/install.md), with all settings
 - [Changes](CHANGELOG.md)
 - [Packages](docs/packages.md) and [design](docs/superpowers/specs/2026-12-24-harvester-design.md)

@@ -9,8 +9,9 @@ auffrischen. Ein Container, alle Daten in einem Volume, Seiten auf Deutsch und E
 
 ## Stand
 
-In Entwicklung: Paket 1 von 8. Du kannst den Harvester installieren, den Hauptadmin anlegen, dich
-anmelden und Nutzer verwalten. **Websites erschließt er noch nicht.** Die
+In Entwicklung: Pakete 1 bis 3 von 8. Du gibst die Adresse einer Website oder eine Liste ein, wählst
+die Seiten aus, lässt sie lesen und lädst das Ergebnis als Tabelle, JSON oder ZIP herunter. Eigene
+Metadaten, automatische Aktualisierungen und die Auswahl per Chat fehlen noch. Die
 [Pakete](docs/packages.md) (Englisch) zeigen, was als Nächstes kommt.
 
 ## Starten
@@ -27,8 +28,12 @@ Für einen Server, HTTPS, Aktualisierungen und Sicherungen gibt es die
 [Installationsanleitung](docs/user-guide/de/install.md). Sie erklärt auch Hostinger Schritt für
 Schritt.
 
+Zum Lesen brauchst du einen laufenden Dienst
+[text-extraction](https://github.com/janschachtschabel/text-extraction). Verbinde ihn unter „Worker“.
+
 ## Mehr
 
+- [Websites erschließen](docs/user-guide/de/sources.md), von der Adresse bis zur Datei
 - [Installationsanleitung](docs/user-guide/de/install.md) mit allen Einstellungen
 - [Änderungen](CHANGELOG.md) (Englisch)
 - [Pakete](docs/packages.md) und [Entwurf](docs/superpowers/specs/2026-12-24-harvester-design.md) (Englisch)

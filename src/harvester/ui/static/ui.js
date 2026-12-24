@@ -55,6 +55,32 @@ dialog?.addEventListener("close", () => {
   }
 });
 
+// The second one of two clicks sends nothing. After some seconds a form works again, for whoever
+// has stopped the page from loading.
+document.addEventListener("submit", (event) => {
+  const form = event.target;
+  if (event.defaultPrevented || form.method !== "post") {
+    return;
+  }
+  if (form.dataset.sent !== undefined) {
+    event.preventDefault();
+    return;
+  }
+  form.dataset.sent = "";
+  setTimeout(() => delete form.dataset.sent, 10_000);
+});
+
+// Say at once that a file is too large: the server cuts such an upload off, and then many browsers
+// show only an error of their own.
+document.addEventListener("change", (event) => {
+  const field = event.target;
+  if (field.dataset?.mostBytes) {
+    const tooLarge = field.files[0]?.size > Number(field.dataset.mostBytes);
+    field.setCustomValidity(tooLarge ? field.dataset.tooLarge : "");
+    field.reportValidity();
+  }
+});
+
 // The exact time behind "2 minutes ago", in the reader's time zone.
 function localTimes(root) {
   for (const time of root.querySelectorAll("time[datetime]")) {
@@ -63,11 +89,13 @@ function localTimes(root) {
 }
 localTimes(document);
 
-// Live parts: htmx loads them again every few seconds. An answer that would disturb is dropped;
-// the next one brings the same news.
+// Live parts ([data-live]): htmx loads them again every few seconds, by themselves or by an element
+// in them ([data-poll]) that is there only as long as something changes. Such an answer is dropped
+// when it would disturb; the next one brings the same news. The answer to a click never is.
 const lastAnswers = new WeakMap();
 const seen = new WeakMap(); // what the reader had before
 const finished = new Set();
+const ASKING = "[data-live], [data-poll]";
 
 function newlyFinished(root) {
   const news = [];
@@ -86,19 +114,23 @@ function inUse(part) {
   return (
     waiting !== null || // its form is in this part
     part.matches(":active") || // a button is being pressed
+    [...part.querySelectorAll("input[type=search]")].some(
+      (one) => one === document.activeElement || one.value !== one.defaultValue,
+    ) ||
+    part.contains(document.activeElement?.closest("select")) ||
     (!selection.isCollapsed && selection.containsNode(part, true))
   );
 }
 
 document.addEventListener("htmx:beforeRequest", (event) => {
-  if (event.target.matches("[data-live]") && document.hidden) {
+  if (event.target.matches(ASKING) && document.hidden) {
     event.preventDefault();
   }
 });
 
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden) {
-    for (const part of document.querySelectorAll("[data-live]")) {
+    for (const part of document.querySelectorAll(ASKING)) {
       part.dispatchEvent(new Event("refresh"));
     }
   }
@@ -110,7 +142,8 @@ document.addEventListener("htmx:beforeSwap", (event) => {
     return;
   }
   const answer = event.detail.serverResponse;
-  if (lastAnswers.get(part) === answer || inUse(part)) {
+  const asking = event.detail.requestConfig.elt;
+  if (asking.matches(ASKING) && (lastAnswers.get(part) === answer || inUse(part))) {
     event.detail.shouldSwap = false;
     return;
   }
@@ -119,7 +152,9 @@ document.addEventListener("htmx:beforeSwap", (event) => {
   const { bottom, height } = part.getBoundingClientRect();
   seen.set(part, {
     open,
-    focused: part.contains(document.activeElement),
+    reveal: asking.dataset.reveal, // what a link in it is about
+    scrolled: [...part.querySelectorAll("[data-keep-scroll]")].map((one) => [one.id, one.scrollTop]),
+    focused: part.contains(document.activeElement) ? document.activeElement.id : null,
     scroll: scrollY,
     above: bottom <= 0 ? height : null,
   });
@@ -133,23 +168,53 @@ document.addEventListener("htmx:afterSwap", (event) => {
   if (event.detail.xhr.status === 286) {
     part.removeAttribute("data-live"); // the first run: from now on its new content is live
   }
-  const { open, focused, scroll, above } = seen.get(part);
+  const { open, reveal, scrolled, focused, scroll, above } = seen.get(part);
   for (const id of open) {
     const details = document.getElementById(id);
     if (details) {
       details.open = true;
     }
   }
-  // htmx has given the focus back by id; what had it may be gone or may have been folded away.
-  if (focused && !part.contains(document.activeElement)) {
-    part.focus({ preventScroll: true });
+  // htmx gives the focus back by id, but not to what was folded away until now.
+  if (focused !== null && !part.contains(document.activeElement)) {
+    document.getElementById(focused)?.focus({ preventScroll: true });
+    if (!part.contains(document.activeElement)) {
+      part.focus({ preventScroll: true }); // what had it is gone
+    }
   }
   // The reader's place stays, also when the part is above it and has another height now.
   scrollTo(scrollX, scroll + (above === null ? 0 : part.getBoundingClientRect().height - above));
+  for (const [id, top] of scrolled) {
+    const box = document.getElementById(id);
+    if (box) {
+      box.scrollTop = top;
+    }
+  }
+  const shown = document.getElementById(reveal);
+  if (shown) {
+    const { top } = shown.getBoundingClientRect();
+    if (top < 0 || top > innerHeight - 200) {
+      shown.scrollIntoView();
+    }
+  }
+  const path = part.querySelector("#view-path");
+  if (path) {
+    history.replaceState(null, "", path.value); // so that a reload shows the same
+  }
   localTimes(part);
   const news = newlyFinished(part);
   if (news.length) {
     document.getElementById("live-status").textContent = news.join(" ");
+  }
+});
+
+// A branch of the tree that was open, but whose rows are not there yet, asks for them again. Only
+// now does htmx know the new elements.
+document.addEventListener("htmx:afterSettle", (event) => {
+  if (event.detail.target.matches("[data-live]")) {
+    for (const branch of event.detail.target.querySelectorAll("details[open][hx-get]")) {
+      branch.dispatchEvent(new Event("toggle"));
+    }
   }
 });
 

@@ -1,0 +1,111 @@
+"""Ordering files, waiting for them and downloading them."""
+
+import json
+import re
+from collections.abc import Iterator
+
+import pytest
+from fastapi import FastAPI
+from sqlalchemy import update
+from starlette.testclient import TestClient
+
+from conftest import Clock
+from harvester.accounts.service import Language
+from harvester.db import Database
+from harvester.exports.models import Export
+from harvester.exports.service import ExportService
+from harvester.ui.i18n import CATALOGUES
+from ui.conftest import browse, text_of
+from ui.source_data import HTMX, SITE, add_records, add_website, until
+
+URL = f"{SITE}articles/1"
+
+
+@pytest.fixture
+def exports(app: FastAPI) -> Iterator[ExportService]:
+    service = app.state.exports
+    assert isinstance(service, ExportService)
+    yield service
+    if service.running:
+        service.stop()
+
+
+@pytest.fixture
+def school(app: FastAPI, database: Database, clock: Clock) -> int:
+    source_id = add_website(app, database, name="Süd-Schule")
+    add_records(database, clock, source_id, [URL])
+    return source_id
+
+
+def test_a_file(ben: TestClient, exports: ExportService, school: int) -> None:
+    base = f"/sources/{school}"
+    page = ben.get(f"{base}/results").text
+    assert "Create the file" in text_of(page)
+    assert "every 2s" not in page
+    order = {"format": "json", "only": "all", "separator": ";"}
+    for _ in range(2):  # clicks
+        answer = ben.post(f"{base}/files", data=order)
+        assert answer.headers["location"] == f"{base}/results#files"
+    assert len(exports.list_exports()) == 1
+    page = ben.get(f"{base}/results").text
+    assert "every 2s" in page
+    assert "Waiting, it starts in a moment." in text_of(page)
+    assert ben.get("/exports/1/file").status_code == 404
+
+    exports.start()
+    until(lambda: exports.list_exports()[0].state == "ready")
+    part = ben.get(f"{base}/files", headers=HTMX).text
+    assert "every 2s" not in part
+    assert "without text" in text_of(part)
+    link = re.search(r'href="(/exports/\d+/file)"', part)
+    assert link
+    answer = ben.get(link[1])
+    assert answer.headers["content-type"] == "application/octet-stream"
+    assert re.match(
+        r'attachment; filename="sued-schule.*\.json"', answer.headers["content-disposition"]
+    )
+    (record,) = json.loads(answer.content)["records"]
+    assert record["url"] == URL
+    assert "content" not in record
+
+    answer = ben.post("/exports/1/remove")
+    assert answer.headers["location"] == f"{base}/results#files"
+    assert ben.get("/exports/1/file").status_code == 404
+    assert ben.post("/exports/1/remove").status_code == 404
+    assert ben.get(f"{base}/files").status_code == 303
+
+
+def test_the_choices(ben: TestClient, exports: ExportService, school: int) -> None:
+    path = f"/sources/{school}/files"
+    ben.post(path, data={"format": "csv", "content": "on", "separator": ",", "only": "selected"})
+    ben.post(path, data={"format": "zip", "content": "on", "separator": "x", "only": "x"})
+    second, first = sorted(exports.list_exports(), key=lambda one: -one.id)
+    assert (first.options.content, first.options.separator) == (True, ",")
+    assert (second.format, second.options.separator, second.options.only) == (
+        "zip",
+        ";",
+        "selected",
+    )
+    answer = ben.post(path, data={"format": "exe"})
+    assert answer.status_code == 422
+    assert len(exports.list_exports()) == 2
+
+
+@pytest.mark.parametrize("language", ["en", "de"])
+def test_a_file_that_failed(
+    app: FastAPI, ben: TestClient, database: Database, school: int, language: Language
+) -> None:
+    ben.post(f"/sources/{school}/files", data={"format": "csv"})
+    with database.write() as session:
+        session.execute(update(Export).values(state="failed", error_code="disk_full"))
+    client = browse(app, language=language, token=ben.cookies["harvester_session"])
+    page = text_of(client.get(f"/sources/{school}/results").text)
+    assert CATALOGUES[language]["export_error.disk_full"] in page
+
+
+def test_downloads_need_a_login(app: FastAPI, ben: TestClient, school: int) -> None:
+    for path in ("/exports/1/file", f"/sources/{school}/files", f"/sources/{school}/results/1"):
+        assert ben.get(path).status_code in (200, 303, 404)
+        answer = browse(app).get(path)
+        assert answer.status_code == 303
+        assert answer.headers["location"].startswith("/login")

@@ -15,6 +15,7 @@ from sqlalchemy import event
 from sqlalchemy.exc import OperationalError
 from starlette.testclient import TestClient
 
+from conftest import Clock
 from harvester.accounts.errors import BusyError
 from harvester.accounts.service import AccountService
 from harvester.app import create_public_app
@@ -25,6 +26,7 @@ from harvester.settings import Settings
 from harvester.ui.security import is_local_path
 from harvester.ui.session import admin_user, current_user
 from ui.conftest import NEW, PASSWORD, MakeApp, browse, text_of
+from ui.source_data import SITE, add_records, add_website, sources_of
 
 CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
@@ -71,8 +73,17 @@ def test_every_answer_carries_the_headers(
     assert "ZeroDivisionError" not in answers[500].text
 
 
-def test_no_page_has_inline_code(anna: TestClient) -> None:
-    for path in ("/", "/users", "/workers", "/workers/new", "/queue", "/account", "/nowhere"):
+def test_no_page_has_inline_code(
+    app: FastAPI, anna: TestClient, database: Database, clock: Clock
+) -> None:
+    source_id = add_website(app, database)
+    source = f"/sources/{source_id}"
+    sources_of(app).decide_node(source_id, "school.example/", "", True)
+    add_records(database, clock, source_id, [SITE])
+    paths = ["/", "/users", "/workers", "/workers/new", "/queue", "/account", "/nowhere"]
+    paths += ["/sources", "/sources/new", source]
+    paths += [f"{source}/{one}" for one in ("start", "runs", "settings", "results", "results/1")]
+    for path in paths:
         page = anna.get(path).text
         assert not re.search(r"<style|\sstyle=|\son\w+=|<script(?![^>]*\ssrc=)", page), path
 

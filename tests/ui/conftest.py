@@ -3,6 +3,7 @@
 import html
 import re
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -25,9 +26,12 @@ type Browser = Callable[..., TestClient]
 
 
 @pytest.fixture
-def make_app(database: Database, secrets: SecretBox, clock: Clock, fast_hashing: None) -> MakeApp:
+def make_app(
+    database: Database, secrets: SecretBox, clock: Clock, fast_hashing: None, tmp_path: Path
+) -> MakeApp:
     def make(**settings: Any) -> FastAPI:
-        return create_public_app(Settings.model_validate(settings), database, secrets, now=clock)
+        values = {"data_dir": tmp_path} | settings
+        return create_public_app(Settings.model_validate(values), database, secrets, now=clock)
 
     return make
 
@@ -90,7 +94,7 @@ def text_of(page: str) -> str:
 
 def error_at(page: str, field: str) -> str:
     """The message that the input ``field`` points to; empty without one."""
-    tag = re.search(rf'<(?:input|select)\b[^>]*\bid="{field}"[^>]*>', page)
+    tag = re.search(rf'<(?:input|select|textarea)\b[^>]*\bid="{field}"[^>]*>', page)
     assert tag, f"no field {field}"
     if 'aria-invalid="true"' not in tag[0]:
         return ""

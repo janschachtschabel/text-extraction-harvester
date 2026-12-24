@@ -1,6 +1,7 @@
 """Protection of the public port: security headers on every answer, forms only from our own
 pages, and small bodies."""
 
+import re
 from collections.abc import Callable
 from typing import Final
 from urllib.parse import urlsplit
@@ -13,7 +14,10 @@ from starlette.requests import ClientDisconnect, Request
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from harvester.sources.files import MAX_BYTES
+
 MAX_BODY_BYTES: Final = 64 * 1024
+_UPLOADS: Final = re.compile(r"/sources/([0-9]+/)?upload")  # a file, and the form around it
 STATIC_PREFIX: Final = "/static/"
 
 # No Cross-Origin-Opener-Policy: over plain HTTP by IP address browsers ignore it and complain.
@@ -85,9 +89,16 @@ def _from_our_page(headers: Headers) -> bool:
     return same_origin(headers.get("origin", ""), headers.get("host"))
 
 
-def _announces_too_much(headers: Headers) -> bool:
+def _limit_of(path: str) -> tuple[int, str]:
+    """How large a body may be, and the text for one that is larger."""
+    if _UPLOADS.fullmatch(path):
+        return MAX_BYTES + MAX_BODY_BYTES, "error.upload_too_large"
+    return MAX_BODY_BYTES, "error.413.text"
+
+
+def _announces_more_than(limit: int, headers: Headers) -> bool:
     length = headers.get("content-length", "")
-    return length.isdecimal() and int(length[:20]) > MAX_BODY_BYTES
+    return length.isdecimal() and int(length[:20]) > limit
 
 
 class HeadMiddleware:
@@ -148,14 +159,15 @@ class SecurityMiddleware:
             await response(scope, receive, send_with_headers)
 
         received = 0
+        limit, too_large = _limit_of(scope["path"])
 
         async def limited_receive() -> Message:
             nonlocal received
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > MAX_BODY_BYTES:
-                    raise HTTPException(413)
+                if received > limit:
+                    raise HTTPException(413, too_large)
             return message
 
         if scope["method"] not in _SAFE_METHODS:
@@ -163,8 +175,8 @@ class SecurityMiddleware:
             if not _from_our_page(headers):
                 await refuse(403, "error.foreign_form")
                 return
-            if _announces_too_much(headers):
-                await refuse(413)
+            if _announces_more_than(limit, headers):
+                await refuse(413, too_large)
                 return
         try:
             await self.app(scope, limited_receive, send_with_headers)

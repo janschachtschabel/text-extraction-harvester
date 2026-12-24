@@ -1,0 +1,36 @@
+{#- What can be changed about a source, and its end. -#}
+{% from "fields.html" import field, text_area, radios %}
+{% if saved %}<p class="notice notice-good" role="status">{{ t("saved.title") }}</p>{% endif %}
+{% if source.contract and user.role != "admin" %}
+<p class="notice notice-warn">{{ t("source_settings.contract") }}</p>
+{% else %}
+<section class="card settings-card">
+  <form method="post" action="/sources/{{ source.id }}/settings">
+    <h2>{{ t("source_settings.source") }}</h2>
+    {{ field("name", t("field.name"), problem, value=form["name"], required=false) }}
+    {% if source.kind == "website" %}
+    {{ field("start_url", t("source_new.address"), problem, value=form["start_url"], hint=t("source_new.address_hint"), required=false) }}
+    <h2>{{ t("source_settings.search") }}</h2>
+    <p class="muted">{{ t("source_settings.search_hint") }}</p>
+    {{ text_area("overview_urls", t("source_settings.overview"), problem, value=form["overview_urls"], hint=t("source_settings.overview_hint", most=limits.most_overview), rows=3) }}
+    {{ field("max_pages", t("source_settings.max_pages"), problem, value=form["max_pages"], hint=t("source_settings.max_pages_hint", most=num(limits.most_pages)), required=false) }}
+    {{ field("depth", t("source_settings.depth"), problem, value=form["depth"], hint=t("source_settings.depth_hint", most=limits.most_depth), required=false) }}
+    {{ radios("scope", t("source_settings.scope"), [
+      ("host", t("source_settings.scope.host"), ""),
+      ("path", t("source_settings.scope.path"), t("source_settings.scope.path_hint")),
+    ], form["scope"]) }}
+    {% endif %}
+    <h2>{{ t("source_settings.reading") }}</h2>
+    {% include "_reading_fields.html" %}
+    <button>{{ t("worker_form.save") }}</button>
+  </form>
+</section>
+{% endif %}
+<section class="card settings-card" aria-labelledby="remove-title">
+  <h2 id="remove-title">{{ t("source.remove") }}</h2>
+  <p>{{ t("source.remove_text") }}</p>
+  <form method="post" action="/sources/{{ source.id }}/remove" data-confirm-title="{{ t('source.remove_title', name=source.name) }}" data-confirm-text="{{ t('source.remove_text') }}" data-confirm-yes="{{ t('source.remove_yes') }}">
+    <input type="hidden" name="sure" value="">
+    <button class="secondary" id="remove">{{ t("source.remove") }}</button>
+  </form>
+</section>

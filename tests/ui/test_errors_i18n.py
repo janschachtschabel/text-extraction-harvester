@@ -6,9 +6,15 @@ import pytest
 
 from fakes import contract
 from harvester.accounts.service import Language
+from harvester.exports.service import ExportProblem
 from harvester.queue import ledger, store
 from harvester.queue.store import TASK_STATES, RunState, WaitReason
+from harvester.records.service import PAGE_FIELDS
+from harvester.sources import discovery, site
+from harvester.sources import errors as source_errors
 from harvester.ui.i18n import CATALOGUES, LANGUAGES
+from harvester.ui.routes_sources import _FIELDS
+from harvester.ui.source_page import Stage
 from harvester.ui.templating import error_text
 from harvester.workers.client import PageError
 from harvester.workers.errors import InputProblem, WorkerErrorKind, WorkerProblem
@@ -44,6 +50,22 @@ def test_every_word_of_the_application_has_a_text(language: Language) -> None:
         assert {f"task_state.{state}", f"queue.count.{state}"} <= texts.keys()
     for state in get_args(RunState.__value__):
         assert f"run_state.{state}" in texts
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_every_word_of_the_sources_has_a_text(language: Language) -> None:
+    texts = CATALOGUES[language]
+    keys = {f"source_input.{one}" for one in get_args(source_errors.InputProblem.__value__)}
+    keys |= {f"file_error.{one}" for one in get_args(source_errors.FileProblem.__value__)}
+    keys |= {f"export_error.{one}" for one in get_args(ExportProblem.__value__)}
+    keys |= {f"wait.{one}" for one in get_args(get_args(discovery.DiscoveryWait.__value__)[1])}
+    keys |= {f"source_state.{one}" for one in get_args(Stage.__value__)}
+    keys |= {f"page_field.{one}" for one in PAGE_FIELDS}
+    # These two have a place of their own.
+    notes = site._WARNINGS | {discovery.PAGE_LIMIT, "sitemap_unread", "overview_unread"}
+    keys |= {f"search_note.{one}" for one in notes - {"max_pages_reached", "limits_lowered"}}
+    assert keys - texts.keys() == set()
+    assert set(get_args(source_errors.InputProblem.__value__)) == _FIELDS.keys()
 
 
 def test_a_code_of_a_newer_worker() -> None:

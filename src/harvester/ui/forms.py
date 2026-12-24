@@ -4,12 +4,13 @@ Forms are parsed here and not by FastAPI, which would answer a missing field wit
 """
 
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
-from typing import Annotated, Final
+from typing import Annotated, Final, Self
 from urllib.parse import parse_qsl
 
 from fastapi import Depends
+from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
 
@@ -26,16 +27,30 @@ from harvester.accounts.errors import (
     SetupCodeError,
     TooManyAttemptsError,
 )
+from harvester.sources.files import MAX_BYTES
 from harvester.ui.i18n import translate, translate_count
 from harvester.ui.session import language_of
 
 _FORM_TYPE: Final = "application/x-www-form-urlencoded"
-_MAX_FIELDS: Final = 50
+_UPLOAD_TYPE: Final = "multipart/form-data"
+_MAX_FIELDS: Final = 500
 BUSY_RETRY_SECONDS: Final = 10
 
 
 class Form(dict[str, str]):
-    """The fields of a form. One that was not sent is empty."""
+    """The fields of a form. One that was not sent is empty; of a repeated one this is the last
+    value, and ``all`` has every one."""
+
+    _pairs: tuple[tuple[str, str], ...] = ()
+
+    @classmethod
+    def of(cls, pairs: Iterable[tuple[str, str]]) -> Self:
+        form = cls(pairs := tuple(pairs))
+        form._pairs = pairs
+        return form
+
+    def all(self, name: str) -> list[str]:
+        return [value for one, value in self._pairs if one == name]
 
     def __missing__(self, _name: str) -> str:
         return ""
@@ -49,7 +64,7 @@ async def _read_form(request: Request) -> Form:
         return Form()
     text = (await request.body()).decode("utf-8", "replace")
     try:
-        return Form(parse_qsl(text, keep_blank_values=True, max_num_fields=_MAX_FIELDS))
+        return Form.of(parse_qsl(text, keep_blank_values=True, max_num_fields=_MAX_FIELDS))
     except ValueError:  # too many fields
         return Form()
 
@@ -57,21 +72,64 @@ async def _read_form(request: Request) -> Form:
 type SentForm = Annotated[Form, Depends(_read_form)]
 
 
+@dataclass(frozen=True)
+class Upload:
+    """A form with a file."""
+
+    form: Form
+    name: str = ""  # of the file, as the browser says; empty without one
+    content: bytes = b""
+
+
+async def _read_upload(request: Request) -> Upload:
+    """Dependency: a form with at most one file. A route names the user before it, so that nobody
+    else gets a large body read."""
+    kind = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+    if kind != _UPLOAD_TYPE:
+        return Upload(Form())
+    try:
+        async with request.form(
+            max_files=1, max_fields=_MAX_FIELDS, max_part_size=MAX_BYTES
+        ) as sent:
+            pairs = [(name, one) for name, one in sent.multi_items() if isinstance(one, str)]
+            for one in sent.values():
+                if isinstance(one, UploadFile) and one.filename:
+                    return Upload(Form.of(pairs), one.filename, await one.read())
+            return Upload(Form.of(pairs))
+    except HTTPException as error:
+        if error.status_code != 400:
+            raise
+        return Upload(Form())  # broken, or more than allowed
+
+
+type SentUpload = Annotated[Upload, Depends(_read_upload)]
+
+
 def whole_number(text: str) -> int | None:
     """The number that ``text`` is, if it is a plain one that fits into the database."""
     return int(text) if text.isascii() and text.isdigit() and len(text) <= 15 else None
 
 
-def _row_id(request: Request) -> int:
-    """Dependency: the one id in the path; one that cannot exist is a 404, as an unknown one."""
-    (text,) = request.path_params.values()
-    number = whole_number(text)
+def _path_id(request: Request, position: int) -> int:
+    """One that cannot exist is a 404, as an unknown one."""
+    number = whole_number(list(request.path_params.values())[position])
     if number is None:
         raise HTTPException(404)
     return number
 
 
+def _row_id(request: Request) -> int:
+    """Dependency: the first id in the path."""
+    return _path_id(request, 0)
+
+
+def _second_id(request: Request) -> int:
+    """Dependency: the id behind it, as in ``/sources/3/results/7``."""
+    return _path_id(request, 1)
+
+
 type RowId = Annotated[int, Depends(_row_id)]
+type SecondId = Annotated[int, Depends(_second_id)]
 
 
 @dataclass(frozen=True)

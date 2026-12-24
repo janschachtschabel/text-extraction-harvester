@@ -11,7 +11,7 @@
     {% if navigation %}
     <nav class="navigation" aria-label="{{ t('page.navigation') }}">
       {% for item in navigation %}
-      <a href="{{ item.path }}"{% if here == item.path %} aria-current="page"{% endif %}>{{ t("nav." ~ item.key) }}</a>
+      <a href="{{ item.path }}"{% if here == item.path %} aria-current="page"{% elif here.startswith(item.path ~ "/") %} aria-current="true"{% endif %}>{{ t("nav." ~ item.key) }}</a>
       {% endfor %}
     </nav>
     {% endif %}

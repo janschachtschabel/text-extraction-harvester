@@ -7,6 +7,7 @@ second user, the layout, accessibility, and what depends on the browser.
 
 import asyncio
 import contextlib
+import dataclasses
 import hashlib
 import os
 import re
@@ -23,6 +24,7 @@ from fastapi import FastAPI
 from playwright.sync_api import Browser, Page, expect, sync_playwright
 
 from conftest import Clock
+from fakes.site import FakePage, FakeSite
 from fakes.worker import FakeWorker, failed
 from harvester.accounts.service import Language
 from harvester.app import create_public_app
@@ -31,10 +33,22 @@ from harvester.queue.dispatcher import Dispatcher
 from harvester.queue.store import QueueStore
 from harvester.secrets import SecretBox
 from harvester.settings import Settings
+from harvester.sources.models import Page as PageRow
+from harvester.sources.models import Source
 from harvester.ui.i18n import LANGUAGES, translate
 from processes import environment, running, wait_for
 from queue_tools import OPTIONS, Harness, tasks_of, urls
 from ui.queue_data import fill, set_task
+from ui.source_data import (
+    SITE,
+    add_discovery,
+    add_list,
+    add_records,
+    add_website,
+    article,
+    page_ids,
+    sources_of,
+)
 
 pytestmark = pytest.mark.browser
 
@@ -376,7 +390,10 @@ def still(app: FastAPI, database: Database, clock: Clock) -> Iterator[tuple[Fast
 def enter(page: Page, app: FastAPI, origin: str, role: str = "admin") -> None:
     """Log in without the forms, as the first admin or as a user."""
     accounts = app.state.accounts
-    token = accounts.complete_setup("jan", PASSWORD, None)
+    if accounts.list_users():
+        token = accounts.log_in("jan", PASSWORD, "")
+    else:
+        token = accounts.complete_setup("jan", PASSWORD, None)
     if role == "user":
         user, start = accounts.create_user("anna", "user")
         token = accounts.change_password(user.id, start, NEW)
@@ -585,3 +602,269 @@ def test_the_queue_without_a_script(chromium: Browser, still: tuple[FastAPI, str
         page.locator("#worker-3-remove").click()
         page.click("main button")
         expect(page.locator("#worker-3")).to_have_count(0)
+
+
+# Sources
+
+
+@pytest.fixture
+def school_worker() -> Iterator[FakeWorker]:
+    """A worker, and a website with two parts for it to find."""
+    sitemap = f"{SITE}sitemap.xml"
+    found = {f"{SITE}mathe/{n}": f"Aufgabe {n}: Brüche kürzen und erweitern" for n in range(1, 31)}
+    found |= {f"{SITE}mathe/archiv/{n}": f"Alte Aufgabe {n}" for n in range(1, 6)}
+    found |= {f"{SITE}schule/{n}": f"Neues aus der Schule {n}" for n in range(1, 9)}
+    with FakeWorker() as worker:
+        worker.sites["school.example"] = FakeSite(
+            {SITE: FakePage("Die Schule am See")},
+            listed=[sitemap],
+            sitemaps={sitemap: [{"loc": url, "title": title} for url, title in found.items()]},
+        )
+        yield worker
+
+
+def connect(page: Page, origin: str, worker: FakeWorker) -> None:
+    page.goto(f"{origin}/workers/new")
+    page.fill("#name", "Mein Worker")
+    page.fill("#base_url", worker.url)
+    page.fill("#key", worker.key)
+    page.locator("button[value=check]").click()
+    page.locator("main button:not(.secondary)[value=save]").click()
+    expect(page.locator("#worker-1 .pill-good")).to_be_visible()
+
+
+@pytest.mark.parametrize(("width", "language"), [(1440, "de"), (390, "en"), (390, "de")])
+def test_from_an_address_to_a_file(
+    chromium: Browser, port: str, school_worker: FakeWorker, language: Language, width: int
+) -> None:
+    """The whole way of v0.1, by clicks alone."""
+    origin = f"http://127.0.0.1:{port}"
+    with browsing(chromium, language, width) as page:
+        set_up(page, origin)
+        connect(page, origin, school_worker)
+        page.goto(origin)
+        look(page, "start-ready")
+        page.click("main a[href='/sources/new']")
+        look(page, "source-new")
+        page.fill("#start_url", "school.example")
+        page.keyboard.press("Enter")
+
+        expect(page.locator("#search-result")).to_be_visible(timeout=30_000)
+        expect(page.locator(".node-name").nth(1)).to_have_text("mathe")
+        look(page, "source-found")
+        maths = page.locator(".node", has_text="mathe").last
+        page.get_by_role("checkbox", name=re.compile(r"(Read|lesen).*mathe|mathe.*lesen")).click()
+        expect(page.locator("#source-start")).to_contain_text("35")
+        maths.locator("summary").first.click()
+        page.get_by_role("checkbox", name=re.compile("archiv")).click()
+        expect(page.locator("#source-start")).to_contain_text("30")
+        expect(page.get_by_role("checkbox", name=re.compile("archiv"))).to_be_visible()
+        look(page, "source-chosen")
+
+        page.click("#source-start")
+        expect(page.locator("#live-estimate")).to_contain_text("30")
+        look(page, "source-start")
+        page.locator("#more summary").click()
+        page.fill("#pages_per_minute", "6000")
+        look(page, "source-start-more")
+        page.locator("#start-submit").click()
+        expect(page.locator("#run-1 .pill")).to_have_text(
+            translate(language, "run_state.finished"), timeout=40_000
+        )
+        look(page, "source-runs")
+        page.click("#tab-results")
+        look(page, "source-results")
+        page.locator(".order button").click()
+        with page.expect_download() as download:
+            page.locator(".files a.button").click()
+        assert download.value.path().read_bytes().startswith(b"\xef\xbb\xbf")
+        look(page, "source-files")
+        page.locator("#records table a").first.click()
+        look(page, "record")
+
+
+def test_a_file_becomes_a_source(chromium: Browser, port: str, tmp_path: Path) -> None:
+    table = tmp_path / "Meine Links.csv"
+    lines = "".join(f"Aufgabe {n};https://a.example/{n};Mathe\n" for n in range(1, 41))
+    table.write_text(f"Titel;Adresse;Fach\n{lines}", "utf-8")
+    origin = f"http://127.0.0.1:{port}"
+    for script in (True, False):
+        with browsing(chromium, "de", 390, java_script_enabled=script) as page:
+            if script:
+                set_up(page, origin)
+            else:
+                page.goto(origin)
+                log_in(page, "jan", PASSWORD)
+            page.goto(f"{origin}/sources/new")
+            page.locator("#with-list summary").click()
+            if script:
+                look(page, "source-new-list")
+            page.set_input_files("#file", table)
+            page.locator("#with-list button").click()
+            expect(page.locator("h1")).to_have_text("Stimmt das so?")
+            if script:
+                look(page, "source-columns")
+            page.locator("main form button").first.click()
+            expect(page.locator("#source-start")).to_contain_text("40 Seiten")
+            if script:
+                look(page, "source-from-file")
+
+
+@pytest.fixture
+def school(app: FastAPI, database: Database, clock: Clock) -> Iterator[tuple[FastAPI, str, int]]:
+    """A website that somebody has read a part of, without anything at work."""
+    clock.time = utcnow()
+    app.state.accounts.complete_setup("jan", PASSWORD, None)
+    source_id = add_website(app, database, name="Schule am See")
+    sources_of(app).decide_node(source_id, "school.example/articles/", "", True)
+    sources_of(app).decide_node(source_id, "school.example/articles/old/", "", False)
+    add_records(database, clock, source_id, [f"{SITE}articles/{n}" for n in range(1, 56)])
+    warnings = ["max_pages_reached", "limits_lowered", "links_truncated"]
+    add_discovery(database, clock, source_id, found=67, added=67, blocked=3, warnings=warnings)
+    with served(app) as origin:
+        yield app, origin, source_id
+
+
+def test_the_tree_stays_as_it_is(
+    chromium: Browser, school: tuple[FastAPI, str, int], database: Database, clock: Clock
+) -> None:
+    app, origin, source_id = school
+    folders = [f"{SITE}part-{n}/{m}" for n in range(40) for m in range(2)]
+    with database.write() as session:
+        news = [dataclasses.replace(article(0), url=url, title=None) for url in folders]
+        sources_of(app).add_found(session, source_id, news)
+    with browsing(chromium, "de") as page:
+        enter(page, app, origin, "user")
+        page.goto(f"{origin}/sources/{source_id}")
+        look(page, "source-many-parts")
+        old = page.get_by_role("checkbox", name=re.compile("old"))
+        expect(old).to_have_count(0)
+        page.locator("summary", has_text="articles").click()
+        expect(old).to_have_attribute("aria-checked", "false")
+        rows = page.locator("#tree-rows")
+        rows.evaluate("one => one.scrollTop = 400")
+        page.evaluate("scrollTo(0, 150)")
+
+        # A tick far below changes the counters, and nothing else moves.
+        last = page.get_by_role("checkbox", name=re.compile("part-7$|part-7 "))
+        last.click()
+        expect(last).to_have_attribute("aria-checked", "true")
+        expect(last).to_be_focused()
+        expect(page.locator("#source-start")).to_contain_text("7 Seiten")
+        expect(old).to_have_count(1)
+        assert page.locator("summary", has_text="articles").is_visible()
+        page.keyboard.press("Space")
+        expect(last).to_have_attribute("aria-checked", "false")
+
+        # Neither does a refresh while the search goes on.
+        add_discovery(database, clock, source_id, state="running", finished_at=None, found=90)
+        page.reload()
+        page.locator("summary", has_text="articles").click()
+        expect(old).to_have_count(1)
+        rows.evaluate("one => one.scrollTop = 300")
+        with database.write() as session:
+            more = [dataclasses.replace(article(0), url=f"{SITE}articles/new/{n}") for n in (1, 2)]
+            sources_of(app).add_found(session, source_id, more)
+        expect(page.get_by_role("checkbox", name=re.compile(r"\bnew\b"))).to_have_count(
+            1, timeout=8_000
+        )
+        expect(old).to_have_count(1)
+        assert rows.evaluate("one => one.scrollTop") == 300
+        look(page, "source-searching")
+
+        # A closed branch stays closed.
+        page.locator("summary", has_text="articles").click()
+        expect(old).to_be_hidden()
+        page.wait_for_timeout(5_500)
+        expect(old).to_be_hidden()
+
+        # The number shows its pages, and a filter narrows them; the address says so.
+        page.get_by_role("link", name=re.compile("Seiten.*articles")).click()
+        expect(page.locator("#pages-title")).to_contain_text("articles")
+        page.fill("#filter-text", "Article 5")
+        page.keyboard.press("Enter")
+        expect(page.locator(".page-title")).to_have_count(11)
+        assert "text=Article+5" in page.url
+        page.locator("#leave-all").click()
+        expect(page.locator(".page-table [aria-checked=true]")).to_have_count(0)
+        page.reload()
+        expect(page.locator(".page-title")).to_have_count(11)
+
+
+@pytest.mark.parametrize("width", [1440, 768, 390, 320])
+def test_the_pages_of_a_source(
+    chromium: Browser, school: tuple[FastAPI, str, int], database: Database, width: int
+) -> None:
+    app, origin, source_id = school
+    base = f"{origin}/sources/{source_id}"
+    long_name = f"https://sehr-lange-adresse-ohne-ende.example/{'wort-' * 40}ende"
+    add_list(app, [long_name], "Eine sehr lange Bezeichnung für eine kleine Liste " * 2)
+    broken = add_website(app, database, name="Kaputt")
+    with database.write() as session:
+        removing = session.get(Source, broken)
+        assert removing
+        removing.removing_at = utcnow()
+        ids = page_ids(database, source_id)
+        failed_page = session.get(PageRow, ids[f"{SITE}articles/1"])
+        assert failed_page
+        failed_page.read_state, failed_page.error_code = "failed", "timeout"
+    with browsing(chromium, "de", width) as page:
+        enter(page, app, origin)
+        page.goto(origin)
+        look(page, "start-with-sources")
+        page.goto(f"{origin}/sources")
+        look(page, "sources")
+        page.goto(base)
+        page.locator("#search-result-summary").click()
+        look(page, "source")
+        page.goto(f"{base}?show=failed")
+        look(page, "source-failed-pages")
+        page.goto(f"{base}?node=school.example%2Fabout%2F")
+        look(page, "source-one-folder")
+        page.goto(f"{base}/results")
+        page.locator("#file-options summary").click()
+        look(page, "results")
+        page.locator("#records table a").first.click()
+        look(page, "result")
+        page.goto(f"{base}/settings")
+        look(page, "settings")
+        page.locator("#remove").click()
+        look(page, "remove")
+        page.goto(f"{origin}/sources/{source_id + 1}")
+        look(page, "source-long-address")
+
+
+def test_a_source_is_deleted_after_a_question(
+    chromium: Browser, school: tuple[FastAPI, str, int]
+) -> None:
+    app, origin, source_id = school
+    with browsing(chromium, "de") as page:
+        enter(page, app, origin, "user")
+        page.goto(f"{origin}/sources/{source_id}/settings")
+        page.locator("#remove").click()
+        expect(page.locator("#confirm h2")).to_have_text("Schule am See löschen?")
+        page.locator("#confirm-yes").click()
+        expect(page.locator(".notice-good")).to_have_text("Die Quelle ist gelöscht.")
+        look(page, "sources-empty")
+
+
+def test_the_tree_without_a_script(chromium: Browser, school: tuple[FastAPI, str, int]) -> None:
+    app, origin, source_id = school
+    with browsing(chromium, "en", java_script_enabled=False) as page:
+        enter(page, app, origin, "user")
+        page.goto(f"{origin}/sources/{source_id}")
+        page.locator("summary", has_text="articles").click()
+        page.locator("a", has_text=re.compile("^Open$")).first.click()
+        old = page.get_by_role("checkbox", name=re.compile("old"))
+        expect(old).to_have_attribute("aria-checked", "false")
+        old.click()
+        expect(old).to_have_attribute("aria-checked", "true")
+        expect(page.locator("#source-start")).to_contain_text("10 pages")
+        page.fill("#filter-text", "Article 6")
+        page.locator("#filter-submit").click()
+        expect(page.locator(".page-title")).to_have_count(2)
+        page.locator("#take-all").click()
+        expect(page.locator(".page-title")).to_have_count(2)
+        page.goto(f"{origin}/sources/{source_id}/results")
+        page.locator(".order button").click()
+        expect(page.locator(".files li")).to_have_count(1)

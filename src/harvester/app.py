@@ -18,6 +18,7 @@ from harvester.sources.service import SourceService
 from harvester.tracing import TraceMiddleware
 from harvester.ui import add_ui
 from harvester.ui.kept_keys import KeptKeys
+from harvester.ui.uploads import Uploads
 from harvester.workers.service import WorkerService
 
 
@@ -56,6 +57,7 @@ def create_public_app(
     app.state.records = RecordService(database)
     app.state.discoveries = DiscoveryService(database, sources, dispatcher, now=now)
     app.state.kept_keys = KeptKeys(now)
+    app.state.uploads = Uploads(settings.data_dir)
 
     add_ui(app)
     # Added last, so it is the outermost middleware and sees every request.

@@ -1,0 +1,95 @@
+# Harvest websites
+
+Deutsch: [Websites erschließen](../de/sources.md)
+
+This guide takes you from the address of a website to the finished file on your computer. If all you
+have is a list of addresses, you get there just as well.
+
+## Before you begin
+
+- The Harvester is [installed](install.md), and you are logged in.
+- At least one worker is connected. That is the service that opens and reads the pages. Only an
+  admin can connect it, under "Workers".
+
+## Read a website
+
+### 1. Enter the address
+
+1. Open "Sources" and press "New source".
+2. Enter the address of the website, for example `www.example.org`, and press "Find pages".
+
+The Harvester now looks for all pages of the website. Depending on its size this takes seconds or
+minutes. You need not wait: the search goes on when you leave the page.
+
+### 2. Choose the pages
+
+On the left you see the parts of the website, on the right the pages in them.
+
+- Tick everything that you want to read. A tick also counts for everything below it.
+- Open a part with the small arrow and take out again what does not fit.
+- Press the number behind a part to see its pages on the right. There you can also choose single
+  pages or filter by a word.
+
+A dash instead of a tick means: only some of this part is chosen. The Harvester remembers your
+ticks. When it later finds new pages in a part with a tick, they are included. About pages in
+entirely new parts it asks you: "3 pages are waiting for your decision."
+
+### 3. Start reading
+
+1. Press "Start reading".
+2. Choose what the text should look like. If in doubt, leave everything as it is.
+3. Below that you see how long it takes at least. Press "Start reading" once more.
+
+The Harvester reads slowly, so that the website is not overloaded. Under "Runs" you see how far it
+is. There you can also pause, resume and cancel.
+
+### 4. Download the file
+
+1. Open "Results" and choose a format.
+2. Press "Create the file". With many pages this takes a moment.
+3. Press "Download".
+
+| Format | What for |
+|---|---|
+| Table for Excel (CSV) | To look at, sort and pass on |
+| Data for programs (JSON) | Everything in one file, for programs of your own |
+| Data, one line per page (JSONL) | The same for a very large number of pages |
+| One text file per page (ZIP) | To read the texts, with one file for all the details |
+
+Long texts do not fit into a cell of Excel. Under "More settings" remove the tick at "With the text
+of the pages" if you only need the table. Finished files are deleted after 30 days. The results stay,
+so you can create a new file at any time.
+
+## Read a list
+
+If you already have the addresses, you need no search.
+
+1. Open "Sources", "New source" and then "List or file".
+2. Paste the addresses, one per line, or choose a file: Excel (xlsx), CSV, TXT or JSON.
+3. On the next page check which column holds the addresses, and press "Take these pages".
+4. Go on as above with "Start reading".
+
+All pages of the list are chosen at once. Other columns, for example a subject, are in the finished
+file, too. When you have a new version later, press "Upload a new list" at the source.
+
+## When something does not work
+
+| What you see | What you can do |
+|---|---|
+| The search did not work | The sentence beside it says why. A list of the addresses often helps |
+| The website may have more pages | Raise the limit in the settings of the source. The worker has one, too; whoever runs it can change that (`SITE_MAX_PAGES`) |
+| Pages are missing | Enter overview pages in the settings, that is, pages with many links, and search again |
+| Pages were not read | On the right choose "Reading failed" under "Show": every page says why. The button at the top tries them again |
+| Not up to date | The last reading of this page did not work. The earlier text is still there |
+| Everything is waiting | No worker is ready. Tell an admin |
+
+## When a website wants no programs
+
+Many websites say what programs may read. The Harvester keeps to that. If you have an agreement with
+the owners, an admin can switch on "Full extraction" in the settings of the source under "More
+settings". The admin also writes down who has agreed and when.
+
+## Delete a source
+
+Open the source, then "Settings", and press "Delete the source". All pages, results and files of this
+source are gone then. Download first what you still need.

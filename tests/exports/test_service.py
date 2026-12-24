@@ -369,10 +369,10 @@ def test_removing_an_export_in_work(
 
     on_every_piece(monkeypatch, remove)
     exports.start()
-    built(exports, source_id)
+    built(exports, source_id, "jsonl")
 
     assert removed
-    assert names(tmp_path) == [f"{export_id + 1}.json"]
+    assert names(tmp_path) == [f"{export_id + 1}.jsonl"]
 
 
 def test_the_list(
@@ -380,11 +380,27 @@ def test_the_list(
 ) -> None:
     other = sources.create(SourceDraft("list", name="Other"), 1)
     first, second, third = (
-        exports.begin(one, "json", ExportOptions(), 1) for one in (source_id, other, source_id)
+        exports.begin(one, "json", ExportOptions(content=content), 1)
+        for one, content in ((source_id, True), (other, True), (source_id, False))
     )
 
     assert [one.id for one in exports.list_exports()] == [third, second, first]
     assert [one.id for one in exports.list_exports(source_id)] == [third, first]
+
+
+def test_an_equal_order_is_not_built_twice(source_id: int, make_exports: MakeExports) -> None:
+    exports = make_exports()  # not started, so all orders wait
+    first = exports.begin(source_id, "csv", ExportOptions(), 1)
+
+    assert exports.begin(source_id, "csv", ExportOptions(), 2) == first
+    others = {
+        exports.begin(source_id, "json", ExportOptions(), 1),
+        exports.begin(source_id, "csv", ExportOptions(content=False), 1),
+    }
+    assert len({first, *others}) == 3
+    exports.start()
+    finished(exports, first)
+    assert exports.begin(source_id, "csv", ExportOptions(), 1) not in {first, *others}
 
 
 def test_a_source_that_does_not_exist(source_id: int, exports: ExportService) -> None:

@@ -11,8 +11,12 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from harvester.accounts.errors import BusyError, UserNotFoundError
+from harvester.exports.service import ExportNotFoundError
 from harvester.queue.store import RunNotFoundError
+from harvester.records.service import RecordNotFoundError
+from harvester.sources.errors import AdminNeededError, SourceNotFoundError
 from harvester.ui.forms import BUSY_RETRY_SECONDS
+from harvester.ui.i18n import CATALOGUES
 from harvester.ui.session import visitor
 from harvester.ui.templating import render
 from harvester.workers.errors import WorkerNotFoundError
@@ -45,7 +49,8 @@ def _http_error(request: Request, error: Exception) -> Response:
     assert isinstance(error, HTTPException)  # noqa: S101 - registered for it
     if error.status_code < 400:  # a redirect of a dependency
         return Response(status_code=error.status_code, headers=error.headers)
-    response = error_page(request, error.status_code)
+    reason = error.detail if error.detail in CATALOGUES["en"] else None
+    response = error_page(request, error.status_code, reason)
     response.headers.update(error.headers or {})
     return response
 
@@ -62,6 +67,10 @@ def _busy(request: Request, _error: Exception) -> Response:
     return error_page(request, 503)
 
 
+def _admin_needed(request: Request, _error: Exception) -> Response:
+    return error_page(request, 403, "error.contract_admin")
+
+
 def _not_found(request: Request, _error: Exception) -> Response:
     return error_page(request, 404)
 
@@ -70,5 +79,9 @@ def add_error_pages(app: FastAPI) -> None:
     app.add_exception_handler(HTTPException, _http_error)
     app.add_exception_handler(OperationalError, _database_error)
     app.add_exception_handler(BusyError, _busy)
-    for error in (UserNotFoundError, WorkerNotFoundError, RunNotFoundError):
+    app.add_exception_handler(AdminNeededError, _admin_needed)
+    for error in (
+        *(UserNotFoundError, WorkerNotFoundError, RunNotFoundError),
+        *(SourceNotFoundError, RecordNotFoundError, ExportNotFoundError),
+    ):
         app.add_exception_handler(error, _not_found)

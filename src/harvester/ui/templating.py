@@ -1,7 +1,8 @@
 """The Jinja templates and what each of them can use.
 
-Every template gets ``t`` and ``tn`` (texts), ``when`` (a moment), ``num``, ``error`` (what a page
-failed with), ``lang``, ``user`` (None before the login), ``navigation``, ``here`` (the page to
+Every template gets ``t`` and ``tn`` (texts), ``when`` (a moment), ``num``, ``size`` (of a file),
+``error`` (what a page failed with), ``warning`` (of a worker), ``address`` (a foreign address as it
+can be shown), ``lang``, ``user`` (None before the login), ``navigation``, ``here`` (the page to
 come back to) and ``problem`` (what is wrong with the form that was sent, or None). A page may set
 ``return_to`` when ``here`` is not enough, since it lacks the query.
 """
@@ -12,6 +13,7 @@ from datetime import datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, Final, Literal
+from urllib.parse import urlsplit
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from markupsafe import Markup
@@ -35,10 +37,13 @@ class NavigationItem:
 
 NAVIGATION: Final = (
     NavigationItem("start", "/"),
+    NavigationItem("sources", "/sources"),
     NavigationItem("queue", "/queue"),
     NavigationItem("workers", "/workers", admin_only=True),
     NavigationItem("users", "/users", admin_only=True),
 )
+
+_LONGEST_SHOWN: Final = 90  # letters of an address
 
 # StrictUndefined: a misspelt name in a template is an error, not an empty text.
 _ENVIRONMENT: Final = Environment(
@@ -103,6 +108,44 @@ def error_text(language: Language, code: str, part: Literal["what", "do"]) -> st
     return translate(language, key if key in CATALOGUES[language] else f"error.unknown.{part}")
 
 
+@dataclass(frozen=True)
+class Address:
+    """An address of a page, which may be any text, as it can be shown."""
+
+    text: str  # shortened in the middle
+    link: str | None  # None: nothing that a browser should open
+    shortened: bool
+
+
+def address_of(url: str) -> Address:
+    try:
+        parts = urlsplit(url)
+        safe = parts.scheme in ("http", "https") and bool(parts.hostname)
+    except ValueError:
+        safe = False
+    short = url
+    if len(url) > _LONGEST_SHOWN:
+        half = _LONGEST_SHOWN // 2
+        short = f"{url[: half + 10]}…{url[-(half - 10) :]}"
+    return Address(short, url if safe else None, short != url)
+
+
+def size_text(language: Language, size: int) -> str:
+    """The size of a file in the reader's words."""
+    for unit, bytes_ in (("GB", 1e9), ("MB", 1e6), ("KB", 1e3)):
+        if size >= bytes_:
+            return f"{format_number(language, size / bytes_, 1)} {unit}"
+    return f"{size} B"
+
+
+def warning_text(language: Language, code: str) -> str:
+    """What a worker says about a page that it has read all the same."""
+    for key in (f"record_warning.{code}", f"error.{code}.what"):
+        if key in CATALOGUES[language]:
+            return translate(language, key)
+    return translate(language, "record.other_warning", code=code)
+
+
 def render(
     request: Request,
     template: str,
@@ -126,6 +169,9 @@ def render(
         "when": partial(moment_element, language, now),
         "num": partial(format_number, language),
         "error": partial(error_text, language),
+        "address": address_of,
+        "size": partial(size_text, language),
+        "warning": partial(warning_text, language),
         "lang": language,
         "languages": LANGUAGES,
         "user": user,

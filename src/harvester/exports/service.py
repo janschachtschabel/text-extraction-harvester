@@ -121,10 +121,17 @@ class ExportService:
     # For the pages
 
     def begin(self, source_id: int, format: ExportFormat, options: ExportOptions, by: int) -> int:
-        """Order a file; the state in ``list_exports`` says when it is ready."""
+        """Order a file; the state in ``list_exports`` says when it is ready. An equal order that
+        is not finished yet is returned instead of a new one, for whoever clicks twice."""
         with self._database.write() as session:
             if session.get(Source, source_id) is None:
                 raise SourceNotFoundError
+            same = (Export.source_id == source_id, Export.format == format)
+            for known in session.scalars(
+                select(Export).where(*same, Export.state.in_(("waiting", "running")))
+            ):
+                if known.options == asdict(options):
+                    return known.id
             export = Export(
                 source_id=source_id,
                 format=format,

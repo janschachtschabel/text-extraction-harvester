@@ -3,7 +3,7 @@
 import re
 from dataclasses import dataclass
 from typing import Any, Final
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 
 from fastapi import APIRouter
 from starlette.requests import Request
@@ -32,7 +32,7 @@ _MOST_ENDED: Final = 20
 _ENDED_SHOWN: Final = 3  # the others are folded away
 _MAX_TEXT: Final = 200
 _CODE: Final = re.compile(r"[a-z0-9_]{1,64}")
-_LONGEST_SHOWN: Final = 90
+_WITH_RUNS: Final = re.compile(r"/queue|/sources/[0-9]+/runs")  # the pages that show runs
 _NO_RETRY: Final = "no_retry"  # `?note=`: a retry has found no page
 _STOP_POLLING: Final = 286  # for htmx a good answer, after which it does not ask again
 
@@ -76,47 +76,32 @@ def _query(request: Request, user: UserView) -> Query:
     )
 
 
-@dataclass(frozen=True)
-class Address:
-    """An address of a page, which may be any text, as it can be shown."""
-
-    text: str  # shortened in the middle
-    link: str | None  # None: nothing that a browser should open
-    shortened: bool
-
-
-def _address(url: str) -> Address:
-    try:
-        parts = urlsplit(url)
-        safe = parts.scheme in ("http", "https") and bool(parts.hostname)
-    except ValueError:
-        safe = False
-    short = url
-    if len(url) > _LONGEST_SHOWN:
-        half = _LONGEST_SHOWN // 2
-        short = f"{url[: half + 10]}…{url[-(half - 10) :]}"
-    return Address(short, url if safe else None, short != url)
-
-
-def _runs(request: Request) -> tuple[list[RunView], list[RunView]]:
-    """The runs that are not over, and the last ones that are."""
+def runs_of(
+    request: Request, *, source_id: int | None = None
+) -> tuple[list[RunView], list[RunView]]:
+    """The runs that are not over, and the last ones that are; of one source or of all."""
     store = queue_of(request)
     return (
-        store.runs(states=("active", "paused"), limit=_MOST_RUNS),
-        store.runs(states=("finished", "cancelled"), limit=_MOST_ENDED),
+        store.runs(source_id=source_id, states=("active", "paused"), limit=_MOST_RUNS),
+        store.runs(source_id=source_id, states=("finished", "cancelled"), limit=_MOST_ENDED),
     )
 
 
-def _run_values(query: Query, open_runs: list[RunView], ended: list[RunView]) -> dict[str, Any]:
+def run_cards(open_runs: list[RunView], ended: list[RunView], return_to: str) -> dict[str, Any]:
+    """What `_queue_runs.html` shows."""
     return {
         "open_runs": open_runs,
         "ended_runs": ended[:_ENDED_SHOWN],
         "older_runs": ended[_ENDED_SHOWN:],
         "states": TASK_STATES,
         "final_error": INVALID_URL,
-        "return_to": query.path(),
-        "runs_part": query.path("/queue/runs"),
+        "return_to": return_to,
     }
+
+
+def _run_values(query: Query, open_runs: list[RunView], ended: list[RunView]) -> dict[str, Any]:
+    cards = run_cards(open_runs, ended, query.path())
+    return cards | {"runs_part": query.path("/queue/runs")}
 
 
 def _task_values(request: Request, user: UserView, query: Query) -> dict[str, Any]:
@@ -127,7 +112,6 @@ def _task_values(request: Request, user: UserView, query: Query) -> dict[str, An
         names = {worker.id: worker.name for worker in workers_of(request).list_workers()}
     return {
         "tasks": found,
-        "address": _address,
         "worker_names": names,
         "query": query,
         "return_to": query.path(),
@@ -137,7 +121,7 @@ def _task_values(request: Request, user: UserView, query: Query) -> dict[str, An
 
 def _page_values(request: Request, user: UserView, query: Query) -> dict[str, Any]:
     language = language_of(request)
-    open_runs, ended = _runs(request)
+    open_runs, ended = runs_of(request)
     all_runs = [*open_runs, *ended]
     chosen = query.filter.run_id
     if chosen is not None and all(run.id != chosen for run in all_runs):
@@ -187,7 +171,7 @@ def queue_runs(request: Request, user: CurrentUser) -> Response:
     query = _query(request, user)
     if not for_live_part(request):
         return see_other(query.path())
-    return render(request, "_queue_runs.html", **_run_values(query, *_runs(request)))
+    return render(request, "_queue_runs.html", **_run_values(query, *runs_of(request)))
 
 
 @router.get("/queue/tasks")
@@ -202,9 +186,9 @@ def queue_tasks(request: Request, user: CurrentUser) -> Response:
 
 
 def _back(form: dict[str, str]) -> str:
-    """The queue as it was, with its filters."""
+    """The queue as it was, with its filters, or the runs of a source."""
     path = local_or_start(form["next"])
-    return path if path.partition("?")[0] == "/queue" else "/queue"
+    return path if _WITH_RUNS.fullmatch(path.partition("?")[0]) else "/queue"
 
 
 @router.post("/queue/runs/{run_id}/pause")

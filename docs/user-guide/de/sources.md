@@ -1,0 +1,97 @@
+# Websites erschließen
+
+English: [Harvest websites](../en/sources.md)
+
+Diese Anleitung bringt dich von der Adresse einer Website bis zur fertigen Datei auf deinem
+Computer. Wer nur seine Adressen in einer Liste hat, kommt genauso ans Ziel.
+
+## Bevor du anfängst
+
+- Der Harvester ist [installiert](install.md), und du bist angemeldet.
+- Mindestens ein Worker ist verbunden. Das ist der Dienst, der die Seiten öffnet und liest.
+  Verbinden kann ihn nur ein Admin, unter „Worker“.
+
+## Eine Website lesen
+
+### 1. Adresse eingeben
+
+1. Öffne „Quellen“ und drücke „Neue Quelle“.
+2. Gib die Adresse der Website ein, zum Beispiel `www.example.org`, und drücke „Seiten suchen“.
+
+Der Harvester sucht jetzt alle Seiten der Website. Das dauert je nach Größe Sekunden bis Minuten.
+Du musst nicht warten: Die Suche geht auch weiter, wenn du die Seite verlässt.
+
+### 2. Seiten auswählen
+
+Links siehst du die Bereiche der Website, rechts die Seiten darin.
+
+- Setze Haken bei allem, was du lesen willst. Ein Haken gilt auch für alles darunter.
+- Öffne einen Bereich mit dem kleinen Pfeil und nimm darin wieder heraus, was nicht passt.
+- Drücke auf die Zahl hinter einem Bereich, um seine Seiten rechts zu sehen. Dort kannst du auch
+  einzelne Seiten wählen oder nach einem Wort filtern.
+
+Ein Strich statt eines Hakens heißt: Von diesem Bereich ist nur ein Teil ausgewählt. Der Harvester
+merkt sich deine Haken. Findet er später neue Seiten in einem Bereich mit Haken, sind sie dabei.
+Zu Seiten in ganz neuen Bereichen fragt er dich: „3 Seiten warten auf deine Entscheidung.“
+
+### 3. Lesen starten
+
+1. Drücke „Lesen starten“.
+2. Wähle, wie der Text aussehen soll. Im Zweifel lässt du alles, wie es ist.
+3. Darunter steht, wie lange es mindestens dauert. Drücke noch einmal „Lesen starten“.
+
+Der Harvester liest langsam, damit die Website nicht überlastet wird. Unter „Vorgänge“ siehst du,
+wie weit er ist. Dort kannst du auch anhalten, fortsetzen und abbrechen.
+
+### 4. Datei herunterladen
+
+1. Öffne „Ergebnisse“ und wähle ein Format.
+2. Drücke „Datei erstellen“. Bei vielen Seiten dauert das einen Moment.
+3. Drücke „Herunterladen“.
+
+| Format | Wofür |
+|---|---|
+| Tabelle für Excel (CSV) | Zum Ansehen, Sortieren und Weitergeben |
+| Daten für Programme (JSON) | Alles in einer Datei, für eigene Programme |
+| Daten, eine Zeile pro Seite (JSONL) | Dasselbe für sehr viele Seiten |
+| Eine Textdatei pro Seite (ZIP) | Zum Lesen der Texte, mit einer Datei für alle Angaben |
+
+Lange Texte passen in Excel nicht in ein Feld. Nimm unter „Weitere Einstellungen“ den Haken bei „Mit
+dem Text der Seiten“ heraus, wenn du nur die Tabelle brauchst. Fertige Dateien werden nach 30 Tagen
+gelöscht. Die Ergebnisse bleiben, du kannst also jederzeit eine neue Datei erstellen.
+
+## Eine Liste lesen
+
+Hast du die Adressen schon, brauchst du keine Suche.
+
+1. Öffne „Quellen“, „Neue Quelle“ und dann „Liste oder Datei“.
+2. Füge die Adressen ein, eine pro Zeile, oder wähle eine Datei: Excel (xlsx), CSV, TXT oder JSON.
+3. Prüfe auf der nächsten Seite, in welcher Spalte die Adressen stehen, und drücke „Seiten
+   übernehmen“.
+4. Weiter geht es wie oben mit „Lesen starten“.
+
+Alle Seiten der Liste sind gleich ausgewählt. Andere Spalten, zum Beispiel ein Fach, stehen am Ende
+auch in der fertigen Datei. Hast du später eine neue Fassung, drücke bei der Quelle „Neue Liste
+hochladen“.
+
+## Wenn etwas nicht klappt
+
+| Was du siehst | Was du tun kannst |
+|---|---|
+| Die Suche hat nicht geklappt | Der Satz daneben sagt, warum. Oft hilft eine Liste mit den Adressen |
+| Die Website hat vielleicht noch mehr Seiten | Erhöhe die Obergrenze in den Einstellungen der Quelle. Auch der Worker hat eine; die ändert, wer ihn betreibt (`SITE_MAX_PAGES`) |
+| Es fehlen Seiten | Trage in den Einstellungen Übersichtsseiten ein, also Seiten mit vielen Links, und suche noch einmal |
+| Seiten wurden nicht gelesen | Wähle rechts unter „Zeigen“ „Lesen nicht geklappt“: Bei jeder Seite steht der Grund. Der Knopf oben versucht sie noch einmal |
+| Nicht aktuell | Das letzte Lesen dieser Seite hat nicht geklappt. Der frühere Text ist noch da |
+| Alles wartet | Kein Worker ist bereit. Sag einem Admin Bescheid |
+
+## Wenn eine Website keine Programme will
+
+Viele Websites legen fest, was Programme lesen dürfen. Daran hält sich der Harvester. Hast du eine
+Vereinbarung mit den Betreibern, kann ein Admin in den Einstellungen der Quelle unter „Weitere
+Einstellungen“ die „Volle Erschließung“ einschalten. Dabei schreibt er auf, wer wann zugestimmt hat.
+
+## Eine Quelle löschen
+
+Öffne die Quelle, dann „Einstellungen“, und drücke „Quelle löschen“. Alle Seiten, Ergebnisse und
+Dateien dieser Quelle sind dann weg. Lade vorher herunter, was du noch brauchst.

@@ -28,6 +28,7 @@ from harvester.ui.session import (
     start_session,
     visitor,
 )
+from harvester.ui.source_page import sources_of
 from harvester.ui.templating import render
 
 router = APIRouter()
@@ -48,6 +49,7 @@ def start(request: Request, user: CurrentUser) -> Response:
         workers=summary if is_admin else [],
         running=len(running),
         failed=queue_of(request).failed_pages(),
+        source_count=len(sources_of(request).list_sources()),
     )
 
 

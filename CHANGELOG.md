@@ -8,8 +8,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.1.0] - not released yet
+
+The first usable version: from the address of a website to a downloaded file.
+
 ### Added
 
+- Enter the address of a website, and the harvester finds its pages. Or paste addresses, or upload
+  them as Excel, CSV, TXT or JSON.
+- Choose pages by ticks in a tree of the website. A tick also counts for pages that are found later;
+  pages in new parts wait for a decision.
+- Start the reading with a format and a pace, and see first how long it takes at least. Only admins
+  set the full extraction that needs an agreement with the owners.
+- Look at what was read, page by page, and download it as CSV for Excel, JSON, JSONL or ZIP.
+- A [guide](docs/user-guide/en/sources.md) from the address to the file, in English and German.
 - First setup: the first visitor creates the main admin, within an hour after a start.
   `SETUP_CODE` protects this page with a code.
 - Login, a password and a language of your own, in German and English.
@@ -34,8 +46,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   again with a single page every 5 minutes.
 - "Check now" shows its result, also for a worker that is switched off.
 - A second harvester on the same data does not start.
-- What is read is kept as records and can be written to JSON, JSONL, CSV and ZIP files, which stay
-  for `EXPORT_DAYS` (30). The compose files have this new setting.
+- Files to download stay for `EXPORT_DAYS` (30). The compose files have this new setting.
 
 ### Security
 
