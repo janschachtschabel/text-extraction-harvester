@@ -25,4 +25,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A queue spreads the pages of all runs over the workers: fairly between runs and websites, within
   a limit per website and server address, with retries, pauses for websites that ask for one, and
   without losing a page when a worker or the harvester stops.
+- Admins connect workers on a page of their own: the form checks the connection first, and cards show
+  how each worker does.
+- The queue page shows all runs and pages, says in plain words what went wrong and what to do, and
+  lets everybody pause, resume, cancel and retry. Both pages keep themselves up to date.
 - A second harvester on the same data does not start.

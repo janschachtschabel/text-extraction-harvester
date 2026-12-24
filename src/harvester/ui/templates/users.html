@@ -31,7 +31,7 @@
             {% if one.must_change_password %}<span class="pending">{{ t("users.start_password_pending") }}</span>{% endif %}
           </span>
         </td>
-        <td role="cell" data-label="{{ t('users.last_login') }}"><span>{{ ago(one.last_login_at) if one.last_login_at else t("users.never") }}</span></td>
+        <td role="cell" data-label="{{ t('users.last_login') }}"><span>{{ when(one.last_login_at) if one.last_login_at else t("users.never") }}</span></td>
         <td role="cell" class="actions">
           <div class="row">
             {% if one.id != user.id %}
@@ -41,7 +41,7 @@
               <input type="hidden" name="role" value="{{ 'user' if one.role == 'admin' else 'admin' }}">
               <button class="secondary">{{ t("users.make_user") if one.role == "admin" else t("users.make_admin") }}{{ named }}</button>
             </form>
-            <form method="post" action="/users/{{ one.id }}/active"{% if one.active %} data-confirm-title="{{ t('users.confirm_title', name=one.name) }}" data-confirm-text="{{ t('users.confirm_self') if one.id == user.id else t('users.confirm_text', name=one.name) }}"{% endif %}>
+            <form method="post" action="/users/{{ one.id }}/active"{% if one.active %} data-confirm-title="{{ t('users.confirm_title', name=one.name) }}" data-confirm-text="{{ t('users.confirm_self') if one.id == user.id else t('users.confirm_text', name=one.name) }}" data-confirm-yes="{{ t('users.confirm_yes') }}"{% endif %}>
               <input type="hidden" name="active" value="{{ 'false' if one.active else 'true' }}">
               <button class="secondary">{{ t("users.deactivate") if one.active else t("users.activate") }}{{ named }}</button>
             </form>
@@ -70,13 +70,5 @@
     <button>{{ t("users.new_submit") }}</button>
   </form>
 </section>
-{# Opened by ui.js before a deactivation; without a script the form is sent at once. #}
-<dialog id="confirm" aria-labelledby="confirm-title" aria-describedby="confirm-text">
-  <h2 id="confirm-title"></h2>
-  <p id="confirm-text"></p>
-  <form class="row" method="dialog">
-    <button class="danger" value="yes">{{ t("users.confirm_yes") }}</button>
-    <button class="secondary" value="no" autofocus>{{ t("users.confirm_no") }}</button>
-  </form>
-</dialog>
+{% include "_confirm.html" %}
 {% endblock %}

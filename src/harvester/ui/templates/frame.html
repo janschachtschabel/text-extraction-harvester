@@ -17,7 +17,7 @@
     {% endif %}
     {% block language %}
     <form class="language" method="post" action="{{ '/account/language' if user else '/language' }}" aria-label="{{ t('page.language') }}">
-      <input type="hidden" name="next" value="{{ here }}">
+      <input type="hidden" name="next" value="{{ return_to | default(here) }}">
       {% for option in languages %}
       <button class="plain" name="language" value="{{ option }}" lang="{{ option }}"{% if option == lang %} aria-current="true"{% endif %}>{{ t("language." ~ option) }}</button>
       {% endfor %}

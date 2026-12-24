@@ -11,9 +11,11 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from harvester.accounts.errors import BusyError, UserNotFoundError
+from harvester.queue.store import RunNotFoundError
 from harvester.ui.forms import BUSY_RETRY_SECONDS
 from harvester.ui.session import visitor
 from harvester.ui.templating import render
+from harvester.workers.errors import WorkerNotFoundError
 
 # The statuses with a text of their own: `error.<status>.title` and `error.<status>.text`.
 _KNOWN: Final = frozenset({403, 404, 405, 413, 422, 500, 503})
@@ -68,4 +70,5 @@ def add_error_pages(app: FastAPI) -> None:
     app.add_exception_handler(HTTPException, _http_error)
     app.add_exception_handler(OperationalError, _database_error)
     app.add_exception_handler(BusyError, _busy)
-    app.add_exception_handler(UserNotFoundError, _not_found)
+    for error in (UserNotFoundError, WorkerNotFoundError, RunNotFoundError):
+        app.add_exception_handler(error, _not_found)

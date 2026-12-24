@@ -9,16 +9,27 @@ import contextlib
 import hashlib
 import os
 import re
+import socket
+import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Final
 
 import pytest
+import uvicorn
+from fastapi import FastAPI
 from playwright.sync_api import Browser, Page, expect, sync_playwright
 
+from conftest import Clock
+from fakes.worker import FakeWorker, failed
 from harvester.accounts.service import Language
+from harvester.db import Database, create_db_engine, utcnow
+from harvester.queue.store import QueueStore
 from harvester.ui.i18n import LANGUAGES, translate
 from processes import environment, running, wait_for
+from queue_tools import OPTIONS, tasks_of, urls
+from ui.queue_data import fill, set_task
 
 pytestmark = pytest.mark.browser
 
@@ -56,9 +67,15 @@ def port(tmp_path: Path) -> Iterator[str]:
 
 @contextlib.contextmanager
 def browsing(
-    chromium: Browser, language: Language, width: int = 1440, **options: Any
+    chromium: Browser,
+    language: Language,
+    width: int = 1440,
+    *,
+    expected: str = "status of 4",
+    **options: Any,
 ) -> Iterator[Page]:
-    """A page in a new browser profile; an error in its console fails the test."""
+    """A page in a new browser profile; an error in its console fails the test unless it
+    has ``expected`` in it: a refused form is an answer with a status like 422."""
     context = chromium.new_context(
         locale={"de": "de-DE", "en": "en-GB"}[language],
         viewport={"width": width, "height": 844 if width < 720 else 900},
@@ -76,8 +93,7 @@ def browsing(
     )
     yield page
     context.close()
-    # A refused form is an answer with a status like 422, which Chromium reports.
-    assert [text for text in problems if "status of 4" not in text] == []
+    assert [text for text in problems if not re.search(expected, text)] == []
 
 
 def look(page: Page, name: str) -> None:
@@ -276,3 +292,199 @@ def test_everything_works_without_a_script(chromium: Browser, port: str) -> None
         page.locator(".user-menu button").click()
         log_in(page, "anna", start)
         expect(page).to_have_url(re.compile("/account$"))
+
+
+# Workers and the queue
+
+
+def test_from_the_first_worker_to_a_finished_run(
+    chromium: Browser, port: str, tmp_path: Path
+) -> None:
+    """With the real dispatcher and a worker that speaks HTTP."""
+    origin = f"http://127.0.0.1:{port}"
+    pages = urls(5)
+    with FakeWorker(key="worker-key") as fake, browsing(chromium, "de") as page:
+        fake.outcomes[pages[4]] = [failed("login_required", upstream_status=200)]
+        fake.hold()
+        set_up(page, origin)
+        look(page, "start-no-worker")
+        page.click("text=Worker verbinden")
+        page.fill("#name", "Mein Worker")
+        page.fill("#base_url", fake.url)
+        page.fill("#key", "falsch")
+        page.keyboard.press("Enter")
+        expect(page.locator("#result")).to_contain_text("nimmt diesen Schlüssel nicht an")
+        look(page, "worker-form-failed")
+        page.fill("#key", "worker-key")
+        page.keyboard.press("Enter")
+        expect(page.locator("#result h2")).to_have_text("Die Verbindung klappt")
+        look(page, "worker-form-good")
+        page.get_by_role("button", name="Speichern").click()
+        expect(page.locator("#worker-1 .pill")).to_have_text("Bereit")
+
+        engine = create_db_engine(tmp_path / "data" / "harvester.db")
+        QueueStore(Database(engine), utcnow).create_run("Mein Vorgang", pages, OPTIONS)
+        engine.dispose()
+        page.locator("#worker-1-check").click()  # wakes the dispatcher, as a new run will do
+        page.click("nav >> text=Warteschlange")
+        expect(page.locator("#run-1 .counts")).to_contain_text("5 in Arbeit", timeout=20_000)
+        fake.release()
+        expect(page.locator("#run-1 .pill")).to_have_text("Fertig", timeout=30_000)
+        expect(page.locator("#live-status")).to_have_text("Mein Vorgang ist fertig.")
+        expect(page.locator("#task-5-more")).to_have_count(1, timeout=10_000)
+        expect(page.locator("tbody tr").first).to_contain_text("nur nach einer Anmeldung")
+        look(page, "queue-finished")
+
+
+@pytest.fixture
+def still(app: FastAPI, database: Database, clock: Clock) -> Iterator[tuple[FastAPI, str]]:
+    """A filled harvester without its dispatcher, so nothing changes by itself; and its origin."""
+    clock.time = utcnow()  # the browser has no other clock
+    listener = socket.socket()
+    listener.bind(("127.0.0.1", 0))
+    server = uvicorn.Server(uvicorn.Config(app, log_config=None, lifespan="off"))
+    thread = threading.Thread(target=server.run, args=([listener],), daemon=True)
+    thread.start()
+    fill(app, database, clock)
+    yield app, f"http://127.0.0.1:{listener.getsockname()[1]}"
+    server.should_exit = True
+    thread.join(10)
+
+
+def enter(page: Page, app: FastAPI, origin: str, role: str = "admin") -> None:
+    """Log in without the forms, as the first admin or as a user."""
+    accounts = app.state.accounts
+    token = accounts.complete_setup("jan", PASSWORD, None)
+    if role == "user":
+        user, start = accounts.create_user("anna", "user")
+        token = accounts.change_password(user.id, start, NEW)
+    page.context.add_cookies([{"name": "harvester_session", "value": token, "url": origin}])
+
+
+def refresh(page: Page) -> None:
+    """Do not wait for the next five seconds."""
+    with page.expect_response(re.compile("/queue/tasks|/workers/live")):
+        page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+
+
+@pytest.mark.parametrize("width", [1440, 768, 390, 320])
+def test_the_pages_with_a_lot_in_them(
+    chromium: Browser, still: tuple[FastAPI, str], width: int
+) -> None:
+    app, origin = still
+    with browsing(chromium, "de", width) as page:
+        enter(page, app, origin)
+        page.goto(origin)
+        look(page, "start-full")
+        page.goto(f"{origin}/workers")
+        look(page, "workers")
+        page.goto(f"{origin}/workers/2/edit")
+        look(page, "worker-edit")
+        page.goto(f"{origin}/queue")
+        look(page, "queue")
+        page.goto(f"{origin}/queue?run=3&state=failed")
+        page.locator("#run-3-errors-summary").click()
+        page.locator("#task-19-summary").click()
+        look(page, "queue-errors")
+        page.goto(f"{origin}/queue?text=nirgends")
+        look(page, "queue-nothing-found")
+
+
+def test_a_refresh_does_not_disturb(
+    chromium: Browser, still: tuple[FastAPI, str], database: Database
+) -> None:
+    app, origin = still
+    waiting = [task.id for task in tasks_of(database, 3) if task.state == "queued"]
+    with browsing(chromium, "de") as page:
+        enter(page, app, origin, "user")
+        page.goto(f"{origin}/queue?run=3&state=queued")
+        rows = page.locator("tbody tr")
+        expect(rows).to_have_count(8)
+        page.locator("#run-3-errors-summary").click()
+        page.locator("#run-3-pause").focus()
+        page.fill("#filter-text", "halb getippt")
+        page.locator("#run-3-pause").focus()
+        page.evaluate("scrollTo(0, 300)")
+
+        set_task(database, waiting[0], state="done")
+        refresh(page)
+        expect(rows).to_have_count(7)
+        expect(page.locator("#run-3 .counts")).to_contain_text("15 gelesen")
+        expect(page.locator("#run-3-pause")).to_be_focused()
+        assert page.locator("#run-3-errors").get_attribute("open") is not None
+        expect(page.locator("#filter-text")).to_have_value("halb getippt")
+        assert page.evaluate("scrollY") == 300
+        assert page.url.endswith("?run=3&state=queued")
+
+        # The second step stays open, and works for the form that it was opened for.
+        page.locator("#run-3-cancel").click()
+        look(page, "queue-cancel")
+        set_task(database, waiting[1], state="done")
+        refresh(page)
+        expect(page.locator("#confirm")).to_be_visible()
+        expect(page.locator("#run-3 .counts")).to_contain_text("15 gelesen")
+        page.locator("#confirm-yes").click()
+        expect(page.locator("#run-3 .pill")).to_have_text("Abgebrochen")
+        assert page.url.endswith("?run=3&state=queued")
+
+
+def test_live_parts_by_themselves(
+    chromium: Browser, still: tuple[FastAPI, str], database: Database
+) -> None:
+    """They ask every 5 seconds, not while the tab is hidden, and leave with the login."""
+    app, origin = still
+    asked: list[float] = []
+    with browsing(chromium, "de") as page:
+        enter(page, app, origin)
+        page.on(
+            "request",
+            lambda one: asked.append(time.monotonic()) if "/queue/tasks" in one.url else None,
+        )
+        page.goto(f"{origin}/queue?state=sent")
+        page.wait_for_timeout(11_500)
+        assert len(asked) == 2
+
+        page.evaluate(
+            "Object.defineProperty(document, 'hidden', {value: true, configurable: true})"
+        )
+        page.wait_for_timeout(6_000)
+        assert len(asked) == 2
+        page.evaluate("delete document.hidden")
+
+        app.state.accounts.set_active(1, True)
+        app.state.accounts.reset_password(1)  # ends all sessions
+        page.wait_for_url(f"{origin}/login?next=%2Fqueue%3Fstate%3Dsent", timeout=8_000)
+        expect(page.locator("form[action='/login']")).to_have_count(1)
+
+
+def test_a_harvester_that_does_not_answer(chromium: Browser, still: tuple[FastAPI, str]) -> None:
+    app, origin = still
+    with browsing(chromium, "de", expected="503") as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/workers")
+        page.route("**/workers/live", lambda route: route.fulfill(status=503, body="x"))
+        refresh(page)
+        expect(page.locator("[data-stale]")).to_be_visible()
+        expect(page.locator("#worker-1")).to_be_visible()
+        page.unroute("**/workers/live")
+        refresh(page)
+        expect(page.locator("[data-stale]")).to_be_hidden()
+
+
+def test_the_queue_without_a_script(chromium: Browser, still: tuple[FastAPI, str]) -> None:
+    app, origin = still
+    with browsing(chromium, "de", java_script_enabled=False) as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/queue")
+        page.select_option("#filter-state", "failed")
+        page.click("text=Filtern")
+        expect(page.locator("tbody tr")).to_have_count(9)
+        page.locator("#run-3-cancel").click()
+        expect(page.locator("h1")).to_have_text("Lernportal Mathematik abbrechen?")
+        page.click("text=Vorgang abbrechen")
+        expect(page.locator("#run-3 .pill")).to_have_text("Abgebrochen")
+        assert "state=failed" in page.url
+        page.goto(f"{origin}/workers")
+        page.locator("#worker-3-remove").click()
+        page.click("main button")
+        expect(page.locator("#worker-3")).to_have_count(0)
