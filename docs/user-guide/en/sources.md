@@ -88,6 +88,50 @@ longer, the file is made all the same, and beside it you see how many pages were
 A table for Excel is safe to open only with the separator that you have chosen under "More settings".
 Only then is it certain that Excel runs nothing from foreign pages as a formula.
 
+### Only what has changed
+
+If you already have a file, you often need only the news. Open "More settings" and choose, under "All
+pages or only changes?", either "Changed since the last file" or "Changed since a certain day". The
+file then has the pages that are new or changed since then, or whose metadata have changed. Days begin
+at midnight UTC.
+
+Tick "With pages that no longer exist" if another program is to delete those as well. They have the
+status `gone` in the file.
+
+### Stable links for other programs
+
+A search or another website can fetch the data by itself, always at the same address.
+
+1. Open "Results" at the source and then "Stable links".
+2. Say who the link is for, choose the format and press "Create the link".
+3. Copy the address at once. It is shown only this one time.
+
+Everybody who has the address can read the data without logging in. So treat it like a password. If it
+has got into the wrong hands, press "Switch off" beside the link: from then on the address does not
+work any more. If a source is read by agreement, only admins create and switch off its links.
+
+If a server such as Traefik stands in front of the harvester, it may write the addresses that are
+called into its own log. The log of the harvester does not have them.
+
+For those who write the program:
+
+- The data are renewed by themselves, every 10 minutes at most. While the first file is being made, the
+  answer is 503 with `Retry-After`.
+- Only changes: put `?since=2026-12-01` at the end of the address, or a moment such as
+  `?since=2026-12-01T08:00:00Z`. For the next time take the moment from the header `Last-Modified` of
+  this answer, not your own clock.
+- Pages that were removed from your choice, or that come back unchanged, are not in the changes. So
+  fetch everything from time to time.
+- Send `If-None-Match` or `If-Modified-Since`, and unchanged data are not sent again (304). 60 requests
+  a minute are allowed for each link.
+
+## Numbers of a source
+
+The tab "Statistics" of a source shows how many pages were read and why some were not, how often every
+field is filled and by whom, and what the AI has cost. You find the same for everything under "Sources",
+"Statistics of all sources". With very many pages counting takes a moment. Such numbers are kept for 10
+minutes, and below them you see when they were counted.
+
 ## Preview images
 
 Many pages name an image that goes with them. If a page names none, a worker takes a screenshot of it.

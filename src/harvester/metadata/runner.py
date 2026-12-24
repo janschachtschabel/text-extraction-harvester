@@ -18,7 +18,7 @@ from threading import Event, Thread
 from typing import Any, Final
 
 import structlog
-from sqlalchemy import and_, bindparam, func, select, update
+from sqlalchemy import and_, bindparam, case, func, select, update
 from sqlalchemy.orm import Session
 
 from harvester.db import Database
@@ -216,6 +216,13 @@ _DONE: Final = _STILL.values(
     values=bindparam("new_values", type_=_ROW["values"].type),
     notes=bindparam("new_notes", type_=_ROW.notes.type),
     computed_at=bindparam("now", type_=_ROW.computed_at.type),
+    changed_at=case(
+        (
+            _ROW["values"] != bindparam("new_values", type_=_ROW["values"].type),
+            bindparam("now", type_=_ROW.computed_at.type),
+        ),
+        else_=_ROW.changed_at,
+    ),
     keeps_version=False,
     cause_run_id=None,
 )

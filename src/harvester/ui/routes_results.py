@@ -1,7 +1,8 @@
 """What was read of a source: the list, a page with its text, and the files to download."""
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import datetime
 from typing import Any, Final, Literal, get_args
 from urllib.parse import quote, urlencode
 
@@ -11,6 +12,7 @@ from starlette.responses import FileResponse, Response
 
 from harvester.exports.service import ExportFormat, ExportNotFoundError, ExportService, ExportView
 from harvester.exports.writers import ExportOptions
+from harvester.feeds.service import FeedService, read_since
 from harvester.metadata.definition import ORIGINS, FieldDef, SetDefinition
 from harvester.metadata.engine import Value, ValueOrigin, role_of
 from harvester.metadata.errors import MetadataValueError
@@ -27,6 +29,7 @@ from harvester.records.service import (
 )
 from harvester.sources.service import SourceView
 from harvester.ui.forms import (
+    Form,
     Problem,
     RowId,
     SecondId,
@@ -47,7 +50,7 @@ from harvester.ui.source_page import (
     source_page,
     sources_of,
 )
-from harvester.ui.templating import address_of, render
+from harvester.ui.templating import address_of, day_text, render
 from harvester.ui.value_inputs import problem_text, raw_of
 
 router = APIRouter()
@@ -69,6 +72,11 @@ _ASK_NOTES: Final = frozenset({"answered", "full", "no_profile", "llm_off"})
 
 def exports_of(request: Request) -> ExportService:
     service: ExportService = request.app.state.exports
+    return service
+
+
+def feeds_of(request: Request) -> FeedService:
+    service: FeedService = request.app.state.feeds
     return service
 
 
@@ -252,14 +260,21 @@ def _record_values(
 
 
 def _file_values(request: Request, source_id: int) -> dict[str, Any]:
-    files: list[ExportView] = exports_of(request).list_exports(source_id)
+    service = exports_of(request)
+    files: list[ExportView] = service.list_exports(source_id)
     pending = any(one.state in ("waiting", "running") for one in files)
     return {
         "files": files,
         "pending": pending,
         "computing": pending and records_of(request).counts(source_id).due > 0,
         "source_id": source_id,
+        "last_file": day_text(request, last) if (last := service.last_ready(source_id)) else None,
+        "since": {one.id: _since_text(request, one.options.since) for one in files},
     }
+
+
+def _since_text(request: Request, since: str | None) -> str | None:
+    return day_text(request, datetime.fromisoformat(since)) if since else None
 
 
 def _results_page(request: Request, source_id: int, problem: Problem | None = None) -> Response:
@@ -287,6 +302,7 @@ def _results_page(request: Request, source_id: int, problem: Problem | None = No
         ],
         "values": _choices(request, fields[query.field]) if query.field else [],
         "news": metadata_news(request, source_id),
+        "feed_count": len(feeds_of(request).list(source_id)),
         "return_to": values["query"].path(page=values["records"].page),
     }
     response = source_page(request, "source_results.html", values, problem)
@@ -423,24 +439,48 @@ def files(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
     return render(request, "_files.html", **_file_values(request, source_id))
 
 
+def options_of(request: Request, form: Form, format: ExportFormat) -> ExportOptions:
+    """What `_file_options.html` asks for."""
+    language = language_of(request)
+    return ExportOptions(
+        content=form["content"] == "on",
+        separator="," if form["separator"] == "," and format == "csv" else ";",
+        only="all" if form["only"] == "all" else "selected",
+        gone=form["gone"] == "on",
+        vocabulary="values" if form["vocabulary"] == "values" else "labels",
+        language=language,
+        origins=form["origins"] == "on",
+        evidence=form["evidence"] == "on",
+        headings="keys" if form["headings"] == "keys" else "names",
+        origin_word=translate(language, "files.origin_word"),
+        evidence_word=translate(language, "files.evidence_word"),
+        base_url=base_url(request),
+    )
+
+
+def _since(request: Request, source_id: int, form: Form) -> str | Problem | None:
+    """The moment from which on changes are wanted, if the form asks for these alone."""
+    language, moment = language_of(request), None
+    if form["changes"] == "last":
+        moment = exports_of(request).last_ready(source_id)
+        if moment is None:  # it was deleted since the page was opened
+            return Problem(422, translate(language, "files.no_last"))
+    elif form["changes"] == "day":
+        moment = read_since(form["since"])
+        if moment is None:
+            return Problem(422, translate(language, "files.no_day"))
+    return moment.isoformat() if moment else None
+
+
 @router.post("/sources/{source_id}/files")
 def order_file(request: Request, user: CurrentUser, source_id: RowId, form: SentForm) -> Response:
     format_ = next((one for one in FORMATS if one == form["format"]), None)
     if format_ is None:
         return _results_page(request, source_id, incomplete(request))
-    options = ExportOptions(
-        content=form["content"] == "on",
-        separator="," if form["separator"] == "," and format_ == "csv" else ";",
-        only="all" if form["only"] == "all" else "selected",
-        vocabulary="values" if form["vocabulary"] == "values" else "labels",
-        language=language_of(request),
-        origins=form["origins"] == "on",
-        evidence=form["evidence"] == "on",
-        headings="keys" if form["headings"] == "keys" else "names",
-        origin_word=translate(language_of(request), "files.origin_word"),
-        evidence_word=translate(language_of(request), "files.evidence_word"),
-        base_url=base_url(request),
-    )
+    since = _since(request, source_id, form)
+    if isinstance(since, Problem):
+        return _results_page(request, source_id, since)
+    options = replace(options_of(request, form, format_), since=since)
     exports_of(request).begin(source_id, format_, options, user.id)
     return see_other(f"/sources/{source_id}/results#files")
 

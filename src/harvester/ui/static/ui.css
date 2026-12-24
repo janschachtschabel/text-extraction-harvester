@@ -404,6 +404,11 @@ button.danger:hover {
   gap: 8px;
 }
 
+.row > a:not(.button) {
+  align-self: center;
+  padding: 8px;
+}
+
 /* The start password */
 .secret {
   display: flex;
@@ -420,6 +425,11 @@ button.danger:hover {
   background: var(--neutral-wash);
   font: 600 20px/1.4 var(--font-code);
   user-select: all;
+}
+
+.long-secret code {
+  font-size: 16px;
+  overflow-wrap: anywhere;
 }
 
 /* The users */
@@ -1890,6 +1900,65 @@ div.notice {
   display: none;
 }
 
+/* The statistics */
+.charts {
+  columns: 2;
+  column-gap: 24px;
+}
+
+.charts > .card {
+  break-inside: avoid;
+}
+
+.charts > .card + .card {
+  margin-top: 0;
+}
+
+.charts + p {
+  margin-top: 24px;
+}
+
+.chart {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 15px;
+}
+
+.chart th,
+.chart td {
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.chart th {
+  width: 55%;
+  padding-right: 12px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.chart .aside-line {
+  margin-top: 0;
+}
+
+.chart progress {
+  margin: 7px 0 0;
+}
+
+.chart .number {
+  width: 6rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* As above: without :has() the day is there all the time. */
+.order:has(#changes option:checked:not([value="day"])) .only-day {
+  display: none;
+}
+
 .list-filter {
   max-width: 480px;
 }
@@ -2606,6 +2675,12 @@ mark:target {
   .actions form,
   .actions button {
     width: 100%;
+  }
+}
+
+@media (max-width: 959.98px) {
+  .charts {
+    columns: 1;
   }
 }
 

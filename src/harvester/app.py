@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from harvester.accounts.service import AccountService
 from harvester.db import Database, utcnow
 from harvester.exports.service import ExportService
+from harvester.feeds.service import FeedService
 from harvester.llm.estimate import Estimator
 from harvester.llm.figures import LlmFigures
 from harvester.llm.jobs import JobService
@@ -24,6 +25,7 @@ from harvester.secrets import SecretBox
 from harvester.settings import Settings
 from harvester.sources.discovery import DiscoveryService
 from harvester.sources.service import SourceService
+from harvester.statistics import Statistics
 from harvester.tracing import TraceMiddleware
 from harvester.ui import add_ui
 from harvester.ui.kept_keys import KeptKeys
@@ -59,18 +61,20 @@ def create_public_app(
     )
     workers = app.state.workers = WorkerService(database, secrets, now)
     queue = app.state.queue = QueueStore(database, now)
-    # The server starts and stops the dispatcher, the discoveries, the updates, the exports, and the
-    # runners of the metadata, of the language models and of the previews. Where they do not run,
-    # work only waits.
+    # The server starts and stops the dispatcher, the discoveries, the updates, the exports, the
+    # stable links, and the runners of the metadata, of the language models and of the previews.
+    # Where they do not run, work only waits.
     dispatcher = app.state.dispatcher = Dispatcher(database, workers, queue, store_result, now=now)
     exports = app.state.exports = ExportService(
         database, settings.data_dir, now, keep=timedelta(days=settings.export_days)
     )
+    feeds = app.state.feeds = FeedService(database, settings.data_dir, now, domain=settings.domain)
     previews = app.state.previews = PreviewService(database, settings.data_dir, now)
     preview_runner = app.state.preview_runner = PreviewRunner(previews, dispatcher, now=now)
 
     def tidy_files() -> None:
         exports.wake()
+        feeds.wake()
         preview_runner.sweep_soon()
 
     sources = app.state.sources = SourceService(database, now, queue=queue, on_removed=tidy_files)
@@ -83,6 +87,7 @@ def create_public_app(
     llm_jobs = app.state.llm_jobs = JobService(database, now, on_change=llm_runner.wake)
     app.state.llm_estimates = Estimator(database, metadata, profiles)
     app.state.llm_figures = LlmFigures(database, metadata, profiles)
+    app.state.statistics = Statistics(database, now, zone=settings.zone)
     discoveries = DiscoveryService(database, sources, dispatcher, now=now)
     app.state.discoveries = discoveries
     app.state.updates = UpdateService(

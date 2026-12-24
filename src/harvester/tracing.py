@@ -12,6 +12,10 @@ B3_HEADERS = ("b3", "x-b3-traceid", "x-b3-spanid", "x-b3-parentspanid", "x-b3-sa
 
 _VALID_VALUE = re.compile(r"[A-Za-z0-9._:-]{1,128}")
 
+# The address of a stable link is a secret (`feeds.service`), also where somebody has mistyped the
+# rest of it.
+_SECRETS = re.compile(r"(?<=/feeds/).+|[A-Za-z0-9_-]{43,}", re.IGNORECASE | re.DOTALL)
+
 _access_log = structlog.get_logger("harvester.access")
 
 
@@ -21,6 +25,15 @@ def _log_field(header: str) -> str:
 
 def _valid(value: str | None) -> str | None:
     return value if value is not None and _VALID_VALUE.fullmatch(value) else None
+
+
+def _shown(path: str) -> str:
+    """The path of a request as the log may have it."""
+    return _SECRETS.sub("…", path)
+
+
+def holds_secret(path: str) -> bool:
+    return _SECRETS.search(path) is not None
 
 
 def _first_header_values(scope: Scope) -> dict[str, str]:
@@ -45,8 +58,9 @@ def _b3_trace_id(headers: dict[str, str]) -> str | None:
 class TraceMiddleware:
     """Pure ASGI middleware: trace ids from request headers, structlog binding, access log.
 
-    The access line holds the path without the query string, which can carry secrets, and never
-    a cookie or a body. The trace headers are read and logged but never echoed back in the response.
+    The access line holds the path without the query string, which can carry secrets, and without
+    the token of a stable link; never a cookie or a body. The trace headers are
+    read and logged but never echoed back in the response.
     """
 
     def __init__(self, app: ASGIApp) -> None:
@@ -81,7 +95,7 @@ class TraceMiddleware:
             _access_log.info(
                 "request",
                 method=scope["method"],
-                path=scope["path"],
+                path=_shown(scope["path"]),
                 status=status,
                 duration_ms=round((time.perf_counter() - started) * 1000, 3),
             )

@@ -34,8 +34,10 @@ type Stage = Literal[
     "ready",  # ticked pages wait to be read for the first time
     "read",
 ]
-type Tab = Literal["pages", "metadata", "results", "runs", "settings"]
-TABS: Final[tuple[Tab, ...]] = ("pages", "metadata", "results", "runs", "settings")
+type Tab = Literal["pages", "metadata", "results", "runs", "statistics", "settings"]
+TABS: Final[tuple[Tab, ...]] = (
+    *("pages", "metadata", "results", "runs", "statistics", "settings"),
+)
 OPEN_DISCOVERY: Final = ("waiting", "running")
 
 

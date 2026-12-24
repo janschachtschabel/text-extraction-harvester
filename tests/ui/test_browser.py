@@ -15,6 +15,7 @@ import socket
 import threading
 import time
 from collections.abc import Iterator
+from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Final
@@ -38,7 +39,7 @@ from harvester.llm.profiles import ProfileData
 from harvester.llm.runner import LlmRunner
 from harvester.previews.models import Preview
 from harvester.queue.dispatcher import Dispatcher
-from harvester.queue.models import Run
+from harvester.queue.models import Run, Task
 from harvester.queue.store import QueueStore
 from harvester.records.models import Record, RecordText
 from harvester.secrets import SecretBox
@@ -1146,6 +1147,108 @@ def test_long_lists_stay_short(
         look(page, "long-words")
         page.locator("#copy").click()
         look(page, "long-own-words")
+
+
+@pytest.mark.parametrize("width", [1440, 390, 320])
+def test_the_numbers(
+    chromium: Browser, large: tuple[FastAPI, str, int], database: Database, width: int
+) -> None:
+    app, origin, source_id = large
+    now = utcnow()
+    with database.write() as session:
+        session.execute(update(Run).values(source_id=source_id))
+        ids = list(session.scalars(select(Task.id).order_by(Task.id)))[:900]
+        for day in range(30):
+            mine = ids[day * (day + 1) // 2 :][: day + 1]
+            ended = {"state": "done", "finished_at": now - timedelta(days=day)}
+            session.execute(update(Task).where(Task.id.in_(mine)).values(**ended))
+        codes = ("timeout", "bot_protection", "not_found", "login_required", "too_large")
+        for n, code in enumerate(codes):
+            chosen = PageRow.id % 40 == n
+            failed = {"read_state": "failed", "error_code": code}
+            session.execute(update(PageRow).where(chosen).values(**failed))
+        for n in range(3):
+            session.add(
+                LlmJob(
+                    **{"source_id": source_id, "kind": "run", "calls": 40 * (n + 1)},
+                    **{"created_at": now - timedelta(days=31 * n), "cost": Decimal(n + 1) / 7},
+                )
+            )
+    paths = {"source": f"/sources/{source_id}/statistics", "all": "/statistics"}
+    with browsing(chromium, "de", width) as page:
+        enter(page, app, origin)
+        for name, path in paths.items():
+            page.goto(origin + path)
+            expect(page.locator("#chart-days")).to_be_visible()
+            expect(page.locator("#chart-months tbody tr")).to_have_count(3)
+            look(page, f"statistics-{name}")
+            screens = page.evaluate("document.documentElement.scrollHeight / innerHeight")
+            if width != 320:
+                assert screens <= (2 if width == 1440 else 4), (name, screens)
+            for summary in page.locator(".charts summary").all():
+                summary.click()
+            look(page, f"statistics-{name}-open")
+
+
+@pytest.mark.parametrize("width", [1440, 390, 320])
+def test_a_stable_link(chromium: Browser, large: tuple[FastAPI, str, int], width: int) -> None:
+    app, origin, source_id = large
+    base = f"{origin}/sources/{source_id}"
+    with browsing(chromium, "de", width) as page:
+        enter(page, app, origin)
+        page.goto(f"{base}/results")
+        page.locator("#to-feeds").click()
+        page.fill("#name", "Suche im Portal")
+        look(page, "feeds-new")
+        page.locator("#file-options summary").click()
+        look(page, "feeds-options")
+        page.locator(".form-card button").last.click()
+        address = page.locator("#feed-address")
+        expect(address).to_contain_text(f"{origin}/feeds/")
+        look(page, "feeds-created")
+        secret = address.inner_text()
+        assert secret not in page.url
+        # The address is in no history: going back and forward does not show it again.
+        page.locator(".card-action a").click()
+        expect(page.locator("#feeds li")).to_contain_text("Suche im Portal")
+        assert secret not in page.content()
+        look(page, "feeds-list")
+        screens = page.evaluate("document.documentElement.scrollHeight / innerHeight")
+        assert screens <= (1.25 if width == 1440 else 2), screens
+        page.locator("#feeds li button").click()
+        page.locator("dialog[open]").wait_for()
+        look(page, "feeds-revoke")
+        page.locator("dialog[open] button").first.click()
+        expect(page.locator("#feeds li")).to_have_count(0)
+        # Only what has changed: the day is there when it is wanted.
+        page.goto(f"{base}/results")
+        page.locator(".order summary").first.click()
+        look(page, "results-options")
+
+
+def test_a_stable_link_and_the_numbers_without_a_script(
+    chromium: Browser, school: tuple[FastAPI, str, int]
+) -> None:
+    app, origin, source_id = school
+    base = f"{origin}/sources/{source_id}"
+    with browsing(chromium, "en", java_script_enabled=False) as page:
+        enter(page, app, origin, "user")
+        page.goto(f"{base}/feeds")
+        page.fill("#name", "Search")
+        page.locator(".form-card button").last.click()
+        expect(page.locator("#feed-address")).to_contain_text("/feeds/")
+        page.goto(f"{base}/feeds")
+        page.locator("#feeds li button").click()
+        page.locator("main button").first.click()
+        expect(page.locator("#feeds li")).to_have_count(0)
+        page.goto(f"{base}/statistics")
+        expect(page.locator("#chart-pages")).to_be_visible()
+        page.goto(f"{base}/results")
+        page.locator(".order summary").first.click()
+        page.select_option("#changes", "day")
+        page.fill("#since", "2026-12-01")
+        page.locator(".order button").click()
+        expect(page.locator(".files li")).to_have_count(1)
 
 
 def test_a_low_window_scrolls_as_a_whole(

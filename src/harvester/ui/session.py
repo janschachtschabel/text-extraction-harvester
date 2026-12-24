@@ -15,6 +15,7 @@ from starlette.responses import RedirectResponse, Response
 
 from harvester.accounts.service import AccountService, Language, UserView
 from harvester.settings import Settings
+from harvester.tracing import holds_secret
 from harvester.ui.i18n import known_language, negotiate
 from harvester.ui.security import is_host, local_or_start
 
@@ -61,6 +62,8 @@ def page_path(request: Request) -> str:
     (``/users`` for ``/users/3/role``)."""
     path: str = request.scope["path"]
     if not path.startswith("/"):  # "OPTIONS *", or a request line with a whole URL
+        return "/"
+    if holds_secret(path):  # the address of a stable link, which no page may show
         return "/"
     if request.method != "GET":
         path = "/" + path.split("/")[1]

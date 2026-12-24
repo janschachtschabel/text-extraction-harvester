@@ -1,0 +1,39 @@
+{#- The numbers of a source or of all. -#}
+{% macro rows(bars) %}
+{% for bar in bars %}
+<tr>
+  <th scope="row">{{ bar.name }}{% if bar.more %}<span class="aside-line">{{ bar.more }}</span>{% endif %}</th>
+  <td class="bar"><progress max="{{ bar.whole }}" value="{{ bar.part }}" aria-hidden="true"></progress></td>
+  <td class="number">{{ bar.number }}</td>
+</tr>
+{% endfor %}
+{% endmacro %}
+{% if figures is none %}
+<div hidden data-poll hx-get="{{ live_path }}" hx-target="#live-statistics" hx-trigger="every 2s, refresh"></div>
+<section class="card">
+  <p role="status">{{ t("statistics.counting") }}</p>
+  <p class="muted" data-without-script>{{ t("statistics.reload") }}</p>
+</section>
+{% elif not charts %}
+<section class="card"><p>{{ t("statistics.none") }}</p></section>
+{% else %}
+<div class="charts">
+  {% for chart in charts %}
+  <section class="card" id="chart-{{ chart.key }}" aria-labelledby="chart-{{ chart.key }}-title">
+    <h2 id="chart-{{ chart.key }}-title">{{ t("statistics." ~ chart.key) }}</h2>
+    <table class="chart" aria-labelledby="chart-{{ chart.key }}-title">
+      <tbody>{{ rows(chart.first) }}</tbody>
+    </table>
+    {% if chart.others %}
+    <details class="older" id="chart-{{ chart.key }}-more">
+      <summary>{{ tn("statistics.more", chart.others | length) }}</summary>
+      <table class="chart" aria-labelledby="chart-{{ chart.key }}-title">
+        <tbody>{{ rows(chart.others) }}</tbody>
+      </table>
+    </details>
+    {% endif %}
+  </section>
+  {% endfor %}
+</div>
+<p class="muted">{{ t("statistics.counted") }} {{ when(figures.made_at) }}</p>
+{% endif %}

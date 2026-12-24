@@ -6,6 +6,7 @@ from alembic import context
 from harvester.accounts import models as _accounts  # noqa: F401
 from harvester.db import Base
 from harvester.exports import models as _exports  # noqa: F401
+from harvester.feeds import models as _feeds  # noqa: F401
 from harvester.llm import models as _llm  # noqa: F401
 from harvester.metadata import models as _metadata  # noqa: F401
 from harvester.previews import models as _previews  # noqa: F401

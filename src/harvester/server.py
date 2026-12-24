@@ -11,8 +11,8 @@ the secret key before a port opens. ``/ready``
    discoveries and the previews stop (some 2 s at most) and then the dispatcher of the queue (at
    most 8 s), and the jobs at the workers are taken up again at the next start. The open calls to
    language models are broken off (some 4 s at most) and made again at the next start. An export
-   in work is broken off and begins again at the next start, and metadata that wait to be computed
-   go on waiting;
+   in work is broken off and begins again at the next start, as does the file of a stable link, and
+   metadata that wait to be computed go on waiting;
 3. the internal server stops, so ``/health`` and ``/metrics`` answer until the end.
 
 The compose files give this 30 s (``stop_grace_period``) before Docker kills the container; a
@@ -41,6 +41,7 @@ from harvester.db import (
     prepare_data_dir,
 )
 from harvester.exports.service import ExportService
+from harvester.feeds.service import FeedService
 from harvester.internal import Readiness, create_internal_app
 from harvester.llm import profiles as llm_profiles
 from harvester.llm.runner import LlmRunner
@@ -174,6 +175,7 @@ async def _run(settings: Settings, database: Database, secrets: SecretBox) -> No
     app = create_public_app(settings, database, secrets)
     dispatcher: Dispatcher = app.state.dispatcher
     exports: ExportService = app.state.exports
+    feeds: FeedService = app.state.feeds
     metadata: MetadataRunner = app.state.metadata_runner
     readiness = Readiness(lambda: dispatcher.healthy)
     public = _server(app, settings.public_host, settings.public_port, readiness)
@@ -185,6 +187,7 @@ async def _run(settings: Settings, database: Database, secrets: SecretBox) -> No
         settings.internal_port,
     )
     exports.start()
+    feeds.start()
     metadata.start()
     try:
         await _serve(
@@ -201,6 +204,7 @@ async def _run(settings: Settings, database: Database, secrets: SecretBox) -> No
     finally:
         metadata.stop()  # nothing else runs any more, so these may block
         exports.stop()
+        feeds.stop()
 
 
 def main() -> None:

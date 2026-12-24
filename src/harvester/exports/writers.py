@@ -44,6 +44,8 @@ class ExportOptions:
     evidence: bool = False  # with the words of the page that prove a value of the LLM
     evidence_word: str = "Beleg"  # as ``origin_word``
     base_url: str = ""  # of this service, before the address of a preview
+    since: str | None = None  # a moment in ISO 8601: only what is new, changed or gone since then
+    gone: bool = False  # also the pages that are not there any more, with this status
 
 
 @dataclass(frozen=True)
@@ -60,6 +62,7 @@ class ExportHead:
     columns: Sequence[str]
     names: Mapping[str, Label] = field(default_factory=dict)  # of the fields, as far as known
     quoted: Collection[str] = ()  # the fields that may have evidence
+    since: datetime | None = None  # there is only what has changed since then
 
 
 @dataclass(frozen=True)
@@ -84,9 +87,17 @@ class ExportRecord:
     page: PageFields
     imported: Mapping[str, str]
     preview: Path | None = None  # the file of the screenshot, which only an archive has
+    # Exactly, and in no format: when it was read first, and the last change of the page, of its
+    # metadata, or that it went.
+    first_read_at: datetime | None = None
+    changed_at: datetime | None = None
 
 
-_OWN: Final = tuple(ExportRecord.__dataclass_fields__)[:-4]  # up to `metadata`
+_ALL: Final = tuple(ExportRecord.__dataclass_fields__)
+_OWN: Final = _ALL[: _ALL.index("metadata")]
+# For `feeds.changes`, which takes files apart that were written here.
+STATUS_CELL: Final = _OWN.index("status")
+DOCUMENT_END: Final = b"\n]}\n"
 
 
 def _own_fields(options: ExportOptions) -> list[str]:
@@ -116,15 +127,25 @@ def _json(value: object) -> bytes:
     return text.encode("utf-8", "replace")
 
 
+def moment_text(moment: datetime) -> str:
+    return f"{moment:%Y-%m-%dT%H:%M:%SZ}"
+
+
+def document_start(values: Mapping[str, Any]) -> bytes:
+    """The document up to its first record."""
+    return _json(values)[:-1] + b', "records": ['
+
+
 def _write_document(
     records: Iterable[dict[str, Any]], head: ExportHead, target: BinaryIO | gzip.GzipFile
 ) -> None:
-    exported_at = f"{head.exported_at:%Y-%m-%dT%H:%M:%SZ}"
-    start = {"source": head.source, "run": head.run, "set": head.set, "exported_at": exported_at}
-    target.write(_json(start | {"count": head.count})[:-1] + b', "records": [')
+    start = {"source": head.source, "run": head.run, "set": head.set}
+    start |= {"exported_at": moment_text(head.exported_at)}
+    start |= {"since": moment_text(head.since)} if head.since else {}
+    target.write(document_start(start | {"count": head.count}))
     for number, record in enumerate(records):
         target.write((b",\n" if number else b"\n") + _json(record))
-    target.write(b"\n]}\n")
+    target.write(DOCUMENT_END)
 
 
 def write_json(

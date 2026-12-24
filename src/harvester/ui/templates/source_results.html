@@ -27,44 +27,26 @@
     <button>{{ t("files.order") }}</button>
     <details class="more" id="file-options">
       <summary>{{ t("worker_form.more") }}</summary>
-      <div class="field">
-        <label for="only">{{ t("files.only") }}</label>
-        <select id="only" name="only">
-          <option value="selected">{{ t("files.only_selected") }}</option>
-          <option value="all">{{ t("files.only_all") }}</option>
+      <div class="field changes">
+        <label for="changes">{{ t("files.changes") }}</label>
+        <select id="changes" name="changes">
+          <option value="">{{ t("files.changes_none") }}</option>
+          {% if last_file %}<option value="last">{{ t("files.changes_last", day=last_file) }}</option>{% endif %}
+          <option value="day">{{ t("files.changes_day") }}</option>
         </select>
       </div>
-      <div class="field">
-        <label for="vocabulary">{{ t("files.vocabulary") }}</label>
-        <select id="vocabulary" name="vocabulary" aria-describedby="vocabulary-hint">
-          <option value="labels">{{ t("files.labels") }}</option>
-          <option value="values">{{ t("files.values") }}</option>
-        </select>
-        <p class="hint" id="vocabulary-hint">{{ t("files.vocabulary_hint") }}</p>
+      <div class="field only-day">
+        <label for="since">{{ t("files.since") }}</label>
+        <input id="since" name="since" type="date" aria-describedby="since-hint">
+        <p class="hint" id="since-hint">{{ t("files.since_hint") }}</p>
       </div>
-      <div class="field">
-        <label for="headings">{{ t("files.headings") }}</label>
-        <select id="headings" name="headings" aria-describedby="headings-hint">
-          <option value="names">{{ t("files.names") }}</option>
-          <option value="keys">{{ t("files.keys") }}</option>
-        </select>
-        <p class="hint" id="headings-hint">{{ t("files.headings_hint") }}</p>
-      </div>
-      {{ checkbox("origins", t("files.origins"), true, t("files.origins_hint")) }}
-      {{ checkbox("evidence", t("files.evidence"), false, t("files.evidence_hint")) }}
-      <div class="field">
-        <label for="separator">{{ t("files.separator") }}</label>
-        <select id="separator" name="separator" aria-describedby="separator-hint">
-          <option value=";">{{ t("files.semicolon") }}</option>
-          <option value=",">{{ t("files.comma") }}</option>
-        </select>
-        <p class="hint" id="separator-hint">{{ t("files.separator_hint") }}</p>
-      </div>
+      {% include "_file_options.html" %}
     </details>
   </form>
   <div class="live" id="live-files" tabindex="-1" data-live>
   {% include "_files.html" %}
   </div>
+  <p class="aside"><a id="to-feeds" href="/sources/{{ source.id }}/feeds">{{ tn("feeds.count", feed_count) if feed_count else t("feeds.title") }}</a>: {{ t("feeds.teaser") }}</p>
 </section>
 <section class="card" id="records" aria-labelledby="records-title">
   <h2 id="records-title">{{ t("records.title") }}</h2>

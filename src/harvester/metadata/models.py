@@ -99,6 +99,9 @@ class RecordMetadata(Base):
     # With ``due``: the run that has read the page anew. What differs then goes into the history.
     # No foreign key: only a note.
     cause_run_id: Mapped[int | None]
+    # When a computation last gave other values than before, for whoever asks what has changed.
+    # None: not since version 0.3.
+    changed_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
 
 
 def mark_due(session: Session, record_ids: Select[int], *, run_id: int | None = None) -> None:

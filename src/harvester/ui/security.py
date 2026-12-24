@@ -22,6 +22,7 @@ _UPLOADS: Final = re.compile(r"/sources/([0-9]+/)?upload")  # a file, and the fo
 _METADATA_UPLOADS: Final = re.compile(r"/metadata/(lists/([0-9]+/)?)?upload")
 STATIC_PREFIX: Final = "/static/"
 PREVIEWS_PREFIX: Final = "/previews/"
+FEEDS_PREFIX: Final = "/feeds/"
 
 # No Cross-Origin-Opener-Policy: over plain HTTP by IP address browsers ignore it and complain.
 _HEADERS: Final = {
@@ -153,6 +154,7 @@ class SecurityMiddleware:
             return
         static = scope["path"].startswith(STATIC_PREFIX)
         preview = scope["path"].startswith(PREVIEWS_PREFIX)
+        feed = scope["path"].startswith(FEEDS_PREFIX)
         started = False
 
         async def send_with_headers(message: Message) -> None:
@@ -162,7 +164,7 @@ class SecurityMiddleware:
                 headers = MutableHeaders(scope=message)
                 headers.update(_HEADERS)
                 is_file = message["status"] in (200, 206, 304)
-                if preview and is_file:  # its route has said how long it may be kept
+                if (preview or feed) and is_file:  # its route has said how long it may be kept
                     if headers.get("cache-control", "").startswith("public"):
                         # Other pages may show it, such as those made of an export.
                         headers["cross-origin-resource-policy"] = "cross-origin"

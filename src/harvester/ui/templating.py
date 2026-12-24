@@ -11,7 +11,7 @@ can be shown), ``is_picture`` (whether a text is the address of a screenshot her
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from functools import partial
 from pathlib import Path
@@ -105,6 +105,17 @@ def moment_element(
     )
     element = Markup('<time datetime="{}" title="{}">{}</time>')
     return element.format(moment.isoformat(timespec="seconds"), exact, words)
+
+
+def day_text(request: Request, moment: date) -> str:
+    """A day. That of a moment is in UTC, as the days in the files are."""
+    return translate(
+        language_of(request),
+        "time.day",
+        day=f"{moment:%d}",
+        month=f"{moment:%m}",
+        year=moment.year,
+    )
 
 
 def error_text(language: Language, code: str, part: Literal["what", "do"]) -> str:

@@ -89,6 +89,50 @@ länger, entsteht sie trotzdem, und daneben steht, wie viele Seiten noch nicht f
 Öffne eine Tabelle für Excel nur mit dem Trennzeichen, das du unter „Weitere Einstellungen“ gewählt
 hast. Nur damit ist sicher, dass Excel nichts aus fremden Seiten als Formel ausführt.
 
+### Nur was sich geändert hat
+
+Hast du schon eine Datei, brauchst du oft nur das Neue. Öffne „Weitere Einstellungen“ und wähle bei
+„Alle Seiten oder nur Änderungen?“ entweder „Geändert seit der letzten Datei“ oder „Geändert seit einem
+bestimmten Tag“. In der Datei stehen dann die Seiten, die seitdem neu oder geändert sind oder deren
+Metadaten sich geändert haben. Tage beginnen um Mitternacht UTC.
+
+Setze den Haken bei „Mit Seiten, die es nicht mehr gibt“, wenn ein anderes Programm auch diese löschen
+soll. Sie haben in der Datei den Status `gone`.
+
+### Feste Links für andere Programme
+
+Eine Suche oder eine andere Website kann sich die Daten selbst holen, immer unter derselben Adresse.
+
+1. Öffne bei der Quelle „Ergebnisse“ und dann „Feste Links“.
+2. Sag, für wen der Link ist, wähle das Format und drücke „Link erstellen“.
+3. Kopiere die Adresse sofort. Du siehst sie nur dieses eine Mal.
+
+Wer die Adresse hat, kann die Daten ohne Anmeldung lesen. Behandle sie darum wie ein Passwort. Ist sie in
+falsche Hände geraten, drücke beim Link „Abschalten“: Ab dann geht die Adresse nicht mehr. Wird eine
+Quelle mit einer Vereinbarung gelesen, erstellen nur Admins ihre Links und schalten sie ab.
+
+Steht vor dem Harvester ein Server wie Traefik, schreibt er die aufgerufenen Adressen vielleicht in sein
+eigenes Protokoll. Im Protokoll des Harvesters stehen sie nicht.
+
+Für alle, die das Programm schreiben:
+
+- Die Daten erneuern sich von selbst, höchstens alle 10 Minuten. Solange die erste Datei entsteht, ist die
+  Antwort 503 mit `Retry-After`.
+- Nur Änderungen: Hänge `?since=2026-12-01` an die Adresse an, oder einen Zeitpunkt wie
+  `?since=2026-12-01T08:00:00Z`. Nimm für das nächste Mal den Zeitpunkt aus dem Header `Last-Modified`
+  dieser Antwort, nicht deine eigene Uhr.
+- Seiten, die du abgewählt hast oder die unverändert wiederkommen, stehen nicht in den Änderungen. Hole
+  darum ab und zu alles.
+- Schicke `If-None-Match` oder `If-Modified-Since` mit, dann kommen unveränderte Daten nicht noch einmal
+  (304). Erlaubt sind 60 Abrufe pro Minute und Link.
+
+## Zahlen einer Quelle
+
+Der Tab „Statistik“ einer Quelle zeigt, wie viele Seiten gelesen wurden und warum manche nicht, wie oft
+jedes Feld gefüllt ist und von wem, und was die KI gekostet hat. Dasselbe für alles findest du unter
+„Quellen“, „Statistik aller Quellen“. Bei sehr vielen Seiten dauert das Zählen einen Moment. Solche Zahlen
+bleiben 10 Minuten stehen, und darunter steht, wann gezählt wurde.
+
 ## Vorschaubilder
 
 Viele Seiten nennen selbst ein Bild, das zu ihnen passt. Nennt eine Seite keins, macht ein Worker ein

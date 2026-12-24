@@ -291,6 +291,7 @@ def test_a_path_without_a_slash(app: FastAPI, anna: TestClient, method: str, pat
 PUBLIC: Final = {
     *("/setup", "/login", "/logout", "/language", "/static"),
     "/previews/{name}.webp",
+    "/feeds/{token}",  # knowing the address is enough, see `test_feeds.py`
 }
 
 

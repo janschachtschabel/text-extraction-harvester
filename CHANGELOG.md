@@ -14,6 +14,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   search engine brings pages from anywhere. Searching again adds only what is new, never what you
   have left out, and at most as many hits as you allow. "Never this domain" keeps a website out, and
   one that brings good hits becomes a source of its own.
+- Stable links: another program fetches the newest data of a source at an address that is shown only
+  once, without logging in, and with `?since=` only what has changed. The data renew themselves, and
+  a link can be switched off at any time.
+- Files with only what has changed since the last file or a certain day, and with the pages that no
+  longer exist. The JSON files say when a page was first read and last changed.
+- Statistics for a source and for all of them: pages by state, pages read per day, reasons of errors,
+  how often every field is filled and by whom, cost per month, and pages by worker.
 - Admins connect language models on the page "AI": any endpoint with an interface like OpenAI's. A
   test shows whether the key, the model and the form of the answers work, and the page shows the cost
   of the month.

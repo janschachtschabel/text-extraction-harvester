@@ -1,0 +1,343 @@
+"""What is known in numbers about a source, or about all of them.
+
+Counting goes through every record, so a large harvester takes some seconds for it. ``Statistics``
+therefore counts in a thread of its own, one after the other, and keeps what has taken long. Its
+methods block, so async code calls them in a thread.
+"""
+
+import time
+from collections import defaultdict
+from collections.abc import Callable, Mapping, Sequence
+from concurrent.futures import Future
+from concurrent.futures import TimeoutError as NotYetError
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, timedelta, tzinfo
+from decimal import Decimal
+from threading import Lock, Thread
+from typing import Any, Final, Literal, cast
+
+import structlog
+from sqlalchemy import ColumnElement, Select, and_, case, func, or_, select, true
+from sqlalchemy.orm import Session
+
+from harvester.db import Database
+from harvester.llm.models import LlmJob
+from harvester.metadata.definition import Extension, Label, SetDefinition
+from harvester.metadata.engine import ValueOrigin
+from harvester.metadata.models import DEFAULT_SET, MetadataSet, RecordMetadata
+from harvester.queue.models import Run, Task
+from harvester.records.models import Record
+from harvester.sources.errors import SourceNotFoundError
+from harvester.sources.models import Page, Source
+from harvester.workers.models import Worker
+
+type PageState = Literal["success", "partial", "failed", "unread", "unselected", "gone"]
+
+PAGE_STATES: Final[tuple[PageState, ...]] = (
+    *("success", "partial", "failed", "unread", "unselected", "gone"),
+)
+DAYS: Final = 30
+MONTHS: Final = 12
+PATIENCE: Final = 1.0  # seconds that a page waits for the numbers
+KEEP: Final = timedelta(minutes=10)  # those that took longer than that to count
+
+_log = structlog.get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class FieldFigure:
+    """How often a field is filled."""
+
+    key: str
+    label: Label
+    filled: int
+    of: int  # the records that can have it: those of a type have fields of their own
+    origins: Mapping[ValueOrigin, int]  # the most frequent first; together ``filled``
+
+
+@dataclass(frozen=True)
+class MonthFigure:
+    """What the language models have cost; a job counts for the month in which it began (UTC)."""
+
+    month: date  # its first day
+    calls: int
+    cost: Decimal
+    unpriced: bool  # some of it had no prices, so it has cost more
+
+
+@dataclass(frozen=True)
+class WorkerFigure:
+    """The pages of the last `DAYS` days."""
+
+    name: str | None  # None: it was removed
+    read: int
+    failed: int
+
+
+@dataclass(frozen=True)
+class Figures:
+    made_at: datetime
+    pages: Mapping[PageState, int]
+    records: int
+    days: Sequence[tuple[date, int]]  # the pages read; the newest first, and only days with some
+    errors: Sequence[tuple[str, int]]  # by code, of the pages that could not be read
+    fields: Sequence[FieldFigure]
+    months: Sequence[MonthFigure]  # the newest first
+    workers: Sequence[WorkerFigure]
+
+
+class Statistics:
+    """Safe to use from several threads."""
+
+    def __init__(self, database: Database, now: Callable[[], datetime], zone: tzinfo = UTC) -> None:
+        self._database = database
+        self._now = now
+        self._zone = zone  # in which a day begins
+        self._lock = Lock()  # for the next two
+        self._kept: dict[int | None, Figures] = {}
+        self._running: dict[int | None, Future[Figures]] = {}
+        self._one = Lock()  # held while counting, so that many pages at once do not add up
+
+    def figures(self, source_id: int | None = None, patience: float = PATIENCE) -> Figures | None:
+        """The numbers of a source or, without one, of all. If they take longer than ``patience``
+        the ones from before, or None; they are there for a later call."""
+        with self._lock:
+            kept = self._kept.get(source_id)
+            if kept is not None and self._now() - kept.made_at < KEEP:
+                return kept
+            running = self._running.get(source_id)
+            if running is None:
+                running = self._running[source_id] = Future()
+                # A daemon, so that it does not hold up the end of the process.
+                Thread(target=self._count, args=(source_id, running), daemon=True).start()
+        try:
+            return running.result(patience)
+        except NotYetError:
+            return kept
+
+    def _count(self, source_id: int | None, result: Future[Figures]) -> None:
+        found: Figures | None = None
+        problem: Exception | None = None
+        with self._one:
+            started = time.perf_counter()
+            try:
+                with self._database.read() as session:
+                    found = count(session, source_id, self._now(), self._zone)
+            except Exception as error:
+                if not isinstance(error, SourceNotFoundError):
+                    _log.exception("statistics_failed", source_id=source_id)
+                problem = error
+            took = time.perf_counter() - started
+        with self._lock:
+            del self._running[source_id]
+            self._kept.pop(source_id, None)
+            if found is not None and took > PATIENCE:
+                self._kept[source_id] = found
+        if found is not None:
+            result.set_result(found)
+        else:
+            result.set_exception(problem or RuntimeError("nothing was counted"))
+
+
+def count(session: Session, source_id: int | None, now: datetime, zone: tzinfo = UTC) -> Figures:
+    if source_id is not None and session.get(Source, source_id) is None:
+        raise SourceNotFoundError
+    records = select(func.count()).select_from(Record)
+    if source_id is not None:
+        records = records.where(Record.source_id == source_id)
+    days, workers = _tasks(session, source_id, now, zone)
+    return Figures(
+        made_at=now,
+        pages=_pages(session, source_id),
+        records=session.scalar(records) or 0,
+        days=days,
+        errors=_errors(session, source_id),
+        fields=_fields(session, source_id),
+        months=_months(session, source_id, now),
+        workers=workers,
+    )
+
+
+def _pages(session: Session, source_id: int | None) -> dict[PageState, int]:
+    state = case(
+        (Page.gone_at.is_not(None), "gone"),
+        (Page.decision != "selected", "unselected"),
+        else_=func.coalesce(Page.read_state, "unread"),
+    )
+    query = select(state, func.count()).group_by(state)
+    if source_id is not None:
+        query = query.where(Page.source_id == source_id)
+    found = {one: number for one, number in session.execute(query)}
+    return {one: found.get(one, 0) for one in PAGE_STATES}
+
+
+def _errors(session: Session, source_id: int | None) -> list[tuple[str, int]]:
+    number = func.count()
+    code = func.coalesce(Page.error_code, "unknown")
+    query = (
+        select(code, number)
+        .where(Page.decision == "selected", Page.gone_at.is_(None), Page.read_state == "failed")
+        .group_by(code)
+        .order_by(number.desc(), code)
+    )
+    if source_id is not None:
+        query = query.where(Page.source_id == source_id)
+    return [(one, many) for one, many in session.execute(query)]
+
+
+def _tasks(
+    session: Session, source_id: int | None, now: datetime, zone: tzinfo
+) -> tuple[list[tuple[date, int]], list[WorkerFigure]]:
+    today = now.astimezone(zone).date()
+    first = datetime.combine(today - timedelta(days=DAYS - 1), datetime.min.time(), zone)
+    hour = func.strftime("%Y-%m-%dT%H", Task.finished_at)
+    is_read = case((Task.state == "failed", 0), else_=1)
+    query = (
+        select(hour, Task.worker_id, is_read, func.count())
+        .where(Task.finished_at >= first, Task.state.in_(("done", "partial", "failed")))
+        .group_by(hour, Task.worker_id, is_read)
+    )
+    if source_id is not None:
+        query = query.join(Run, Run.id == Task.run_id).where(Run.source_id == source_id)
+    days: defaultdict[date, int] = defaultdict(int)
+    by_worker: defaultdict[int | None, list[int]] = defaultdict(lambda: [0, 0])
+    for text, worker_id, read, number in session.execute(query):
+        by_worker[worker_id][read] += number
+        if read:
+            moment = datetime.fromisoformat(f"{text}:00+00:00")
+            days[moment.astimezone(zone).date()] += number
+    names = {one: name for one, name in session.execute(select(Worker.id, Worker.name))}
+    workers = [
+        WorkerFigure(None if one is None else names.get(one), read, failed)
+        for one, (failed, read) in by_worker.items()
+    ]
+    return sorted(days.items(), reverse=True), sorted(
+        workers, key=lambda one: (-one.read, one.name is None, one.name)
+    )
+
+
+def _months(session: Session, source_id: int | None, now: datetime) -> list[MonthFigure]:
+    months = now.year * 12 + now.month - MONTHS  # since the year 0, and from 0
+    first = datetime(months // 12, months % 12 + 1, 1, tzinfo=UTC)
+    month = func.strftime("%Y-%m-01", LlmJob.created_at)
+    used = LlmJob.tokens_input + LlmJob.tokens_output > 0
+    query = (
+        select(
+            *(month, func.sum(LlmJob.calls), func.sum(LlmJob.cost)),
+            func.max(case((and_(LlmJob.cost.is_(None), used), 1), else_=0)),
+        )
+        .where(LlmJob.created_at >= first)
+        .group_by(month)
+        .having(func.sum(LlmJob.calls) > 0)
+        .order_by(month.desc())
+    )
+    if source_id is not None:
+        query = query.where(LlmJob.source_id == source_id)
+    return [
+        MonthFigure(date.fromisoformat(text), calls, cost or Decimal(0), bool(unpriced))
+        for text, calls, cost, unpriced in session.execute(query)
+    ]
+
+
+# The fields
+
+
+@dataclass
+class _Tally:
+    label: Label
+    of: int = 0
+    origins: defaultdict[ValueOrigin, int] = field(default_factory=lambda: defaultdict(int))
+
+
+def _fields(session: Session, source_id: int | None) -> list[FieldFigure]:
+    """The fields of the sets that the sources have now, in their order. With several sources
+    those come first that the most records can have."""
+    query = select(Source.id, Source.extension, MetadataSet.definition).join(
+        MetadataSet,
+        or_(
+            MetadataSet.id == Source.metadata_set_id,
+            and_(Source.metadata_set_id.is_(None), MetadataSet.builtin_key == DEFAULT_SET),
+        ),
+    )
+    if source_id is not None:
+        query = query.where(Source.id == source_id)
+    parsed: dict[str, SetDefinition] = {}
+    sources: dict[int, tuple[str | None, SetDefinition]] = {}
+    for one, extension, raw in session.execute(query.order_by(Source.id)):
+        if (text := str(raw)) not in parsed:
+            parsed[text] = SetDefinition.model_validate(raw)
+        sources[one] = extension, parsed[text]
+    totals_query = select(Record.source_id, func.count()).group_by(Record.source_id)
+    if source_id is not None:
+        totals_query = totals_query.where(Record.source_id == source_id)
+    totals = {one: number for one, number in session.execute(totals_query)}
+    filled: dict[int, dict[str, list[tuple[ValueOrigin, Any, int]]]] = {}
+    for one, key, origin, kind, number in session.execute(_filled(sources, source_id)):
+        filled.setdefault(one, {}).setdefault(key, []).append((origin, kind, number))
+
+    tallies: dict[str, _Tally] = {}
+    for one, (chosen, definition) in sources.items():
+        mine, total = filled.get(one, {}), totals.get(one, 0)
+        kinds = mine.get(definition.type_field or "", [])
+        parts = [(definition.fields, total)]
+        for extension in definition.extensions:
+            if chosen is None:
+                parts.append((extension.fields, _with_type(extension, kinds)))
+            elif extension.key == chosen:
+                parts.append((extension.fields, total))
+        for fields, of in parts:
+            for one_field in fields:
+                if not of or not one_field.active:
+                    continue
+                tally = tallies.setdefault(one_field.key, _Tally(one_field.label))
+                tally.of += of
+                for origin, _, number in mine.get(one_field.key, []):
+                    tally.origins[origin] += number
+    figures = [_figure(key, tally) for key, tally in tallies.items()]
+    return figures if source_id is not None else sorted(figures, key=lambda one: -one.of)
+
+
+def _figure(key: str, tally: _Tally) -> FieldFigure:
+    # A record keeps the values of an older type or set until it is computed again.
+    filled = min(sum(tally.origins.values()), tally.of)
+    origins = dict(sorted(tally.origins.items(), key=lambda one: -one[1]))
+    return FieldFigure(key, tally.label, filled, tally.of, origins)
+
+
+def _with_type(extension: Extension, kinds: Sequence[tuple[ValueOrigin, Any, int]]) -> int:
+    """How many records have the fields of the extension, as `engine.extension_of` decides."""
+    return sum(
+        number
+        for origin, kind, number in kinds
+        if kind == extension.type_value and (extension.by_llm or origin != "llm")
+    )
+
+
+def _filled(
+    sources: Mapping[int, tuple[str | None, SetDefinition]], source_id: int | None
+) -> Select[Any]:
+    """By source, field and origin the number of values; of the fields that choose an extension by
+    value, too."""
+    entry = func.json_each(RecordMetadata.values).table_valued("key", "value")
+    value = func.json_extract(entry.c.value, "$.value")
+    choosing: defaultdict[str, list[int]] = defaultdict(list)
+    for one, (chosen, definition) in sources.items():
+        if definition.type_field and definition.extensions and chosen is None:
+            choosing[definition.type_field].append(one)
+    whens: list[tuple[ColumnElement[bool], ColumnElement[Any]]] = [
+        (and_(entry.c.key == key, Record.source_id.in_(ids)), value)
+        for key, ids in choosing.items()
+    ]
+    kind = case(*whens) if whens else func.nullif(1, 1)
+    origin = func.json_extract(entry.c.value, "$.origin")
+    query = (
+        select(Record.source_id, entry.c.key, origin, kind, func.count())
+        .select_from(RecordMetadata)
+        .join(Record, Record.id == RecordMetadata.record_id)
+        .join(entry, true())
+        .where(value.is_not(None))
+        .group_by(Record.source_id, entry.c.key, origin, kind)
+    )
+    if source_id is not None:
+        query = query.where(Record.source_id == source_id)
+    return cast(Select[Any], query)

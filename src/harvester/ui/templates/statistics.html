@@ -1,0 +1,7 @@
+{% extends "frame.html" %}
+{% block title %}{{ t("statistics.title") }}{% endblock %}
+{% block heading %}{{ t("statistics.title") }}{% endblock %}
+{% block content %}
+<p class="lead">{{ t("statistics.intro") }}</p>
+{% include "source_statistics.html" %}
+{% endblock %}
