@@ -36,16 +36,24 @@ A dash instead of a tick means: only some of this part is chosen. The Harvester 
 ticks. When it later finds new pages in a part with a tick, they are included. About pages in
 entirely new parts it asks you: "3 pages are waiting for your decision."
 
-### 3. Start reading
+### 3. Choose the metadata
 
-1. Press "Start reading".
-2. Choose what the text should look like. If in doubt, leave everything as it is.
-3. Below that you see how long it takes at least. Press "Start reading" once more.
+1. Press "Continue with … pages".
+2. Choose a set. It says what you learn about every page. "Page data only" is chosen already and is
+   enough to begin with. For learning resources "WLO Basic" fits.
+3. Press "Continue". You can skip all else on this page and come back to it later.
+
+The guide [Metadata](metadata.md) says more.
+
+### 4. Start reading
+
+1. Choose what the text should look like. If in doubt, leave everything as it is.
+2. Below that you see how long it takes at least. Press "Start reading".
 
 The Harvester reads slowly, so that the website is not overloaded. Under "Runs" you see how far it
 is. There you can also pause, resume and cancel.
 
-### 4. Download the file
+### 5. Download the file
 
 1. Open "Results" and choose a format.
 2. Press "Create the file". With many pages this takes a moment.
@@ -62,6 +70,9 @@ Long texts do not fit into a cell of Excel. Remove the tick at "With the text of
 only need the table. Finished files are deleted after 30 days. The results stay, so you can create a
 new file at any time.
 
+While metadata are still being computed the file waits for them, at most 10 minutes. If it takes
+longer, the file is made all the same, and beside it you see how many pages were not finished.
+
 A table for Excel is safe to open only with the separator that you have chosen under "More settings".
 Only then is it certain that Excel runs nothing from foreign pages as a formula.
 
@@ -73,7 +84,8 @@ If you already have the addresses, you need no search.
 2. Paste the addresses, one per line, or rows that you have copied from Excel. Or choose a file:
    Excel (xlsx), CSV, TXT or JSON.
 3. On the next page check which column holds the addresses, and press "Take these pages".
-4. Go on as above with "Start reading".
+4. Go on as above with "Choose the metadata". There you also say which column goes into which field.
+   If a column is called like a field, that is done already.
 
 All pages of the list are chosen at once. Other columns, for example a subject, are in the finished
 file, too. When you have a new version later, press "Upload a new list" at the source.

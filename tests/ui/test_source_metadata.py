@@ -1,0 +1,274 @@
+"""Step 3 of a new source and the tab "Metadata": which set, and what comes from where."""
+
+import re
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from starlette.testclient import TestClient
+
+from conftest import Clock
+from harvester.db import Database
+from harvester.metadata.service import MetadataService
+from harvester.queue.dispatcher import NoWorkerError
+from harvester.sources.service import FoundPage, SourceDraft, SourceMetadata
+from harvester.ui.i18n import CATALOGUES
+from harvester.workers.client import Selector
+from harvester.workers.errors import WorkerError
+from ui.conftest import browse, error_at, text_of
+from ui.source_data import HTMX, SITE, StubDispatcher, add_records, add_website, sources_of
+
+URLS = [f"{SITE}articles/{n}" for n in range(1, 4)]
+SUBJECT = "http://w3id.org/openeduhub/vocabs/discipline/380"  # Mathematik
+
+
+@pytest.fixture
+def sets(app: FastAPI) -> dict[str, int]:
+    """The ids of the templates."""
+    service: MetadataService = app.state.metadata
+    return {one.builtin_key or "": one.id for one in service.list_sets()}
+
+
+@pytest.fixture
+def new(app: FastAPI, sets: dict[str, int]) -> int:
+    """A list with four columns, of which nothing has been read."""
+    source_id = sources_of(app).create(SourceDraft("list", name="Links"), 1)
+    extra = {"Titel": "Brüche", "ccm:taxonid": "Mathe", "Notiz": "gut"}
+    pages = [FoundPage(url, "file", "Brüche", extra=extra) for url in URLS]
+    sources_of(app).replace_list(source_id, pages, 1)
+    return source_id
+
+
+@pytest.fixture
+def old(app: FastAPI, database: Database, clock: Clock, sets: dict[str, int]) -> int:
+    """A website of which pages have been read."""
+    source_id = add_website(app, database)
+    sources_of(app).decide_node(source_id, "school.example/", "", True)
+    sources_of(app).start_run(source_id, 1, only_unread=True)
+    add_records(database, clock, source_id, URLS)
+    return source_id
+
+
+def form_of(page: str) -> dict[str, Any]:
+    """What a browser sends for the form as it is."""
+    page = page[page.index('id="metadata-form"') :]
+    page = page[: page.index("</form>")]
+    data: dict[str, Any] = {}
+    for tag in re.findall(r"<input\b[^>]*>", page):
+        name = re.search(r'\bname="([^"]*)"', tag)
+        value = re.search(r'\bvalue="([^"]*)"', tag)
+        ticked = " checked" in tag or ('type="radio"' not in tag and 'type="checkbox"' not in tag)
+        if name and ticked:
+            data.setdefault(name[1], []).append(value[1] if value else "")
+    for name, options in re.findall(
+        r'<select\b[^>]*\bname="([^"]*)".*?>(.*?)</select>', page, re.DOTALL
+    ):
+        chosen = re.search(r'value="([^"]*)" selected', options)
+        data.setdefault(name, []).append(chosen[1] if chosen else "")
+    return data
+
+
+def test_the_way_to_a_new_source(ben: TestClient, app: FastAPI, new: int) -> None:
+    base = f"/sources/{new}"
+    page = ben.get(base).text
+    assert f'href="{base}/metadata">Continue with 3 pages' in page
+
+    page = ben.get(f"{base}/metadata").text
+    words = text_of(page)
+    assert "3 Metadata" in words
+    assert re.search(r'aria-current="step"><span class="step-number">3', page)
+    assert 'id="tab-metadata"' not in page
+    assert re.search(r'type="radio"[^>]*checked[^>]*>\s*<label[^>]*>Page data only', page)
+    assert "AI will fill in later" in words
+    for section in ("columns", "fixed", "selectors"):  # all of it can stay folded
+        assert re.search(rf'<details class="fold" id="{section}">', page)
+
+    # Columns with the name of a field are proposed.
+    assert "1 of 3 assigned" in words
+    answer = ben.post(f"{base}/metadata", data=form_of(page) | {"action": "save"})
+    assert answer.headers["location"] == f"{base}/start"
+    source = sources_of(app).get(new)
+    assert source.metadata_set_id is None
+    assert source.import_map == {"Titel": "cclom:title"}
+
+    page = ben.get(f"{base}/start").text
+    assert re.search(r'aria-current="step"><span class="step-number">4', page)
+    assert f'href="{base}/metadata"' in page
+
+
+def test_nothing_is_chosen_yet(
+    ben: TestClient, app: FastAPI, database: Database, sets: Any
+) -> None:
+    source_id = add_website(app, database)
+    answer = ben.get(f"/sources/{source_id}/metadata")
+    assert answer.headers["location"] == f"/sources/{source_id}"
+
+
+def test_another_set_brings_its_fields(
+    ben: TestClient, app: FastAPI, new: int, sets: dict[str, int]
+) -> None:
+    path = f"/sources/{new}/metadata"
+    form = form_of(ben.get(path).text) | {"set": [str(sets["wlo_base"])]}
+    part = ben.post(path, data=form | {"action": "show"}, headers=HTMX).text
+    assert "<html" not in part
+    assert "2 of 3 assigned" in text_of(part)  # the subject, too
+    assert sources_of(app).get(new).metadata_set_id is None
+
+    # Without a script the button "Continue" is enough.
+    assert ben.post(path, data=form | {"action": "save"}).status_code == 303
+    source = sources_of(app).get(new)
+    assert source.metadata_set_id == sets["wlo_base"]
+    assert source.import_map == {"Titel": "cclom:title", "ccm:taxonid": "ccm:taxonid"}
+
+
+def test_types_of_content(ben: TestClient, app: FastAPI, new: int, sets: dict[str, int]) -> None:
+    path = f"/sources/{new}/metadata"
+    form = form_of(ben.get(path).text) | {"set": [str(sets["wlo_full"])]}
+    page = ben.post(path, data=form | {"action": "show"}).text
+    assert "Different from page to page" in text_of(page)
+    before = page.split('id="new_fixed"')[1].split("</select>")[0]
+    assert "ccm:oeh_extendedType" in before
+    form = form_of(page) | {"extension": "event", "action": "show"}
+    page = ben.post(path, data=form).text
+    fields = page.split('id="new_fixed"')[1].split("</select>")[0]
+    assert "ccm:oeh_extendedType" not in fields  # the choice has settled it
+    assert fields.count("<option") > before.count("<option")
+    ben.post(path, data=form_of(page) | {"action": "save"})
+    assert sources_of(app).get(new).extension == "event"
+
+
+def test_a_value_for_all_pages(
+    ben: TestClient, app: FastAPI, old: int, sets: dict[str, int]
+) -> None:
+    sources_of(app).change_metadata(old, SourceMetadata(sets["wlo_base"]), 1)
+    path = f"/sources/{old}/metadata"
+    page = ben.get(path).text
+    assert 'id="tab-metadata"' in page
+    assert "steps" not in page
+
+    def add(page: str, key: str) -> str:
+        form = form_of(page) | {"new_fixed": key, "action": "add_fixed"}
+        return ben.post(path, data=form).text
+
+    page = add(page, "schema:datePublished")
+    page = add(page, "ccm:taxonid")
+    assert '<details class="fold" id="fixed" open>' in page
+    form = form_of(page)
+    assert form["fixed_field"] == ["schema:datePublished", "ccm:taxonid"]
+
+    wrong = form | {"fixed/schema:datePublished": "soon", "action": "save"}
+    answer = ben.post(path, data=wrong)
+    assert answer.status_code == 422
+    assert "“soon” is no date" in error_at(answer.text, "fixed/schema:datePublished")
+
+    right = form | {"fixed/schema:datePublished": "24.12.2026", "fixed/ccm:taxonid": [SUBJECT, ""]}
+    answer = ben.post(path, data=right | {"action": "save"})
+    assert answer.headers["location"] == f"{path}?saved=1"
+    known = {"schema:datePublished": "2026-12-24", "ccm:taxonid": [SUBJECT]}
+    assert sources_of(app).get(old).fixed_values == known
+    page = ben.get(f"{path}?saved=1").text
+    assert "Saved" in text_of(page)
+    assert re.search(rf'value="{SUBJECT}" selected', page)
+
+    page = ben.post(path, data=form_of(page) | {"action": "drop_fixed:ccm:taxonid"}).text
+    ben.post(path, data=form_of(page) | {"action": "save"})
+    assert sources_of(app).get(old).fixed_values == {"schema:datePublished": "2026-12-24"}
+
+
+def test_a_place_on_the_page(ben: TestClient, app: FastAPI, old: int, sets: dict[str, int]) -> None:
+    sources_of(app).change_metadata(old, SourceMetadata(sets["wlo_base"]), 1)
+    stub = app.state.dispatcher = StubDispatcher(f1="Mathe LK", f2=["Ada", "Emmy"])
+    path = f"/sources/{old}/metadata"
+    page = ben.get(path).text
+    for key in ("ccm:taxonid", "cm:author"):
+        form = form_of(page) | {"new_selector": key, "action": "add_selector"}
+        page = ben.post(path, data=form, headers=HTMX).text
+        page = f'id="metadata-form"<input name="set" value="{sets["wlo_base"]}">{page}</form>'
+    form = form_of(page)
+    form |= {"css/ccm:taxonid": ".subject", "css/cm:author": ".by", "all/cm:author": "on"}
+
+    assert "does not belong to the source" in text_of(
+        ben.post(path, data=form | {"action": "test", "test_url": "https://other.example/"}).text
+    )
+    assert not stub.asked
+    page = ben.post(path, data=form | {"action": "test", "test_url": URLS[0]}, headers=HTMX).text
+    words = text_of(page)
+    assert "Found: Mathe LK" in words
+    assert "This does not fit into the field: Mathe LK" in words
+    assert "Found: Ada Emmy" in words
+    ((url, options),) = stub.asked
+    assert url == URLS[0]
+    assert options.selectors == {
+        "f1": Selector(css=".subject"),
+        "f2": Selector(css=".by", all=True),
+    }
+    assert sources_of(app).get(old).selectors == {}
+
+    stub.values = {}
+    test = form | {"action": "test", "test_url": URLS[0]}
+    assert "Nothing was found here" in ben.post(path, data=test).text
+    for error, text in (
+        (NoWorkerError("no_worker"), CATALOGUES["en"]["wait.no_worker"]),
+        (TimeoutError(), "took too long"),
+        (WorkerError("unreachable"), "did not answer"),
+        (WorkerError("refused"), "does not understand"),
+    ):
+        stub.error = error
+        answer = ben.post(path, data=test, headers=HTMX)
+        assert answer.status_code == 200
+        assert text in text_of(answer.text)
+
+    # A selector that would break every reading is not saved; without a worker it is.
+    answer = ben.post(path, data=form | {"action": "save"})
+    assert answer.status_code == 422
+    assert "does not understand" in text_of(answer.text)
+    assert sources_of(app).get(old).selectors == {}
+    stub.error = NoWorkerError("no_worker")
+    assert ben.post(path, data=form | {"action": "save"}).status_code == 303
+    assert sources_of(app).get(old).selectors == {
+        "ccm:taxonid": {"css": ".subject", "attr": None, "all": False},
+        "cm:author": {"css": ".by", "attr": None, "all": True},
+    }
+    stub.error, stub.status = None, "failed"
+    assert CATALOGUES["en"]["error.not_found.what"] in text_of(ben.post(path, data=test).text)
+
+    page = ben.get(path).text
+    assert "3 pages have to be read again" in text_of(page)
+    assert f'href="/sources/{old}/start?which=all"' in page
+    too_long = form | {"css/cm:author": "a" * 501, "action": "save"}
+    assert "at most 500" in error_at(ben.post(path, data=too_long).text, "css/cm:author")
+
+
+def test_only_admins_change_a_source_with_an_agreement(
+    app: FastAPI, anna: TestClient, ben: TestClient, database: Database, sets: dict[str, int]
+) -> None:
+    source_id = add_website(app, database, contract=True, contract_note="By mail")
+    sources_of(app).decide_node(source_id, "school.example/", "", True)
+    path = f"/sources/{source_id}/metadata"
+    page = ben.get(path).text
+    assert "Only admins" in text_of(page)
+    assert 'id="metadata-form"' not in page
+    assert f'href="/sources/{source_id}/start"' in page
+    form = {"set": str(sets["wlo_base"]), "action": "save"}
+    assert ben.post(path, data=form).status_code == 403
+    assert anna.post(path, data=form).status_code == 303
+
+
+def test_what_is_no_form_of_ours(ben: TestClient, app: FastAPI, new: int) -> None:
+    path = f"/sources/{new}/metadata"
+    forms: list[dict[str, str]] = [{}, {"set": "x"}, {"set": "999"}]
+    for form in forms:
+        assert ben.post(path, data=form).status_code == 422
+    form = form_of(ben.get(path).text) | {"column_field": ["no:such", "", ""], "extension": "no"}
+    assert ben.post(path, data=form | {"action": "save"}).status_code == 303
+    assert sources_of(app).get(new).import_map == {}
+    for action in ("add_fixed", "add_selector", "drop_fixed:x", "drop_selector:x", "test"):
+        assert ben.post(path, data=form | {"action": action}).status_code == 200
+    assert ben.get("/sources/99/metadata").status_code == 404
+
+
+def test_in_german(app: FastAPI, ben: TestClient, new: int) -> None:
+    token = ben.cookies.get("harvester_session")
+    page = text_of(browse(app, language="de", token=token).get(f"/sources/{new}/metadata").text)
+    assert "Was willst du über die Seiten wissen?" in page
+    assert "Gleich für alle Seiten" in page

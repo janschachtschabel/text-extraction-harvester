@@ -269,7 +269,8 @@ def take_list(request: Request, user: CurrentUser, token: str, form: SentForm) -
         text = translate(language_of(request), "source_input.column_missing")
         return _columns_page(request, waiting, form, Problem(422, text, "url_column"))
     others = range(len(table.columns)) if form["others"] == "on" else ()
-    keep = [one for one in others if one not in (url_column, title_column)]
+    # The title, too, so that it can go into a field of the metadata.
+    keep = [one for one in others if one != url_column]
     pages, without = found_pages(table, url_column, title_column, keep)
     if not pages:
         # With a single column there is nothing to choose.
@@ -439,8 +440,12 @@ def _start_page(
 
 @router.get("/sources/{source_id}/start")
 def start_page(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
-    """Step 3. The estimate alone, for the values in the address, when htmx asks for it."""
-    form = Form(request.query_params) if for_live_part(request) else None
+    """Step 4. The estimate alone, for the values in the address, when htmx asks for it."""
+    if for_live_part(request):
+        return _start_page(request, source_id, Form(request.query_params))
+    form = None
+    if request.query_params.get("which") == "all":  # to read again with another selector
+        form = Form(_form_of(sources_of(request).get(source_id)), which="all")
     return _start_page(request, source_id, form)
 
 

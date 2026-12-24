@@ -75,7 +75,8 @@ class Reader:
         return page
 
     def file(self, source: str, format_: str) -> bytes:
-        self.send(f"{source}/files", format=format_, content="on", only="selected", separator=";")
+        choice = {"content": "on", "only": "selected", "separator": ";", "origins": "on"}
+        self.send(f"{source}/files", format=format_, vocabulary="labels", **choice)
         found = rf'<strong>[^<]+\.{format_}</strong>.*?href="(/exports/\d+/file)"'
         page = self.wait(f"{source}/results", lambda page: re.search(found, page, re.DOTALL))
         link = re.search(found, page, re.DOTALL)
@@ -113,8 +114,12 @@ def read(reader: Reader, source: str) -> None:
     reader.wait(f"{source}/runs", lambda page: "Finished" in page)
 
 
-def check_files(reader: Reader, source: str, columns: dict[str, str]) -> None:
+def check_files(reader: Reader, source: str, title_column: str = "", **columns: str) -> None:
     """Both files hold what the website has, and nothing else."""
+
+    def cells(title: str) -> dict[str, str]:
+        return columns | ({title_column: title} if title_column else {})
+
     expected = {url: title for url, title in WANTED.items() if url != BROKEN}
 
     document = json.loads(reader.file(source, "json"))
@@ -124,7 +129,7 @@ def check_files(reader: Reader, source: str, columns: dict[str, str]) -> None:
     for url, one in records.items():
         assert one["content"] == f"# {expected[url]}\n\nText; with „quotes“ of {url}"
         assert (one["status"], one["state"], one["word_count"]) == ("new", "success", 7)
-        assert one["import"] == columns
+        assert one["import"] == cells(expected[url])
 
     content = reader.file(source, "csv")
     assert content.startswith(b"\xef\xbb\xbf")  # for Excel
@@ -134,8 +139,9 @@ def check_files(reader: Reader, source: str, columns: dict[str, str]) -> None:
     assert {url: row["content"] for url, row in rows.items()} == {
         url: one["content"] for url, one in records.items()
     }
-    for row in rows.values():
-        assert {name: row[f"import.{name}"] for name in columns} == columns
+    for url, row in rows.items():
+        wanted = cells(expected[url])
+        assert {name: row[f"import.{name}"] for name in wanted} == wanted
 
 
 def test_from_an_address_to_the_files(reader: Reader, fake: FakeWorker) -> None:
@@ -146,13 +152,13 @@ def test_from_an_address_to_the_files(reader: Reader, fake: FakeWorker) -> None:
 
     reader.send(f"{source}/decide", take="school.example/maths/")
     page = reader.send(f"{source}/decide", leave="school.example/maths/old/")
-    assert f"Start reading: {len(WANTED)} pages" in page
+    assert f"Continue with {len(WANTED)} pages" in page
     read(reader, source)
 
     assert sorted({visit.url for visit in fake.visits}) == sorted(WANTED)
     page = reader.get(source)
     assert "Try 1 page again" in page
-    check_files(reader, source, {})
+    check_files(reader, source)
 
 
 def test_from_a_file_to_the_files(reader: Reader, fake: FakeWorker) -> None:
@@ -169,4 +175,4 @@ def test_from_a_file_to_the_files(reader: Reader, fake: FakeWorker) -> None:
     source = "/sources/1"
     read(reader, source)
     assert sorted({visit.url for visit in fake.visits}) == sorted(WANTED)
-    check_files(reader, source, {"Fach": "Mathe"})
+    check_files(reader, source, "Titel", Fach="Mathe")

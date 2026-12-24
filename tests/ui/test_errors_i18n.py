@@ -15,6 +15,7 @@ from harvester.records.service import PAGE_FIELDS
 from harvester.sources import discovery, site
 from harvester.sources import errors as source_errors
 from harvester.ui.i18n import CATALOGUES, LANGUAGES
+from harvester.ui.routes_results import VALUE_ORIGINS
 from harvester.ui.routes_sources import _FIELDS
 from harvester.ui.source_page import Stage
 from harvester.ui.templating import error_text, license_place
@@ -87,6 +88,10 @@ def test_every_word_of_the_metadata_has_a_text(language: Language) -> None:
         "page_source": definition.PageSource,
     }
     keys = {f"{group}.{one}" for group, names in words.items() for one in get_args(names.__value__)}
+    keys |= {f"origin_badge.{one}" for one in VALUE_ORIGINS}
+    types = set(get_args(definition.FieldType.__value__)) - {"text", "long_text", "vocabulary"}
+    keys |= {f"value_problem.invalid_{one}" for one in types}
+    keys |= {f"value_problem.{one}" for one in get_args(metadata_errors.ValueProblem.__value__)[:3]}
     assert keys - CATALOGUES[language].keys() == set()
 
 

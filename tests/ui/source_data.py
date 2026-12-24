@@ -2,16 +2,20 @@
 
 import re
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Awaitable, Callable, Iterable
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Any, Final
 
 from fastapi import FastAPI
 from sqlalchemy import select, update
 
 from harvester.db import Database
+from harvester.metadata.runner import MetadataRunner
+from harvester.queue.dispatcher import NoWorkerError
 from harvester.sources.models import Discovery, Page
 from harvester.sources.service import FoundPage, SourceDraft, SourceService
+from harvester.workers.client import ExtractOptions, PageResult
 from sourcing import insert_records
 from ui.conftest import text_of
 
@@ -101,6 +105,13 @@ def add_records(
         )
 
 
+def compute(app: FastAPI) -> None:
+    """What the thread for the metadata does with all that is due."""
+    runner: MetadataRunner = app.state.metadata_runner
+    while runner._compute_some():
+        pass
+
+
 def add_discovery(
     database: Database, clock: Callable[[], datetime], source_id: int, **values: Any
 ) -> None:
@@ -136,3 +147,40 @@ def until(condition: Callable[[], object]) -> None:
     while not condition():
         assert time.monotonic() < deadline
         time.sleep(0.01)
+
+
+class StubDispatcher:
+    """Answers for a worker. ``asked`` has the addresses and the options."""
+
+    def __init__(self, **values: Any) -> None:
+        self.values = values
+        self.error: Exception | None = None
+        self.status = "success"
+        self.asked: list[tuple[str, ExtractOptions]] = []
+
+    def pick(self, _needs: Any) -> Any:
+        if isinstance(self.error, NoWorkerError):
+            raise self.error
+        return SimpleNamespace(id=1, features=SimpleNamespace(compliance_choice=True))
+
+    async def call(self, function: Callable[[Any], Awaitable[Any]], *, worker_id: int) -> Any:
+        return await function(self)
+
+    async def extract(self, url: str, options: ExtractOptions, *, enforce: bool) -> PageResult:
+        self.asked.append((url, options))
+        if self.error is not None:
+            raise self.error
+        error = {"code": "not_found", "message": "-", "retryable": False}
+        data = {
+            **{"url": url, "final_url": url, "content": "x", "title": "x", "word_count": 1},
+            **{"mode_used": "fast", "language": "de", "warnings": [], "content_type": "text/html"},
+            **{"upstream_status": 200, "metadata": None, "links": None},
+            "structured": {"strategy": "selectors", "values": self.values},
+        }
+        return PageResult.model_validate(
+            {
+                "status": self.status,
+                "data": data,
+                "error": error if self.status != "success" else None,
+            }
+        )

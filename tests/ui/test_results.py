@@ -15,7 +15,16 @@ from harvester.sources.files import found_pages, read_table
 from harvester.sources.models import Page
 from harvester.ui.i18n import CATALOGUES
 from ui.conftest import browse, text_of
-from ui.source_data import HTMX, SITE, add_list, add_records, add_website, page_ids, sources_of
+from ui.source_data import (
+    HTMX,
+    SITE,
+    add_list,
+    add_records,
+    add_website,
+    compute,
+    page_ids,
+    sources_of,
+)
 
 URLS = [f"{SITE}articles/{n}" for n in range(1, 61)]
 
@@ -36,7 +45,7 @@ def test_nothing_read_yet(app: FastAPI, ben: TestClient, database: Database) -> 
     assert 'id="files"' not in page
     sources_of(app).decide_node(source_id, "school.example/", "", True)
     page = ben.get(f"/sources/{source_id}/results").text
-    assert f'href="/sources/{source_id}/start"' in page
+    assert f'href="/sources/{source_id}/metadata"' in page
     sources_of(app).start_run(source_id, 2, only_unread=True)
     page = ben.get(f"/sources/{source_id}/results").text
     assert "The pages are being read." in text_of(page)
@@ -57,6 +66,9 @@ def test_the_list_of_results(
             session.execute(update(Record).where(Record.page_id == ids[url]).values(**values))
         session.execute(update(Page).where(Page.url == URLS[4]).values(read_state="failed"))
     base = f"/sources/{school}/results"
+    assert "The metadata of 60 pages are being computed." in text_of(ben.get(base).text)
+    assert "every 5s" in ben.get(base).text
+    compute(app)
 
     page = ben.get(base).text
     assert "60 pages · 1 read only in part · 1 not up to date" in text_of(page)

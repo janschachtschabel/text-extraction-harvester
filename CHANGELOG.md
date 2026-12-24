@@ -8,6 +8,32 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- Metadata sets say what you learn about every page. Three templates come with the harvester: page
+  data only, WLO Basic, and WLO Basic with extensions for events, persons and more. Copy one and
+  change its fields, or make, export and import sets of your own.
+- Lists of values, such as subjects and educational levels, with your own lists beside the built-in
+  ones. A value that is not in its list is named and never guessed.
+- A new step between the choice of the pages and the start, later a tab of the source: choose a set,
+  give values that are the same for all pages, assign the columns of your list to fields, or name
+  places on the page by CSS selectors and test them at a page. All but the set can be skipped.
+- Every value says where it comes from: from your list, the same for all, from the page, a place on
+  the page, or by hand. Correct a value on the page of a result; the correction stays until you take
+  it back.
+- The list of results shows up to four fields as columns, and finds pages by a missing field, by the
+  origin or by the value of a field.
+- A changed set or source changes no result by itself: the results say so and compute again when you
+  ask for it.
+- The files have the metadata with their origins, as words or as identifiers. A file waits until the
+  metadata are computed, at most 10 minutes, and says so.
+- A [guide](docs/user-guide/en/metadata.md) to the metadata, in English and German.
+
+### Changed
+
+- The column with the titles of an uploaded list is now kept as a column, too, so that it can go into
+  a field.
+
 ## [0.1.0] - not released yet
 
 The first usable version: from the address of a website to a downloaded file.

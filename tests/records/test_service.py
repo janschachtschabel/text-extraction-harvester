@@ -34,7 +34,7 @@ from harvester.secrets import SecretBox
 from harvester.settings import Settings
 from harvester.sources.models import Page
 from harvester.sources.service import FoundPage, SourceDraft, SourceMetadata, SourceService
-from harvester.workers.client import PageError, PageResult
+from harvester.workers.client import PageError, PageResult, Selector
 from queue_tools import Harness, bad, good, page_data
 from sourcing import add_users
 
@@ -476,6 +476,42 @@ def compute(database: Database, metadata: MetadataService, clock: Clock) -> Call
 def shown(records: RecordService, key: str, record_id: int = 1) -> FieldView:
     fields = records.get(record_id).metadata.fields
     return next(one for one in fields if one.field.key == key)
+
+
+def test_the_values_of_some_records(
+    database: Database, clock: Clock, records: RecordService, compute: Callable[[], None]
+) -> None:
+    store(database, clock, read(metadata={"title": "Page"}))
+    store(database, clock, read(), 2)
+    assert records.values([1, 99]) == {1: {}}
+    compute()
+    assert records.values([1])[1]["t"] == Value("Page", None, "page", "title")
+    assert records.values([]) == {}
+
+
+def test_what_was_read_before_a_selector(
+    database: Database, clock: Clock, source_id: int, metadata: MetadataService
+) -> None:
+    """Another reading is needed for a new selector and for one that is another now."""
+    sources = SourceService(database, clock)
+    store(database, clock, read())
+    assert sources.read_before_selectors(source_id) == 0
+
+    def choose(css: str) -> int:
+        chosen = SourceMetadata(selectors={"t": Selector(css=css)})
+        sources.change_metadata(source_id, chosen, 1)
+        return sources.read_before_selectors(source_id)
+
+    assert choose("h1") == 1
+    with database.write() as session:
+        options = {
+            "format": "markdown",
+            "selectors": {"f1": Selector(css="h1").model_dump()},
+            "selector_keys": {"f1": "t"},
+        }
+        session.execute(update(Run).values(options=options))
+    assert choose("h1") == 0
+    assert choose("h2") == 1
 
 
 def test_a_correction_and_its_end(

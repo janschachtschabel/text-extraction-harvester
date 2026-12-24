@@ -23,6 +23,7 @@ from harvester.exports import service as module
 from harvester.exports.service import ExportNotFoundError, ExportService, ExportView
 from harvester.exports.writers import ExportOptions
 from harvester.metadata.definition import parse_definition
+from harvester.metadata.models import RecordMetadata
 from harvester.metadata.runner import MetadataRunner
 from harvester.metadata.service import MetadataService
 from harvester.queue.models import Run, Task
@@ -38,6 +39,12 @@ from sourcing import add_users, insert_records
 
 SITE = "https://example.org/"
 type MakeExports = Callable[[], ExportService]
+
+
+@pytest.fixture(autouse=True)
+def impatient(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Most tests have records without metadata and nobody who computes them."""
+    monkeypatch.setattr(module, "LONGEST_WAIT", timedelta(0))
 
 
 @pytest.fixture
@@ -506,8 +513,11 @@ from datetime import timedelta
 from pathlib import Path
 import harvester.app
 from harvester.db import Database, create_db_engine, utcnow
+from harvester.exports import service
 from harvester.exports.service import ExportService
 from harvester.exports.writers import ExportOptions
+
+service.LONGEST_WAIT = timedelta(0)
 
 def peak():
     status = Path("/proc/self/status").read_text()
@@ -553,3 +563,37 @@ def test_the_memory_for_20_000_records(
     more = float(done.stdout.splitlines()[-1])
     assert (tmp_path / "exports" / "1.json").stat().st_size > 100_000_000
     assert more < 100, more
+
+
+def test_it_waits_for_the_metadata(
+    database: Database,
+    clock: Clock,
+    source_id: int,
+    exports: ExportService,
+    sources: SourceService,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(module, "LONGEST_WAIT", timedelta(minutes=10))
+    monkeypatch.setattr(module, "LOOK_AGAIN", 0.01)
+    waiting = exports.begin(source_id, "json", ExportOptions(), 1)
+    other = sources.create(SourceDraft("list", name="Other"), 1)
+    assert finished(exports, exports.begin(other, "json", ExportOptions(), 1)).rows == 0
+    assert [one.state for one in exports.list_exports(source_id)] == ["waiting"]
+
+    MetadataRunner(database, MetadataService(database, clock), clock)._compute_some()
+    view = finished(exports, waiting)
+    assert (view.state, view.outdated) == ("ready", 0)
+    (first, *_) = json.loads(exports.file(waiting)[0].read_bytes())["records"]
+    assert first["metadata_set"] == "Nur Seitendaten v1"
+
+    with database.write() as session:
+        session.execute(
+            update(RecordMetadata).where(RecordMetadata.record_id < 3).values(state="due")
+        )
+    waiting = exports.begin(source_id, "json", ExportOptions(), 1)
+    clock.advance(minutes=9)
+    time.sleep(0.1)
+    assert exports.list_exports(source_id)[0].state == "waiting"
+    clock.advance(minutes=1)
+    view = finished(exports, waiting)
+    assert (view.state, view.outdated) == ("ready", 2)

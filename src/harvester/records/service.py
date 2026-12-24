@@ -7,7 +7,7 @@ import hashlib
 import json
 import re
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final, Literal
@@ -317,6 +317,16 @@ class RecordService:
             metadata=metadata,
         )
 
+    def values(self, record_ids: Collection[int]) -> dict[int, dict[str, Value]]:
+        """The metadata of these records, for a list; by the keys of the fields."""
+        row = RecordMetadata
+        query = select(row.record_id, row.values).where(row.record_id.in_(record_ids))
+        with self._database.read() as session:
+            return {
+                record_id: {key: Value.load(one) for key, one in values.items()}
+                for record_id, values in session.execute(query)
+            }
+
     def set_manual(self, record_id: int, key: str, raw: object, by: int) -> None:
         """Correct a value, for good: no computation replaces it. ``raw`` is what `normalize` takes;
         nothing at all leaves the field empty on purpose. The field is that of the set with which
@@ -329,7 +339,7 @@ class RecordService:
                 raise FieldNotFoundError
             value, left = corrected(field, raw, made.tools.matchers, made.take_back(session, key))
             if left:
-                raise MetadataValueError(_problem(field, raw), left)
+                raise MetadataValueError(value_problem(field, raw), left)
             session.add(
                 ManualValue(record_id=record_id, key=key, value=value.value, by=by, at=self._now())
             )
@@ -457,7 +467,7 @@ def _metadata_view(session: Session, made: _Made) -> MetadataView:
     )
 
 
-def _problem(field: FieldDef, raw: object) -> ValueProblem:
+def value_problem(field: FieldDef, raw: object) -> ValueProblem:
     """Why a value does not fit; the kind of the field says the rest."""
     if field.type == "vocabulary":
         return "not_in_list"

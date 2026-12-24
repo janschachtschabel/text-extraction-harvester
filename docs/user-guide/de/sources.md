@@ -36,16 +36,24 @@ Ein Strich statt eines Hakens heißt: Von diesem Bereich ist nur ein Teil ausgew
 merkt sich deine Haken. Findet er später neue Seiten in einem Bereich mit Haken, sind sie dabei.
 Zu Seiten in ganz neuen Bereichen fragt er dich: „3 Seiten warten auf deine Entscheidung.“
 
-### 3. Lesen starten
+### 3. Metadaten wählen
 
-1. Drücke „Lesen starten“.
-2. Wähle, wie der Text aussehen soll. Im Zweifel lässt du alles, wie es ist.
-3. Darunter steht, wie lange es mindestens dauert. Drücke noch einmal „Lesen starten“.
+1. Drücke „Weiter mit … Seiten“.
+2. Wähle ein Set. Es legt fest, was du über jede Seite erfährst. „Nur Seitendaten“ ist schon gewählt
+   und reicht für den Anfang. Für Lernmaterial passt „WLO Basis“.
+3. Drücke „Weiter“. Alles Übrige auf dieser Seite kannst du auslassen und später nachholen.
+
+Mehr dazu steht in der Anleitung [Metadaten](metadata.md).
+
+### 4. Lesen starten
+
+1. Wähle, wie der Text aussehen soll. Im Zweifel lässt du alles, wie es ist.
+2. Darunter steht, wie lange es mindestens dauert. Drücke „Lesen starten“.
 
 Der Harvester liest langsam, damit die Website nicht überlastet wird. Unter „Vorgänge“ siehst du,
 wie weit er ist. Dort kannst du auch anhalten, fortsetzen und abbrechen.
 
-### 4. Datei herunterladen
+### 5. Datei herunterladen
 
 1. Öffne „Ergebnisse“ und wähle ein Format.
 2. Drücke „Datei erstellen“. Bei vielen Seiten dauert das einen Moment.
@@ -62,6 +70,9 @@ Lange Texte passen in Excel nicht in ein Feld. Nimm den Haken bei „Mit dem Tex
 wenn du nur die Tabelle brauchst. Fertige Dateien werden nach 30 Tagen gelöscht. Die Ergebnisse
 bleiben, du kannst also jederzeit eine neue Datei erstellen.
 
+Werden gerade noch Metadaten berechnet, wartet die Datei darauf, höchstens 10 Minuten. Dauert es
+länger, entsteht sie trotzdem, und daneben steht, wie viele Seiten noch nicht fertig waren.
+
 Öffne eine Tabelle für Excel nur mit dem Trennzeichen, das du unter „Weitere Einstellungen“ gewählt
 hast. Nur damit ist sicher, dass Excel nichts aus fremden Seiten als Formel ausführt.
 
@@ -74,7 +85,8 @@ Hast du die Adressen schon, brauchst du keine Suche.
    Datei: Excel (xlsx), CSV, TXT oder JSON.
 3. Prüfe auf der nächsten Seite, in welcher Spalte die Adressen stehen, und drücke „Seiten
    übernehmen“.
-4. Weiter geht es wie oben mit „Lesen starten“.
+4. Weiter geht es wie oben mit „Metadaten wählen“. Dort sagst du auch, welche Spalte in welches Feld
+   gehört. Heißt eine Spalte wie ein Feld, ist das schon erledigt.
 
 Alle Seiten der Liste sind gleich ausgewählt. Andere Spalten, zum Beispiel ein Fach, stehen am Ende
 auch in der fertigen Datei. Hast du später eine neue Fassung, drücke bei der Quelle „Neue Liste

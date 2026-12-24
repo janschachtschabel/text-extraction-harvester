@@ -10,12 +10,13 @@
       {% if file.state == "ready" %}
       <strong>{{ file.file_name }}</strong>
       <span class="aside-line">{{ tn("queue.found", file.rows) }} · {{ size(file.size) }} · {{ when(file.finished_at) }}{% if not file.options.content %} · {{ t("files.without_text") }}{% endif %} · {{ t("files.expires") }} {{ when(file.expires_at) }}</span>
+      {% if file.outdated %}<p class="field-problem">{{ tn("files.outdated", file.outdated) }}</p>{% endif %}
       {% elif file.state == "failed" %}
       <strong>{{ t("file_format." ~ file.format) }}</strong>
       <p class="field-problem">{{ t("export_error." ~ file.error_code) }}</p>
       {% else %}
       <strong>{{ t("file_format." ~ file.format) }}</strong>
-      <span class="aside-line">{{ t("files." ~ file.state) }}</span>
+      <span class="aside-line">{{ t("files.computing") if computing and file.state == "waiting" else t("files." ~ file.state) }}</span>
       {% endif %}
     </div>
     <div class="row">

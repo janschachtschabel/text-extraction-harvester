@@ -20,7 +20,7 @@ from threading import Event, Thread
 from typing import Any, BinaryIO, Final, Literal
 
 import structlog
-from sqlalchemy import ColumnElement, delete, func, literal, select, true, update
+from sqlalchemy import ColumnElement, delete, exists, func, literal, or_, select, true, update
 from sqlalchemy.orm import Session
 
 from harvester.db import Database
@@ -50,6 +50,8 @@ type ExportState = Literal["waiting", "running", "ready", "failed"]
 type ExportProblem = Literal["disk_full", "internal_error"]
 
 TIDY_EVERY: Final = 3600.0  # seconds
+LONGEST_WAIT: Final = timedelta(minutes=10)  # for metadata that are being computed
+LOOK_AGAIN: Final = 1.0  # seconds, while an order waits for them
 TRY_AGAIN: Final = 60.0  # seconds after an error outside of an export, such as a locked database
 _KEEP_FREE: Final = 100_000_000  # bytes on the disk, for the database
 _CHUNK: Final = 200  # records in one query; between two of these it looks for a stop
@@ -85,6 +87,7 @@ class ExportView:
     file_name: str | None  # for the user, once it is ready, as are the next two
     size: int | None  # bytes
     rows: int | None
+    outdated: int | None  # of the rows, those whose metadata were not computed in time
     error_code: ExportProblem | None
     created_by: int | None
     created_at: datetime
@@ -104,6 +107,7 @@ class ExportService:
         self._keep = keep
         self._wake = Event()
         self._stopping = Event()
+        self._some_wait = False
         # A daemon, so that it never holds up the end of the process.
         self._thread = Thread(target=self._work, name="exports", daemon=True)
 
@@ -125,8 +129,9 @@ class ExportService:
     # For the pages
 
     def begin(self, source_id: int, format: ExportFormat, options: ExportOptions, by: int) -> int:
-        """Order a file; the state in ``list_exports`` says when it is ready. An equal order that
-        is not finished yet is returned instead of a new one, for whoever clicks twice."""
+        """Order a file; the state in ``list_exports`` says when it is ready. While metadata
+        of the source are being computed the order waits, but not for ever. An equal order that is
+        not finished yet is returned instead of a new one, for whoever clicks twice."""
         with self._database.write() as session:
             if session.get(Source, source_id) is None:
                 raise SourceNotFoundError
@@ -200,6 +205,8 @@ class ExportService:
                 self._tidy()
                 while not self._stopping.is_set() and (export := self._next()) is not None:
                     self._build(export)
+                if self._some_wait:
+                    pause = LOOK_AGAIN
             except Exception:
                 _log.exception("exports_failed", again_in_seconds=TRY_AGAIN)
                 pause = TRY_AGAIN
@@ -227,16 +234,21 @@ class ExportService:
                 _log.info("export_file_removed", file=path.name)
 
     def _next(self) -> Export | None:
-        """The oldest order. One that is ``running`` was broken off."""
+        """The oldest order that does not wait for metadata. One that is ``running`` was broken
+        off."""
+        due = exists().where(
+            Record.source_id == Export.source_id,
+            RecordMetadata.record_id == Record.id,
+            RecordMetadata.state == "due",
+        )
+        ordered = select(Export).where(Export.state.in_(("waiting", "running")))
+        long_ago = Export.created_at <= self._now() - LONGEST_WAIT
+        ready = ordered.where(or_(~due, long_ago)).order_by(Export.id).limit(1)
         with self._database.write() as session:
-            export = session.scalars(
-                select(Export)
-                .where(Export.state.in_(("waiting", "running")))
-                .order_by(Export.id)
-                .limit(1)
-            ).one_or_none()
+            export = session.scalars(ready).one_or_none()
             if export is not None:
                 export.state = "running"
+            self._some_wait = export is None and session.scalar(select(ordered.exists())) is True
         return export
 
     def _build(self, export: Export) -> None:
@@ -282,6 +294,8 @@ class ExportService:
                 raise SourceNotFoundError
             query = select(Page.id).join(Record).where(*wanted).order_by(Page.id)
             page_ids = session.scalars(query).all()
+            due = select(func.count()).select_from(RecordMetadata).join(Record).join(Page)
+            outdated = session.scalar(due.where(*wanted, RecordMetadata.state == "due"))
             chosen = session.scalars(select(MetadataSet).where(is_set_of(source))).one()
             head = ExportHead(
                 source=source.name,
@@ -295,7 +309,7 @@ class ExportService:
             records = self._records(session, page_ids, with_text=options.content)
             _WRITERS[export.format](records, head, target, options)
         name = f"{slug(source.name) or 'export'}-{now:%Y-%m-%d}.{export.format}"
-        return {"rows": len(page_ids), "file_name": name}
+        return {"rows": len(page_ids), "outdated": outdated, "file_name": name}
 
     def _records(
         self, session: Session, page_ids: Sequence[int], *, with_text: bool

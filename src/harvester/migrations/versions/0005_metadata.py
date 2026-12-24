@@ -122,6 +122,7 @@ def upgrade() -> None:
     for name in ("fixed_values", "selectors", "import_map"):
         op.add_column("sources", _json(name))
     op.add_column("records", _json("selected_values"))
+    op.add_column("exports", sa.Column("outdated", sa.Integer(), nullable=True))
     # The records of before get their metadata, too.
     op.execute(
         'INSERT INTO record_metadata (record_id, state, "values", notes) '
@@ -130,6 +131,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
+    op.drop_column("exports", "outdated")
     op.drop_column("records", "selected_values")
     with op.batch_alter_table("sources", table_kwargs={"sqlite_autoincrement": True}) as batch:
         for name in ("metadata_set_id", "extension", "fixed_values", "selectors", "import_map"):

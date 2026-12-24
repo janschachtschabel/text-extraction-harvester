@@ -1,0 +1,108 @@
+# Metadaten
+
+English: [Metadata](../en/metadata.md)
+
+Metadaten sind die Angaben über eine Seite: Titel, Fach, Bildungsstufe, Lizenz und mehr. Diese
+Anleitung zeigt, wie du festlegst, welche du bekommst, und wie du sie prüfst und verbesserst.
+
+## Ein Set wählen
+
+Ein Set ist eine Sammlung von Feldern. Du wählst es im dritten Schritt einer neuen Quelle und später
+bei der Quelle unter „Metadaten“.
+
+| Set | Wofür |
+|---|---|
+| Nur Seitendaten | Was eine Seite selbst angibt, etwa Titel, Beschreibung und Lizenz. Gut für den Anfang |
+| WLO Basis | Dazu Fach, Inhaltsart und mehr, wie WirLernenOnline sie braucht. Gut für Lernmaterial |
+| WLO Basis mit Erweiterungen | Dazu eigene Felder für Veranstaltungen, Personen, Organisationen und mehr |
+
+Was eine Seite nicht angibt, bleibt leer. Später füllt die KI solche Felder aus, noch tut sie nichts.
+Bis dahin helfen dir die nächsten Abschnitte.
+
+## Mehr Felder füllen
+
+Alles hier ist freiwillig. Du findest es bei der Quelle unter „Metadaten“.
+
+- **Spalten deiner Liste:** Hast du eine Liste hochgeladen, sagst du, welche Spalte in welches Feld
+  gehört. Heißt eine Spalte wie ein Feld, zum Beispiel „Titel“, ist sie schon zugeordnet.
+- **Gleich für alle Seiten:** ein Wert, der für jede Seite der Quelle stimmt, etwa der Herausgeber.
+- **Stellen auf der Seite:** für Fortgeschrittene, siehe unten.
+
+Bei „WLO Basis mit Erweiterungen“ wählst du auch die Art der Inhalte. Sind alle Seiten
+Veranstaltungen, wähle das aus. Sonst entscheidet das Feld „Inhaltsart“ jeder Seite.
+
+### Eine Stelle auf der Seite
+
+Steht eine Angabe auf allen Seiten an derselben Stelle, kann der Harvester sie dort holen. Die Stelle
+beschreibst du mit einem CSS-Selektor. Hilfe bekommst du in deinem Browser: Klick mit der rechten
+Maustaste auf die Angabe und dann auf „Untersuchen“.
+
+1. Wähle unter „Für Fortgeschrittene“ ein Feld und drücke „Hinzufügen“.
+2. Trage den Selektor ein, zum Beispiel `.autor` oder `h1 + p`. Soll nicht der Text gelten, sondern
+   ein Attribut, trage es daneben ein, zum Beispiel `href`.
+3. Drücke „An dieser Seite testen“. Du siehst, was dort steht und was daraus wird.
+4. Speichere.
+
+Bei schon gelesenen Seiten fehlt die Angabe noch. Drücke „Noch einmal lesen“, um sie zu holen.
+
+## Woher ein Wert kommt
+
+Öffne unter „Ergebnisse“ eine Seite. Bei jedem Wert steht seine Herkunft:
+
+| Herkunft | Was sie bedeutet |
+|---|---|
+| aus deiner Liste | Eine Spalte der Liste, die du hochgeladen hast |
+| fest eingestellt | Ein Wert, der für alle Seiten der Quelle gilt |
+| von der Seite | Die Seite sagt es selbst, meist unsichtbar für Suchmaschinen |
+| Stelle auf der Seite | Ein Selektor hat es gefunden |
+| KI | Künstliche Intelligenz hat es aus dem Text gelesen. Das kommt später |
+| von Hand | Jemand hat es eingetragen oder korrigiert |
+
+Gibt es mehrere Werte, gilt der erste in dieser Reihenfolge. In einem eigenen Set kannst du die
+Reihenfolge für jedes Feld ändern. Was von Hand eingetragen ist, gilt immer.
+
+Der Harvester rät nicht. Steht auf der Seite ein Wort, das die Liste nicht kennt, bleibt das Feld
+leer, und du liest: „Gefunden: ‚Mathe LK‘. Das kennt die Liste nicht.“ Auch eine Lizenz, die
+vielleicht nur zu einem Bild gehört, übernimmt er nicht, sondern nennt sie dir.
+
+## Einen Wert korrigieren
+
+1. Öffne unter „Ergebnisse“ die Seite und drücke beim Wert „Korrigieren“. Bei leeren Feldern heißt es
+   „Eintragen“; du findest sie unten bei „Felder sind noch leer“.
+2. Ändere den Wert und drücke „Speichern“. Speicherst du nichts, bleibt das Feld mit Absicht leer.
+
+Deine Korrektur bleibt, auch wenn die Seite neu gelesen oder das Set geändert wird. Mit „Korrektur
+zurücknehmen“ gilt wieder der frühere Wert.
+
+## Seiten nach Metadaten finden
+
+Unter „Ergebnisse“ hilft dir „Nach Metadaten filtern“: Welchen Seiten fehlt das Fach? Wo wurde etwas
+von Hand eingetragen? Welche Seiten gehören zu Mathematik? Unter „Spalten wählen“ nimmst du bis zu
+vier Felder in die Liste auf.
+
+## Ein eigenes Set
+
+1. Öffne oben „Metadaten“ und drücke bei einer Vorlage „Kopieren und anpassen“.
+2. Schalte Felder mit dem Haken an oder aus. Klick auf einen Namen, um ein Feld zu ändern.
+3. Wähle das Set dann bei deiner Quelle unter „Metadaten“.
+
+Sets gehören allen: Wer angemeldet ist, kann sie benutzen und ändern.
+
+### Wenn sich etwas ändert
+
+Änderst du ein Set oder die Metadaten einer Quelle, bleiben die Ergebnisse zuerst, wie sie sind. Bei
+der Quelle steht dann, wie viele mit älteren Einstellungen berechnet sind. Drücke „Neu berechnen“,
+wenn du so weit bist. Die Seiten werden dafür nicht noch einmal gelesen.
+
+## Eigene Listen
+
+Felder wie das Fach nehmen nur Werte aus einer Liste an. Unter „Metadaten“ und „Listen“ siehst du sie
+alle. Die Listen von WLO kannst du kopieren und ändern, oder du legst eine eigene an, auch aus einer
+Datei. Trage bei einem Eintrag andere Schreibweisen ein, etwa „Mathe“ bei „Mathematik“. Dann erkennt
+der Harvester auch diese.
+
+## Metadaten in den Dateien
+
+Alle Dateien enthalten die Metadaten. In der Tabelle steht für jedes Feld eine Spalte und daneben
+eine mit der Herkunft; sie heißt wie das Feld mit `__origin` am Ende. Unter „Weitere Einstellungen“
+lässt du die Herkunft weg oder wählst Kennungen statt Wörtern, etwa für ein anderes Programm.

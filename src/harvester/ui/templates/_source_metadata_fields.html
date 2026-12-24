@@ -1,0 +1,108 @@
+{#- What the form of the metadata asks for the chosen set, a live part: its buttons change only
+    what is shown. Everything here can stay as it is, so it is folded. -#}
+{% from "_value_input.html" import value_input %}
+{% set action = "/sources/" ~ source.id ~ "/metadata" %}
+{% macro push(value, text, at, name="", id="") %}
+<button type="submit" class="secondary small" name="action" value="{{ value }}" id="{{ id or value }}" formnovalidate formaction="{{ action }}#{{ at }}" hx-post="{{ action }}">{{ text }}{% if name %}<span class="visually-hidden"> {{ name }}</span>{% endif %}</button>
+{% endmacro %}
+{% macro adder(name, label, options, at, value) %}
+{% if options %}
+<div class="row adder">
+  <label for="{{ name }}">{{ label }}</label>
+  <select id="{{ name }}" name="{{ name }}">
+    <option value="">{{ t("source_columns.choose") }}</option>
+    {% for key, text in options %}<option value="{{ key }}">{{ text }}</option>{% endfor %}
+  </select>
+  {{ push(value, t("source_metadata.add"), at) }}
+</div>
+{% endif %}
+{% endmacro %}
+<input type="hidden" name="shown_set" value="{{ draft.chosen.id }}">
+{% if extensions %}
+<div class="field">
+  <label for="extension">{{ t("source_metadata.extension") }}</label>
+  <select id="extension" name="extension" aria-describedby="extension-hint" hx-post="{{ action }}" hx-trigger="change" hx-vals='{"action": "show"}'>
+    <option value="">{{ t("source_metadata.by_page") if chooser else t("source_metadata.no_extension") }}</option>
+    {% for key, text in extensions %}<option value="{{ key }}"{% if key == draft.extension %} selected{% endif %}>{{ text }}</option>{% endfor %}
+  </select>
+  <p class="hint" id="extension-hint">{{ t("source_metadata.extension_hint", field=chooser) if chooser else t("source_metadata.extension_by_hand") }}</p>
+</div>
+{% endif %}
+{% if columns %}
+<details class="fold" id="columns"{% if opened == "columns" %} open{% endif %}>
+  <summary><span><strong>{{ t("source_metadata.columns") }}</strong> <span class="fold-count">{{ t("source_metadata.columns_used", used=draft.columns | length, total=columns | length) }}</span><span class="aside-line">{{ t("source_metadata.columns_text") }}</span></span></summary>
+  {% for one in columns %}
+  <div class="column-row">
+    <input type="hidden" name="column" value="{{ one.name }}">
+    <label for="column-{{ loop.index }}">{{ one.name }}<span class="aside-line">{{ t("source_metadata.example", text=one.example | truncate(60)) }}</span></label>
+    <select id="column-{{ loop.index }}" name="column_field">
+      <option value="">{{ t("source_metadata.no_field") }}</option>
+      {% for key, text in column_fields %}<option value="{{ key }}"{% if draft.columns.get(one.name) == key %} selected{% endif %}>{{ text }}</option>{% endfor %}
+    </select>
+  </div>
+  {% endfor %}
+</details>
+{% endif %}
+{% if fixed or fixed_free %}
+<details class="fold" id="fixed"{% if fixed or opened == "fixed" %} open{% endif %}>
+  <summary><span><strong>{{ t("source_metadata.fixed") }}</strong>{% if fixed %} <span class="fold-count">{{ num(fixed | length) }}</span>{% endif %}<span class="aside-line">{{ t("source_metadata.fixed_text") }}</span></span></summary>
+  {% for key, one in fixed %}
+  <div class="entry-row">
+    <input type="hidden" name="fixed_field" value="{{ key }}">
+    {{ value_input(t, one, wrong.text if wrong and wrong.field == one.name else "") }}
+    {{ push("drop_fixed:" ~ key, t("source_metadata.drop"), "fixed", one.label, "drop-fixed-" ~ loop.index) }}
+  </div>
+  {% endfor %}
+  {{ adder("new_fixed", t("source_metadata.fixed_new"), fixed_free, "fixed", "add_fixed") }}
+</details>
+{% endif %}
+{% if rules or rules_free %}
+<details class="fold" id="selectors"{% if rules or opened == "selectors" %} open{% endif %}>
+  <summary><span><strong>{{ t("source_metadata.selectors") }}</strong>{% if rules %} <span class="fold-count">{{ num(rules | length) }}</span>{% endif %}<span class="aside-line">{{ t("source_metadata.selectors_text") }}</span></span></summary>
+  {% if wrong and wrong.field == "selectors" %}<p class="field-problem" role="alert">{{ wrong.text }}</p>{% endif %}
+  {% for row in rules %}
+  {% set css = "css/" ~ row.key %}
+  {% set is_wrong = wrong and wrong.field == css %}
+  <div class="entry-row selector-row" role="group" aria-labelledby="rule-{{ loop.index }}">
+    <p class="label" id="rule-{{ loop.index }}">{{ row.label }}</p>
+    <input type="hidden" name="selector_field" value="{{ row.key }}">
+    <div class="pair">
+      <div class="field">
+        <label for="{{ css }}">{{ t("selector.css") }}</label>
+        <input id="{{ css }}" name="{{ css }}" type="text" class="code" value="{{ row.rule.css }}" placeholder=".author" autocapitalize="none" autocomplete="off" spellcheck="false"{% if is_wrong %} aria-invalid="true" autofocus aria-describedby="{{ css }}-problem"{% endif %}>
+        {% if is_wrong %}<p class="field-problem" id="{{ css }}-problem">{{ wrong.text }}</p>{% endif %}
+      </div>
+      <div class="field">
+        <label for="attr/{{ row.key }}">{{ t("selector.attr") }}</label>
+        <input id="attr/{{ row.key }}" name="attr/{{ row.key }}" type="text" class="code" value="{{ row.rule.attr }}" placeholder="href" autocapitalize="none" autocomplete="off" spellcheck="false">
+      </div>
+    </div>
+    <div class="choice">
+      <input type="checkbox" id="all/{{ row.key }}" name="all/{{ row.key }}" value="on"{% if row.rule.all %} checked{% endif %}>
+      <label for="all/{{ row.key }}">{{ t("selector.all") }}</label>
+    </div>
+    {% if row.found is not none %}
+    <div class="found{{ ' found-nothing' if not row.found }}">
+      {% if row.found %}
+      <p>{{ t("selector.found") }} {% for text in row.found[:5] %}<q>{{ text | truncate(200) }}</q>{{ " " }}{% endfor %}{% if row.found | length > 5 %}…{% endif %}</p>
+      {% if row.value %}<p>{{ t("selector.becomes", value=row.value | truncate(200)) }}</p>{% endif %}
+      {% if row.left %}<p>{{ t("selector.left", text=row.left) }}</p>{% endif %}
+      {% else %}<p>{{ t("selector.nothing") }}</p>{% endif %}
+    </div>
+    {% endif %}
+    {{ push("drop_selector:" ~ row.key, t("source_metadata.drop"), "selectors", row.label, "drop-selector-" ~ loop.index) }}
+  </div>
+  {% endfor %}
+  {{ adder("new_selector", t("source_metadata.selector_new"), rules_free, "selectors", "add_selector") }}
+  {% if rules %}
+  <div class="tester">
+    <div class="field">
+      <label for="test_url">{{ t("selector.test_url") }}</label>
+      <input id="test_url" name="test_url" type="text" value="{{ test_url }}" autocapitalize="none" autocomplete="off" spellcheck="false">
+    </div>
+    <button type="submit" class="secondary" name="action" value="test" id="test" formnovalidate formaction="{{ action }}#selectors" hx-post="{{ action }}" hx-request='{"timeout": 70000}' hx-disabled-elt="this">{{ t("selector.test") }}</button>
+    {% if tested and tested.problem %}<p class="notice notice-warn" role="status">{{ tested.problem }}</p>{% elif tested %}<p role="status">{{ t("selector.tested") }}</p>{% endif %}
+  </div>
+  {% endif %}
+</details>
+{% endif %}

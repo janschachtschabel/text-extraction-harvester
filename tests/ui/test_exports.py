@@ -3,6 +3,7 @@
 import json
 import re
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
@@ -16,7 +17,7 @@ from harvester.exports.models import Export
 from harvester.exports.service import ExportService
 from harvester.ui.i18n import CATALOGUES
 from ui.conftest import browse, text_of
-from ui.source_data import HTMX, SITE, add_records, add_website, until
+from ui.source_data import HTMX, SITE, add_records, add_website, compute, until
 
 URL = f"{SITE}articles/1"
 
@@ -37,7 +38,7 @@ def school(app: FastAPI, database: Database, clock: Clock) -> int:
     return source_id
 
 
-def test_a_file(ben: TestClient, exports: ExportService, school: int) -> None:
+def test_a_file(app: FastAPI, ben: TestClient, exports: ExportService, school: int) -> None:
     base = f"/sources/{school}"
     page = ben.get(f"{base}/results").text
     assert "Create the file" in text_of(page)
@@ -49,8 +50,11 @@ def test_a_file(ben: TestClient, exports: ExportService, school: int) -> None:
     assert len(exports.list_exports()) == 1
     page = ben.get(f"{base}/results").text
     assert "every 2s" in page
-    assert "Waiting, it starts in a moment." in text_of(page)
     assert ben.get("/exports/1/file").status_code == 404
+
+    assert "Waits until all metadata are computed" in text_of(page)
+    compute(app)
+    assert "Waiting, it starts in a moment." in text_of(ben.get(f"{base}/results").text)
 
     exports.start()
     until(lambda: exports.list_exports()[0].state == "ready")
@@ -86,9 +90,34 @@ def test_the_choices(ben: TestClient, exports: ExportService, school: int) -> No
         ";",
         "selected",
     )
+    assert (first.options.vocabulary, first.options.origins) == ("labels", False)
+    assert first.options.language == "en"
+    ben.post(path, data={"format": "csv", "vocabulary": "values", "origins": "on"})
+    third = max(exports.list_exports(), key=lambda one: one.id)
+    assert (third.options.vocabulary, third.options.origins) == ("values", True)
     answer = ben.post(path, data={"format": "exe"})
     assert answer.status_code == 422
-    assert len(exports.list_exports()) == 2
+    assert len(exports.list_exports()) == 3
+
+
+@pytest.mark.parametrize("language", ["en", "de"])
+def test_a_file_that_was_made_too_early(
+    app: FastAPI, ben: TestClient, database: Database, clock: Clock, school: int, language: Language
+) -> None:
+    ben.post(f"/sources/{school}/files", data={"format": "csv"})
+    with database.write() as session:
+        values: dict[str, Any] = {
+            "state": "ready",
+            "rows": 3,
+            "outdated": 2,
+            "size": 10,
+            "file_name": "a.csv",
+        }
+        values |= {"finished_at": clock(), "expires_at": clock()}
+        session.execute(update(Export).values(**values))
+    client = browse(app, language=language, token=ben.cookies["harvester_session"])
+    page = text_of(client.get(f"/sources/{school}/results").text)
+    assert CATALOGUES[language]["files.outdated.other"].format(count=2) in page
 
 
 @pytest.mark.parametrize("language", ["en", "de"])

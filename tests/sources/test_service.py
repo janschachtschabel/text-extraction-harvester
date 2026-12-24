@@ -977,6 +977,24 @@ def test_a_source_says_which_metadata_it_gets(
     assert sources.get(site) == view
 
 
+def test_the_columns_of_a_list(sources: SourceService) -> None:
+    paper = sources.create(SourceDraft("list", "Liste"), BEN)
+    assert sources.columns(paper) == []
+    sources.replace_list(paper, found("/old", extra={"Weg": "x"}), BEN)
+    pages = [
+        *found("/a", extra={"Titel": "Brüche", "Stufe": "5"}),
+        *found("/b", extra={"Titel": "Addition", "Fach": "Mathe", "Stufe": "6"}),
+    ]
+    sources.replace_list(paper, pages, BEN)
+    assert sorted((one.name, one.example) for one in sources.columns(paper)) == [
+        ("Fach", "Mathe"),
+        ("Stufe", "5"),
+        ("Titel", "Addition"),
+    ]
+    assert sources.has_page(paper, pages[0].url)
+    assert not sources.has_page(paper, f"{pages[0].url}x")
+
+
 def test_the_metadata_of_a_source_have_the_rights_of_its_settings(
     sources: SourceService, site: int
 ) -> None:

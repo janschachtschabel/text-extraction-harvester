@@ -129,7 +129,7 @@ def test_a_file(app: FastAPI, ben: TestClient, tmp_path: Path) -> None:
     page = go(ben, ben.post(answer.headers["location"], data=form))
 
     assert "2 new pages were added. 1 row has no valid address" in text_of(page)
-    assert "Start reading: 2 pages" in text_of(page)
+    assert "Continue with 2 pages" in text_of(page)
     assert list((tmp_path / "uploads").iterdir()) == []
     pages = sources_of(app).pages(1, PageFilter()).items
     assert [(one.url, one.title) for one in pages] == [

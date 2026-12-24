@@ -25,7 +25,7 @@ from playwright.sync_api import Browser, Page, expect, sync_playwright
 
 from conftest import Clock
 from fakes.site import FakePage, FakeSite
-from fakes.worker import FakeWorker, failed
+from fakes.worker import FakeWorker, done, failed
 from harvester.accounts.service import Language
 from harvester.app import create_public_app
 from harvester.db import Database, create_db_engine, utcnow
@@ -35,17 +35,20 @@ from harvester.secrets import SecretBox
 from harvester.settings import Settings
 from harvester.sources.models import Page as PageRow
 from harvester.sources.models import Source
+from harvester.sources.service import SourceMetadata
 from harvester.ui.i18n import LANGUAGES, translate
 from processes import environment, running, wait_for
 from queue_tools import OPTIONS, Harness, tasks_of, urls
 from ui.queue_data import fill, set_task
 from ui.source_data import (
     SITE,
+    StubDispatcher,
     add_discovery,
     add_list,
     add_records,
     add_website,
     article,
+    compute,
     page_ids,
     sources_of,
 )
@@ -614,7 +617,15 @@ def school_worker() -> Iterator[FakeWorker]:
     found = {f"{SITE}mathe/{n}": f"Aufgabe {n}: Brüche kürzen und erweitern" for n in range(1, 31)}
     found |= {f"{SITE}mathe/archiv/{n}": f"Alte Aufgabe {n}" for n in range(1, 6)}
     found |= {f"{SITE}schule/{n}": f"Neues aus der Schule {n}" for n in range(1, 9)}
+    says = {
+        **{"description": "Übungen mit Lösungen.", "keywords": ["Brüche", "Kürzen"]},
+        **{"authors": ["Ada Weber"], "site_name": "Die Schule am See"},
+        "license": {"id": "CC-BY-SA-4.0", "source": "json-ld", "confidence": "high"},
+        "lrmi": {"learningResourceType": "Arbeitsblatt", "educationalLevel": "Klasse 6"},
+    }
     with FakeWorker() as worker:
+        for url, title in found.items():
+            worker.outcomes[url] = [done(title=title, metadata=says)]
         worker.sites["school.example"] = FakeSite(
             {SITE: FakePage("Die Schule am See")},
             listed=[sitemap],
@@ -662,6 +673,10 @@ def test_from_an_address_to_a_file(
         look(page, "source-chosen")
 
         page.click("#source-start")
+        page.get_by_label("WLO Bas").first.check()
+        expect(page.locator("#live-fields [name=shown_set]")).to_have_value("2")
+        look(page, "source-step-metadata")
+        page.click("#metadata-save")
         expect(page.locator("#live-estimate")).to_contain_text("30")
         look(page, "source-start")
         page.locator("#more summary").click()
@@ -708,6 +723,17 @@ def test_a_file_becomes_a_source(chromium: Browser, port: str, tmp_path: Path) -
             expect(page.locator("#source-start")).to_contain_text("40 Seiten")
             if script:
                 look(page, "source-from-file")
+            page.click("#source-start")
+            page.get_by_label("WLO Basis", exact=True).check()
+            if script:
+                expect(page.locator("#columns .fold-count")).to_have_text("2 von 2 zugeordnet")
+                page.locator("#columns summary").click()
+                look(page, "source-step-columns")
+            else:
+                page.click("text=Felder dieses Sets zeigen")
+                expect(page.locator("#columns .fold-count")).to_have_text("2 von 2 zugeordnet")
+            page.click("#metadata-save")
+            expect(page.locator("#start-submit")).to_be_visible()
 
 
 @pytest.fixture
@@ -832,6 +858,80 @@ def test_the_pages_of_a_source(
         look(page, "remove")
         page.goto(f"{origin}/sources/{source_id + 1}")
         look(page, "source-long-address")
+
+
+@pytest.mark.parametrize(
+    ("width", "language"), [(1440, "de"), (768, "en"), (390, "de"), (320, "en")]
+)
+def test_the_metadata_of_a_source(
+    chromium: Browser, school: tuple[FastAPI, str, int], language: Language, width: int
+) -> None:
+    """The tab with a value for all pages and a place on the page, tried there; then the list with
+    columns of its own, and a page with a correction."""
+    app, origin, source_id = school
+    app.state.accounts.set_language(1, language)
+    app.state.dispatcher = StubDispatcher(f1="Ada Weber")
+    templates = app.state.metadata.list_sets()
+    sources_of(app).start_run(source_id, 1, only_unread=True)
+    sources_of(app).change_metadata(source_id, SourceMetadata(templates[1].id), 1)
+    compute(app)
+    base = f"{origin}/sources/{source_id}"
+
+    def text(key: str, **params: object) -> str:
+        return translate(language, key, **params)
+
+    with browsing(chromium, language, width) as page:
+        enter(page, app, origin)
+        page.goto(f"{base}/metadata")
+        page.locator("#fixed summary").click()
+        page.select_option("#new_fixed", "ccm:educationalcontext")
+        page.click("#add_fixed")
+        first = page.locator("[name='fixed/ccm:educationalcontext']").first
+        expect(first).to_be_visible()
+        if first.get_attribute("type") == "checkbox":
+            first.check()
+        else:
+            first.select_option(index=2)
+        page.locator("#selectors summary").click()
+        page.select_option("#new_selector", "cm:author")
+        page.click("#add_selector")
+        page.fill("[id='css/cm:author']", ".by")
+        page.click("#test")
+        expect(page.locator(".found")).to_contain_text("Ada Weber")
+        look(page, "metadata-tab")
+        page.click("#metadata-save")
+        expect(page.locator("#stale")).to_contain_text("55")
+        expect(page.locator("#read-again")).to_contain_text("55")
+        look(page, "metadata-saved")
+
+        page.click("#recompute")
+        compute(app)
+        page.reload()
+        page.locator("#more-columns summary").click()
+        for number, key in enumerate(("cclom:general_keyword", "ccm:educationalcontext"), 1):
+            page.select_option(f"#column-{number}", key)
+        page.locator("#more-filters summary").click()
+        page.select_option("#filter-field", "ccm:taxonid")
+        expect(page.locator("#words option")).not_to_have_count(0)
+        page.select_option("#filter-field", "")
+        page.locator(".filter-actions button").click()
+        expect(page.locator("#records table td.cell")).to_have_count(100)
+        look(page, "results-columns")
+
+        page.locator("#records table a").first.click()
+        look(page, "record-metadata")
+        page.locator("[id='edit-cclom:general_keyword']").click()
+        page.fill("#value", "eins\nzwei")
+        look(page, "record-edit")
+        page.click("#save-value")
+        words = page.locator("[id='field-cclom:general_keyword']")
+        expect(words).to_contain_text(text("origin_badge.manual"))
+        page.locator("#empty-fields summary").click()
+        page.locator("[id='edit-ccm:taxonid']").click()
+        page.locator("#value").select_option(index=3)
+        page.click("#save-value")
+        expect(page.locator("[id='field-ccm:taxonid']")).to_contain_text("jan")
+        look(page, "record-corrected")
 
 
 def test_a_source_is_deleted_after_a_question(

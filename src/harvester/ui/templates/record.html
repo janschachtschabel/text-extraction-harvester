@@ -15,19 +15,27 @@
 <p class="notice notice-warn">{{ t("record.partial") }}{% if record.error_code %} {{ error(record.error_code, "what") }}{% endif %}</p>
 {% endif %}
 <div class="record">
-  <section class="card" aria-labelledby="text-title">
-    <h2 id="text-title">{{ t("record.text") }}</h2>
-    {% if cut %}<p class="notice notice-warn">{{ t("record.cut") }}</p>{% endif %}
-    {% if content %}<div class="record-text" lang="{{ record.language or '' }}">{{ content }}</div>{% else %}<p>{{ t("record.no_text") }}</p>{% endif %}
-  </section>
+  <div class="live" id="live-metadata" tabindex="-1" data-live>
+  {% include "_record_metadata.html" %}
+  </div>
+  <div>
   <section class="card" aria-labelledby="data-title">
-    <h2 id="data-title">{{ t("record.data") }}</h2>
+    <h2 id="data-title">{{ t("record.reading") }}</h2>
     <dl class="facts">
       <div><dt>{{ t("records.status") }}</dt><dd>{{ t("record_status." ~ record.status) }}</dd></div>
       <div><dt>{{ t("records.checked") }}</dt><dd>{{ when(record.last_checked_at) }}</dd></div>
       <div><dt>{{ t("record.changed") }}</dt><dd>{{ when(record.last_changed_at) }}</dd></div>
       <div><dt>{{ t("records.words") }}</dt><dd>{{ num(record.word_count) }}</dd></div>
       {% if record.final_url and record.final_url != record.url %}<div><dt>{{ t("record.final_url") }}</dt><dd>{{ foreign(record.final_url) }}</dd></div>{% endif %}
+    </dl>
+    {% if record.warnings %}
+    <h3>{{ t("record.warnings") }}</h3>
+    <ul class="plain-list">{% for one in record.warnings %}<li>{{ warning(one) }}</li>{% endfor %}</ul>
+    {% endif %}
+    <details class="more" id="page-data">
+    <summary>{{ t("record.data") }}</summary>
+    <p class="muted">{{ t("record.data_text") }}</p>
+    <dl class="facts">
       {% for name, value in record.page.items() if value %}
       <div><dt>{{ t("page_field." ~ name) }}</dt><dd>{% if name == "license_source" %}{{ license_place(value) }}{% elif value is string %}{{ foreign(value) }}{% else %}{{ value | join(", ") }}{% endif %}</dd></div>
       {% endfor %}
@@ -38,10 +46,13 @@
       {% for name, value in record.imported.items() %}<div><dt>{{ name }}</dt><dd>{{ foreign(value) }}</dd></div>{% endfor %}
     </dl>
     {% endif %}
-    {% if record.warnings %}
-    <h3>{{ t("record.warnings") }}</h3>
-    <ul class="plain-list">{% for one in record.warnings %}<li>{{ warning(one) }}</li>{% endfor %}</ul>
-    {% endif %}
+    </details>
   </section>
+  <section class="card" aria-labelledby="text-title">
+    <h2 id="text-title">{{ t("record.text") }}</h2>
+    {% if cut %}<p class="notice notice-warn">{{ t("record.cut") }}</p>{% endif %}
+    {% if content %}<div class="record-text" lang="{{ record.language or '' }}">{{ content }}</div>{% else %}<p>{{ t("record.no_text") }}</p>{% endif %}
+  </section>
+  </div>
 </div>
 {% endblock %}
