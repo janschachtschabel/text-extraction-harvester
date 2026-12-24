@@ -13,7 +13,6 @@ from typing import Any, Final, Self
 from harvester.metadata.definition import FieldDef
 from harvester.metadata.patterns import fits
 from harvester.metadata.vocabulary import Matcher
-from harvester.previews.paths import is_path
 from harvester.sources.urls import clean_url
 
 _MAX_NOTE: Final = 500
@@ -46,6 +45,11 @@ class Word(str):
         self = super().__new__(cls, word)
         self.others = others
         return self
+
+
+class ScreenshotPath(str):
+    """The address of a screenshot on this server. The exports put the name of the server before
+    it, so nobody else may name one: the same characters in a page or a file are no address."""
 
 
 @dataclass(frozen=True)
@@ -161,6 +165,8 @@ def _one(field: FieldDef, raw: Any, matchers: Mapping[str, Matcher]) -> tuple[An
                 value = " ".join(text.split())
         elif field.type == "long_text":
             value = _fitting(field, text)
+        elif field.type == "url" and isinstance(raw, ScreenshotPath):
+            value = text
         else:
             text = " ".join(text.split())
             value = _fitting(field, text) if field.type == "text" else _READERS[field.type](text)
@@ -267,9 +273,12 @@ def _time(text: str) -> str | None:
     return value.isoformat("seconds" if found[3] else "minutes")
 
 
+def is_address(text: str) -> bool:
+    """Whether a field for addresses takes the text."""
+    return _url(text) is not None
+
+
 def _url(text: str) -> str | None:
-    if is_path(text):  # the exports put the name of this server before it
-        return text
     whole = re.fullmatch(r"https?://\S+", text, re.IGNORECASE)
     return text if whole and clean_url(text) else None
 

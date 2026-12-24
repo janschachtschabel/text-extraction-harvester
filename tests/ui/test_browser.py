@@ -73,6 +73,14 @@ _RUN_AXE: Final = """async () => {
 }"""
 
 
+@pytest.fixture
+def clock() -> Clock:
+    """It begins now, as the browser has no other clock, and the setup is open for an hour only."""
+    clock = Clock()
+    clock.time = utcnow()
+    return clock
+
+
 @pytest.fixture(scope="module")
 def chromium() -> Iterator[Browser]:
     with sync_playwright() as playwright:
@@ -906,6 +914,9 @@ def test_the_preview_images(
         page.locator("main form button").first.click()
         page.goto(f"{base}/results")
         page.click("#previews-remove")
+        expect(page.locator("dialog[open]")).to_contain_text("3 Bildschirmfotos löschen?")
+        look(page, "results-previews-remove")
+        page.locator("dialog[open] button.danger").click()
         expect(page.locator("#previews")).to_have_count(0)
 
 

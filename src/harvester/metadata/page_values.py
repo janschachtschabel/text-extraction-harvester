@@ -11,11 +11,10 @@ from typing import Any, Final
 
 from harvester.metadata.definition import PageSource
 from harvester.metadata.licenses import read_license
-from harvester.metadata.values import Word
+from harvester.metadata.values import ScreenshotPath, Word, is_address
 from harvester.previews.paths import SCREENSHOTS, PreviewMode
 
 _MAX_DEPTH: Final = 5
-_ADDRESS: Final = re.compile(r"https?://\S", re.IGNORECASE)
 # Where the word for an object is, the best one first. `name` and `@id` are of schema.org,
 # `prefLabel` and `id` of the profile for educational resources (AMB).
 _WORDS: Final = ("@value", "name", "prefLabel", "de", "en", "@id", "id", "url")
@@ -71,13 +70,19 @@ def _image(facts: Facts) -> tuple[str, str, str] | None:
     """The address of the image, whether it is of the page or a screenshot, and the detail."""
     if facts.preview == "none":
         return None
-    images = _listed(facts.page_data.get("images"))
-    urls = [_text(one.get("url")) for one in images if isinstance(one, dict)]
+    url = own_image(facts.page_data)
     shot = facts.screenshot if facts.preview in SCREENSHOTS else None
-    if shot and (facts.preview == "screenshot" or not any(map(_ADDRESS.match, urls))):
-        return shot, "screenshot", "screenshot"
-    url = next(filter(None, urls), None)
+    if shot and (facts.preview == "screenshot" or url is None):
+        return ScreenshotPath(shot), "screenshot", "screenshot"
     return (url, "page", "images") if url else None
+
+
+def own_image(page_data: Mapping[str, Any]) -> str | None:
+    """The first image of the page with an address that a field takes. A page without one is
+    one that needs a screenshot."""
+    images = _listed(page_data.get("images"))
+    urls = (_text(one.get("url")) for one in images if isinstance(one, dict))
+    return next(filter(is_address, urls), None)
 
 
 def doubt(source_name: PageSource, facts: Facts) -> str | None:

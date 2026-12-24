@@ -10,8 +10,9 @@ from fakes.worker import PICTURE
 from harvester.db import Database
 from harvester.metadata.definition import FieldDef
 from harvester.metadata.engine import Value
+from harvester.metadata.errors import MetadataValueError
 from harvester.metadata.page_values import Facts, read
-from harvester.metadata.values import normalize
+from harvester.metadata.values import ScreenshotPath, normalize
 from harvester.previews.paths import PreviewMode, path_of
 from harvester.sources.service import SourceMetadata
 from previews.setting import IMAGE, Setting
@@ -92,6 +93,45 @@ def test_the_values_of_a_record(setting: Setting) -> None:
     assert found["hv:preview_origin"].value == "page"
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "/logo.png",
+        "https://example.org/my pic.png",
+        "https:///x.png",
+        "https://",
+        f"https://example.org/{'a' * 3000}",
+        SHOT,
+        "data:image/png;base64,AA",
+    ],
+)
+def test_an_address_that_no_field_takes(setting: Setting, url: str) -> None:
+    """The page then has no image: there is a screenshot, or the next image counts."""
+    source_id = setting.add()
+    use_wlo(setting, source_id)
+    setting.read(source_id, metadata={"images": [{"url": url}]}, text="Another text")
+    (shot,) = setting.previews.waiting({}, 10)
+    assert "preview:url" not in values(setting)
+    setting.previews.keep(shot, PICTURE)
+    assert values(setting)["preview:url"].detail == "screenshot"
+
+    setting.read(source_id, metadata={"images": [{"url": url}, {"url": IMAGE}]})
+    assert setting.previews.waiting({}, 10) == []
+    assert values(setting)["preview:url"].value == IMAGE
+
+
+def test_a_form_that_is_sent_as_it_was(setting: Setting) -> None:
+    source_id = setting.add()
+    use_wlo(setting, source_id)
+    (shot,) = setting.previews.waiting({}, 10)
+    setting.previews.keep(shot, PICTURE)
+    path = values(setting)["preview:url"].value
+    setting.records.set_manual(shot.record_id, "preview:url", path, 1)
+    assert values(setting)["preview:url"].value == path
+    with pytest.raises(MetadataValueError):
+        setting.records.set_manual(shot.record_id, "preview:url", SHOT, 1)
+
+
 def test_the_setting_makes_the_values_out_of_date(setting: Setting) -> None:
     source_id = setting.add(preview="page")
     setting.compute()
@@ -104,6 +144,7 @@ def test_the_setting_makes_the_values_out_of_date(setting: Setting) -> None:
 
 def test_only_the_address_of_a_preview_is_one_without_a_host() -> None:
     field = FieldDef.model_validate({"key": "u", "label": {"de": "U"}, "type": "url"})
-    assert normalize(field, SHOT, {}).value == SHOT
-    for text in ("/previews/x.webp", f"{SHOT}?a=1", f"/x{SHOT}", "/account"):
+    assert normalize(field, ScreenshotPath(SHOT), {}).value == SHOT
+    # A page or a file that names one would get an address at this server.
+    for text in (SHOT, "/previews/x.webp", f"{SHOT}?a=1", f"/x{SHOT}", "/account"):
         assert normalize(field, text, {}).value is None

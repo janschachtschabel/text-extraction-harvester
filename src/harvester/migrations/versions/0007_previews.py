@@ -20,6 +20,15 @@ def upgrade() -> None:
     op.add_column(
         "sources", sa.Column("preview_public", sa.Boolean(), nullable=False, server_default="1")
     )
+    # As `own_image` finds it, or nearly: the next reading of the page says it exactly.
+    op.execute("ALTER TABLE records ADD COLUMN own_image BOOLEAN DEFAULT '0' NOT NULL")
+    op.execute(
+        "UPDATE records SET own_image = 1 WHERE EXISTS ("
+        "SELECT 1 FROM json_each(records.page_data, '$.images') AS one WHERE one.type = 'object' "
+        "AND (CASE one.type WHEN 'object' THEN json_extract(one.value, '$.url') END) "
+        "GLOB 'http*://[^/ ]*' "
+        "AND json_extract(one.value, '$.url') NOT LIKE '% %')"
+    )
     op.create_table(
         "previews",
         sa.Column("record_id", sa.Integer(), nullable=False),
@@ -33,7 +42,7 @@ def upgrade() -> None:
         sa.Column("error", sa.String(), nullable=True),
         sa.Column("at", sa.DateTime(), nullable=False),
         sa.CheckConstraint(
-            "state IN ('waiting', 'done', 'failed')", name=op.f("ck_previews_state")
+            "state IN ('waiting', 'done', 'failed', 'removed')", name=op.f("ck_previews_state")
         ),
         sa.ForeignKeyConstraint(
             ["record_id"],
@@ -59,6 +68,7 @@ def upgrade() -> None:
 
 def downgrade() -> None:
     op.drop_table("previews")
+    op.drop_column("records", "own_image")
     with op.batch_alter_table("sources", table_kwargs={"sqlite_autoincrement": True}) as batch:
         batch.drop_constraint(op.f("ck_sources_preview"), type_="check")
         batch.drop_column("preview")

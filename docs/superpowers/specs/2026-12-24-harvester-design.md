@@ -287,7 +287,9 @@ screenshot; or none. Screenshots come from `POST /v1/screenshot` (first viewport
 wide), are stored in the volume and served at a stable, unguessable URL without login (so exports
 work elsewhere, `noindex`); a source can keep them behind the login instead. The page's own image stays a link: the
 harvester never fetches foreign URLs itself, and copying it is a rights question. The export names
-the URL (`preview:url`) and its origin.
+the URL (`preview:url`) and its origin. Screenshots stand behind harvest pages: at a worker with a
+request limit they get 10 % of the requests while it could read pages, else 30 %, so that the next
+harvest can begin at once. Only a failure of the page costs an attempt.
 
 ## 10. Chat
 

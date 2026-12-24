@@ -82,8 +82,9 @@ hast. Nur damit ist sicher, dass Excel nichts aus fremden Seiten als Formel ausf
 ## Vorschaubilder
 
 Viele Seiten nennen selbst ein Bild, das zu ihnen passt. Nennt eine Seite keins, macht ein Worker ein
-Bildschirmfoto von ihr. Dafür öffnet er die Seite noch einmal, sobald gerade nichts zu lesen ist. Was
-du willst, wählst du beim Start oder in den Einstellungen der Quelle unter „Weitere Einstellungen“:
+Bildschirmfoto von ihr. Dafür öffnet er die Seite noch einmal. Lesen geht vor: Solange Seiten darauf
+warten, gibt es nur wenige Bildschirmfotos oder keine. Was du willst, wählst du beim Start oder in den
+Einstellungen der Quelle unter „Weitere Einstellungen“:
 
 - Das Bild der Seite, sonst ein Bildschirmfoto: für neue Quellen schon gewählt.
 - Immer ein Bildschirmfoto: Jede Seite wird zweimal geöffnet, darum dauert es länger.
@@ -93,12 +94,16 @@ du willst, wählst du beim Start oder in den Einstellungen der Quelle unter „W
 Unter „Ergebnisse“ stehen kleine Bilder in der Liste. Ein Bild der Seite liegt auf einer fremden
 Website, darum siehst du dort nur ein Zeichen, das zum Bild führt. Ganz unten steht, wie viel Platz die
 Bildschirmfotos brauchen und ob welche fehlen. „Vorschaubilder neu erstellen“ holt die fehlenden nach,
-zum Beispiel wenn du die Einstellung nach dem Lesen geändert hast. Willst du keine mehr, kannst du
-dort auch die alten löschen.
+zum Beispiel wenn du die Einstellung nach dem Lesen geändert hast.
+
+Willst du keine mehr, kannst du dort auch die alten löschen. Ihre Adressen in Dateien, die du
+weitergegeben hast, zeigen dann nichts mehr. Macht die Quelle später wieder Bildschirmfotos, bekommen
+die neuen dieselben Adressen.
 
 In deinen Dateien steht die Adresse des Bildes. Bildschirmfotos kann dort jeder öffnen, der die Adresse
 kennt. Nimm den Haken bei „Bildschirmfotos sind ohne Anmeldung zu sehen“ heraus, wenn du das nicht
-willst. Die ZIP-Datei enthält die Bildschirmfotos selbst.
+willst. Wer eins schon geöffnet hat, sieht es vielleicht noch bis zu einem Tag lang, denn so lange
+heben Browser Bilder auf. Die ZIP-Datei enthält die Bildschirmfotos selbst.
 
 ## Eine Liste lesen
 

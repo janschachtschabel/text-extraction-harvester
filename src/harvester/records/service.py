@@ -38,6 +38,7 @@ from harvester.metadata.engine import (
 )
 from harvester.metadata.errors import FieldNotFoundError, MetadataValueError, ValueProblem
 from harvester.metadata.models import ManualValue, MetadataSet, RecordMetadata, mark_due
+from harvester.metadata.page_values import own_image
 from harvester.metadata.service import MetadataService, Recipe, Tools
 from harvester.metadata.values import read_boolean, read_number
 from harvester.previews.service import want_preview
@@ -121,6 +122,7 @@ def _store(session: Session, page: Page, run_id: int, result: PageResult, now: d
         "mode_used": data.mode_used,
         "warnings": list(data.warnings),
         "page_data": page_data,
+        "own_image": own_image(page_data) is not None,
         "selected_values": selected,
         "last_checked_at": now,
     }

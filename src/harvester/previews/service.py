@@ -26,14 +26,13 @@ from sqlalchemy import (
     and_,
     bindparam,
     case,
-    delete,
     exists,
     func,
-    insert,
     or_,
     select,
     update,
 )
+from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.orm import Session
 
 from harvester.db import Database
@@ -42,7 +41,7 @@ from harvester.previews.models import Preview
 from harvester.previews.paths import SCREENSHOTS, TOKEN, file_of, path_of
 from harvester.queue.ledger import note_site
 from harvester.queue.limits import SiteLimit
-from harvester.queue.models import SitePause
+from harvester.queue.models import Run, SitePause, Task
 from harvester.queue.store import site_of
 from harvester.records.models import Record
 from harvester.sources.errors import SourceNotFoundError
@@ -95,15 +94,6 @@ class PreviewFile:
 # Which records
 
 
-def _has_image() -> ColumnElement[bool]:
-    """Whether the page names an image that has an address. Nobody has checked the page data."""
-    one = func.json_each(Record.page_data, "$.images").table_valued("value", "type")
-    # `json_extract` fails for a text that is no JSON, and `CASE` keeps it from trying.
-    url = case((one.c.type == "object", func.json_extract(one.c.value, "$.url")))
-    is_address = or_(url.like("http://%"), url.like("https://%"))
-    return exists().select_from(one).where(is_address)
-
-
 def _needs_one() -> ColumnElement[bool]:
     """Whether the source wants a screenshot for the record; its first view is that of a page, so
     a document has none."""
@@ -112,16 +102,21 @@ def _needs_one() -> ColumnElement[bool]:
         or_(kind.like("text/html%"), kind.like("application/xhtml%")),
         case(
             (Source.preview == "screenshot", True),
-            (Source.preview == "page_or_screenshot", ~_has_image()),
+            (Source.preview == "page_or_screenshot", ~Record.own_image),
             else_=False,
         ),
     )
 
 
+def _is_there() -> ColumnElement[bool]:
+    """Whether the page still belongs to the source."""
+    return and_(Page.gone_at.is_(None), Page.decision == "selected")
+
+
 _STATE: Final = (
     select(
         *(Record.source_id, Record.content_hash, _needs_one().label("needs_one")),
-        *(Preview.content_hash.label("known"), Preview.bytes),
+        *(Preview.content_hash.label("known"), Preview.bytes, Preview.state),
     )
     .select_from(Record)
     .join(Source, Source.id == Record.source_id)
@@ -132,19 +127,19 @@ _STATE: Final = (
 
 def want_preview(session: Session, record_id: int, now: datetime) -> None:
     """After a record was stored: have a screenshot taken if it needs one and has none, or has
-    that of another text. One that is not needed any more goes."""
+    that of another text. The picture of one that is not needed any more goes."""
     found = session.execute(_STATE, {"record": record_id}).one()
     here = Preview.record_id == record_id
     if not found.needs_one:
         if found.known is not None:
-            session.execute(delete(Preview).where(here))
+            session.execute(update(Preview).where(here).values(_removed(now)))
             if found.bytes is not None:  # the metadata may name it
                 mark_due(session, select(Record.id).where(Record.id == record_id))
     elif found.known is None:
         session.execute(
             insert(Preview), [_row(record_id, found.source_id, found.content_hash, now)]
         )
-    elif found.known != found.content_hash:
+    elif found.known != found.content_hash or found.state == "removed":
         waits = _waits(now) | {"content_hash": found.content_hash}
         session.execute(update(Preview).where(here).values(waits))
 
@@ -161,6 +156,10 @@ def _row(record_id: int, source_id: int, content_hash: str, now: datetime) -> di
 
 def _waits(now: datetime) -> dict[str, Any]:
     return {"state": "waiting", "attempts": 0, "next_attempt": None, "error": None, "at": now}
+
+
+def _removed(now: datetime) -> dict[str, Any]:
+    return _waits(now) | {"state": "removed", "bytes": None}
 
 
 class PreviewService:
@@ -202,7 +201,8 @@ class PreviewService:
                     .select_from(Preview)
                     .join(Record, Record.id == Preview.record_id)
                     .join(Page, Page.id == Record.page_id)
-                    .where(Preview.source_id == source.id, due)
+                    .join(Source, Source.id == Preview.source_id)
+                    .where(Preview.source_id == source.id, due, _needs_one(), _is_there())
                     .where(Preview.record_id > after.get(source.id, 0))
                     .order_by(Preview.record_id)
                     .limit(most)
@@ -224,7 +224,7 @@ class PreviewService:
     def keep(self, shot: Shot, content: bytes) -> None:
         """Store the picture. If the page was read again meanwhile and has changed, it is there
         until the next one. `DiskFullError` leaves everything as it is."""
-        here = Preview.record_id == shot.record_id
+        here = and_(Preview.record_id == shot.record_id, Preview.state != "removed")
         with self._database.read() as session:
             token = session.scalar(select(Preview.token).where(here))
         if token is None:
@@ -281,12 +281,13 @@ class PreviewService:
         """Make rows and files agree: files without a row go, also those that were broken off, and
         a row whose file is gone, as after a backup was restored, says so."""
         self._folder.mkdir(mode=0o700, exist_ok=True)
-        # The files first: a token is stored before there is a file with it.
+        # The files first: a token is stored before there is a file with it. The size follows, but
+        # in the same thread.
         files = {path.stem: path for path in self._folder.glob("*/*.webp")}
         others = [one for one in self._folder.glob("*/*") if one.suffix != ".webp"]
         with self._database.read() as session:
             sizes = {token: size for token, size in session.execute(_SIZES)}
-        orphans = [path for token, path in files.items() if token not in sizes]
+        orphans = [path for token, path in files.items() if sizes.get(token) is None]
         for path in (*orphans, *others):
             path.unlink(missing_ok=True)
         lost = [token for token, size in sizes.items() if size is not None and token not in files]
@@ -318,28 +319,39 @@ class PreviewService:
         path = self._path(token)
         return PreviewFile(path, public) if public is not None and path.is_file() else None
 
-    def counts(self, source_id: int) -> PreviewCounts:
-        query = (
-            select(
-                func.count(Preview.bytes),
-                func.coalesce(func.sum(Preview.bytes), 0),
-                func.count().filter(Preview.state == "waiting"),
-                func.count().filter(Preview.state == "failed"),
+    def is_reading(self) -> bool:
+        """Whether pages of a run wait to be read, which go before the screenshots."""
+        waits = exists().where(Task.run_id == Run.id, Task.state == "queued")
+        with self._database.read() as session:
+            return (
+                session.scalar(select(Run.id).where(Run.state == "active", waits).limit(1))
+                is not None
             )
-            .select_from(Preview)
-            .where(Preview.source_id == source_id)
+
+    def counts(self, source_id: int) -> PreviewCounts:
+        """What waits or has failed counts only while the source needs it."""
+        pictures = select(func.count(), func.coalesce(func.sum(Preview.bytes), 0)).where(
+            Preview.source_id == source_id, Preview.bytes.is_not(None)
+        )
+        states = (
+            _needed(select(Preview.state, func.count()))
+            .where(Preview.source_id == source_id, Preview.state.in_(("waiting", "failed")))
+            .group_by(Preview.state)
         )
         number = func.count()
         errors = (
-            select(Preview.error)
+            _needed(select(Preview.error))
             .where(Preview.source_id == source_id, Preview.state == "failed")
             .group_by(Preview.error)
             .order_by(number.desc(), Preview.error)
             .limit(1)
         )
         with self._database.read() as session:
-            counts = session.execute(query).one()
-            return PreviewCounts(*counts, session.scalar(errors) if counts[3] else None)
+            count, size = session.execute(pictures).one()
+            by_state = {state: number for state, number in session.execute(states)}
+            failed = by_state.get("failed", 0)
+            error = session.scalar(errors) if failed else None
+            return PreviewCounts(count, size, by_state.get("waiting", 0), failed, error)
 
     def pictures(self, record_ids: Collection[int]) -> dict[int, str]:
         """The addresses of the screenshots of these records, for a list."""
@@ -363,9 +375,9 @@ class PreviewService:
                 raise SourceNotFoundError
             wanted = session.execute(_without(source_id)).all()
             rows = session.execute(
-                select(Preview.token, Preview.state, Preview.bytes, Preview.next_attempt).where(
-                    Preview.source_id == source_id
-                )
+                _needed(
+                    select(Preview.token, Preview.state, Preview.bytes, Preview.next_attempt)
+                ).where(Preview.source_id == source_id, Preview.state != "removed")
             ).all()
         lost = [
             row.token
@@ -387,23 +399,30 @@ class PreviewService:
                 there = _without(source_id).where(Record.id.in_(chunk))
                 new = [_row(*one, self._now()) for one in session.execute(there)]
                 if new:
-                    session.execute(insert(Preview), new)
+                    order = insert(Preview)
+                    again_there = {
+                        name: value for name, value in order.excluded.items() if name != "token"
+                    }
+                    session.execute(order.on_conflict_do_update(set_=again_there), new)
         count = len(tokens) + len(wanted)
         _log.info("previews_ordered", source_id=source_id, previews=count)
         return count
 
     def remove(self, source_id: int) -> int:
         """Remove all screenshots of a source; returns the number of pictures. The next ``sweep``
-        removes the files."""
+        removes the files. The addresses are kept for the next pictures of these pages."""
         count = 0
-        some = select(Preview.record_id).where(Preview.source_id == source_id).limit(_CHUNK)
+        some = select(Preview.record_id).where(
+            Preview.source_id == source_id, Preview.state.in_(("waiting", "done", "failed"))
+        )
         while True:
             with self._database.write() as session:
-                ids = session.scalars(some).all()
+                ids = session.scalars(some.limit(_CHUNK)).all()
                 these = and_(Preview.record_id.in_(ids), Preview.bytes.is_not(None))
                 count += session.scalar(select(func.count()).select_from(Preview).where(these)) or 0
                 mark_due(session, select(Preview.record_id).where(these))
-                session.execute(delete(Preview).where(Preview.record_id.in_(ids)))
+                here = Preview.record_id.in_(ids)
+                session.execute(update(Preview).where(here).values(_removed(self._now())))
             if len(ids) < _CHUNK:
                 break
         _log.info("previews_removed", source_id=source_id, pictures=count)
@@ -414,15 +433,24 @@ _SIZES: Final = select(Preview.token, Preview.bytes)
 
 
 def _without(source_id: int) -> Select[int, int, str]:
-    """The records of the source that need a screenshot and have no row."""
+    """The records of the source that need a screenshot and for which none was ordered."""
+    ordered = exists().where(Preview.record_id == Record.id, Preview.state != "removed")
     return (
         select(Record.id, Record.source_id, Record.content_hash)
         .join(Source, Source.id == Record.source_id)
-        .where(
-            Record.source_id == source_id,
-            ~exists().where(Preview.record_id == Record.id),
-            _needs_one(),
-        )
+        .join(Page, Page.id == Record.page_id)
+        .where(Record.source_id == source_id, ~ordered, _needs_one(), _is_there())
+    )
+
+
+def _needed[*Ts](query: Select[*Ts]) -> Select[*Ts]:
+    """Of the previews those that their sources still need."""
+    return (
+        query.select_from(Preview)
+        .join(Record, Record.id == Preview.record_id)
+        .join(Page, Page.id == Record.page_id)
+        .join(Source, Source.id == Preview.source_id)
+        .where(_needs_one(), _is_there())
     )
 
 

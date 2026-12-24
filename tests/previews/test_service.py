@@ -14,8 +14,9 @@ from harvester.db import Database
 from harvester.previews import service as module
 from harvester.previews.paths import path_of
 from harvester.previews.service import DiskFullError, PreviewCounts, Shot
-from harvester.sources.models import Source
-from previews.setting import IMAGE, Setting
+from harvester.sources.models import Page, Source
+from previews.setting import IMAGE, SITE, Setting
+from queue_tools import START
 
 
 @pytest.fixture
@@ -53,7 +54,7 @@ def test_who_gets_a_screenshot(
     source_id = setting.add(preview=preview)
     setting.read(source_id, image=image, text="Another")
 
-    assert setting.states() == (["waiting"] if wanted else [])
+    assert len(shots(setting)) == setting.previews.counts(source_id).waiting == int(wanted)
 
 
 @pytest.mark.parametrize(
@@ -105,12 +106,19 @@ def test_a_page_that_names_an_image_now(setting: Setting) -> None:
     shoot(setting)
     setting.compute()
 
+    token = setting.rows()[0].token
     setting.read(source_id, image=IMAGE)  # the text is the same
 
-    assert setting.rows() == []
+    assert setting.states() == ["removed"]
+    assert setting.previews.counts(source_id) == PreviewCounts()
+    assert setting.previews.missing(source_id) == 0
     assert setting.due() == set(setting.record_ids())
     setting.previews.sweep()
     assert setting.files() == []
+
+    setting.read(source_id)  # and names none again
+    shoot(setting)
+    assert setting.previews.find(token) is not None
 
 
 def test_the_page_changes_while_its_picture_is_taken(setting: Setting) -> None:
@@ -354,6 +362,57 @@ def test_removing_all_of_a_source(setting: Setting) -> None:
     assert len(setting.due()) == 3
     setting.previews.sweep()
     assert len(setting.files()) == 1
+
+
+def test_the_addresses_outlive_a_removal(setting: Setting) -> None:
+    """They may be in files that others have."""
+    source_id = setting.add(3)
+    (late, *_) = shots(setting)
+    shoot(setting)
+    tokens = [one.token for one in setting.rows()]
+    setting.change(source_id, preview="none")
+    assert setting.previews.remove(source_id) == 3
+    assert setting.previews.remove(source_id) == 0
+    setting.previews.keep(late, PICTURE)  # it was on its way
+    setting.previews.sweep()
+    assert setting.files() == []
+    assert [setting.previews.find(token) for token in tokens] == [None] * 3
+
+    setting.change(source_id)
+    assert setting.states() == ["removed"] * 3  # nothing by itself
+    assert setting.previews.missing(source_id) == 3
+    assert setting.previews.renew(source_id) == 3
+    assert setting.previews.renew(source_id) == 0
+    shoot(setting)
+    assert all(setting.previews.find(token) for token in tokens)
+    assert [one.token for one in setting.rows()] == tokens
+
+
+@pytest.mark.parametrize("failed", [False, True])
+def test_pages_with_an_image_after_a_change_of_the_setting(setting: Setting, failed: bool) -> None:
+    """The owner of the website has chosen fewer visits."""
+    source_id = setting.add(3, preview="screenshot")
+    setting.read(source_id, image=IMAGE)
+    if failed:
+        for shot in shots(setting):
+            setting.previews.fail(shot, "timeout", again=False)
+    setting.change(source_id, preview="page_or_screenshot")
+
+    assert shots(setting) == []
+    assert setting.previews.counts(source_id) == PreviewCounts()
+    assert setting.previews.renew(source_id) == 0
+    assert shots(setting) == []
+
+
+@pytest.mark.parametrize("change", [{"gone_at": START}, {"decision": "rejected"}])
+def test_pages_that_the_source_no_longer_has(
+    setting: Setting, database: Database, change: dict[str, object]
+) -> None:
+    source_id = setting.add(2)
+    with database.write() as session:
+        session.execute(update(Page).where(Page.url == f"{SITE}0").values(change))
+    assert [one.url for one in shots(setting)] == [f"{SITE}1"]
+    assert setting.previews.counts(source_id).waiting == 1
 
 
 def test_finding_a_picture(setting: Setting) -> None:

@@ -14,8 +14,9 @@ from harvester.previews.runner import PreviewRunner
 from harvester.previews.service import PreviewCounts, PreviewService
 from harvester.sources.errors import AdminNeededError
 from harvester.sources.service import SourceView
-from harvester.ui.forms import RowId
-from harvester.ui.i18n import CATALOGUES, translate
+from harvester.ui.forms import RowId, SentForm
+from harvester.ui.i18n import CATALOGUES, translate, translate_count
+from harvester.ui.metadata_words import ask
 from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other, visitor
 from harvester.ui.source_page import able_workers, may_change, sources_of
 from harvester.ui.templating import error_text, render
@@ -47,12 +48,24 @@ def picture(request: Request, name: str) -> Response:
         user = visitor(request)
         if user is None or user.must_change_password:
             raise HTTPException(404)
+    try:
+        there = found.path.stat()
+    except FileNotFoundError:  # it has just been removed
+        raise HTTPException(404) from None
     # `SecurityMiddleware` lets this header through and makes the others.
     headers = {
         "cache-control": _PUBLIC if found.public else _PRIVATE,
         "x-robots-tag": "noindex",
     }
-    return FileResponse(found.path, media_type="image/webp", headers=headers)
+    response = FileResponse(found.path, media_type="image/webp", headers=headers, stat_result=there)
+    etag = response.headers["etag"]
+    known = [
+        one.strip().removeprefix("W/")
+        for one in request.headers.get("if-none-match", "").split(",")
+    ]
+    if etag in known or "*" in known:
+        return Response(status_code=304, headers=headers | {"etag": etag})
+    return response
 
 
 # The card of a source
@@ -63,7 +76,8 @@ class PreviewCard:
     counts: PreviewCounts
     wanted: bool  # the source has screenshots taken
     missing: int = 0  # screenshots that nobody has ordered
-    obstacle: str | None = None  # "disk_full" or `WaitReason`: why nothing goes on
+    # Why nothing goes on, or slowly: "disk_full", "worker_trouble", "reading" or `WaitReason`.
+    obstacle: str | None = None
     reason: str = ""  # why some have failed, mostly
     may_remove: bool = False
 
@@ -85,13 +99,18 @@ def preview_values(request: Request, source: SourceView) -> dict[str, Any]:
     counts, wanted = service.counts(source.id), source.preview in SCREENSHOTS
     obstacle: str | None = None
     if wanted and counts.waiting:
-        _, obstacle = able_workers(request, browser=True, contract=source.contract)
+        able, obstacle = able_workers(request, browser=True, contract=source.contract)
         if service.is_disk_full():
             obstacle = "disk_full"
+        elif obstacle is None and preview_runner_of(request).in_trouble([one.id for one in able]):
+            obstacle = "worker_trouble"
+        elif obstacle is None and service.is_reading():
+            obstacle = "reading"
     card = PreviewCard(
         counts,
         wanted,
-        service.missing(source.id) if wanted else 0,
+        # It looks at all records, so not each time that a page asks for the numbers again.
+        service.missing(source.id) if wanted and not counts.waiting else 0,
         obstacle,
         _reason(request, counts.error) if counts.error else "",
         user is not None and may_change(source, user),
@@ -125,12 +144,23 @@ def renew(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
 
 
 @router.post("/sources/{source_id}/previews/remove")
-def remove(request: Request, user: CurrentUser, source_id: RowId) -> Response:
+def remove(request: Request, user: CurrentUser, source_id: RowId, form: SentForm) -> Response:
     """Remove the screenshots of a source that has none taken any more."""
     source = sources_of(request).get(source_id)
     if not may_change(source, user):
         raise AdminNeededError
     if source.preview not in SCREENSHOTS:
+        if form["sure"] != "yes":
+            language, count = language_of(request), previews_of(request).counts(source_id).pictures
+            return ask(
+                request,
+                changed=False,
+                question=translate_count(language, "previews.remove_title", count),
+                consequence=translate(language, "previews.remove_text"),
+                yes=translate(language, "previews.remove"),
+                action=f"/sources/{source_id}/previews/remove",
+                return_to=f"/sources/{source_id}/results#previews",
+            )
         previews_of(request).remove(source_id)
         preview_runner_of(request).sweep_soon()
         metadata: MetadataRunner = request.app.state.metadata_runner

@@ -6,16 +6,21 @@
     await runner.stop()     # before the dispatcher is stopped
 
 The queue of harvest pages goes first: a website gets a screenshot only while no page of it waits,
-and within its rate (`Dispatcher.call` with ``site``). A worker takes at most two at once. What
-cannot be tried now, since the website or the workers have no room, is set aside for a moment and
-costs no attempt; the others go on. All database and file work runs in one thread of its own.
+and within its rate, and a worker that allows few requests spares only some for them while it could
+read pages (`Dispatcher.call` with ``site``). A worker takes at most two at once. What cannot be
+tried now, since the website or the workers have no room, is set aside for a moment and costs no
+attempt; the others go on. All database and file work runs in one thread of its own.
+
+**Trouble.** Only a failure of the page costs an attempt. After one of the worker that worker rests,
+longer each time until it brings a picture again. When nobody says whose fault it was, as after a
+timeout, it is that of the page if the worker passes its next check.
 """
 
 import asyncio
 import contextlib
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from functools import partial
@@ -32,6 +37,7 @@ from harvester.queue.dispatcher import (
     NoWorkerError,
     SiteBusyError,
     SiteVisit,
+    WorkerBusyError,
 )
 from harvester.queue.timing import Alarm, Clock, Sleep
 from harvester.workers.client import ScreenshotFile, ScreenshotResult, WorkerClient
@@ -45,6 +51,8 @@ _NEVER_AGAIN: Final = "bot_protection"  # as in the queue
 _LOOK_EVERY: Final = 1.0  # seconds; a run stores records without a word to this service
 _LOOK_AGAIN: Final = timedelta(seconds=5)  # for a worker
 _TRY_AGAIN: Final = timedelta(seconds=60)  # after an error, such as a full disk
+_FIRST_REST: Final = 15.0  # seconds, for a worker in trouble; doubled each time
+_LONGEST_REST: Final = 300.0
 _WINDOW: Final = 40  # pages of a source to choose from
 
 _log = structlog.get_logger(__name__)
@@ -74,6 +82,9 @@ class PreviewRunner:
         # When to try again: a website at a worker, or a record.
         self._sites: dict[tuple[str, int], datetime] = {}
         self._records: dict[int, datetime] = {}
+        self._busy: dict[int, datetime] = {}  # workers whose requests others need
+        # Workers in trouble: until when they rest, and how often in a row they did.
+        self._rests: dict[int, tuple[datetime, int]] = {}
         self._sweep_at = datetime.min.replace(tzinfo=now().tzinfo)
         self._sweep_asked = False
         self._rests_until = self._sweep_at  # nothing begins before
@@ -112,6 +123,10 @@ class PreviewRunner:
         """Remove the files of the records that are gone."""
         self._sweep_asked = True
         self.wake()
+
+    def in_trouble(self, worker_ids: Collection[int]) -> bool:
+        """Whether none of these workers has taken a screenshot lately, though it was asked to."""
+        return bool(worker_ids) and all(one in self._rests for one in worker_ids)
 
     # The work
 
@@ -185,6 +200,8 @@ class PreviewRunner:
             for (host, worker), until in self._sites.items()
             if host == shot.host and until > now
         }
+        avoid |= {worker for worker, until in self._busy.items() if until > now}
+        avoid |= {worker for worker, (until, _) in self._rests.items() if until > now}
         try:
             return self._dispatcher.pick(_needs(shot), avoid=avoid)
         except NoWorkerError:
@@ -239,21 +256,26 @@ class PreviewRunner:
         except SiteBusyError as busy:
             self._sites[shot.host, view.id] = busy.until
             return
+        except WorkerBusyError as busy:
+            self._busy[view.id] = busy.until
+            return
         except NoWorkerError:
             self._records[shot.record_id] = self._now() + _LOOK_AGAIN
             return
         except WorkerError as error:
-            await self._worker_failed(shot, error)
+            await self._worker_failed(shot, view, error)
             return
         # Another one there may begin now, if only their number held it back.
         self._sites.pop((shot.host, view.id), None)
         await self._in_thread(self._previews.note_visit, shot, sent_at, result)
         file = None if result.data is None else result.data.screenshot
         if result.status == "failed" or file is None:
+            self._rests.pop(view.id, None)
             await self._page_failed(shot, result)
             return
         content = await self._fetch(shot, view, file)
         if content is not None:
+            self._rests.pop(view.id, None)
             await self._in_thread(self._previews.keep, shot, content)
             _log.info(
                 "preview_taken",
@@ -269,21 +291,44 @@ class PreviewRunner:
         while True:
             try:
                 return await self._dispatcher.call(
-                    lambda client: client.picture(file), worker_id=view.id
+                    lambda client: client.picture(file), worker_id=view.id, behind=True
                 )
             except NoWorkerError:
                 self._records[shot.record_id] = self._now() + _LOOK_AGAIN
                 return None
             except WorkerError as error:
                 if error.kind != "limited":  # else the next call waits for the end of the pause
-                    await self._worker_failed(shot, error)
+                    await self._worker_failed(shot, view, error)
                     return None
 
-    async def _worker_failed(self, shot: Shot, error: WorkerError) -> None:
+    async def _worker_failed(self, shot: Shot, view: WorkerView, error: WorkerError) -> None:
         if error.kind == "limited":  # nothing was done, and the worker takes no calls for a while
             self._records[shot.record_id] = self._now() + _LOOK_AGAIN
             return
-        await self._fail(shot, f"worker_{error.kind}", again=error.kind != "refused")
+        code = f"worker_{error.kind}"
+        if error.kind in ("refused", "gone"):  # it is well, and this is about the page alone
+            await self._fail(shot, code, again=error.kind == "gone")
+            return
+        rest = self._rest(view.id)
+        _log.warning(
+            "preview_worker_rests",
+            **{"worker_id": view.id, "record_id": shot.record_id, "problem": error.kind},
+            **{"status": error.status, "seconds": rest.total_seconds()},
+        )
+        # Behind the others, which may show that the worker is well.
+        self._records[shot.record_id] = self._now() + rest + _TRY_AGAIN
+        if _may_be_the_page(error) and await self._dispatcher.passes_check(view.id):
+            await self._fail(shot, code, again=True)
+
+    def _rest(self, worker_id: int) -> timedelta:
+        """Let the worker rest; returns for how long from now."""
+        now = self._now()
+        until, times = self._rests.get(worker_id, (now, 0))
+        if until <= now:  # else two failed at once
+            seconds = min(_FIRST_REST * 2 ** min(times, 10), _LONGEST_REST)
+            until = now + timedelta(seconds=seconds)
+            self._rests[worker_id] = until, times + 1
+        return until - now
 
     async def _page_failed(self, shot: Shot, result: ScreenshotResult) -> None:
         code = result.error_code or NO_PICTURE
@@ -293,6 +338,13 @@ class PreviewRunner:
     async def _fail(self, shot: Shot, code: str, *, again: bool) -> None:
         _log.info("preview_not_taken", record_id=shot.record_id, code=code)
         await self._in_thread(self._previews.fail, shot, code, again=again)
+
+
+def _may_be_the_page(error: WorkerError) -> bool:
+    """No answer in time, an error inside the worker, or an answer that nobody can use."""
+    if error.kind == "unreachable":
+        return error.status is None
+    return error.kind == "invalid_answer" or error.status == 500
 
 
 def _needs(shot: Shot) -> Needs:

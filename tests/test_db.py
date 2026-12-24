@@ -1,3 +1,4 @@
+import json
 import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
@@ -354,6 +355,7 @@ def test_the_migration_to_metadata_keeps_sources_and_records(engine: Engine) -> 
     # An update takes no screenshots by itself.
     assert rows("SELECT preview, preview_public FROM sources") == [("page", 1)]
     assert rows("SELECT count(*) FROM previews") == [(0,)]
+    assert rows("SELECT own_image FROM records") == [(0,)]
     assert rows('SELECT record_id, state, "values", notes FROM record_metadata') == [
         (5, "due", "{}", "{}")
     ]
@@ -389,3 +391,35 @@ def test_the_migration_to_language_models_keeps_the_sources(engine: Engine) -> N
         command.downgrade(config, "0005")
         assert "llm_profiles" not in inspect(connection).get_table_names()
         assert connection.scalar(text("SELECT extension FROM sources")) == "event"
+
+
+@pytest.mark.parametrize(
+    ("page_data", "own"),
+    [
+        ({"images": [{"url": "https://example.org/a.png"}]}, 1),
+        ({"images": [{"url": "/a.png"}, {"url": "https://example.org/a.png"}]}, 1),
+        ({"images": [{"url": "https://example.org/my pic.png"}]}, 0),
+        ({"images": [{"url": "https:///a.png"}]}, 0),
+        ({"images": ["x", 1, None, {"url": 3}]}, 0),
+        ({"images": "x"}, 0),
+        ({}, 0),
+    ],
+)
+def test_the_migration_to_previews_finds_the_images(
+    engine: Engine, page_data: dict[str, object], own: int
+) -> None:
+    config = Config()
+    config.set_main_option("script_location", "harvester:migrations")
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0006")
+        for name, values in ROWS_OF_0004.items():
+            connection.execute(insert(_table(name)).values(values))
+        connection.execute(text("UPDATE records SET page_data = :p"), {"p": json.dumps(page_data)})
+    migrate(engine)
+    with engine.begin() as connection:
+        assert connection.scalar(text("SELECT own_image FROM records")) == own
+        config.attributes["connection"] = connection
+        command.downgrade(config, "0006")
+        columns = inspect(connection).get_columns("records")
+        assert "own_image" not in {one["name"] for one in columns}

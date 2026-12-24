@@ -3,7 +3,8 @@
 <div hidden data-poll hx-get="/sources/{{ source.id }}/previews" hx-target="#live-previews" hx-trigger="every 5s, refresh"></div>
 {% endif %}
 <p>{{ tn("previews.pictures", previews.counts.pictures) }}{% if previews.counts.bytes %} · {{ size(previews.counts.bytes) }}{% endif %}{% if previews.waiting %} · <span role="status">{{ tn("previews.waiting", previews.waiting) }}</span>{% endif %}</p>
-{% if previews.waiting and previews.obstacle %}<p class="notice notice-warn">{{ t("previews.disk_full") if previews.obstacle == "disk_full" else t("wait." ~ previews.obstacle) }}</p>{% endif %}
+{% if previews.waiting and previews.obstacle == "reading" %}<p class="hint">{{ t("previews.reading") }} <a href="/queue">{{ t("nav.queue") }}</a></p>
+{% elif previews.waiting and previews.obstacle %}<p class="notice notice-warn">{{ t("previews." ~ previews.obstacle) if previews.obstacle in ("disk_full", "worker_trouble") else t("wait." ~ previews.obstacle) }}</p>{% endif %}
 {% if previews.failed %}<p class="field-problem">{{ tn("previews.failed", previews.failed) }} {{ previews.reason }}</p>{% endif %}
 {% if previews.missing %}<p>{{ tn("previews.missing", previews.missing) }}</p>{% endif %}
 {% if previews.wanted %}
@@ -11,5 +12,5 @@
 <p class="hint" id="previews-hint">{{ t("previews.renew_hint") }}</p>
 {% else %}
 <p class="muted">{{ t("previews.not_wanted") }}</p>
-{% if previews.may_remove %}<form method="post" action="/sources/{{ source.id }}/previews/remove"><button class="secondary" id="previews-remove">{{ t("previews.remove") }}</button></form>{% endif %}
+{% if previews.may_remove %}<form method="post" action="/sources/{{ source.id }}/previews/remove" data-confirm-title="{{ tn('previews.remove_title', previews.counts.pictures) }}" data-confirm-text="{{ t('previews.remove_text') }}" data-confirm-yes="{{ t('previews.remove') }}"><button class="secondary" id="previews-remove">{{ t("previews.remove") }}</button></form>{% endif %}
 {% endif %}

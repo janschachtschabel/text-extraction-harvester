@@ -42,7 +42,7 @@ _SCAN_SITES: Final = 100  # websites of one run that a round looks at
 _LEAST_PAGES: Final = 4  # that a round reads of a run
 _SCAN_AGAIN: Final = timedelta(seconds=1)
 _REPLAY: Final = timedelta(minutes=2)
-_BEHIND_PAGES: Final = timedelta(seconds=5)  # a visit looks again whether a run has pages left
+BEHIND_PAGES: Final = timedelta(seconds=5)  # a visit looks again whether a run has pages left
 
 # The next websites with waiting pages, each found with one step in the index.
 _SITES = text("""
@@ -155,6 +155,15 @@ class SiteBusyError(Exception):
         self.until = until
 
 
+class WorkerBusyError(Exception):
+    """The worker allows few requests, and others need them. Nothing has been sent; ask again
+    at ``until``."""
+
+    def __init__(self, until: datetime) -> None:
+        super().__init__("the worker is busy")
+        self.until = until
+
+
 class Scheduler:
     """Blocks, and is used by one thread at a time. It remembers the rates and whose turn it is."""
 
@@ -253,7 +262,7 @@ class Scheduler:
                 Task.not_before.is_(None) | (Task.not_before <= now),
             )
             if session.scalar(select(Run.id).where(Run.state == "active", waits).limit(1)):
-                raise SiteBusyError(now + _BEHIND_PAGES)
+                raise SiteBusyError(now + BEHIND_PAGES)
             in_work = session.scalar(
                 select(func.count())
                 .select_from(Task)
@@ -265,12 +274,34 @@ class Scheduler:
             )
             limit = _tightened(session, {site.host: site.limit})[site.host]
         if (in_work or 0) + visits >= limit.pages_at_once:
-            raise SiteBusyError(now + _BEHIND_PAGES)
+            raise SiteBusyError(now + BEHIND_PAGES)
         at = self._book.next_token(key, limit, now)
         if at > now:
             raise SiteBusyError(at)
         if take:
             self._book.take(key, limit, now)
+
+    def has_pages_for(self, worker: WorkerView) -> bool:
+        """Whether the worker has pages of runs in work or could get one now, if it had room."""
+        now = self._now()
+        paused = select(SitePause.host).where(SitePause.until > now)
+        waits = exists().where(
+            Task.run_id == Run.id,
+            Task.state == "queued",
+            Task.not_before.is_(None) | (Task.not_before <= now),
+            Task.host.not_in(paused),
+        )
+        with self._database.read() as session:
+            in_work = select(Task.id).where(Task.state == "sent", Task.worker_id == worker.id)
+            if session.scalar(in_work.limit(1)) is not None:
+                return True
+            mode = func.json_extract(Run.options, "$.mode")
+            runs = session.execute(select(Run.contract, mode).where(Run.state == "active", waits))
+            return any(
+                (worker.can_unblock or not contract)
+                and (worker.features.browser or mode != "browser")
+                for contract, mode in runs
+            )
 
     # Reading
 

@@ -10,11 +10,14 @@ from harvester.db import Base, UtcDateTime
 
 class Preview(Base):
     """The screenshot of a record's page, or that there has to be one. While a new one waits, the
-    old one stays: there is a picture whenever ``bytes`` is set."""
+    old one stays: there is a picture whenever ``bytes`` is set.
+
+    With "removed" there is none and none is wanted. The row keeps the address for a later one, so
+    that files which were handed out before show it again."""
 
     __tablename__ = "previews"
     __table_args__ = (
-        CheckConstraint("state IN ('waiting', 'done', 'failed')", name="state"),
+        CheckConstraint("state IN ('waiting', 'done', 'failed', 'removed')", name="state"),
         Index(None, "source_id", "state", "record_id"),
     )
 

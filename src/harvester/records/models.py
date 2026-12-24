@@ -36,6 +36,8 @@ class Record(Base):
     content_hash: Mapped[str] = mapped_column(String)
     warnings: Mapped[list[str]] = mapped_column(JSON, default=list)
     page_data: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    # Whether that names an image that the metadata can use; without one it needs a screenshot.
+    own_image: Mapped[bool] = mapped_column(default=False, server_default="0")
     first_read_at: Mapped[datetime] = mapped_column(UtcDateTime)
     last_changed_at: Mapped[datetime] = mapped_column(UtcDateTime)
     last_checked_at: Mapped[datetime] = mapped_column(UtcDateTime)

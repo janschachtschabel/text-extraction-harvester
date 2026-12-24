@@ -15,11 +15,13 @@ from harvester.db import Database
 from harvester.metadata.engine import role_of
 from harvester.previews.models import Preview
 from harvester.previews.paths import path_of
+from harvester.previews.runner import PreviewRunner
 from harvester.previews.service import PreviewService, want_preview
 from harvester.records.models import Record
 from harvester.sources.models import Page, Source
 from harvester.sources.service import SourceMetadata
 from harvester.ui.templating import size_text
+from harvester.workers.client import ExtractOptions
 from harvester.workers.service import CheckResult
 from ui.conftest import MakeApp, browse, text_of
 from ui.queue_data import info, workers_of
@@ -44,6 +46,7 @@ def add_pictures(
     """Records of a source, of which the first ones have a picture; returns their addresses."""
     add_records(database, clock, source_id, [one.url for one in PAGES[:count]])
     with database.write() as session:
+        session.execute(update(Page).values(decision="selected"))
         for record_id in session.scalars(select(Record.id).where(Record.source_id == source_id)):
             want_preview(session, record_id, clock())
     for shot in previews_of(app).waiting({}, taken)[:taken]:
@@ -308,10 +311,56 @@ def test_the_pictures_of_a_source_that_wants_none_any_more(
     assert "Create preview images again" not in text
     assert "waiting" not in text
 
-    assert anna.post(f"/sources/{source_id}/previews/remove").status_code == 303
+    # The question, which without a script is a page of its own.
+    path = f"/sources/{source_id}/previews/remove"
+    part = anna.get(f"/sources/{source_id}/previews", headers=HTMX).text
+    assert 'data-confirm-title="Delete 2 screenshots?"' in part
+    asked = anna.post(path)
+    assert asked.status_code == 200
+    assert "Delete 2 screenshots?" in asked.text
+    assert "files that you have already passed on" in text_of(asked.text)
+    assert previews_of(app).counts(source_id).pictures == 2
+
+    assert anna.post(path, data={"sure": "yes"}).status_code == 303
     assert previews_of(app).counts(source_id).pictures == 0
     assert anna.get(there).status_code == 404
     assert 'id="live-previews"' not in anna.get(f"/sources/{source_id}/results").text
+
+
+def test_a_picture_that_the_browser_has(
+    app: FastAPI, anna: TestClient, database: Database, clock: Callable[[], Any], source_id: int
+) -> None:
+    there, *_ = add_pictures(app, database, clock, source_id)
+    etag = anna.get(there).headers["etag"]
+    for sent in (etag, f'"x", W/{etag}'):
+        answer = browse(app).get(there, headers={"if-none-match": sent})
+        assert (answer.status_code, answer.content) == (304, b"")
+        assert answer.headers["etag"] == etag
+        assert answer.headers["cache-control"] == "public, max-age=86400"
+        assert answer.headers["cross-origin-resource-policy"] == "cross-origin"
+    assert anna.get(there, headers={"if-none-match": '"x"'}).status_code == 200
+
+    with database.write() as session:
+        session.execute(update(Source).values(preview_public=False))
+    assert browse(app).get(there, headers={"if-none-match": etag}).status_code == 404
+
+
+def test_why_the_screenshots_wait(
+    app: FastAPI,
+    anna: TestClient,
+    database: Database,
+    clock: Callable[[], Any],
+    source_id: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    add_pictures(app, database, clock, source_id)
+    add_worker(app, browser=True)
+    app.state.queue.create_run(
+        "R", [SITE], ExtractOptions(), contract=True, pages_per_minute=1, pages_at_once=1
+    )
+    assert "Pages that are still to be read go first." in card(anna, source_id)
+    monkeypatch.setattr(PreviewRunner, "in_trouble", lambda *_: True)
+    assert "The worker does not take screenshots now." in card(anna, source_id)
 
 
 def test_only_an_admin_deletes_those_of_a_source_with_a_contract(

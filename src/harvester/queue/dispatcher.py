@@ -29,7 +29,13 @@ from harvester.db import Database, utcnow
 from harvester.queue.ledger import Ledger
 from harvester.queue.limits import RequestBudget, SiteGroup
 from harvester.queue.models import Task, WorkerJob
-from harvester.queue.scheduler import Scheduler, SiteBusyError, SiteVisit
+from harvester.queue.scheduler import (
+    BEHIND_PAGES,
+    Scheduler,
+    SiteBusyError,
+    SiteVisit,
+    WorkerBusyError,
+)
 from harvester.queue.store import QueueStore, ResultHandler, WaitReason, ignore_result
 from harvester.queue.timing import Alarm, Clock, Sleep
 from harvester.queue.worker_loop import CannotCallError, WorkerLoop
@@ -42,8 +48,9 @@ RESTART: Final = 5.0  # seconds after a crash; doubled up to the next one
 LONGEST_RESTART: Final = 60.0
 ROUND_AGAIN: Final = 1.0  # seconds, once, after an error of the database such as a lock
 TIDY_EVERY: Final = timedelta(hours=1)
+_CHECK_COMES: Final = timedelta(minutes=1)  # after a call that failed
 
-__all__ = ["Dispatcher", "Needs", "NoWorkerError", "SiteBusyError", "SiteVisit"]
+__all__ = ["Dispatcher", "Needs", "NoWorkerError", "SiteBusyError", "SiteVisit", "WorkerBusyError"]
 
 _log = structlog.get_logger(__name__)
 
@@ -130,6 +137,7 @@ class Dispatcher:
         needs: Needs = Needs(),
         worker_id: int | None = None,
         site: SiteVisit | None = None,
+        behind: bool = False,
     ) -> T:
         """Run ``function``, which sends one request, at the worker ``worker_id``, or else at the
         one that ``pick`` finds. It waits until the budget of the worker has a request; for a
@@ -140,7 +148,9 @@ class Dispatcher:
         ``site``: the call makes the worker visit this website. It then counts for the rate of
         the website and for its pages at once, as a page of a run does, but does not wait: while
         the website has no room, asked for a pause or has pages of a run waiting, it raises
-        ``SiteBusyError``. Nor does it wait for the pause of a worker."""
+        ``SiteBusyError``. Nor does it wait for the pause of a worker, and one that allows few
+        requests spares only some for it while a run has pages for this worker, else
+        ``WorkerBusyError``. ``behind``: a call that belongs to such a visit."""
         while True:
             chosen = self.pick(needs).id if worker_id is None else worker_id
             loop = self._loops.get(chosen)
@@ -149,7 +159,7 @@ class Dispatcher:
             try:
                 if site is not None:
                     return await self._visit(loop, site, function)
-                return await loop.call(function, patient=worker_id is not None)
+                return await loop.call(function, patient=worker_id is not None, behind=behind)
             except CannotCallError:  # nothing is sent yet, so another one may take it
                 if worker_id is not None:
                     raise NoWorkerError("no_ready_worker") from None
@@ -179,10 +189,28 @@ class Dispatcher:
         self._visits.append(mine)  # at once: a round or another visit must not take the place
         try:
             await look(take=False)  # so that a busy website costs no request
-            return await loop.call(visit, patient=False)
+            if loop.is_limited:
+                harvest = await self._in_thread(scheduler.has_pages_for, loop.view)
+                now = self._now()
+                at = loop.begin_visit(now, harvest=harvest)
+                if at > now:
+                    raise WorkerBusyError(min(at, now + BEHIND_PAGES))
+            return await loop.call(visit, patient=False, behind=True)
         finally:
             self._visits.remove(mine)
             self._alarm.ring()  # a page of a run may have the place
+
+    async def passes_check(self, worker_id: int) -> bool:
+        """After a call that failed without saying whose fault it was: whether the worker passes
+        its next check, which comes soon."""
+        began = self._now()
+        while self._now() < began + _CHECK_COMES:
+            await self._sleep(1)
+            loop = self._loops.get(worker_id)
+            passed = False if loop is None else loop.was_checked_since(began)
+            if passed is not None:
+                return passed
+        return False
 
     def pick(self, needs: Needs = Needs(), *, avoid: Collection[int] = ()) -> WorkerView:
         """The ready worker for a call that has the most free requests, or ``NoWorkerError``."""

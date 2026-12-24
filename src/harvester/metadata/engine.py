@@ -15,8 +15,9 @@ from harvester.metadata.licenses import (
     read_version,
 )
 from harvester.metadata.page_values import Facts, doubt, port, read
-from harvester.metadata.values import as_note, normalize
+from harvester.metadata.values import ScreenshotPath, as_note, normalize
 from harvester.metadata.vocabulary import Matcher, fold
+from harvester.previews.paths import is_path
 
 type ValueOrigin = Origin | Literal["manual"]
 # The first question to the LLM, and with a type of content that only its answer has named, the
@@ -190,6 +191,8 @@ def corrected(
     """The value of a user in place of the ``computed`` one, and what of it does not fit. None:
     the field stays empty."""
     text, role = _text_of(raw), role_of(field)
+    if is_path(raw) and computed is not None and raw == computed.value:
+        raw = ScreenshotPath(raw)  # a form was sent as it was
     if text and role == "license" and (license_ := read_license(text)):
         raw = _key_for(field, text, license_, matchers)
     elif text and role == "license_version":
