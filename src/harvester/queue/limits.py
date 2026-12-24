@@ -14,6 +14,8 @@ _MINUTE: Final = timedelta(minutes=1)
 _SHARE: Final = 0.7  # of the requests that a worker allows
 _POLL_SHARE: Final = 0.5  # of these; the rest is for batches, deletions and checks
 _POLL_SECONDS: Final = 2.0
+_CHECK_SECONDS: Final = 60.0
+_CHECK_SHARE: Final = 0.25  # most of these requests that checks may use
 
 type SiteGroup = tuple[str, str]  # a website and the IP group that visits it
 
@@ -80,6 +82,7 @@ class RequestBudget:
 
     def __init__(self) -> None:
         self.per_minute: int | None = None  # of the worker; None: no limit
+        self.kept = 0  # free requests that are promised to batches
         self._taken: deque[datetime] = deque()
 
     @property
@@ -95,6 +98,17 @@ class RequestBudget:
             return now
         return self._taken[-allowed] + _MINUTE
 
+    def free(self, now: datetime) -> int | None:
+        """How many requests may go out now; None: any number."""
+        self.free_at(now)  # drops what is over
+        allowed = self._allowed
+        return None if allowed is None else max(allowed - len(self._taken), 0)
+
+    def may_take(self, now: datetime) -> bool:
+        """Whether a request may go out now that is no batch."""
+        free = self.free(now)
+        return free is None or free > self.kept
+
     def take(self, now: datetime) -> None:
         self.free_at(now)  # drops what is over
         self._taken.append(now)
@@ -105,3 +119,10 @@ class RequestBudget:
         if allowed is None:
             return _POLL_SECONDS
         return max(_POLL_SECONDS, 60 * jobs / (allowed * _POLL_SHARE))
+
+    def check_seconds(self) -> float:
+        """How often the worker is asked how it is."""
+        allowed = self._allowed
+        if allowed is None:
+            return _CHECK_SECONDS
+        return max(_CHECK_SECONDS, 60 / (allowed * _CHECK_SHARE))

@@ -2,7 +2,6 @@
 
 import asyncio
 from collections import Counter
-from itertools import pairwise
 
 from harvester.db import Database
 from harvester.queue.limits import SiteLimit
@@ -49,15 +48,16 @@ def test_500_pages_while_a_worker_dies(database: Database, secrets: SecretBox) -
             allowed = LIMIT.pages_per_minute + LIMIT.burst
             busiest = 0
             for host in HOSTS:
-                north = sorted(north_1.page_times(host) + north_2.page_times(host))
-                for times in (north, south.page_times(host)):
+                times_north = sorted(north_1.page_times(host) + north_2.page_times(host))
+                for times in (times_north, south.page_times(host)):
                     busiest = max(busiest, most_in_a_minute(times))
             print(f"busiest minute of a website and group: {busiest} pages, allowed {allowed:.0f}")
             assert busiest <= allowed
-            gaps = [
-                after - before for before, after in pairwise(sorted(south.page_times(HOSTS[0])))
-            ]
-            assert gaps  # both groups took part
+            north, all_pages = len(north_1.visits) + len(north_2.visits), len(pages)
+            print(f"group north: {north} visits, group south: {len(south.visits)}")
+            # The groups share the work, also after one of three workers is gone.
+            assert north >= 0.3 * all_pages
+            assert len(south.visits) >= 0.3 * all_pages
 
     async def bounded() -> None:
         async with asyncio.timeout(60):

@@ -112,3 +112,24 @@ def test_without_a_limit_every_request_is_free() -> None:
         budget.take(START)
 
     assert budget.free_at(START) == START
+
+
+def test_requests_that_are_kept_for_batches() -> None:
+    budget = RequestBudget()
+    assert budget.free(START) is None
+    budget.per_minute = 5
+    budget.take(START)
+    assert budget.free(START) == 2
+
+    budget.kept = 1
+    assert budget.may_take(START)
+    budget.kept = 2
+    assert not budget.may_take(START)
+
+
+@pytest.mark.parametrize(("per_minute", "seconds"), [(None, 60), (60, 60), (5, 80), (1, 240)])
+def test_checks_leave_requests_for_the_rest(per_minute: int | None, seconds: float) -> None:
+    budget = RequestBudget()
+    budget.per_minute = per_minute
+
+    assert budget.check_seconds() == pytest.approx(seconds)

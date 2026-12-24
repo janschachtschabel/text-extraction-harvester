@@ -21,15 +21,18 @@ class PlanWorker:
     ready: bool = True
     batch_pages: int = MAX_BATCH_URLS  # an operator can allow fewer
     can_unblock: bool = False
+    has_browser: bool = False
 
 
 @dataclass(frozen=True)
 class Candidate:
-    """A page that waits."""
+    """A page that waits. ``alone``: it gets a batch of its own, since the last one with it could
+    not be read."""
 
     id: int
     host: str
     not_before: datetime | None = None
+    alone: bool = False
 
 
 @dataclass(frozen=True)
@@ -40,6 +43,13 @@ class PlanRun:
     candidates: Sequence[Candidate]
     active: bool = True
     contract: bool = False
+    browser: bool = False  # its pages are read in a browser
+
+    def fits(self, worker: PlanWorker) -> bool:
+        """Whether the worker is able to read its pages."""
+        return (worker.can_unblock or not self.contract) and (
+            worker.has_browser or not self.browser
+        )
 
 
 @dataclass(frozen=True)
@@ -135,7 +145,7 @@ class _Plan:
         dropped, since nothing gets free during the plan."""
         while sites:
             pages = sites.popleft()
-            room = self._room_for(run, pages[0].host)
+            room = self._room_for(run, pages[0])
             if room is None:
                 continue
             self._assign(run, pages.popleft(), room)
@@ -144,17 +154,17 @@ class _Plan:
             return True
         return False
 
-    def _room_for(self, run: PlanRun, host: str) -> _Room | None:
+    def _room_for(self, run: PlanRun, page: Candidate) -> _Room | None:
         """The group that has waited longest, and in it the worker with the most room."""
         best: tuple[tuple[int, float], int, int] | None = None
         found: _Room | None = None
         for room in self._rooms:
             worker = room.worker
-            if run.contract and not worker.can_unblock:
+            if not run.fits(worker):
                 continue
-            if room.jobs == 0 and (worker.id, run.id) not in self._open:
+            if room.jobs == 0 and (page.alone or (worker.id, run.id) not in self._open):
                 continue
-            use = self._use_of(host, worker.group)
+            use = self._use_of(page.host, worker.group)
             if use.pages < 1:
                 continue
             rank = (use.turn, -room.pages, worker.id)
@@ -177,14 +187,11 @@ class _Plan:
     def _assign(self, run: PlanRun, page: Candidate, room: _Room) -> None:
         worker = room.worker
         key = (worker.id, run.id)
-        if key not in self._open:
-            self._open[key] = []
+        if page.alone:
+            self._full.append(Assignment(*key, (page.id,)))
             room.jobs -= 1
-        batch = self._open[key]
-        batch.append(page.id)
-        if len(batch) == worker.batch_pages:
-            self._full.append(Assignment(*key, tuple(batch)))
-            del self._open[key]
+        else:
+            self._add(key, page, room)
         room.pages -= 1
         if room.pages == 0:
             self._rooms.remove(room)
@@ -192,6 +199,17 @@ class _Plan:
         use.pages -= 1
         self._turn += 1
         use.turn = (2, self._turn)
+
+    def _add(self, key: tuple[int, int], page: Candidate, room: _Room) -> None:
+        """Put the page into the batch that is being filled, or begin one."""
+        if key not in self._open:
+            self._open[key] = []
+            room.jobs -= 1
+        batch = self._open[key]
+        batch.append(page.id)
+        if len(batch) == room.worker.batch_pages:
+            self._full.append(Assignment(*key, tuple(batch)))
+            del self._open[key]
 
 
 def plan(given: PlanInput) -> list[Assignment]:

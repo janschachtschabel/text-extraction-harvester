@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from typing import Final, Literal
 
 import structlog
-from sqlalchemy import exists, select, update
+from sqlalchemy import delete, exists, select, update
 from sqlalchemy.orm import Session
 
 from harvester.db import Database
@@ -25,10 +25,18 @@ FIRST_PAUSE: Final = 60  # seconds for a website that names no time; doubled eac
 LONGEST_PAUSE: Final = 900
 _NEVER_AGAIN: Final = "bot_protection"  # a refusal is respected, whatever the worker says
 _MAX_MESSAGE: Final = 500
+_KEEP_PAUSES: Final = timedelta(days=1)  # after their end; then a website begins anew
 
 type PageOutcome = Literal["done", "partial", "failed", "retried"]
 
 LOST: Final = PageError(code="internal_error", message="The worker lost the page.", retryable=True)
+# Of a job whose answer broke while the worker was fine. The code of the last attempt is also what
+# tells the scheduler to send the page alone the next time.
+UNREADABLE: Final = PageError(
+    code="unreadable_answer",
+    message="The worker's answer with the page could not be read.",
+    retryable=True,
+)
 _NOT_STORED: Final = PageError(
     code="internal_error", message="The result could not be stored.", retryable=True
 )
@@ -170,6 +178,27 @@ class Ledger:
         _count(outcomes)
         return TakenOver(still_open, outcomes)
 
+    def tidy(self) -> tuple[int, int]:
+        """Remove closed jobs that no page refers to, and pauses that ended long ago; return the
+        numbers of both."""
+        with self._database.write() as session:
+            jobs = session.scalars(
+                delete(WorkerJob)
+                .where(
+                    WorkerJob.closed_at.is_not(None),
+                    ~exists().where(Task.job_row_id == WorkerJob.id),
+                )
+                .returning(WorkerJob.id),
+                execution_options={"synchronize_session": False},
+            ).all()
+            pauses = session.scalars(
+                delete(SitePause)
+                .where(SitePause.until < self._now() - _KEEP_PAUSES)
+                .returning(SitePause.host),
+                execution_options={"synchronize_session": False},
+            ).all()
+            return len(jobs), len(pauses)
+
     def _settle(
         self, session: Session, task: Task, result: PageResult, now: datetime
     ) -> PageOutcome:
@@ -199,7 +228,8 @@ class Ledger:
         error = result.error or LOST
         attempt = task.attempts + 1
         if error.retryable and error.code != _NEVER_AGAIN and attempt < MAX_ATTEMPTS:
-            _queue_again(task, now + timedelta(seconds=RETRY_WAITS[attempt - 1]))
+            wait = max(RETRY_WAITS[attempt - 1], error.wait_in_text or 0)
+            _queue_again(task, now + timedelta(seconds=wait))
             _note_result(task, result)
             task.attempts = attempt
             return "retried"
@@ -261,9 +291,15 @@ def _note_site(session: Session, task: Task, result: PageResult, now: datetime) 
     """Pause a website that asks for it, and forget its pauses once it answers again.
 
     Of the pages that were in work when a pause began, more may come back with the same refusal.
-    They say nothing new, and only a page sent after the pause does."""
+    They say nothing new, and only a page sent after the pause does.
+
+    ``rate_limited`` alone is no word of the website: a worker whose own places are taken answers
+    so too, without a wait and without a status."""
     error, status = result.error, result.data.upstream_status if result.data else None
-    refused = error is not None and (error.code == "rate_limited" or status in (429, 503))
+    named = error.retry_after if error is not None else None
+    refused = error is not None and (
+        status in (429, 503) or (error.code == "rate_limited" and named is not None)
+    )
     pause = session.get(SitePause, task.host)
     is_new = pause is None or task.sent_at is None or task.sent_at >= pause.until
     if not refused:
@@ -271,7 +307,6 @@ def _note_site(session: Session, task: Task, result: PageResult, now: datetime) 
             session.delete(pause)
             session.flush()
         return
-    named = error.retry_after if error is not None else None
     if pause is None:
         pause = SitePause(host=task.host, until=now, step=0)
         session.add(pause)

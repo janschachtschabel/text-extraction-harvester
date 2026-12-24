@@ -3,9 +3,18 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from datetime import datetime
+from typing import Protocol
 
 type Clock = Callable[[], datetime]
 type Sleep = Callable[[float], Awaitable[None]]
+
+
+class InThread(Protocol):
+    """Runs a function that uses the database in the dispatcher's own thread."""
+
+    async def __call__[**P, T](
+        self, function: Callable[P, T], *args: P.args, **kwargs: P.kwargs
+    ) -> T: ...
 
 
 class Alarm:

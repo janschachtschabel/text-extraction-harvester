@@ -77,6 +77,7 @@ def ready_worker(
     *,
     role: str = "admin",
     unblock: bool = True,
+    browser: bool = True,
     rate_limit: int | None = None,
     **changes: Any,
 ) -> WorkerView:
@@ -85,7 +86,7 @@ def ready_worker(
     info = WorkerInfo(
         version="0.1.17",
         role="admin" if role == "admin" else "user",
-        features=WorkerFeatures(jobs=True, unblock=unblock),
+        features=WorkerFeatures(jobs=True, unblock=unblock, browser=browser),
         limits=WorkerLimits(rate_limit_per_minute=rate_limit),
     )
     workers.record_check(view.id, CheckResult(info=info, address=f"192.0.2.{view.id}"))

@@ -538,3 +538,31 @@ def test_the_key_is_in_no_error_and_no_log_line(
     assert key not in out
     assert "HTTP Request" not in out  # httpx is muted
     assert "httpcore" not in out
+
+
+# A large answer
+
+
+@pytest.mark.parametrize(("size", "threads"), [(1_100_000, 1), (1000, 0)])
+def test_a_large_answer_is_read_in_a_thread(
+    worker: FakeWorker, monkeypatch: pytest.MonkeyPatch, size: int, threads: int
+) -> None:
+    calls: list[object] = []
+    to_thread = asyncio.to_thread
+
+    async def counted(function: Callable[..., object], *given: object) -> object:
+        calls.append(function)
+        return await to_thread(function, *given)
+
+    monkeypatch.setattr(asyncio, "to_thread", counted)
+    worker.outcomes[PAGE] = [done(content="x" * size)]
+
+    async def read(client: WorkerClient) -> str | None:
+        page = await client.job(await client.submit([PAGE], OPTIONS))
+        (item,) = page.items
+        assert item.result
+        assert item.result.data
+        return item.result.data.content
+
+    assert call(worker, read) == "x" * size
+    assert len(calls) == threads

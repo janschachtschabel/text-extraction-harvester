@@ -250,3 +250,24 @@ def test_a_run_that_cannot_go_on_does_not_hold_the_others() -> None:
     result = planned([worker()], [run(1, contract=True), run(2, 3), run(3, active=False)])
 
     assert [one.run_id for one in result] == [2]
+
+
+def test_pages_for_a_browser_only_go_to_workers_with_one() -> None:
+    both = [worker(1), worker(2, has_browser=True)]
+
+    result = planned(both, [run(1, browser=True)])
+
+    assert {one.worker_id for one in result} == {2}
+    assert planned([worker(1)], [run(1, browser=True)]) == []
+
+
+def test_a_page_that_goes_alone() -> None:
+    """It made a batch unreadable, or was in one that was."""
+    alone = [Candidate(n, "a", alone=True) for n in (1, 2)]
+    others = [Candidate(n, "a") for n in (3, 4, 5)]
+
+    result = planned([worker(free_jobs=3)], [PlanRun(1, (*alone, *others))])
+
+    assert [one.task_ids for one in result] == [(1,), (2,), (3, 4, 5)]
+    result = planned([worker(free_jobs=1)], [PlanRun(1, (*alone, *others))])
+    assert [one.task_ids for one in result] == [(1,)]

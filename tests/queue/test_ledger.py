@@ -13,7 +13,7 @@ from harvester.queue.models import SitePause, Task, WorkerJob
 from harvester.queue.scheduler import Batch, Scheduler
 from harvester.queue.store import QueueStore, ResultHandler, ignore_result
 from harvester.secrets import SecretBox
-from harvester.workers.client import PageResult
+from harvester.workers.client import PageError, PageResult
 from harvester.workers.service import WorkerService, WorkerView
 from queue_tools import OPTIONS, Recorder, bad, good, ready_worker, tasks_of, urls
 
@@ -156,7 +156,6 @@ def test_what_is_never_tried_again(bench: Bench, result: PageResult) -> None:
     [
         bad("target_http_error", upstream_status=429),
         bad("target_http_error", upstream_status=503),
-        bad("rate_limited"),  # the worker holds the page back by itself
     ],
 )
 def test_a_website_is_paused_longer_each_time(bench: Bench, refusal: PageResult) -> None:
@@ -212,7 +211,7 @@ def test_a_page_from_before_the_pause_does_not_end_it(bench: Bench) -> None:
     bench.store.create_run("Run", urls(3), OPTIONS)
     (batch,) = bench.send()
 
-    for index, result in enumerate((good(), bad("rate_limited"), good())):
+    for index, result in enumerate((good(), bad(upstream_status=429), good())):
         bench.ledger.take_over(batch.row_id, [(index, result)], complete=False)
 
     assert bench.pause() == 60
@@ -221,12 +220,43 @@ def test_a_page_from_before_the_pause_does_not_end_it(bench: Bench) -> None:
 def test_other_websites_go_on(bench: Bench) -> None:
     bench.worker()
     bench.store.create_run("Run", urls(1), OPTIONS)
-    bench.answer(bad("rate_limited"))
+    bench.answer(bad(upstream_status=503))
     bench.store.create_run("Run", urls(1) + urls(2, "other.example"), OPTIONS)
 
     (batch,) = bench.send()
 
     assert batch.urls == tuple(urls(2, "other.example"))
+
+
+def test_a_worker_that_is_busy_itself_does_not_pause_a_website(bench: Bench) -> None:
+    """Its own full pools answer ``rate_limited`` too, without a wait and without a status."""
+    bench.worker()
+    bench.store.create_run("Run", urls(1), OPTIONS)
+
+    page = bench.answer(bad("rate_limited"))
+
+    assert bench.pause() is None
+    assert page.not_before == bench.clock() + timedelta(seconds=30)
+
+
+@pytest.mark.parametrize(("seconds", "wait"), [(300, 300), (5, 30), (99_999, 3600)])
+def test_a_wait_in_the_text_is_that_of_the_page(bench: Bench, seconds: int, wait: int) -> None:
+    """A media platform's refusal names it nowhere else."""
+    bench.worker()
+    bench.store.create_run("Run", urls(1), OPTIONS)
+    refusal = PageResult(
+        status="failed",
+        error=PageError(
+            code="rate_limited",
+            message=f"The platform asked for fewer requests. Retry after {seconds} s.",
+            retryable=True,
+        ),
+    )
+
+    page = bench.answer(refusal)
+
+    assert bench.pause() is None
+    assert page.not_before == bench.clock() + timedelta(seconds=wait)
 
 
 # The handler
@@ -419,6 +449,21 @@ def test_the_rates_survive_a_restart(bench: Bench) -> None:
     assert len(bench.send()[0].urls) == 2
 
 
+def test_after_a_restart_the_stricter_of_two_runs_counts(bench: Bench) -> None:
+    bench.worker(max_pages=80)
+    bench.store.create_run("Fast", urls(50), OPTIONS, pages_per_minute=600, pages_at_once=80)
+    bench.store.create_run("Slow", urls(9, start=90), OPTIONS, pages_per_minute=6, pages_at_once=80)
+    assert sum(len(batch.urls) for batch in bench.send()) == 1  # of the fast run
+    bench.clock.advance(seconds=5)
+
+    bench.scheduler = Scheduler(bench.database, bench.clock)
+    bench.scheduler.restore(bench.workers.list_workers())
+
+    assert bench.send() == []
+    bench.clock.advance(seconds=5)
+    assert sum(len(batch.urls) for batch in bench.send()) == 1
+
+
 def test_the_pages_in_work_count(bench: Bench) -> None:
     bench.worker(max_pages=80)
     bench.store.create_run("Run", urls(50), OPTIONS, pages_per_minute=600)
@@ -476,6 +521,72 @@ def test_when_to_look_again(bench: Bench) -> None:
     bench.store.create_run("Paused", urls(1, "c.example"), OPTIONS)
     bench.rest_for_five_seconds("c.example")
     assert next_in() == 5
+
+
+def test_when_a_group_with_tokens_is_full(bench: Bench) -> None:
+    """One group may not send more now, the other one has to wait for its bucket."""
+    one = bench.worker("One", max_pages=80, ip_group="one")
+    two = bench.worker("Two", max_pages=80, ip_group="two")
+    bench.store.create_run("Run", urls(60), OPTIONS, pages_per_minute=6, pages_at_once=2)
+    for worker in (one, one):
+        assert bench.scheduler.round([one], [worker.id]).batches
+        bench.clock.advance(seconds=10)
+    (batch,) = bench.scheduler.round([one, two], [two.id]).batches
+
+    found = bench.scheduler.round([one, two], [one.id, two.id])
+
+    assert found.batches == []
+    assert found.next_at == bench.clock() + timedelta(seconds=10)
+    bench.clock.advance(seconds=10)
+    (batch,) = bench.scheduler.round([one, two], [one.id, two.id]).batches
+    assert batch.worker_id == two.id
+
+
+def test_a_worker_without_a_free_slot_does_not_count_for_the_next_look(bench: Bench) -> None:
+    one = bench.worker("One", max_pages=1, ip_group="one")
+    two = bench.worker("Two", max_pages=80, ip_group="two")
+    bench.store.create_run("Other", urls(1, "other.example"), OPTIONS)
+    assert bench.scheduler.round([one], [one.id]).batches
+    bench.store.create_run("Run", urls(60), OPTIONS, pages_per_minute=6)
+    assert bench.scheduler.round([one, two], [one.id, two.id]).batches
+
+    found = bench.scheduler.round([one, two], [one.id, two.id])
+
+    assert found.next_at == bench.clock() + timedelta(seconds=10)
+
+
+def test_runs_that_cannot_go_on_do_not_make_the_others_slower(bench: Bench) -> None:
+    bench.worker(max_pages=80)
+    for number in range(40):
+        bench.store.create_run("Paused", urls(1, "paused.example", number), OPTIONS)
+    bench.store.create_run("Run", urls(70), OPTIONS, pages_per_minute=6000, pages_at_once=100)
+    with bench.database.write() as session:
+        until = bench.clock() + timedelta(hours=9)
+        session.add(SitePause(host="paused.example", until=until, step=1))
+
+    assert sum(len(batch.urls) for batch in bench.send()) == 70
+
+
+def test_what_is_over_is_removed(bench: Bench) -> None:
+    worker = bench.worker(max_pages=80)
+    bench.store.create_run("Back", urls(2), OPTIONS)
+    (back,) = bench.send()
+    bench.ledger.give_back([back.row_id])
+    (done,) = bench.send()
+    bench.ledger.take_over(done.row_id, [(0, good()), (1, good())], complete=True)
+    bench.store.create_run("Open", urls(2, "other.example"), OPTIONS)
+    (at_work,) = bench.send()
+    now = bench.clock()
+    with bench.database.write() as session:
+        for host, hours in (("old.example", 25), ("recent.example", 23), ("ahead.example", -1)):
+            session.add(SitePause(host=host, until=now - timedelta(hours=hours), step=3))
+
+    assert bench.ledger.tidy() == (1, 1)
+
+    with bench.database.read() as session:
+        assert {row.id for row in session.query(WorkerJob)} == {done.row_id, at_work.row_id}
+        assert {one.host for one in session.query(SitePause)} == {"recent.example", "ahead.example"}
+    assert len(bench.ledger.open_jobs(worker.id)) == 1
 
 
 def test_nothing_is_read_while_no_worker_has_room(bench: Bench) -> None:

@@ -31,6 +31,10 @@ MAX_ANSWER_BYTES = 100_000_000
 TOTAL_SECONDS: float = 180
 _TIMEOUT: Final = httpx.Timeout(30, connect=5)
 _MAX_RETRY_AFTER: Final = 3600.0
+_WAIT_IN_TEXT: Final = re.compile(r"\bretry after ([0-9]{1,9}) s\b", re.IGNORECASE)
+# Bytes; a longer answer is parsed in a thread. The parser itself holds Python's lock (about 4 ms
+# per MB), so this frees the event loop only between its steps.
+_LARGE_ANSWER: Final = 1_000_000
 _USER_AGENT: Final = f"text-extraction-harvester/{version('text-extraction-harvester')}"
 _KINDS: Final[dict[int, WorkerErrorKind]] = {
     401: "unauthorized",
@@ -159,6 +163,15 @@ class PageError(_Answer):
             if isinstance(seconds, int | float) and not isinstance(seconds, bool):
                 return _bounded(seconds)
         return None
+
+    @property
+    def wait_in_text(self) -> float | None:
+        """The wait that the message of a ``rate_limited`` page names: a media platform's refusal
+        has it nowhere else."""
+        if self.code != "rate_limited":
+            return None
+        found = _WAIT_IN_TEXT.search(self.message)
+        return None if found is None else _bounded(float(found[1]))
 
 
 class StructuredValues(_Answer):
@@ -326,10 +339,15 @@ class WorkerClient:
             raise WorkerError("unreachable") from None
         if not response.is_success:
             raise _refusal(response, content, job=job)
+        parse = _Envelope[model].model_validate_json  # type: ignore[valid-type]
         try:
-            return _Envelope[model].model_validate_json(content).data  # type: ignore[valid-type]
+            if len(content) > _LARGE_ANSWER:
+                answer: _Envelope[T] = await asyncio.to_thread(parse, content)
+            else:
+                answer = parse(content)
         except ValidationError:
             raise WorkerError("invalid_answer", status=response.status_code) from None
+        return answer.data
 
 
 async def _read(response: httpx.Response) -> bytes:

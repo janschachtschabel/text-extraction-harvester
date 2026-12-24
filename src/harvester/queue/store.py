@@ -26,6 +26,7 @@ type TaskState = Literal["queued", "sent", "done", "partial", "failed", "cancell
 type WaitReason = Literal[
     "no_worker",  # none is registered or switched on
     "no_contract_worker",  # none that is on has an admin key and unblock mode
+    "no_browser_worker",  # the pages need a browser, and none that could do the rest has one
     "no_ready_worker",  # all that could do it are limited, faulty or unreachable
     "sites_paused",  # every website that has waiting pages asked for a pause
     "retry_wait",  # every waiting page has its next attempt later
@@ -383,6 +384,10 @@ class QueueStore:
         ]
         if not able:
             return "no_contract_worker"
+        if run.options.get("mode") == "browser":
+            able = [one for one in able if one.features.get("browser")]
+            if not able:
+                return "no_browser_worker"
         if all(one.state != "ready" for one in able):
             return "no_ready_worker"
         queued = select(Task.id).where(Task.run_id == run.id, Task.state == "queued").limit(1)

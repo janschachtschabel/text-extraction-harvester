@@ -248,6 +248,21 @@ def test_why_nothing_moves(
     assert view(store, run_id).waits is None
 
 
+def test_why_a_run_for_a_browser_does_not_move(store: QueueStore, workers: WorkerService) -> None:
+    options = OPTIONS.model_copy(update={"mode": "browser"})
+    run_id = store.create_run("Run", urls(1), options)
+    contract = store.create_run("Contract", urls(1), options, contract=True)
+    plain = store.create_run("Plain", urls(1), OPTIONS)
+
+    ready_worker(workers, browser=False)
+    assert view(store, run_id).waits == view(store, contract).waits == "no_browser_worker"
+    assert view(store, plain).waits is None
+    ready_worker(workers, "Two", unblock=False)
+    assert view(store, run_id).waits is None
+    # One could do the contract and another one has a browser, but none has both.
+    assert view(store, contract).waits == "no_browser_worker"
+
+
 def test_the_list_of_tasks(store: QueueStore, database: Database, workers: WorkerService) -> None:
     first = store.create_run("First", urls(120), OPTIONS)
     second = store.create_run("Second", ["https://other.example/100%25_A"], OPTIONS)

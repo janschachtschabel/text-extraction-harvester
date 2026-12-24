@@ -21,6 +21,7 @@ from typing import Final
 
 import structlog
 from sqlalchemy import exists, select
+from sqlalchemy.exc import SQLAlchemyError
 
 from harvester.db import Database, utcnow
 from harvester.queue.ledger import Ledger
@@ -35,6 +36,8 @@ AFTER_BATCHES: Final = 2.0  # seconds until the next round, so that small batche
 AFTER_NOTHING: Final = 0.25  # seconds, so that many events make one round
 RESTART: Final = 5.0  # seconds after a crash; doubled up to the next one
 LONGEST_RESTART: Final = 60.0
+ROUND_AGAIN: Final = 1.0  # seconds, once, after an error of the database such as a lock
+TIDY_EVERY: Final = timedelta(hours=1)
 
 _log = structlog.get_logger(__name__)
 
@@ -156,13 +159,35 @@ class Dispatcher:
             )
             scheduler = Scheduler(self._database, self._now)
             await self._in_thread(lambda: scheduler.restore(self._workers.list_workers()))
+            tidy_at = self._now()
             while True:
-                next_at, pause = await self._round(scheduler)
+                if self._now() >= tidy_at:
+                    await self._tidy()
+                    tidy_at = self._now() + TIDY_EVERY
+                next_at, pause = await self._round_or_again(scheduler)
                 self._healthy = not self._stopping
                 await self._sleep(pause)
-                await self._alarm.wait_until(next_at)
+                await self._alarm.wait_until(tidy_at if next_at is None else min(next_at, tidy_at))
         finally:
             await self._end_loops()
+
+    async def _tidy(self) -> None:
+        try:
+            jobs, pauses = await self._in_thread(self._ledger.tidy)
+        except SQLAlchemyError:  # nothing depends on it, and there is a next time
+            _log.exception("queue_not_tidied")
+        else:
+            _log.info("queue_tidied", jobs=jobs, site_pauses=pauses)
+
+    async def _round_or_again(self, scheduler: Scheduler) -> tuple[datetime | None, float]:
+        """A round that fails has changed nothing, or what the next one finds again."""
+        try:
+            return await self._round(scheduler)
+        except SQLAlchemyError:
+            _log.warning("round_failed", exc_info=True)
+        await self._sleep(ROUND_AGAIN)
+        self._changed_by_user = True  # what the first one may have missed
+        return await self._round(scheduler)
 
     async def _round(self, scheduler: Scheduler) -> tuple[datetime | None, float]:
         """Look at workers and jobs, and send what may go out. Returns when to look again unless
@@ -183,11 +208,16 @@ class Dispatcher:
         ready = {one for one, at in free.items() if at <= now}
         if not ready or self._stopping:
             return min(later, default=None), AFTER_NOTHING
-        result = await self._in_thread(scheduler.round, seen.workers, ready)
-        if self._stopping:  # the next start gives them back
-            return None, AFTER_NOTHING
-        for batch in result.batches:
-            self._loops[batch.worker_id].submit(batch)
+        offers = {one: self._loops[one].offer(now) for one in ready}
+        try:
+            result = await self._in_thread(scheduler.round, seen.workers, ready, offers)
+            if self._stopping:  # the next start gives them back
+                return None, AFTER_NOTHING
+            for batch in result.batches:
+                self._loops[batch.worker_id].submit(batch)
+        finally:
+            for one in ready:
+                self._loops[one].settle()
         times = later if result.next_at is None else [*later, result.next_at]
         return min(times, default=None), AFTER_BATCHES if result.batches else AFTER_NOTHING
 

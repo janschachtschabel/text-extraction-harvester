@@ -8,8 +8,8 @@ follow each other from round to round, so each one has its turn.
 import json
 import math
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from itertools import chain
 from typing import Final
@@ -20,6 +20,7 @@ from sqlalchemy import Integer, String, bindparam, func, select, text, update
 from sqlalchemy.orm import Session
 
 from harvester.db import Database, UtcDateTime
+from harvester.queue.ledger import UNREADABLE
 from harvester.queue.limits import RateBook, SiteGroup, SiteLimit
 from harvester.queue.models import Run, SitePause, Task, WorkerJob
 from harvester.queue.planner import (
@@ -57,16 +58,18 @@ SELECT host FROM site WHERE host IS NOT NULL
 
 # Of each website the retries that are due, then new pages, in their order.
 _PAGES = text("""
-SELECT tasks.id, tasks.host FROM json_each(:hosts) AS site JOIN tasks ON tasks.id IN (
+SELECT tasks.id, tasks.host, tasks.error_code
+FROM json_each(:hosts) AS site JOIN tasks ON tasks.id IN (
     SELECT id FROM tasks WHERE run_id = :run_id AND state = 'queued' AND host = site.value
     AND not_before <= :now ORDER BY not_before LIMIT :most
 )
 UNION ALL
-SELECT tasks.id, tasks.host FROM json_each(:hosts) AS site JOIN tasks ON tasks.id IN (
+SELECT tasks.id, tasks.host, tasks.error_code
+FROM json_each(:hosts) AS site JOIN tasks ON tasks.id IN (
     SELECT id FROM tasks WHERE run_id = :run_id AND state = 'queued' AND host = site.value
     AND not_before IS NULL ORDER BY id LIMIT :most
 )
-""").columns(id=Integer, host=String)
+""").columns(id=Integer, host=String, error_code=String)
 _PAGES = _PAGES.bindparams(bindparam("now", type_=UtcDateTime))
 
 # The strictest limits of the active runs that touch a website. Only runs below the highest
@@ -102,12 +105,33 @@ class Round:
 
 
 @dataclass(frozen=True)
+class Offer:
+    """What a worker can take beside what the database says."""
+
+    requests: int | None = None  # free ones, each for one batch; None: any number
+    closing: int = 0  # closed jobs that still take up a slot, since it has not deleted them yet
+
+
+@dataclass(frozen=True)
 class _Order:
     """An active run as a round needs it."""
 
-    id: int
-    contract: bool
+    run: PlanRun  # without its pages
     limit: SiteLimit
+
+    @property
+    def id(self) -> int:
+        return self.run.id
+
+
+@dataclass(frozen=True)
+class _Sites:
+    """What a round found out about the websites of a run."""
+
+    order: _Order
+    open: list[str]  # those that may get a page now
+    last: str  # the last one looked at
+    unseen: bool  # there are more
 
 
 class Scheduler:
@@ -138,24 +162,34 @@ class Scheduler:
                 .outerjoin(WorkerJob, WorkerJob.id == Task.job_row_id)
                 .where(Task.sent_at >= since)
             ).all()
+            # The strictest limit held for all, whichever run a page is from.
+            limits: dict[str, SiteLimit] = {}
+            for host, _, _, per_minute, at_once in sent:
+                limits[host] = _stricter(limits.get(host), SiteLimit(per_minute, at_once))
+            limits = _tightened(session, limits)
         # A page that went back has lost its worker. It counts for every group: too careful for
         # a few seconds is better than too fast.
         self._book.replay(
-            ((host, group), SiteLimit(per_minute, at_once), sent_at)
-            for host, worker_id, sent_at, per_minute, at_once in sent
+            ((host, group), limits[host], sent_at)
+            for host, worker_id, sent_at, _, _ in sent
             if sent_at is not None
             for group in ({groups[worker_id]} if worker_id in groups else set(groups.values()))
         )
 
-    def round(self, workers: Sequence[WorkerView], ready: Iterable[int]) -> Round:
+    def round(
+        self,
+        workers: Sequence[WorkerView],
+        ready: Iterable[int],
+        offers: Mapping[int, Offer] | None = None,
+    ) -> Round:
         """Plan once and mark the planned pages as sent. ``ready``: the ids of the workers that
-        can take a batch right now."""
+        can take a batch right now; ``offers``: what limits some of them."""
         now = self._now()
         self._rounds += 1
         if self._rounds % 1000 == 0:
             self._book.prune(now)
         with self._database.read() as session:
-            given, next_at = self._read(session, workers, set(ready), now)
+            given, next_at = self._read(session, workers, set(ready), offers or {}, now)
         assignments = plan(given) if given is not None else []
         if not assignments or given is None:
             return Round([], next_at)
@@ -173,16 +207,20 @@ class Scheduler:
     # Reading
 
     def _read(
-        self, session: Session, workers: Sequence[WorkerView], ready: set[int], now: datetime
+        self,
+        session: Session,
+        workers: Sequence[WorkerView],
+        ready: set[int],
+        offers: Mapping[int, Offer],
+        now: datetime,
     ) -> tuple[PlanInput | None, datetime | None]:
         in_work = session.execute(
             select(Task.host, Task.worker_id, func.count())
             .where(Task.state == "sent")
             .group_by(Task.host, Task.worker_id)
         ).all()
-        slots = _slots(session, workers, ready, in_work)
-        room = sum(one.free_pages for one in slots if one.free_jobs > 0)
-        if room <= 0:
+        slots = _slots(session, workers, ready, offers, in_work)
+        if not slots:
             return None, None
         orders = self._orders(session)
         if not orders:
@@ -197,36 +235,52 @@ class Scheduler:
         for host, worker_id, count in in_work:
             if worker_id in groups_of:
                 used[host, groups_of[worker_id]] += count
-        groups = {one.group for one in slots}
 
-        most = max(_LEAST_PAGES, math.ceil(2 * room / len(orders)))
+        def free_at(host: str, limit: SiteLimit, groups: set[str]) -> datetime | None:
+            """When one of the groups may send the website a page; None: not before one of its
+            pages there is done."""
+            return min(
+                (
+                    self._book.next_token((host, group), limit, now)
+                    for group in groups
+                    if used[host, group] < limit.pages_at_once
+                ),
+                default=None,
+            )
+
+        # Only the groups count that have a worker with room for the run: another one may well
+        # have a token, but nobody to use it.
+        groups = {order.id: {one.group for one in slots if order.run.fits(one)} for order in orders}
         times: list[datetime] = list(paused.values())
-        runs: list[PlanRun] = []
+        found: list[_Sites] = []
         for order in orders:
             hosts, unseen = self._sites(session, order.id)
             open_hosts: list[str] = []
             for host in hosts:
-                if len(open_hosts) == most:
-                    unseen = True
-                    break
-                self._after[order.id] = host
-                if host in paused:
-                    continue
-                if any(used[host, group] < order.limit.pages_at_once for group in groups):
-                    free_at = min(
-                        self._book.next_token((host, group), order.limit, now) for group in groups
-                    )
-                    if free_at > now:
-                        times.append(free_at)
-                    else:
-                        open_hosts.append(host)
-            if unseen:
+                at = None if host in paused else free_at(host, order.limit, groups[order.id])
+                if at is not None and at <= now:
+                    open_hosts.append(host)
+                elif at is not None:
+                    times.append(at)
+            found.append(_Sites(order, open_hosts, hosts[-1] if hosts else "", unseen))
+
+        # Runs that cannot get anything now leave their share to the others.
+        room = sum(one.free_pages for one in slots)
+        going = sum(bool(one.open) for one in found)
+        most = max(_LEAST_PAGES, math.ceil(2 * room / max(going, 1)))
+        runs: list[PlanRun] = []
+        for one in found:
+            chosen = one.open[:most]
+            cut = len(one.open) > most
+            self._after[one.order.id] = chosen[-1] if cut else one.last
+            if one.unseen or cut:
                 times.append(now + _SCAN_AGAIN)
-            if open_hosts:
-                pages = _pages(session, order.id, open_hosts, now, most)
-                runs.append(PlanRun(order.id, pages, contract=order.contract))
+            if chosen:
+                pages = _pages(session, one.order.id, chosen, now, most)
+                runs.append(replace(one.order.run, candidates=pages))
 
         limits = _limits(session, orders, runs)
+        all_groups = {one.group for one in slots}
         sites = {
             host: PlanSite(
                 limit,
@@ -236,16 +290,17 @@ class Scheduler:
                         used[host, group],
                         self._book.last_sent((host, group)),
                     )
-                    for group in groups
+                    for group in all_groups
                 },
             )
             for host, limit in limits.items()
         }
-        for host, limit in limits.items():
-            # A stricter run can empty a bucket that looked good to this one.
-            free_at = min(self._book.next_token((host, group), limit, now) for group in groups)
-            if free_at > now:
-                times.append(free_at)
+        for run in runs:
+            for host in {page.host for page in run.candidates}:
+                # A stricter run can empty a bucket that looked good to this one.
+                at = free_at(host, limits[host], groups[run.id])
+                if at is not None and at > now:
+                    times.append(at)
         retry_at = session.scalar(
             select(func.min(Task.not_before)).where(Task.state == "queued", Task.not_before > now)
         )
@@ -259,14 +314,26 @@ class Scheduler:
             select(Task.id).where(Task.run_id == Run.id, Task.state == "queued").limit(1).exists()
         )
         rows = session.execute(
-            select(Run.id, Run.contract, Run.pages_per_minute, Run.pages_at_once)
+            select(
+                Run.id,
+                Run.contract,
+                func.json_extract(Run.options, "$.mode").label("mode"),
+                Run.pages_per_minute,
+                Run.pages_at_once,
+            )
             .where(Run.state == "active", waiting)
             .order_by(Run.id)
         ).all()
         ids = {row.id for row in rows}
         self._served = {one: turn for one, turn in self._served.items() if one in ids}
         self._after = {one: host for one, host in self._after.items() if one in ids}
-        orders = [_Order(one, contract, SiteLimit(a, b)) for one, contract, a, b in rows]
+        orders = [
+            _Order(
+                PlanRun(row.id, (), contract=row.contract, browser=row.mode == "browser"),
+                SiteLimit(row.pages_per_minute, row.pages_at_once),
+            )
+            for row in rows
+        ]
         return sorted(orders, key=lambda one: self._served.get(one.id, 0))
 
     def _sites(self, session: Session, run_id: int) -> tuple[list[str], bool]:
@@ -326,26 +393,36 @@ def _slots(
     session: Session,
     workers: Sequence[WorkerView],
     ready: set[int],
+    offers: Mapping[int, Offer],
     in_work: Iterable[tuple[str, int | None, int]],
 ) -> list[PlanWorker]:
+    """The workers that have room."""
     pages: Counter[int | None] = Counter()
     for _, worker_id, count in in_work:
         pages[worker_id] += count
     jobs = Counter(
         session.scalars(select(WorkerJob.worker_id).where(WorkerJob.closed_at.is_(None)))
     )
-    return [
+
+    def free_jobs(worker_id: int) -> int:
+        offer = offers.get(worker_id, Offer())
+        free = MAX_OPEN_JOBS - jobs[worker_id] - offer.closing
+        return free if offer.requests is None else min(free, offer.requests)
+
+    slots = [
         PlanWorker(
             id=one.id,
             group=one.group,
-            free_pages=max(one.max_pages - pages[one.id], 0),
-            free_jobs=max(MAX_OPEN_JOBS - jobs[one.id], 0),
+            free_pages=one.max_pages - pages[one.id],
+            free_jobs=free_jobs(one.id),
             can_unblock=one.can_unblock,
+            has_browser=one.features.browser,
             batch_pages=min(max(one.limits.batch_max_urls or MAX_BATCH_URLS, 1), MAX_BATCH_URLS),
         )
         for one in workers
         if one.id in ready
     ]
+    return [one for one in slots if one.free_pages > 0 and one.free_jobs > 0]
 
 
 def _options(session: Session, run_ids: set[int]) -> dict[int, ExtractOptions]:
@@ -370,9 +447,10 @@ def _pages(
     each = math.ceil(most / len(hosts))
     given = {"run_id": run_id, "hosts": json.dumps(hosts), "now": now, "most": each}
     pages: dict[str, list[Candidate]] = {host: [] for host in hosts}
-    for task_id, host in session.execute(_PAGES, given):
+    for task_id, host, error_code in session.execute(_PAGES, given):
         if len(pages[host]) < each:
-            pages[host].append(Candidate(task_id, host))
+            alone = error_code == UNREADABLE.code
+            pages[host].append(Candidate(task_id, host, alone=alone))
     return list(chain.from_iterable(pages.values()))
 
 
@@ -385,6 +463,12 @@ def _limits(
     for run in runs:
         for host in {page.host for page in run.candidates}:
             limits[host] = _stricter(limits.get(host), limit_of[run.id])
+    return _tightened(session, limits)
+
+
+def _tightened(session: Session, given: dict[str, SiteLimit]) -> dict[str, SiteLimit]:
+    """The limits of the websites together with those of all active runs that touch them."""
+    limits = dict(given)
     per_minute = max((one.pages_per_minute for one in limits.values()), default=0)
     at_once = max((one.pages_at_once for one in limits.values()), default=0)
     strict = session.scalars(
@@ -394,8 +478,8 @@ def _limits(
         )
     ).all()
     if strict:
-        given = {"hosts": json.dumps(list(limits)), "run_ids": json.dumps(list(strict))}
-        for host, least, once in session.execute(_STRICTEST, given):
+        names = {"hosts": json.dumps(list(limits)), "run_ids": json.dumps(list(strict))}
+        for host, least, once in session.execute(_STRICTEST, names):
             limits[host] = _stricter(limits[host], SiteLimit(least, once))
     return limits
 
