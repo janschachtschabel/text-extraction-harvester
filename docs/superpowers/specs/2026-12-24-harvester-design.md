@@ -105,7 +105,8 @@ Browser ── HTTPS ──> harvester (one container)
   content hash, status since the last run. **Change**: old and new value per field and run.
 
 All users see all sources, runs and records (one team). Only admins manage users, workers, LLM
-profiles and contract mode.
+profiles and contract mode; only they change or delete a source in contract mode or give it a new
+list.
 
 ## 5. Login
 

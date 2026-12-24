@@ -19,7 +19,7 @@ The first usable version: from the address of a website to a downloaded file.
 - Choose pages by ticks in a tree of the website. A tick also counts for pages that are found later;
   pages in new parts wait for a decision.
 - Start the reading with a format and a pace, and see first how long it takes at least. Only admins
-  set the full extraction that needs an agreement with the owners.
+  set the full extraction that needs an agreement with the owners, and change such a source.
 - Look at what was read, page by page, and download it as CSV for Excel, JSON, JSONL or ZIP.
 - A [guide](docs/user-guide/en/sources.md) from the address to the file, in English and German.
 - First setup: the first visitor creates the main admin, within an hour after a start.
