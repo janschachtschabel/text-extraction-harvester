@@ -43,6 +43,7 @@ from harvester.metadata.errors import (
     SetNotFoundError,
 )
 from harvester.metadata.models import MetadataSet, is_set_of, mark_due
+from harvester.previews.paths import PreviewMode
 from harvester.queue.models import Run
 from harvester.queue.store import QueueStore, RunState
 from harvester.records.models import Record
@@ -113,6 +114,8 @@ class SourceDraft:
     contract_note: str | None = None  # needed with ``contract``
     pages_per_minute: int = 60
     pages_at_once: int = 8
+    preview: PreviewMode = "page_or_screenshot"
+    preview_public: bool = True  # screenshots, without a login
 
 
 @dataclass(frozen=True)
@@ -141,6 +144,8 @@ class SourceView:
     fixed_values: Mapping[str, Any]
     selectors: Mapping[str, Mapping[str, Any]]
     import_map: Mapping[str, str]
+    preview: PreviewMode
+    preview_public: bool
 
 
 @dataclass(frozen=True)
@@ -309,6 +314,8 @@ def _checked(draft: SourceDraft) -> dict[str, Any]:
         "contract_note": note if draft.contract else None,
         "pages_per_minute": draft.pages_per_minute,
         "pages_at_once": draft.pages_at_once,
+        "preview": draft.preview,
+        "preview_public": draft.preview_public,
     }
 
 

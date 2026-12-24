@@ -40,6 +40,7 @@ from harvester.metadata.errors import FieldNotFoundError, MetadataValueError, Va
 from harvester.metadata.models import ManualValue, MetadataSet, RecordMetadata, mark_due
 from harvester.metadata.service import MetadataService, Recipe, Tools
 from harvester.metadata.values import read_boolean, read_number
+from harvester.previews.service import want_preview
 from harvester.queue.models import Run, Task
 from harvester.records.models import Record, RecordText
 from harvester.sources.errors import SourceNotFoundError
@@ -143,6 +144,7 @@ def _store(session: Session, page: Page, run_id: int, result: PageResult, now: d
         ).one()
         session.execute(insert(RecordText).values(record_id=record_id, content=content))
         session.execute(insert(RecordMetadata).values(record_id=record_id, state="due"))
+        want_preview(session, record_id, now)
         return
     changes = [update(Record).where(Record.id == known.id).values(values)]
     if not is_same:
@@ -153,6 +155,7 @@ def _store(session: Session, page: Page, run_id: int, result: PageResult, now: d
     before = (known.final_url, known.page_data, known.selected_values)
     if not is_same or before != (data.final_url, page_data, selected):
         mark_due(session, select(Record.id).where(Record.id == known.id))
+    want_preview(session, known.id, now)
 
 
 def _hash(content: str, title: str | None, page_data: Mapping[str, Any]) -> str:

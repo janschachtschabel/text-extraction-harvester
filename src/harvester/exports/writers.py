@@ -2,6 +2,7 @@
 that the size of a source does not matter. It does not close the target."""
 
 import codecs
+import contextlib
 import csv
 import gzip
 import io
@@ -13,6 +14,7 @@ import zipfile
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
+from pathlib import Path
 from typing import Any, BinaryIO, Final, Literal
 
 from harvester.metadata.definition import Label
@@ -39,6 +41,7 @@ class ExportOptions:
     # What a CSV file calls the fields: as people do, in the ``language``, or by their keys.
     headings: Literal["names", "keys"] = "names"
     origin_word: str = "Herkunft"  # in the ``language``, for the headings with names
+    base_url: str = ""  # of this service, before the address of a preview
 
 
 @dataclass(frozen=True)
@@ -77,9 +80,10 @@ class ExportRecord:
     metadata: Mapping[str, Value]
     page: PageFields
     imported: Mapping[str, str]
+    preview: Path | None = None  # the file of the screenshot, which only an archive has
 
 
-_OWN: Final = tuple(ExportRecord.__dataclass_fields__)[:-3]  # up to `metadata`
+_OWN: Final = tuple(ExportRecord.__dataclass_fields__)[:-4]  # up to `metadata`
 
 
 def _own_fields(options: ExportOptions) -> list[str]:
@@ -194,8 +198,9 @@ def _cell(value: Any) -> str | int | float | None:
 def write_zip(
     records: Iterable[ExportRecord], head: ExportHead, target: BinaryIO, options: ExportOptions
 ) -> None:
-    """One file per page, and ``metadata.json`` with everything else. An archive takes one file
-    after the other, so the metadata waits, compressed, until the texts are written."""
+    """One file per page and one per screenshot, and ``metadata.json`` with everything else. An
+    archive takes one file after the other, so the metadata waits, compressed, until these are
+    written."""
     waiting = io.BytesIO()
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
         with gzip.GzipFile(fileobj=waiting, mode="wb", compresslevel=1) as metadata:
@@ -211,12 +216,17 @@ def write_zip(
 def _with_files(
     records: Iterable[ExportRecord], archive: zipfile.ZipFile, options: ExportOptions
 ) -> Iterator[dict[str, Any]]:
-    """The metadata of each record, once its text is in the archive."""
+    """The metadata of each record, once its text and its screenshot are in the archive."""
     fields = _own_fields(ExportOptions(content=False))
     for number, record in enumerate(records, 1):
         entry = _as_dict(record, fields, options)
+        name = "-".join(filter(None, (f"{number:04d}", slug(record.title or ""))))
+        if record.preview is not None:
+            # One that has just been removed or replaced is no reason to give up all.
+            with contextlib.suppress(FileNotFoundError):
+                archive.write(record.preview, f"bilder/{name}.webp", zipfile.ZIP_STORED)
+                entry = {"screenshot_file": f"bilder/{name}.webp"} | entry
         if options.content:
-            name = "-".join(filter(None, (f"{number:04d}", slug(record.title or ""))))
             ending = "md" if record.content_format == "markdown" else "txt"
             entry = {"file": f"texte/{name}.{ending}"} | entry
             text = f"{record.url}\n\n{record.content}"

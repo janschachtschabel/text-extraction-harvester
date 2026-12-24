@@ -1369,6 +1369,66 @@ div.notice {
   white-space: nowrap;
 }
 
+#live-previews form {
+  margin-top: 16px;
+}
+
+.with-picture {
+  display: flex;
+  gap: 12px;
+  align-items: flex-start;
+}
+
+.with-picture > div {
+  min-width: 0;
+}
+
+.picture {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 80px;
+  height: 50px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.picture.none {
+  border-style: dashed;
+}
+
+.picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top;
+}
+
+.picture svg {
+  width: 24px;
+  height: 24px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.screenshot-link {
+  display: inline-block;
+}
+
+.screenshot {
+  display: block;
+  width: 100%;
+  max-width: 320px;
+  height: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-field);
+}
+
 .record {
   display: grid;
   grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);

@@ -23,6 +23,7 @@ import pytest
 import uvicorn
 from fastapi import FastAPI
 from playwright.sync_api import Browser, Page, expect, sync_playwright
+from sqlalchemy import select
 
 from conftest import Clock
 from fakes.llm import FakeLlm
@@ -33,6 +34,7 @@ from harvester.app import create_public_app
 from harvester.db import Database, create_db_engine, utcnow
 from harvester.llm.models import LlmJob
 from harvester.llm.profiles import ProfileData
+from harvester.previews.models import Preview
 from harvester.queue.dispatcher import Dispatcher
 from harvester.queue.store import QueueStore
 from harvester.secrets import SecretBox
@@ -56,6 +58,7 @@ from ui.source_data import (
     page_ids,
     sources_of,
 )
+from ui.test_previews import add_pictures
 
 pytestmark = pytest.mark.browser
 
@@ -862,6 +865,48 @@ def test_the_pages_of_a_source(
         look(page, "remove")
         page.goto(f"{origin}/sources/{source_id + 1}")
         look(page, "source-long-address")
+
+
+@pytest.mark.parametrize("width", [1440, 390, 320])
+def test_the_preview_images(
+    chromium: Browser,
+    school: tuple[FastAPI, str, int],
+    database: Database,
+    clock: Clock,
+    width: int,
+) -> None:
+    app, origin, _ = school
+    source_id = add_website(app, database, name="Mit Bildern", preview="page_or_screenshot")
+    add_pictures(app, database, clock, source_id, count=5, taken=3)
+    app.state.previews.fail(app.state.previews.waiting({}, 1)[0], "timeout", again=False)
+    with database.read() as session:
+        query = select(Preview.record_id).order_by(Preview.record_id)
+        with_picture, *_, with_link = session.scalars(query)
+    app.state.records.set_manual(with_link, "preview:url", "https://img.example/a.png", 1)
+    base = f"{origin}/sources/{source_id}"
+    with browsing(chromium, "de", width) as page:
+        enter(page, app, origin)
+        page.goto(f"{base}/results")
+        page.locator("#previews").scroll_into_view_if_needed()
+        images = page.locator(".picture img")
+        expect(images).to_have_count(3)
+        assert page.evaluate(
+            "Promise.all([...document.images].map(one => (one.loading = 'eager', one.decode())))"
+            ".then(all => all.length)"
+        )
+        look(page, "results-previews")
+        page.goto(f"{base}/results/{with_picture}")
+        assert page.locator("img.screenshot").evaluate("one => one.decode().then(() => 1)")
+        look(page, "record-preview")
+        page.goto(f"{base}/settings")
+        page.locator("#more summary").first.click()
+        look(page, "settings-previews")
+        page.locator("#preview-none").check()
+        page.locator("#preview_public").uncheck()
+        page.locator("main form button").first.click()
+        page.goto(f"{base}/results")
+        page.click("#previews-remove")
+        expect(page.locator("#previews")).to_have_count(0)
 
 
 @pytest.mark.parametrize(

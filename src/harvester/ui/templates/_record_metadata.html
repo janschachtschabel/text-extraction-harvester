@@ -6,7 +6,7 @@
 {% elif one.is_long %}<span class="long-value">{{ texts[0] }}</span>
 {% else %}{{ foreign(texts[0]) }}{% endif %}
 {% endmacro %}
-{% macro foreign(text) %}{% set shown = address(text) %}{% if shown.link %}<a href="{{ shown.link }}" target="_blank" rel="noopener noreferrer">{{ shown.text }}</a>{% else %}{{ text }}{% endif %}{% endmacro %}
+{% macro foreign(text) %}{% if is_picture(text) %}<a class="screenshot-link" href="{{ text }}" target="_blank"><img class="screenshot" src="{{ text }}" alt="{{ t("picture.screenshot") }}" width="800" height="500"></a>{% else %}{% set shown = address(text) %}{% if shown.link %}<a href="{{ shown.link }}" target="_blank" rel="noopener noreferrer">{{ shown.text }}</a>{% else %}{{ text }}{% endif %}{% endif %}{% endmacro %}
 {% macro button(key, text, name, id) %}
 <form method="post" action="{{ path }}/reset"><input type="hidden" name="key" value="{{ key }}"><button class="link" id="{{ id }}">{{ text }}<span class="visually-hidden"> ({{ name }})</span></button></form>
 {% endmacro %}

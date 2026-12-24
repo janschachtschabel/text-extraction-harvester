@@ -12,8 +12,10 @@ from typing import Any, Final
 from harvester.metadata.definition import PageSource
 from harvester.metadata.licenses import read_license
 from harvester.metadata.values import Word
+from harvester.previews.paths import SCREENSHOTS, PreviewMode
 
 _MAX_DEPTH: Final = 5
+_ADDRESS: Final = re.compile(r"https?://\S", re.IGNORECASE)
 # Where the word for an object is, the best one first. `name` and `@id` are of schema.org,
 # `prefLabel` and `id` of the profile for educational resources (AMB).
 _WORDS: Final = ("@value", "name", "prefLabel", "de", "en", "@id", "id", "url")
@@ -38,6 +40,9 @@ class Facts:
     selected: Mapping[str, Any] = field(default_factory=dict)
     fixed: Mapping[str, Any] = field(default_factory=dict)
     answers: Mapping[str, Mapping[str, Mapping[str, Any]]] = field(default_factory=dict)
+    screenshot: str | None = None  # its address on this server
+    # As in `Source`: which of the page's own image and the screenshot counts.
+    preview: PreviewMode = "page"
 
 
 def read(source_name: PageSource, facts: Facts) -> tuple[Any, str] | None:
@@ -52,13 +57,27 @@ def read(source_name: PageSource, facts: Facts) -> tuple[Any, str] | None:
     if source_name == "url":
         return (facts.final_url, "final_url") if facts.final_url else (facts.url, "url")
     if source_name in ("image", "image_origin"):
-        images = _listed(facts.page_data.get("images"))
-        urls = (_text(one.get("url")) for one in images if isinstance(one, dict))
-        url = next(filter(None, urls), None)
-        return (url if source_name == "image" else "page", "images") if url else None
+        image = _image(facts)
+        if image is None:
+            return None
+        url, origin, detail = image
+        return (url if source_name == "image" else origin, detail)
     raw = facts.page_data.get(source_name)
     words = [raw] if isinstance(raw, str) else [one for one in _listed(raw) if _text(one)]
     return (raw if isinstance(raw, str) else words, source_name) if any(words) else None
+
+
+def _image(facts: Facts) -> tuple[str, str, str] | None:
+    """The address of the image, whether it is of the page or a screenshot, and the detail."""
+    if facts.preview == "none":
+        return None
+    images = _listed(facts.page_data.get("images"))
+    urls = [_text(one.get("url")) for one in images if isinstance(one, dict)]
+    shot = facts.screenshot if facts.preview in SCREENSHOTS else None
+    if shot and (facts.preview == "screenshot" or not any(map(_ADDRESS.match, urls))):
+        return shot, "screenshot", "screenshot"
+    url = next(filter(None, urls), None)
+    return (url, "page", "images") if url else None
 
 
 def doubt(source_name: PageSource, facts: Facts) -> str | None:

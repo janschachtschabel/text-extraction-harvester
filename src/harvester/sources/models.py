@@ -17,6 +17,9 @@ class Source(Base):
     __table_args__ = (
         CheckConstraint("kind IN ('website', 'list', 'search')", name="kind"),
         CheckConstraint("scope IN ('host', 'path')", name="scope"),
+        CheckConstraint(
+            "preview IN ('page_or_screenshot', 'screenshot', 'page', 'none')", name="preview"
+        ),
         # The id of a removed row is never used again, so an old tab cannot reach another source.
         {"sqlite_autoincrement": True},
     )
@@ -53,6 +56,12 @@ class Source(Base):
     llm_enabled: Mapped[bool] = mapped_column(default=False, server_default="0")
     llm_profile_id: Mapped[int | None] = mapped_column(ForeignKey("llm_profiles.id"))
     llm_cap: Mapped[Decimal | None] = mapped_column(Usd)  # the most that one job may cost
+    # Where preview images come from. The sources that were there before have "page".
+    preview: Mapped[str] = mapped_column(
+        String, default="page_or_screenshot", server_default="page"
+    )
+    # Whether everybody who has the address of a screenshot sees it.
+    preview_public: Mapped[bool] = mapped_column(default=True, server_default="1")
 
 
 class Page(Base):

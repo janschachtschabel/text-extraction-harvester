@@ -351,6 +351,9 @@ def test_the_migration_to_metadata_keeps_sources_and_records(engine: Engine) -> 
         "SELECT metadata_set_id, extension, fixed_values, selectors, import_map FROM sources"
     ) == [(None, None, "{}", "{}", "{}")]
     assert rows("SELECT selected_values FROM records") == [("{}",)]
+    # An update takes no screenshots by itself.
+    assert rows("SELECT preview, preview_public FROM sources") == [("page", 1)]
+    assert rows("SELECT count(*) FROM previews") == [(0,)]
     assert rows('SELECT record_id, state, "values", notes FROM record_metadata') == [
         (5, "due", "{}", "{}")
     ]

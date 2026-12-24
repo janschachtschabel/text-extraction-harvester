@@ -151,9 +151,9 @@ ersetze ihren Text im Docker Manager durch den [aktuellen](../../../docker-compo
 ## Sicherung
 
 Alle Daten liegen in einem Docker-Volume. Wer das Projekt samt Volume löscht, löscht die Daten. Eine
-Sicherung ist eine einzige Datei, in der alles steckt, außer den Dateien zum Herunterladen: Die
-kannst du jederzeit neu erstellen. Die folgenden Befehle laufen im Ordner des Projekts. Öffne bei
-Hostinger die Webkonsole des VPS und wechsle zuerst dorthin:
+Sicherung ist eine einzige Datei, in der alles steckt, außer den Dateien zum Herunterladen und den
+Bildschirmfotos der Seiten: Beides kannst du jederzeit neu erstellen. Die folgenden Befehle laufen im
+Ordner des Projekts. Öffne bei Hostinger die Webkonsole des VPS und wechsle zuerst dorthin:
 
 ```bash
 cd /docker/text-extraction-harvester
@@ -195,6 +195,9 @@ docker compose up -d --wait
 
 Der Harvester muss dafür angehalten sein, sonst weigert sich der Befehl. Er bewahrt die ersetzten
 Dateien auf und zeigt ihre Namen.
+
+Fehlen danach Vorschaubilder, öffne bei der Quelle „Ergebnisse“ und drücke „Vorschaubilder neu
+erstellen“. Das gilt auch auf einem neuen Server.
 
 ### Auf einem neuen Server weitermachen
 

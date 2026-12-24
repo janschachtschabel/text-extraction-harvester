@@ -31,6 +31,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - A place on the page that you name for a field counts before what the page says itself.
 - Two who change the metadata of a source at the same time hear of each other before one replaces
   what the other has saved.
+- Preview images: a page that names no image gets a screenshot, taken by a worker with a browser after
+  all reading. Choose per source between the page's image, a screenshot, both or none, and whether
+  the screenshots can be seen without logging in. Sources from before keep the page's image alone.
 - The files have the metadata with their origins, as words or as identifiers. The table calls its
   columns like the fields, or by technical names for other programs. A file waits until the
   metadata are computed, at most 10 minutes, and says so.

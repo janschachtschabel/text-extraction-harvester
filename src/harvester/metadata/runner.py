@@ -18,7 +18,7 @@ from threading import Event, Thread
 from typing import Any, Final
 
 import structlog
-from sqlalchemy import bindparam, func, select, update
+from sqlalchemy import and_, bindparam, func, select, update
 from sqlalchemy.orm import Session
 
 from harvester.db import Database
@@ -26,6 +26,8 @@ from harvester.metadata.engine import Computed, compute
 from harvester.metadata.models import ManualValue, RecordMetadata, mark_due
 from harvester.metadata.page_values import Facts
 from harvester.metadata.service import MetadataService, Recipe, Tools
+from harvester.previews.models import Preview
+from harvester.previews.paths import path_of
 from harvester.records.models import Record
 from harvester.records.service import is_stale
 from harvester.sources.errors import SourceNotFoundError
@@ -224,10 +226,12 @@ def _jobs(
             *(Record.id, RecordMetadata.revision, Page.url, Page.extra, Record.final_url),
             *(Record.title, Record.language, Record.page_data, Record.selected_values),
             *(RecordMetadata.keeps_version, RecordMetadata.set_id, RecordMetadata.set_version),
+            Preview.token,
         )
         .select_from(RecordMetadata)
         .join(Record)
         .join(Page)
+        .outerjoin(Preview, and_(Preview.record_id == Record.id, Preview.bytes.is_not(None)))
         .where(RecordMetadata.state == "due", Record.source_id == source_id)
         .order_by(RecordMetadata.record_id)
         .limit(_PORTION)
@@ -254,6 +258,8 @@ def _jobs(
                 key: value for key, value in row.selected_values.items() if key in recipe.selected
             },
             fixed=recipe.fixed_values,
+            screenshot=path_of(row.token) if row.token else None,
+            preview=recipe.preview,
         )
         now = made = recipe.set_id, recipe.set_version
         if row.keeps_version and row.set_id is not None:

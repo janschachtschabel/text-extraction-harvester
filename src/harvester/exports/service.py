@@ -13,14 +13,14 @@ import errno
 import os
 import shutil
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from threading import Event, Thread
 from typing import Any, BinaryIO, Final, Literal
 
 import structlog
-from sqlalchemy import ColumnElement, delete, exists, func, literal, or_, select, true, update
+from sqlalchemy import ColumnElement, and_, delete, exists, func, literal, or_, select, true, update
 from sqlalchemy.orm import Session
 
 from harvester.db import Database
@@ -38,6 +38,8 @@ from harvester.exports.writers import (
 from harvester.metadata.definition import Label, SetDefinition
 from harvester.metadata.engine import Value
 from harvester.metadata.models import MetadataSet, MetadataSetVersion, RecordMetadata, is_set_of
+from harvester.previews.models import Preview
+from harvester.previews.paths import file_of, is_path
 from harvester.queue.models import Run
 from harvester.records.models import Record, RecordText
 from harvester.records.service import TITLE, page_fields
@@ -102,6 +104,7 @@ class ExportService:
     ) -> None:
         self._database = database
         self._folder = data_dir / "exports"
+        self._previews = data_dir / "previews"
         self._now = now
         self._keep = keep
         self._wake = Event()
@@ -306,15 +309,15 @@ class ExportService:
                 columns=_columns(session, wanted),
                 names=_names(session, chosen),
             )
-            records = self._records(session, page_ids, with_text=options.content)
+            records = self._records(session, page_ids, options)
             _WRITERS[export.format](records, head, target, options)
         name = f"{slug(source.name) or 'export'}-{now:%Y-%m-%d}.{export.format}"
         return {"rows": len(page_ids), "outdated": outdated, "file_name": name}
 
     def _records(
-        self, session: Session, page_ids: Sequence[int], *, with_text: bool
+        self, session: Session, page_ids: Sequence[int], options: ExportOptions
     ) -> Iterator[ExportRecord]:
-        content = RecordText.content if with_text else literal("")
+        content = RecordText.content if options.content else literal("")
         found = RecordMetadata
         sets = {
             one.id: one.name for one in session.execute(select(MetadataSet.id, MetadataSet.name))
@@ -325,17 +328,20 @@ class ExportService:
             query = (
                 select(
                     *(Record, TITLE, Page.url, Page.first_seen_at, Page.extra, content),
-                    *(found.values, found.set_id, found.set_version),
+                    *(found.values, found.set_id, found.set_version, Preview.token),
                 )
                 .join_from(Record, Page)
                 .join(found, found.record_id == Record.id)
                 .join(RecordText, RecordText.record_id == Record.id)
+                .outerjoin(
+                    Preview, and_(Preview.record_id == Record.id, Preview.bytes.is_not(None))
+                )
                 .where(Page.id.in_(page_ids[start : start + _CHUNK]))
                 .order_by(Page.id)
                 .execution_options(yield_per=20)  # a text can be large
             )
             for row in session.execute(query):
-                record, title, url, first_seen_at, extra, text, values, set_id, version = row
+                record, title, url, first_seen_at, extra, text, values, set_id, version, token = row
                 if shutil.disk_usage(self._folder).free < _KEEP_FREE:  # a text can be large
                     raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
                 yield ExportRecord(
@@ -352,10 +358,25 @@ class ExportService:
                     language=record.language,
                     word_count=record.word_count,
                     metadata_set=f"{sets[set_id]} v{version}" if set_id in sets else None,
-                    metadata={key: Value.load(one) for key, one in values.items()},
+                    metadata={
+                        key: _with_address(Value.load(one), options.base_url)
+                        for key, one in values.items()
+                    },
                     page=page_fields(record.page_data),
                     imported=extra or {},
+                    preview=file_of(self._previews, token) if token else None,
                 )
+
+
+def _with_address(value: Value, base_url: str) -> Value:
+    """An address on this server as others need it."""
+
+    def whole(one: Any) -> Any:
+        return f"{base_url}{one}" if is_path(one) else one
+
+    if isinstance(value.value, list):
+        return replace(value, value=[whole(one) for one in value.value])
+    return replace(value, value=whole(value.value))
 
 
 def _view(export: Export, source_name: str) -> ExportView:

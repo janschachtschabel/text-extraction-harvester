@@ -101,3 +101,9 @@ def test_a_code_of_a_newer_worker() -> None:
     assert error_text("en", "timeout", "do") == CATALOGUES["en"]["error.timeout.do"]
     assert license_place("en", "json-ld") == CATALOGUES["en"]["license_place.json_ld"]
     assert license_place("en", "brand-new") == "brand-new"
+
+
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_every_error_of_a_preview_has_a_text(language: Language) -> None:
+    for code in ("worker", "no_picture", "file_missing", "internal_error"):
+        assert CATALOGUES[language][f"preview_error.{code}"].endswith(".")

@@ -21,8 +21,14 @@
   <tbody role="rowgroup">
     {% for one in records.items %}
     <tr role="row">
-      <th role="rowheader" scope="row"><a id="record-{{ one.id }}" href="/sources/{{ one.source_id }}/results/{{ one.id }}">{{ one.title or address(one.url).text }}</a>
-        {% if one.title %}<span class="aside-line">{{ address(one.url).text }}</span>{% endif %}</th>
+      <th role="rowheader" scope="row">
+        {% if pictures %}<div class="with-picture">{% set picture = pictures.get(one.id) %}
+        {% if picture and picture.own %}<a class="picture" href="/sources/{{ one.source_id }}/results/{{ one.id }}" tabindex="-1" aria-hidden="true"><img src="{{ picture.own }}" alt="" loading="lazy" width="80" height="50"></a>
+        {% elif picture %}<a class="picture" id="picture-{{ one.id }}" href="{{ picture.link }}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" title="{{ t('picture.of_page') }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9.5h.01"/></svg><span class="visually-hidden">{{ t("picture.of_page") }}</span></a>
+        {% else %}<span class="picture none"></span>{% endif %}<div>{% endif %}
+        <a id="record-{{ one.id }}" href="/sources/{{ one.source_id }}/results/{{ one.id }}">{{ one.title or address(one.url).text }}</a>
+        {% if one.title %}<span class="aside-line">{{ address(one.url).text }}</span>{% endif %}
+        {% if pictures %}</div></div>{% endif %}</th>
       <td role="cell" data-label="{{ t('records.status') }}"><span class="row"><span class="pill {{ 'pill-good' if one.status != 'unchanged' }}">{{ t("record_status." ~ one.status) }}</span>
         {% if one.state == "partial" %}<span class="pill pill-warn">{{ t("record_state.partial") }}</span>{% endif %}
         {% if one.outdated %}<span class="pill pill-off">{{ t("record.old") }}</span>{% endif %}</span></td>

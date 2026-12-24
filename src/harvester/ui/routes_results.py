@@ -1,6 +1,6 @@
 """What was read of a source: the list, a page with its text, and the files to download."""
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Final, get_args
 from urllib.parse import quote, urlencode
@@ -12,10 +12,11 @@ from starlette.responses import FileResponse, Response
 from harvester.exports.service import ExportFormat, ExportNotFoundError, ExportService, ExportView
 from harvester.exports.writers import ExportOptions
 from harvester.metadata.definition import ORIGINS, FieldDef, SetDefinition
-from harvester.metadata.engine import ValueOrigin
+from harvester.metadata.engine import Value, ValueOrigin, role_of
 from harvester.metadata.errors import MetadataValueError
 from harvester.metadata.runner import MetadataRunner
 from harvester.metadata.vocabulary import Matcher, Vocabulary
+from harvester.previews.paths import is_path
 from harvester.records.service import (
     RecordFilter,
     RecordNotFoundError,
@@ -36,7 +37,8 @@ from harvester.ui.forms import (
 from harvester.ui.i18n import translate
 from harvester.ui.metadata_words import metadata_of
 from harvester.ui.record_metadata import shown_metadata, value_texts
-from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other
+from harvester.ui.routes_previews import preview_values, previews_of
+from harvester.ui.session import CurrentUser, base_url, for_live_part, language_of, see_other
 from harvester.ui.source_page import (
     head_values,
     metadata_news,
@@ -44,7 +46,7 @@ from harvester.ui.source_page import (
     source_page,
     sources_of,
 )
-from harvester.ui.templating import render
+from harvester.ui.templating import address_of, render
 from harvester.ui.value_inputs import problem_text, raw_of
 
 router = APIRouter()
@@ -156,8 +158,39 @@ class Cell:
     origin: ValueOrigin | None  # None: there is no value
 
 
+@dataclass(frozen=True)
+class RowPicture:
+    """What stands beside a page in the list."""
+
+    own: str | None = None  # a screenshot of ours
+    link: str | None = None  # an image elsewhere, which the browser of the reader does not load
+
+
+type _Known = Mapping[int, Mapping[str, Value]]
+
+
+def _pictures(
+    request: Request, rows: Sequence[RecordRow], fields: Iterable[FieldDef], known: _Known
+) -> dict[int, RowPicture]:
+    """The picture of each record that has one: the value of the field for it, or else the
+    screenshot, if the set has no such field."""
+    key = next((one.key for one in fields if role_of(one) == "image"), None)
+    if key is None:
+        own = previews_of(request).pictures([one.id for one in rows])
+        return {record_id: RowPicture(own=path) for record_id, path in own.items()}
+    found = {}
+    for one in rows:
+        value = known[one.id][key].value if key in known.get(one.id, {}) else None
+        text = str((value[0] if value else None) if isinstance(value, list) else value)
+        if is_path(text):
+            found[one.id] = RowPicture(own=text)
+        elif link := address_of(text).link:
+            found[one.id] = RowPicture(link=link)
+    return found
+
+
 def _cells(
-    request: Request, rows: Sequence[RecordRow], columns: Sequence[FieldDef]
+    request: Request, rows: Sequence[RecordRow], columns: Sequence[FieldDef], known: _Known
 ) -> dict[int, list[Cell]]:
     """The chosen columns of each record."""
     if not columns:
@@ -165,7 +198,6 @@ def _cells(
     language = language_of(request)
     lists = metadata_of(request).vocabularies_for(SetDefinition(fields=tuple(columns)))
     matchers = {key: Matcher(one) for key, one in lists.items()}
-    known = records_of(request).values([one.id for one in rows])
 
     def cell(record_id: int, field: FieldDef) -> Cell:
         value = known.get(record_id, {}).get(field.key)
@@ -183,6 +215,7 @@ def _record_values(
     records = records_of(request).records(query.source_id, query.filter, query.page)
     card = sources_of(request).card(query.source_id)
     columns = [fields[key] for key in query.columns]
+    known = records_of(request).values([one.id for one in records.items])
     unknown = ""  # a word that a closed list does not have, so no page can have it
     if query.value and not records.total:
         vocabulary = _vocabulary_of(request, fields[query.field])
@@ -194,7 +227,8 @@ def _record_values(
         "query": replace(query, page=records.page),
         "reading": card.last_run is not None and card.last_run.state == "active",
         "columns": columns,
-        "cells": _cells(request, records.items, columns),
+        "cells": _cells(request, records.items, columns, known),
+        "pictures": _pictures(request, records.items, fields.values(), known),
         "unknown": unknown,
     }
 
@@ -216,6 +250,7 @@ def _results_page(request: Request, source_id: int, problem: Problem | None = No
     fields = {one.key: one for group in groups for one in group.fields}
     query = _query(request, source_id, fields)
     values |= _record_values(request, query, fields) | _file_values(request, source_id)
+    values |= preview_values(request, values["source"])
     values |= {
         "formats": FORMATS,
         "statuses": STATUSES,
@@ -381,6 +416,7 @@ def order_file(request: Request, user: CurrentUser, source_id: RowId, form: Sent
         origins=form["origins"] == "on",
         headings="keys" if form["headings"] == "keys" else "names",
         origin_word=translate(language_of(request), "files.origin_word"),
+        base_url=base_url(request),
     )
     exports_of(request).begin(source_id, format_, options, user.id)
     return see_other(f"/sources/{source_id}/results#files")

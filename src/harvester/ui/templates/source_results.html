@@ -130,6 +130,14 @@
   {% include "_records.html" %}
   </div>
 </section>
+{% if previews.shown %}
+<section class="card" id="previews" aria-labelledby="previews-title">
+  <h2 id="previews-title">{{ t("previews.title") }}</h2>
+  <div class="live" id="live-previews" tabindex="-1" data-live>
+  {% include "_previews.html" %}
+  </div>
+</section>
+{% endif %}
 {% else %}
 <section class="card">
   <h2>{{ t("records.none_title") }}</h2>

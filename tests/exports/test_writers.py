@@ -7,6 +7,7 @@ import zipfile
 from collections.abc import Callable, Iterable
 from dataclasses import replace
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any, BinaryIO, Final
 
 import pytest
@@ -362,3 +363,19 @@ def test_zip_names_are_safe_and_unique() -> None:
 )
 def test_slug(text: str, expected: str) -> None:
     assert slug(text) == expected
+
+
+def test_an_archive_has_the_screenshots(tmp_path: Path) -> None:
+    picture = tmp_path / "x.webp"
+    picture.write_bytes(b"a picture")
+    records = [
+        replace(RECORD, preview=picture),
+        replace(RECORD, preview=tmp_path / "gone.webp"),
+        RECORD,
+    ]
+    with zipfile.ZipFile(io.BytesIO(written(write_zip, records, content=False))) as archive:
+        assert archive.namelist() == ["bilder/0001-brueche.webp", "metadata.json"]
+        assert archive.read("bilder/0001-brueche.webp") == b"a picture"
+        found = json.loads(archive.read("metadata.json"))["records"]
+    assert [one.get("screenshot_file") for one in found] == ["bilder/0001-brueche.webp", None, None]
+    assert list(json.loads(written(write_jsonl, records[:1]))) == JSON_KEYS

@@ -3,9 +3,10 @@
 Every template gets ``t`` and ``tn`` (texts), ``when`` (a moment), ``num``, ``size`` (of a file),
 ``usd`` (an amount of money),
 ``error`` (what a page failed with), ``warning`` (of a worker), ``address`` (a foreign address as it
-can be shown), ``lang``, ``user`` (None before the login), ``navigation``, ``here`` (the page to
-come back to) and ``problem`` (what is wrong with the form that was sent, or None). A page may set
-``return_to`` when ``here`` is not enough, since it lacks the query.
+can be shown), ``is_picture`` (whether a text is the address of a screenshot here), ``lang``,
+``user`` (None before the login), ``navigation``, ``here`` (the page to come back to) and
+``problem`` (what is wrong with the form that was sent, or None). A page may set ``return_to`` when
+``here`` is not enough, since it lacks the query.
 """
 
 from collections.abc import Mapping
@@ -23,6 +24,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, Response
 
 from harvester.accounts.service import Language, UserView
+from harvester.previews.paths import is_path
 from harvester.ui.forms import Problem
 from harvester.ui.i18n import CATALOGUES, LANGUAGES, format_number, translate, translate_count
 from harvester.ui.session import language_of, page_path, visitor
@@ -189,6 +191,7 @@ def render(
         "address": address_of,
         "size": partial(size_text, language),
         "usd": partial(usd_text, language),
+        "is_picture": is_path,
         "warning": partial(warning_text, language),
         "license_place": partial(license_place, language),
         "lang": language,

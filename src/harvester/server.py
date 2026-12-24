@@ -7,10 +7,10 @@ the secret key before a port opens. ``/ready``
 1. ``/ready`` turns 503 at once, while both servers keep serving for ``SHUTDOWN_DRAIN_SECONDS``
    (a second signal ends this wait early);
 2. the public server stops accepting connections and gives requests in flight
-   ``GRACEFUL_SHUTDOWN_SECONDS`` to finish; at the same time the discoveries stop (some 2 s at
-   most) and then the dispatcher of the queue (at most 8 s), and the jobs at the workers are taken
-   up again at the next start. An export in work is broken off and begins again at the next start,
-   and metadata that wait to be computed go on waiting;
+   ``GRACEFUL_SHUTDOWN_SECONDS`` to finish; at the same time the discoveries and the
+   previews stop (some 2 s at most) and then the dispatcher of the queue (at most 8 s), and the
+   jobs at the workers are taken up again at the next start. An export in work is broken off and
+   begins again at the next start, and metadata that wait to be computed go on waiting;
 3. the internal server stops, so ``/health`` and ``/metrics`` answer until the end.
 
 The compose files give this 30 s (``stop_grace_period``) before Docker kills the container; a
@@ -43,6 +43,7 @@ from harvester.internal import Readiness, create_internal_app
 from harvester.llm import profiles as llm_profiles
 from harvester.logging import configure_logging
 from harvester.metadata.runner import MetadataRunner
+from harvester.previews.runner import PreviewRunner
 from harvester.queue.dispatcher import Dispatcher
 from harvester.secrets import SecretBox, SecretKeyError
 from harvester.settings import ConfigError, Settings, load_settings
@@ -103,14 +104,15 @@ async def _serve(
     readiness: Readiness,
     dispatcher: Dispatcher,
     discoveries: DiscoveryService,
+    previews: PreviewRunner,
     *,
     drain_seconds: float,
 ) -> None:
-    """Run both servers, the dispatcher and the discoveries until a signal, then shut down in the
+    """Run both servers, the dispatcher and what needs it until a signal, then shut down in the
     order the module describes."""
 
     async def stop_work() -> None:
-        await discoveries.stop()  # it needs the dispatcher
+        await asyncio.gather(discoveries.stop(), previews.stop())  # they need the dispatcher
         await dispatcher.stop()
 
     loop = asyncio.get_running_loop()
@@ -126,6 +128,7 @@ async def _serve(
         loop.add_signal_handler(sig, on_signal)
     dispatcher.start()
     discoveries.start()
+    previews.start()
     public_task = asyncio.create_task(public.serve())
     internal_task = asyncio.create_task(internal.serve())
     waiting = asyncio.create_task(asked.wait())
@@ -178,6 +181,7 @@ async def _run(settings: Settings, database: Database, secrets: SecretBox) -> No
             readiness,
             dispatcher,
             app.state.discoveries,
+            app.state.preview_runner,
             drain_seconds=settings.shutdown_drain_seconds,
         )
     finally:

@@ -13,6 +13,7 @@ from harvester.metadata.definition import FieldDef, SetDefinition
 from harvester.metadata.engine import Value, role_of
 from harvester.metadata.values import number_text
 from harvester.metadata.vocabulary import Matcher
+from harvester.previews.paths import is_path
 from harvester.records.service import FieldView, ManualView, RecordView
 from harvester.ui.i18n import CATALOGUES, translate
 from harvester.ui.metadata_words import metadata_of, set_name
@@ -28,9 +29,15 @@ _LRMI: Final = frozenset(
 
 
 def value_texts(
-    language: Language, field: FieldDef, value: Any, matchers: Mapping[str, Matcher]
+    language: Language,
+    field: FieldDef,
+    value: Any,
+    matchers: Mapping[str, Matcher],
+    *,
+    pictures: bool = False,
 ) -> list[str]:
-    """Each value in words; an object is one text with its parts."""
+    """Each value in words; an object is one text with its parts. ``pictures``: leave the address
+    of a screenshot, for a place that shows it."""
     if value is None:
         return []
     texts = []
@@ -47,6 +54,8 @@ def value_texts(
                     if key in parts
                 )
             )
+        elif is_path(one) and not pictures:
+            texts.append(translate(language, "picture.screenshot"))
         elif isinstance(one, float):
             texts.append(number_text(one))
         else:
@@ -139,7 +148,7 @@ def shown_metadata(
             field.key,
             field.label.get(language),
             field.required,
-            value_texts(language, field, value.value if value else None, matchers),
+            value_texts(language, field, value.value if value else None, matchers, pictures=True),
             field.multiple,
             field.type == "long_text",
             value.origin if value else None,

@@ -15,6 +15,13 @@
   {{ field("languages", t("reading.languages"), problem, value=form["languages"], hint=t("reading.languages_hint"), required=false) }}
   {{ field("pages_per_minute", t("reading.per_minute"), problem, value=form["pages_per_minute"], hint=t("reading.per_minute_hint", most=num(limits.most_per_minute)), required=false) }}
   {{ field("pages_at_once", t("reading.at_once"), problem, value=form["pages_at_once"], hint=t("reading.at_once_hint", most=num(limits.most_at_once)), required=false) }}
+  {{ radios("preview", t("reading.preview"), [
+    ("page_or_screenshot", t("reading.preview.page_or_screenshot"), t("reading.preview.page_or_screenshot_hint")),
+    ("screenshot", t("reading.preview.screenshot"), t("reading.preview.screenshot_hint")),
+    ("page", t("reading.preview.page"), t("reading.preview.page_hint")),
+    ("none", t("reading.preview.none"), ""),
+  ], form["preview"]) }}
+  {{ checkbox("preview_public", t("reading.preview_public"), form["preview_public"] == "on", t("reading.preview_public_hint")) }}
   {% if user.role == "admin" %}
   {{ checkbox("contract", t("reading.contract"), form["contract"] == "on", t("reading.contract_hint")) }}
   {{ text_area("contract_note", t("reading.contract_note"), problem, value=form["contract_note"], hint=t("reading.contract_note_hint"), rows=3) }}

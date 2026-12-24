@@ -79,6 +79,27 @@ longer, the file is made all the same, and beside it you see how many pages were
 A table for Excel is safe to open only with the separator that you have chosen under "More settings".
 Only then is it certain that Excel runs nothing from foreign pages as a formula.
 
+## Preview images
+
+Many pages name an image that goes with them. If a page names none, a worker takes a screenshot of it.
+For this it opens the page once more, as soon as there is nothing to read. You choose what you want at
+the start or in the settings of the source, under "More settings":
+
+- The page's own image, or else a screenshot: chosen already for new sources.
+- Always a screenshot: every page is opened twice, so this takes longer.
+- Only the page's own image: pages without one stay without.
+- None.
+
+Under "Results" the list has small images. The image of a page is on somebody else's website, so there
+you only see a symbol that leads to it. At the very bottom you see how much space the screenshots take
+and whether any are missing. "Create preview images again" takes the missing ones, for example when you
+have changed the setting after reading. If you do not want any more, you can also delete the old ones
+there.
+
+Your files have the address of the image. Anybody who knows the address of a screenshot can open it. If
+you do not want that, clear the box "Screenshots can be seen without logging in". The ZIP file has the
+screenshots themselves.
+
 ## Read a list
 
 If you already have the addresses, you need no search.

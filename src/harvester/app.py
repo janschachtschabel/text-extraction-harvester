@@ -11,6 +11,8 @@ from harvester.exports.service import ExportService
 from harvester.llm.profiles import ProfileService
 from harvester.metadata.runner import MetadataRunner
 from harvester.metadata.service import MetadataService
+from harvester.previews.runner import PreviewRunner
+from harvester.previews.service import PreviewService
 from harvester.queue.dispatcher import Dispatcher
 from harvester.queue.store import QueueStore
 from harvester.records.service import RecordService, store_result
@@ -52,13 +54,20 @@ def create_public_app(
     )
     workers = app.state.workers = WorkerService(database, secrets, now)
     queue = app.state.queue = QueueStore(database, now)
-    # The server starts and stops the dispatcher, the discoveries, the exports and the runner of the
-    # metadata. Where they do not run, work only waits.
+    # The server starts and stops the dispatcher, the discoveries, the exports, and the runners of
+    # the metadata and of the previews. Where they do not run, work only waits.
     dispatcher = app.state.dispatcher = Dispatcher(database, workers, queue, store_result, now=now)
     exports = app.state.exports = ExportService(
         database, settings.data_dir, now, keep=timedelta(days=settings.export_days)
     )
-    sources = app.state.sources = SourceService(database, now, queue=queue, on_removed=exports.wake)
+    previews = app.state.previews = PreviewService(database, settings.data_dir, now)
+    preview_runner = app.state.preview_runner = PreviewRunner(previews, dispatcher, now=now)
+
+    def tidy_files() -> None:
+        exports.wake()
+        preview_runner.sweep_soon()
+
+    sources = app.state.sources = SourceService(database, now, queue=queue, on_removed=tidy_files)
     metadata = app.state.metadata = MetadataService(database, now)
     metadata.sync_builtin()
     app.state.llm_profiles = ProfileService(database, secrets, now)

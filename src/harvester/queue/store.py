@@ -166,7 +166,7 @@ class WorkerStats:
     last_error_at: datetime | None = field(default=None)
 
 
-def _site_of(url: str) -> str | None:
+def site_of(url: str) -> str | None:
     """The host of an address that a worker can read, else None."""
     if len(url) > MAX_URL_LENGTH or not url.isprintable():
         return None
@@ -251,7 +251,7 @@ class QueueStore:
             pages.setdefault(url.strip(), page_id)
         rows: list[dict[str, Any]] = []
         for position, (url, page_id) in enumerate(pages.items()):
-            host = _site_of(url)
+            host = site_of(url)
             rows.append(
                 {
                     "position": position,

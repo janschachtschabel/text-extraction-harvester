@@ -11,6 +11,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from harvester.accounts.service import UserView
+from harvester.previews.paths import PreviewMode
 from harvester.sources.errors import (
     AdminNeededError,
     FileError,
@@ -91,6 +92,7 @@ _CHOICES: Final[dict[str, tuple[str, ...]]] = {
     "mode": ("auto", "fast", "browser"),
     "format": get_args(Format.__value__),
     "scope": get_args(Scope.__value__),
+    "preview": get_args(PreviewMode.__value__),
 }
 assert set(_CHOICES["mode"]) == set(get_args(Mode.__value__))  # noqa: S101 - in our order
 _FULL: Final = 507  # the status when the disk is
@@ -368,6 +370,8 @@ def _form_of(source: SourceView) -> Form:
         pages_at_once=str(source.pages_at_once),
         contract="on" if source.contract else "",
         contract_note=source.contract_note or "",
+        preview=source.preview,
+        preview_public="on" if source.preview_public else "",
         which="unread",
     )
 
@@ -383,6 +387,10 @@ def _changed(draft: SourceDraft, form: Form, *names: str) -> SourceDraft | None:
     if any(form[name] not in _CHOICES[name] for name in names if name in _CHOICES):
         return None
     values: dict[str, Any] = {}
+    if form["preview"]:  # a form from before an update has neither field
+        if form["preview"] not in _CHOICES["preview"]:
+            return None
+        values = {"preview": form["preview"], "preview_public": form["preview_public"] == "on"}
     for name in names:
         if name in ("max_pages", "depth", "pages_per_minute", "pages_at_once"):
             values[name] = _number(form, name)

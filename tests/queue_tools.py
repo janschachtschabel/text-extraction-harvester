@@ -153,7 +153,7 @@ class SimulatedTime:
     @contextlib.asynccontextmanager
     async def running(self) -> AsyncIterator[None]:
         loop: Any = asyncio.get_running_loop()
-        in_thread, send = loop.run_in_executor, WorkerClient._send
+        in_thread, send = loop.run_in_executor, WorkerClient._exchange
 
         def counted(*given: Any) -> Any:
             self._at_work += 1
@@ -169,14 +169,14 @@ class SimulatedTime:
                 self._done()
 
         loop.run_in_executor = counted
-        WorkerClient._send = sending  # type: ignore[method-assign]
+        WorkerClient._exchange = sending  # type: ignore[method-assign]
         jumps = asyncio.create_task(self._jump(loop))
         try:
             yield
         finally:
             jumps.cancel()
             loop.run_in_executor = in_thread
-            WorkerClient._send = send  # type: ignore[method-assign]
+            WorkerClient._exchange = send  # type: ignore[method-assign]
 
     def _done(self, _: object = None) -> None:
         self._at_work -= 1

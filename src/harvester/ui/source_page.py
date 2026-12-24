@@ -158,6 +158,21 @@ def source_page(
     return render(request, "source.html", part=part, problem=problem, **values)
 
 
+def able_workers(
+    request: Request, *, browser: bool, contract: bool
+) -> tuple[list[WorkerView], WaitReason | None]:
+    """The workers that can read such pages, or why there is none."""
+    able = [one for one in workers_of(request).list_workers() if one.enabled]
+    missing: WaitReason | None = None if able else "no_worker"
+    if contract and able:
+        able = [one for one in able if one.version is None or one.can_unblock]
+        missing = None if able else "no_contract_worker"
+    if browser and able:
+        able = [one for one in able if one.version is None or one.features.browser]
+        missing = None if able else "no_browser_worker"
+    return able, missing
+
+
 # How long reading takes
 
 
@@ -181,14 +196,7 @@ def estimate(
     """The least time for ``pages`` of the selected ones. A website gets so many pages per
     minute from every address in the internet, so the website with the most pages decides, unless
     the workers allow too few requests for all of them."""
-    able = [one for one in workers_of(request).list_workers() if one.enabled]
-    missing: WaitReason | None = None if able else "no_worker"
-    if contract and able:
-        able = [one for one in able if one.version is None or one.can_unblock]
-        missing = None if able else "no_contract_worker"
-    if browser and able:
-        able = [one for one in able if one.version is None or one.features.browser]
-        missing = None if able else "no_browser_worker"
+    able, missing = able_workers(request, browser=browser, contract=contract)
     groups = len({one.group for one in able}) or 1
     rows = sources_of(request).tree(card.source.id)
     websites = sum(row.more or 1 for row in rows) or 1

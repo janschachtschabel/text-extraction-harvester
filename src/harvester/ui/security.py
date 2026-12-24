@@ -21,6 +21,7 @@ MAX_BODY_BYTES: Final = 64 * 1024
 _UPLOADS: Final = re.compile(r"/sources/([0-9]+/)?upload")  # a file, and the form around it
 _METADATA_UPLOADS: Final = re.compile(r"/metadata/(lists/([0-9]+/)?)?upload")
 STATIC_PREFIX: Final = "/static/"
+PREVIEWS_PREFIX: Final = "/previews/"
 
 # No Cross-Origin-Opener-Policy: over plain HTTP by IP address browsers ignore it and complain.
 _HEADERS: Final = {
@@ -70,6 +71,11 @@ def _host_and_port(netloc: str, scheme: str | None) -> tuple[str, int | None] | 
         return None
     defaults = _DEFAULT_PORTS.values() if scheme is None else (_DEFAULT_PORTS[scheme],)
     return parts.hostname, None if port in defaults else port
+
+
+def is_host(netloc: str) -> bool:
+    """Whether a ``Host`` header is a plain host, perhaps with a port."""
+    return netloc.isprintable() and " " not in netloc and _host_and_port(netloc, None) is not None
 
 
 def same_origin(origin: str, host: str | None) -> bool:
@@ -146,6 +152,7 @@ class SecurityMiddleware:
             await self.app(scope, receive, send)
             return
         static = scope["path"].startswith(STATIC_PREFIX)
+        preview = scope["path"].startswith(PREVIEWS_PREFIX)
         started = False
 
         async def send_with_headers(message: Message) -> None:
@@ -154,8 +161,13 @@ class SecurityMiddleware:
                 started = True
                 headers = MutableHeaders(scope=message)
                 headers.update(_HEADERS)
-                cacheable = static and message["status"] in (200, 206, 304)
-                headers["cache-control"] = "no-cache" if cacheable else "no-store"
+                is_file = message["status"] in (200, 206, 304)
+                if preview and is_file:  # its route has said how long it may be kept
+                    if headers.get("cache-control", "").startswith("public"):
+                        # Other pages may show it, such as those made of an export.
+                        headers["cross-origin-resource-policy"] = "cross-origin"
+                else:
+                    headers["cache-control"] = "no-cache" if static and is_file else "no-store"
             await send(message)
 
         async def refuse(status: int, reason: str | None = None) -> None:

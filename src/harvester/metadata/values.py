@@ -13,6 +13,7 @@ from typing import Any, Final, Self
 from harvester.metadata.definition import FieldDef
 from harvester.metadata.patterns import fits
 from harvester.metadata.vocabulary import Matcher
+from harvester.previews.paths import is_path
 from harvester.sources.urls import clean_url
 
 _MAX_NOTE: Final = 500
@@ -267,6 +268,8 @@ def _time(text: str) -> str | None:
 
 
 def _url(text: str) -> str | None:
+    if is_path(text):  # the exports put the name of this server before it
+        return text
     whole = re.fullmatch(r"https?://\S+", text, re.IGNORECASE)
     return text if whole and clean_url(text) else None
 

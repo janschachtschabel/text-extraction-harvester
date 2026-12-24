@@ -148,9 +148,9 @@ Docker Manager with the [current one](../../../docker-compose.yml).
 ## Backup
 
 All data is in one Docker volume. Deleting the project with its volume deletes the data. A backup is
-one file with everything in it, except for the files built for downloads: you can build these again
-at any time. The commands below run in the folder of the project. At Hostinger, open the web console
-of the VPS and go there first:
+one file with everything in it, except for the files built for downloads and the screenshots of the
+pages: you can create both again at any time. The commands below run in the folder of the project. At
+Hostinger, open the web console of the VPS and go there first:
 
 ```bash
 cd /docker/text-extraction-harvester
@@ -192,6 +192,9 @@ docker compose up -d --wait
 
 The harvester has to be stopped for this, else the command refuses. It keeps the replaced files and
 shows their names.
+
+If preview images are missing then, open "Results" at the source and press "Create preview images
+again". This is the same on a new server.
 
 ### Move to a new server
 

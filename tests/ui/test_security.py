@@ -287,7 +287,11 @@ def test_a_path_without_a_slash(app: FastAPI, anna: TestClient, method: str, pat
 
 # Who may open what
 
-PUBLIC: Final = {"/setup", "/login", "/logout", "/language", "/static"}
+# A preview asks for itself, see `test_previews.py`.
+PUBLIC: Final = {
+    *("/setup", "/login", "/logout", "/language", "/static"),
+    "/previews/{name}.webp",
+}
 
 
 def _calls(dependant: Dependant) -> Iterator[object]:
