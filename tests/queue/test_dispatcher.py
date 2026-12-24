@@ -728,6 +728,7 @@ def test_stop_ends_in_time_with_batches_open(harness: Harness) -> None:
     run(test)
 
 
+@pytest.mark.xdist_group("measured")
 def test_stop_does_not_wait_for_a_silent_worker(harness: Harness) -> None:
     async def test() -> None:
         async def never(_: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:

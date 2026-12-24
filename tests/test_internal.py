@@ -77,6 +77,7 @@ def test_ready_does_not_wait_long_for_the_database(
     assert client.get("/ready").status_code == 200
 
 
+@pytest.mark.xdist_group("measured")
 def test_ready_while_a_write_takes_long(database: Database) -> None:
     """Readers do not wait for the write lock, also when other writers already do."""
     readiness = Readiness()

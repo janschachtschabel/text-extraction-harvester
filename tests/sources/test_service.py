@@ -853,6 +853,7 @@ def test_start_run(sources: SourceService, database: Database, clock: Clock) -> 
 # Size
 
 
+@pytest.mark.xdist_group("measured")
 @pytest.mark.parametrize("shape", ["flat", "deep"])
 def test_a_large_source(sources: SourceService, shape: str) -> None:
     def path(n: int) -> str:

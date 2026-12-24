@@ -11,6 +11,7 @@ from queue_tools import OPTIONS, START, Harness, urls
 PAGES = 150
 
 
+@pytest.mark.xdist_group("measured")
 @pytest.mark.parametrize(("latency", "rate_limit"), [(1, 60), (3, 60), (1, None)])
 def test_a_website_is_read_with_the_speed_that_was_asked_for(
     database: Database, secrets: SecretBox, latency: float, rate_limit: int | None

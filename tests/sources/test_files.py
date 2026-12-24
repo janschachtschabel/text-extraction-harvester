@@ -223,6 +223,7 @@ def test_the_size_of_everything_else(monkeypatch: pytest.MonkeyPatch) -> None:
     assert problem("a.xlsx", content) == "too_large"
 
 
+@pytest.mark.xdist_group("measured")
 def test_a_zip_bomb() -> None:
     target = io.BytesIO()
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -291,6 +292,7 @@ def with_sheet(xml: str) -> bytes:
     return changed(xlsx([[A]]), "xl/worksheets/sheet1.xml", xml.encode())
 
 
+@pytest.mark.xdist_group("measured")
 def test_a_sheet_that_lies_about_its_size() -> None:
     row = f'<row r="1">{CELL.format(row=1, text=A)}</row>'
     data = f'<dimension ref="A1:XFD1048576"/><sheetData>{row}</sheetData>'
@@ -385,6 +387,7 @@ def test_a_long_shared_string() -> None:
     assert read_table("a.xlsx", with_strings(unused, cell)).rows == [["a", A]]
 
 
+@pytest.mark.xdist_group("measured")
 @pytest.mark.parametrize(
     ("strings", "cells"),
     [
@@ -429,6 +432,7 @@ def test_the_bounds_of_an_excel_file(monkeypatch: pytest.MonkeyPatch) -> None:
     assert problem("a.xlsx", with_strings("<si/>", "")) == "too_large"
 
 
+@pytest.mark.xdist_group("measured")
 def test_a_large_normal_excel_file() -> None:
     """100,000 rows and 10 columns."""
     book = Workbook(write_only=True)

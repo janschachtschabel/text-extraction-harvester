@@ -11,6 +11,8 @@ from pathlib import Path
 from threading import Event
 from urllib.parse import urlencode
 
+import pytest
+
 from processes import environment, running, status_of, wait_for
 
 PARALLEL = 100
@@ -58,6 +60,7 @@ def seconds_for(port: str, path: str) -> float:
     return time.monotonic() - started
 
 
+@pytest.mark.xdist_group("measured")
 def test_a_login_flood_stalls_neither_the_probe_nor_the_pages(tmp_path: Path) -> None:
     env = environment(DATA_DIR=str(tmp_path / "data"))
     with (tmp_path / "log").open("w") as log, running(env, log):

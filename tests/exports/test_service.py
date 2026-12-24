@@ -529,6 +529,7 @@ print(peak() - before)
 """
 
 
+@pytest.mark.xdist_group("measured")
 def test_the_memory_for_20_000_records(
     database: Database, clock: Clock, source_id: int, sources: SourceService, tmp_path: Path
 ) -> None:

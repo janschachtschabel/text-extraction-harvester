@@ -272,6 +272,7 @@ def urls_of(shape: str, count: int) -> list[str]:
     return [f"{SITE}a{n % 7}/b{n % 91}/c{n % 1009}/d/e/page-{n}" for n in range(count)]
 
 
+@pytest.mark.xdist_group("measured")
 @pytest.mark.parametrize("shape", ["flat", "deep"])
 def test_a_large_source_is_fast(
     app: FastAPI, ben: TestClient, database: Database, shape: str, clock: Clock

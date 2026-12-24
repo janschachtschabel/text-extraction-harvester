@@ -425,6 +425,7 @@ def test_the_figures_of_a_worker(
     )
 
 
+@pytest.mark.xdist_group("measured")
 def test_a_large_run_is_stored_quickly(store: QueueStore) -> None:
     pages = [url for host in range(50) for url in urls(400, f"host{host}.example")]
 
@@ -462,6 +463,7 @@ def hundred_thousand(
     return worker.id
 
 
+@pytest.mark.xdist_group("measured")
 def test_the_figures_are_quick(store: QueueStore, hundred_thousand: int) -> None:
     began = time.perf_counter()
     stats = store.worker_stats()[hundred_thousand]
@@ -473,6 +475,7 @@ def test_the_figures_are_quick(store: QueueStore, hundred_thousand: int) -> None
     assert spent < 0.2
 
 
+@pytest.mark.xdist_group("measured")
 def test_the_queue_page_is_quick(store: QueueStore, hundred_thousand: int) -> None:
     began = time.perf_counter()
     store.runs()
@@ -486,6 +489,7 @@ def test_the_queue_page_is_quick(store: QueueStore, hundred_thousand: int) -> No
 # A round of planning
 
 
+@pytest.mark.xdist_group("measured")
 def test_a_round_is_quick_however_many_wait(
     store: QueueStore, database: Database, workers: WorkerService, clock: Clock
 ) -> None:

@@ -534,6 +534,7 @@ def fill(setting: Setting, count: int) -> int:
     return source_id
 
 
+@pytest.mark.xdist_group("measured")
 def test_50000_records_while_a_run_writes(setting: Setting, tmp_path: Path) -> None:
     """By the real process, which goes on answering. Then the filters."""
     count = 50_000
