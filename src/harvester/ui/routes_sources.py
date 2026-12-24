@@ -58,10 +58,10 @@ from harvester.ui.routes_queue import run_cards, runs_of
 from harvester.ui.routes_selection import pages_page
 from harvester.ui.routes_workers import wake_dispatcher
 from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other
+from harvester.ui.source_list import GROUPS, ListedSource, listed_sources
 from harvester.ui.source_page import (
     OPEN_DISCOVERY,
     TABS,
-    Stage,
     Tab,
     able_workers,
     discoveries_of,
@@ -74,6 +74,7 @@ from harvester.ui.source_page import (
     stage_of,
 )
 from harvester.ui.templating import render
+from harvester.ui.update_words import schedule_form, schedule_values, update_values
 from harvester.ui.uploads import Uploads, WaitingList
 from harvester.workers.client import Format, Mode, Scope
 
@@ -150,27 +151,6 @@ def _refuse_change(source: SourceView, user: UserView) -> None:
 
 
 @dataclass(frozen=True)
-class ListedSource:
-    card: SourceCard
-    stage: Stage
-
-    def is_in(self, group: str) -> bool:
-        """Each one is in one group. A paused language model needs somebody whatever else the
-        source does, unless it is being removed."""
-        if self.card.ai_paused and self.card.source.removing_at is None:
-            return group == "needs"
-        return self.stage in _GROUPS[group]
-
-
-# What the list can be narrowed to; texts `sources_shown.<key>`.
-_GROUPS: Final[dict[str, frozenset[Stage]]] = {
-    "needs": frozenset({"removal_broken", "empty", "choose", "ready", "paused"}),
-    "works": frozenset({"reading", "searching", "removing"}),
-    "done": frozenset({"read"}),
-}
-
-
-@dataclass(frozen=True)
 class ListQuery:
     """The filters and the place in the address of the list."""
 
@@ -184,7 +164,7 @@ class ListQuery:
         state = values.get("state", "")
         return cls(
             values.get("text", "").strip()[:_MAX_TEXT],
-            state if state in _GROUPS else "",
+            state if state in GROUPS else "",
             place_of(request, values),
         )
 
@@ -204,14 +184,13 @@ class ListQuery:
 
 def _listed(request: Request, query: ListQuery) -> dict[str, Any]:
     """Those that need somebody first, then the ones where something has happened last."""
-    cards = sources_of(request).list_sources()
-    listed = [ListedSource(card, stage_of(request, card)) for card in cards]
+    listed = listed_sources(request)
     found = [one for one in listed if query.matches(one)]
     found.sort(key=lambda one: one.card.active_at, reverse=True)
-    found.sort(key=lambda one: not one.is_in("needs"))
+    found.sort(key=lambda one: not one.needs_somebody)
     sheet = sheet_of(found, query.place)
     return {
-        "any_source": bool(cards),
+        "any_source": bool(listed),
         "sources": sheet.items,
         "found": sheet.total,
         "pager": pager_of(sheet, query.place.rows, query.path, card="sources"),
@@ -228,7 +207,7 @@ def sources(request: Request, _user: CurrentUser) -> Response:
     note = request.query_params.get("note")
     note = note if note in _LIST_NOTES else None
     values = _listed(request, query)
-    return render(request, "sources.html", note=note, query=query, groups=[*_GROUPS], **values)
+    return render(request, "sources.html", note=note, query=query, groups=[*GROUPS], **values)
 
 
 @router.get("/sources/live")
@@ -638,8 +617,14 @@ def _run_values(request: Request, source_id: int) -> dict[str, Any]:
 
 
 def runs_page(request: Request, source_id: int, problem: Problem | None = None) -> Response:
+    place = place_of(request, request.query_params)
+    if problem is None and (
+        elsewhere := other_rows(request, place, f"/sources/{source_id}/runs?page={place.page}")
+    ):
+        return elsewhere
     values = head_values(request, source_id, "runs") | _run_values(request, source_id)
     values |= job_values(request, values["source"])
+    values |= update_values(request, values["source"], place)
     values["reading_already"] = request.query_params.get("note") == "reading"
     values["asked_already"] = request.query_params.get("note") == "asked"
     return source_page(request, "source_runs.html", values, problem)
@@ -667,24 +652,33 @@ def source_head(request: Request, _user: CurrentUser, source_id: RowId) -> Respo
     return render(request, "_source_head.html", **head_values(request, source_id, tab))
 
 
-def _settings_page(
-    request: Request, source_id: int, form: Form | None = None, problem: Problem | None = None
+def settings_page(
+    request: Request,
+    source_id: int,
+    form: Form | None = None,
+    problem: Problem | None = None,
+    schedule: Form | None = None,
 ) -> Response:
     values = head_values(request, source_id, "settings")
+    schedule = schedule or schedule_form(values["source"])
+    values |= schedule_values(request, values["source"], schedule)
     values |= {
         "form": form or _form_of(values["source"]),
         "choices": _CHOICES,
         "limits": _LIMITS,
         "links": links_to_stop(request, values["source"]),
         "hit_languages": _LANGUAGES,
-        "saved": request.query_params.get("saved") == "1",
+        "schedule": schedule,
+        "saved": next(
+            (one for one in ("1", "schedule") if one == request.query_params.get("saved")), ""
+        ),
     }
     return source_page(request, "source_settings.html", values, problem)
 
 
 @router.get("/sources/{source_id}/settings")
 def source_settings(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
-    return _settings_page(request, source_id)
+    return settings_page(request, source_id)
 
 
 @router.post("/sources/{source_id}/settings")
@@ -696,15 +690,15 @@ def change_source(
     names = ("name", *_READING, *(_SEARCHING if source.kind == "website" else ()))
     draft = _changed(_draft_of(source), form, *names)
     if draft is None:
-        return _settings_page(request, source_id, problem=incomplete(request))
+        return settings_page(request, source_id, problem=incomplete(request))
     if source.kind == "search":
         draft = replace(draft, search=_order_of(form))
     try:
         service.update(source_id, draft, user.id)
     except SourceInputError as error:
-        return _settings_page(request, source_id, form, _input_problem(request, error))
+        return settings_page(request, source_id, form, _input_problem(request, error))
     except SourceBusyError:
-        return _settings_page(request, source_id, form, _busy(request))
+        return settings_page(request, source_id, form, _busy(request))
     return see_other(f"/sources/{source_id}/settings?saved=1")
 
 
@@ -731,6 +725,6 @@ def remove_source(
     except SourceBusyError:
         if service.get(source_id).removing_at is None:  # else it is at work already
             text = translate(language_of(request), "problem.source_busy_remove")
-            return _settings_page(request, source_id, problem=Problem(409, text))
+            return settings_page(request, source_id, problem=Problem(409, text))
     gone = all(card.source.id != source_id for card in service.list_sources())
     return see_other(f"/sources?note={'removed' if gone else 'removing'}")

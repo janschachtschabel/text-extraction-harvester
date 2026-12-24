@@ -82,7 +82,7 @@ back" the earlier value counts again.
 
 ## Find pages by metadata
 
-Under "Results", "Filter by metadata" helps you: which pages have no subject? Where was something
+Under "Results", "More filters" helps you: which pages have no subject? Where was something
 entered by hand? Which pages belong to Mathematics? Under "Choose columns" you take up to four fields
 into the list.
 

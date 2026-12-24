@@ -48,6 +48,7 @@ from harvester.queue.models import Run, Task
 from harvester.records.models import Record, RecordText
 from harvester.sources.errors import SourceNotFoundError
 from harvester.sources.models import Page, Source
+from harvester.updates.models import Change
 from harvester.updates.report import (
     CONTENT,
     Difference,
@@ -311,6 +312,10 @@ class RecordFilter:
     field_value: tuple[str, str] | None = None  # the key of a field, and one of its values
     # A call to the LLM for it is still to come, or the last one has failed.
     llm: Literal["waiting", "failed"] | None = None
+    changed_since: datetime | None = None  # its text or its metadata, or it is new since then
+    # As this run has found it, also when others have read it since; then ``status`` is that of
+    # the run, too.
+    run_id: int | None = None
 
 
 @dataclass(frozen=True)
@@ -668,8 +673,17 @@ def _matching(source_id: int, filter: RecordFilter) -> list[ColumnElement[bool]]
     wanted = [Record.source_id == source_id]
     if filter.text:
         wanted.append(or_(contains(Page.url, filter.text), contains(TITLE, filter.text)))
-    if filter.status is not None:
+    if filter.run_id is not None:
+        wanted.append(_found_by(filter.run_id, filter.status))
+    elif filter.status is not None:
         wanted.append(Record.status == filter.status)
+    if filter.changed_since is not None:
+        computed = and_(
+            RecordMetadata.record_id == Record.id,
+            RecordMetadata.changed_at >= filter.changed_since,
+        )
+        since = Record.last_changed_at >= filter.changed_since
+        wanted.append(or_(since, exists().where(computed)))
     if filter.state is not None:
         wanted.append(Record.state == filter.state)
     values = RecordMetadata.values
@@ -689,6 +703,31 @@ def _matching(source_id: int, filter: RecordFilter) -> list[ColumnElement[bool]]
             task = task.where(LlmJob.id == LlmTask.job_id, is_open)
         wanted.append(task)
     return wanted
+
+
+def _found_by(run_id: int, status: RecordStatus | None) -> ColumnElement[bool]:
+    """The records that a run has found so. ``status`` of a record is that of its last reading, so
+    for an older run its moments decide, and the history: a source has one run at a time."""
+    begun, ended = (
+        select(moment).where(Run.id == run_id).scalar_subquery()
+        for moment in (Run.created_at, Run.finished_at)
+    )
+
+    def meanwhile(moment: Any) -> ColumnElement[bool]:
+        return and_(moment >= begun, or_(ended.is_(None), moment <= ended))
+
+    noted = exists().where(
+        Change.record_id == Record.id, Change.run_id == run_id, Change.key.in_((CONTENT, TITLE_KEY))
+    )
+    new = meanwhile(Record.first_read_at)
+    changed = and_(Record.first_read_at < begun, or_(meanwhile(Record.last_changed_at), noted))
+    if status == "new":
+        return new
+    if status == "changed":
+        return changed
+    if status == "unchanged":
+        return and_(Record.run_id == run_id, Record.status == "unchanged")
+    return or_(Record.run_id == run_id, new, changed)
 
 
 def _has_value(key: str, text: str) -> ColumnElement[bool]:

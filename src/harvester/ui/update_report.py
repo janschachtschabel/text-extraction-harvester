@@ -1,0 +1,70 @@
+"""What an update has brought, in a line: its figures, or why it has failed."""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Final
+
+from harvester.accounts.service import Language
+from harvester.ui.i18n import CATALOGUES, format_number, translate
+from harvester.ui.templating import error_text
+from harvester.updates.service import OPEN, UpdateView
+
+# The figures that a report names, in this order; texts `figure.<name>`, and where their pages are
+# listed below the address of the source. The numbers of ``failed``, ``gone`` and ``undecided``
+# are those of the update, while the lists show how it is now.
+_PLACES: Final[dict[str, str]] = {
+    "new": "/results?update={id}&status=new#records",
+    "changed": "/results?update={id}&status=changed#records",
+    "gone": "?show=gone#pages",
+    "failed": "?show=failed#pages",
+    "undecided": "?show=news#pages",
+}
+
+
+@dataclass(frozen=True)
+class Part:
+    """A figure of a report, such as "3 new"."""
+
+    name: str
+    number: int
+    text: str
+    link: str
+
+
+@dataclass(frozen=True)
+class Report:
+    update: UpdateView
+    parts: Sequence[Part]
+    trouble: str  # what went wrong, if it has failed
+    advice: str
+    ai: str  # why the language model has not finished
+
+    @property
+    def is_open(self) -> bool:
+        return self.update.state in OPEN
+
+
+def report_of(language: Language, view: UpdateView) -> Report:
+    base = f"/sources/{view.source_id}"
+    parts = []
+    for name, place in _PLACES.items():
+        if number := getattr(view.figures, name):
+            shown = format_number(language, number)
+            text = translate(language, f"figure.{name}", count=shown)
+            parts.append(Part(name, number, text, base + place.format(id=view.id)))
+    has_failed = view.state == "failed"
+    code = view.error_code or "unknown"
+    return Report(
+        view,
+        parts,
+        error_text(language, code, "what") if has_failed else "",
+        error_text(language, code, "do") if has_failed else "",
+        _ai_text(language, view.ai_note),
+    )
+
+
+def _ai_text(language: Language, note: str | None) -> str:
+    if note is None:
+        return ""
+    key = f"llm_pause.{note}"
+    return translate(language, key if key in CATALOGUES[language] else "llm_pause.other")

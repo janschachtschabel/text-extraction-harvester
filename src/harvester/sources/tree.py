@@ -14,6 +14,7 @@ import httpx
 from sqlalchemy import ColumnElement, Row, and_, func, select
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
+from harvester.queue.models import Run
 from harvester.records.models import Record
 from harvester.sources.models import Page
 from harvester.sources.urls import words_of
@@ -37,7 +38,7 @@ class TreeNode:
     total: int
     selected: int
     rejected: int
-    open: int
+    news: int  # open ones that wait for a decision: see `is_news`
     gone: int
     samples: list[str]  # titles, else words of the address
     has_children: bool
@@ -77,13 +78,20 @@ def decide(rules: Mapping[tuple[str, str], bool], node: str, origin: str) -> Dec
     return "open" if take is None else "selected" if take else "rejected"
 
 
-def _counts() -> list[ColumnElement[Any]]:
+def is_news(source_id: int) -> ColumnElement[bool]:
+    """A page that no rule covers, and that was found after somebody began to read the source.
+    What was there before and was not ticked was left out on purpose."""
+    first = select(func.min(Run.created_at)).where(Run.source_id == source_id).scalar_subquery()
+    return and_(Page.decision == "open", Page.gone_at.is_(None), Page.first_seen_at > first)
+
+
+def _counts(source_id: int) -> list[ColumnElement[Any]]:
     live = Page.gone_at.is_(None)
     return [
         func.count().filter(live).label("total"),
         func.count().filter(live, Page.decision == "selected").label("selected"),
         func.count().filter(live, Page.decision == "rejected").label("rejected"),
-        func.count().filter(live, Page.decision == "open").label("open"),
+        func.count().filter(is_news(source_id)).label("news"),
         func.count(Page.gone_at).label("gone"),
     ]
 
@@ -122,7 +130,7 @@ def find(session: Session, source_id: int, name: str, most: int) -> list[TreeNod
     matches: dict[str, bool] = {}
     counts: dict[str, list[int]] = {}
     ends: dict[str, tuple[str, str]] = {}  # the first and the last node in it
-    query = select(Page.node, *_counts()).where(Page.source_id == source_id)
+    query = select(Page.node, *_counts(source_id)).where(Page.source_id == source_id)
     for node, *numbers in session.execute(query.group_by(Page.node).order_by(Page.node)):
         start = 0
         while start < len(node):
@@ -151,7 +159,7 @@ def find(session: Session, source_id: int, name: str, most: int) -> list[TreeNod
 
 def _found(key: str, numbers: list[int]) -> TreeNode:
     host, _, path = key.partition("/")
-    total, selected, rejected, open_, gone = numbers
+    total, selected, rejected, news, gone = numbers
     return TreeNode(
         key=key,
         origin="",
@@ -160,7 +168,7 @@ def _found(key: str, numbers: list[int]) -> TreeNode:
         total=total,
         selected=selected,
         rejected=rejected,
-        open=open_,
+        news=news,
         gone=gone,
         samples=[],
         has_children=False,
@@ -172,7 +180,7 @@ def _folders(session: Session, source_id: int, node: str) -> list[TreeNode]:
     end = start + func.instr(func.substr(Page.node, start + 1), "/")
     folder = func.substr(Page.node, 1, end)
     query = select(
-        func.min(Page.node).label("first"), func.max(Page.node).label("last"), *_counts()
+        func.min(Page.node).label("first"), func.max(Page.node).label("last"), *_counts(source_id)
     )
     query = query.where(Page.source_id == source_id).group_by(folder)
     if node:
@@ -191,7 +199,7 @@ def _folders(session: Session, source_id: int, node: str) -> list[TreeNode]:
 
 def _origins(session: Session, source_id: int, node: str) -> list[TreeNode]:
     query = (
-        select(Page.origin, *_counts())
+        select(Page.origin, *_counts(source_id))
         .where(Page.source_id == source_id, Page.node == node)
         .group_by(Page.origin)
     )
@@ -230,7 +238,7 @@ def _row(row: Row[Any], key: str, origin: str, label: str, *, has_children: bool
         total=row.total,
         selected=row.selected,
         rejected=row.rejected,
-        open=row.open,
+        news=row.news,
         gone=row.gone,
         samples=[],
         has_children=has_children,
@@ -247,7 +255,7 @@ def _rest(node: str, rows: Iterable[TreeNode]) -> TreeNode:
         total=sum(row.total for row in rows),
         selected=sum(row.selected for row in rows),
         rejected=sum(row.rejected for row in rows),
-        open=sum(row.open for row in rows),
+        news=sum(row.news for row in rows),
         gone=sum(row.gone for row in rows),
         samples=[],
         has_children=False,

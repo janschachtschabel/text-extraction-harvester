@@ -15,10 +15,11 @@ import socket
 import threading
 import time
 from collections.abc import Iterator
-from datetime import timedelta
+from datetime import UTC, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Final
+from zoneinfo import ZoneInfo
 
 import pytest
 import uvicorn
@@ -48,6 +49,7 @@ from harvester.sources.models import Page as PageRow
 from harvester.sources.models import Source
 from harvester.sources.service import FoundPage, SourceMetadata
 from harvester.ui.i18n import LANGUAGES, translate
+from harvester.updates.models import Change, Update
 from processes import environment, running, wait_for
 from queue_tools import OPTIONS, Harness, tasks_of, urls
 from ui.queue_data import fill, set_task
@@ -57,6 +59,8 @@ from ui.source_data import (
     add_discovery,
     add_list,
     add_records,
+    add_run,
+    add_update,
     add_website,
     article,
     compute,
@@ -70,6 +74,7 @@ pytestmark = pytest.mark.browser
 
 PASSWORD = "correct horse"  # noqa: S105
 NEW = "another horse"
+BERLIN: Final = ZoneInfo("Europe/Berlin")
 AXE: Final = Path(__file__).parent / "vendor" / "axe-core-4.14.0.min.js"
 AXE_SHA256: Final = "20c09fe157a8a34a30e241aaa1fcdade657734f08ab379ecfbeb7d45cc46e878"
 _RUN_AXE: Final = """async () => {
@@ -932,7 +937,7 @@ def test_the_preview_images(
         look(page, "settings-previews")
         page.locator("#preview-none").check()
         page.locator("#preview_public").uncheck()
-        page.locator("main form button").first.click()
+        page.locator("form[action$='/settings'] button").first.click()
         page.goto(f"{base}/results")
         page.click("#previews-remove")
         expect(page.locator("dialog[open]")).to_contain_text("3 Bildschirmfotos löschen?")
@@ -1095,7 +1100,7 @@ def test_long_lists_stay_short(
     most = {  # in screens
         "sources": (f"{origin}/sources", 1.5, 3),
         "pages": (base, 1.5, 4),
-        "results": (f"{base}/results", 2, 4.5),
+        "results": (f"{base}/results", 2.05, 4.5),
         "queue": (f"{origin}/queue", 1.5, 4),
     }
     with browsing(chromium, "de", width) as page:
@@ -1188,6 +1193,157 @@ def test_the_numbers(
             for summary in page.locator(".charts summary").all():
                 summary.click()
             look(page, f"statistics-{name}-open")
+
+
+@pytest.fixture
+def updated(
+    app: FastAPI, large: tuple[FastAPI, str, int], database: Database, clock: Clock
+) -> tuple[FastAPI, str, int]:
+    """The large harvester after 40 days with a schedule: reports of all kinds, changed records,
+    and new pages that wait for a decision."""
+    _, _, source_id = large
+    now = utcnow()
+    morning = now.astimezone(BERLIN).replace(hour=6, minute=0, second=0, microsecond=0)
+    if morning > now:
+        morning -= timedelta(days=1)
+    app.state.workers.add("Hetzner", "https://extract-1.example.org", "k" * 20)
+    app.state.updates.set_schedule(source_id, "daily", "06:00", None, 1)
+    news = [FoundPage(f"{SITE}neu/{n}", "link", f"Ganz neu {n}") for n in range(3)]
+    with database.write() as session:
+        sources_of(app).add_found(session, source_id, news)
+        session.execute(update(Source).values(llm_enabled=True, llm_cap=Decimal(5)))
+    sources_of(app).decide_node(source_id, "school.example/neu/", "", False)
+    news = [FoundPage(f"https://shop.example/{n}", "link", f"Ganz neu {n}") for n in range(3)]
+    with database.write() as session:
+        sources_of(app).add_found(session, source_id, news)
+        ids = list(session.scalars(select(Record.id).order_by(Record.id).limit(12)))
+    add_discovery(database, clock, source_id, found=1003, added=3)
+    for day in range(40, -1, -1):
+        moment = (morning - timedelta(days=day)).astimezone(UTC)
+        ended = {"created_at": moment, "started_at": moment}
+        ended |= {"finished_at": moment + timedelta(minutes=7)}
+        run_id = add_run(database, clock, source_id, title="Lernportal", created_at=moment)
+        counts = {"new": day % 4, "changed": day % 7, "gone": day % 5 == 1, "unchanged": 990}
+        counts |= {"failed": 4 * (day % 11 == 3), "undecided": 3 * (not day)}
+        report: dict[str, Any] = {"counts": counts, "run_id": run_id, "discovery_id": 1}
+        if day % 13 == 5:
+            report = {"state": "failed", "reason": "timeout", "counts": {}, "discovery_id": 1}
+        if not day:
+            counts |= {"new": 3, "changed": 2, "gone": 1}
+        add_update(database, clock, source_id, **(ended | report))
+    texts = ("Am Montag beginnt der Kurs um 8 Uhr.", "Am Dienstag beginnt der Kurs um 9 Uhr. " * 7)
+    with database.write() as session:
+        for number in range(30):
+            sides: dict[str, Any] = {"old": f"Titel {number}", "new": f"Titel {number + 1}"}
+            key = "title"
+            if number % 3 == 0:
+                key = "content"
+                sides = {
+                    "old": {"words": 1204, "text": texts[0]},
+                    "new": {"words": 1210, "text": texts[1]},
+                }
+            session.add(
+                Change(record_id=ids[0], key=key, at=now - timedelta(days=31 - number), **sides)
+            )
+        for number, source in enumerate(session.scalars(select(Source).offset(1).limit(6))):
+            known: dict[str, Any] = {
+                "trigger": "schedule",
+                "read_all": False,
+                "created_at": now,
+                "counts": {},
+            }
+            state: dict[str, Any] = {"state": "failed", "reason": "timeout", "finished_at": now}
+            if number > 1:
+                state = {"state": "done", "counts": {"new": number}, "finished_at": now}
+            session.add(Update(source_id=source.id, **(known | state)))
+            source.schedule, source.schedule_at = "weekly", "07:00"
+            source.next_update_at = now + timedelta(days=number + 1)
+    return large
+
+
+@pytest.mark.parametrize("size", [(1440, 900), (1280, 720), (390, 844), (320, 844)])
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_updates_stay_short(
+    chromium: Browser, updated: tuple[FastAPI, str, int], size: tuple[int, int], language: Language
+) -> None:
+    app, origin, source_id = updated
+    app.state.accounts.set_language(1, language)
+    base = f"{origin}/sources/{source_id}"
+    width, height = size
+    most = {  # in screens
+        "start": (origin, 1.2, 2.2),
+        "pages": (base, 1.6, 4.3),
+        "runs": (f"{base}/runs", 1.6, 4),
+        "one": (f"{base}/updates/3", 1, 1.7),
+        "settings": (f"{base}/settings", 2.8, 4),
+        "results": (f"{base}/results?update=41&status=changed", 2, 2.5),
+        "source-list": (f"{origin}/sources", 1.5, 3.2),
+    }
+    with browsing(chromium, language, width) as page:
+        page.set_viewport_size({"width": width, "height": height})
+        enter(page, app, origin)
+        for name, (path, desktop, phone) in most.items():
+            page.goto(path)
+            look(page, f"updates-{name}")
+            screens = page.evaluate("document.documentElement.scrollHeight / innerHeight")
+            if width != 320 and height >= 844:
+                assert screens <= (desktop if width >= 720 else phone), (name, screens)
+        page.goto(base)
+        # Without scrolling: the button, the last report and the schedule.
+        for one in ("#source-update", "#last-update", "#to-schedule"):
+            expect(page.locator(one)).to_be_in_viewport()
+        page.locator("#source-more-summary").click()
+        look(page, "updates-more")
+        page.locator("#to-schedule").click()
+        expect(page.locator("#schedule-title")).to_be_in_viewport()
+        expect(page.locator("#weekday")).to_be_hidden()
+        page.check("#every-weekly")
+        expect(page.locator("#weekday")).to_be_visible()
+        expect(page.locator("#monthday")).to_be_hidden()
+        expect(page.locator("#live-schedule")).to_contain_text("25 USD")
+        monday = page.locator("#live-schedule strong").inner_text()
+        page.select_option("#weekday", "2")
+        expect(page.locator("#live-schedule strong")).not_to_have_text(monday)
+        look(page, "updates-schedule")
+        page.click("#schedule-save")
+        expect(page.locator("[role=status]").last).to_be_visible()
+        page.check("#every-never")
+        expect(page.locator("#at")).to_be_hidden()
+        expect(page.locator("#live-schedule")).to_have_text("")
+        page.goto(f"{base}/results/1")
+        look(page, "updates-record")
+        page.locator("#history-fold > summary").click()
+        look(page, "updates-history")
+        page.locator("#history #pager-next").click()
+        expect(page.locator(".change")).to_have_count(5)
+
+
+def test_an_update_without_a_script(chromium: Browser, updated: tuple[FastAPI, str, int]) -> None:
+    app, origin, source_id = updated
+    base = f"{origin}/sources/{source_id}"
+    with browsing(chromium, "en", java_script_enabled=False) as page:
+        enter(page, app, origin, "user")
+        page.goto(base)
+        page.click("#source-update")
+        expect(page.locator("#update-now")).to_contain_text("The update begins")
+        page.click("#source-to-runs")
+        page.click("#update-cancel")
+        expect(page).to_have_url(f"{base}/runs")
+        expect(page.locator("#live-updates .pill").first).to_have_text("Cancelled")
+        page.locator("#source-more-summary").click()
+        page.click("#update-all")
+        page.click("#update-cancel")
+        page.locator("[id$=-link]").first.click()
+        expect(page.locator("article")).to_have_count(1)
+        page.goto(f"{base}/settings")
+        page.check("#every-monthly")
+        page.select_option("#monthday", "31")
+        page.fill("#at", "")
+        page.click("#schedule-save")
+        expect(page.locator("#at-problem")).to_be_visible()
+        page.fill("#at", "05:30")
+        page.click("#schedule-save")
+        expect(page.locator("#live-schedule")).to_contain_text("5:30")
 
 
 @pytest.mark.parametrize("width", [1440, 390, 320])
@@ -1747,9 +1903,9 @@ def test_a_model_fills_the_fields(
             expect(page.locator("#live-ai-line")).to_contain_text(text("llm_line.paused"))
             look(page, "ai-results")
             page.goto(origin)
-            expect(page.locator("#attention")).to_contain_text("Schule am See")
+            expect(page.locator("#needs")).to_contain_text("Schule am See")
             look(page, "ai-start")
-            page.locator("#attention a").click()
+            page.locator("#needs a").click()
             page.fill("#ai-1-cap", "0,03")
             page.click("#ai-1-resume")
             expect(page.locator("#ai-1-pause")).to_be_visible()

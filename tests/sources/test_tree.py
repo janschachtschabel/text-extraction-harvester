@@ -174,7 +174,7 @@ def test_the_numbers_of_a_row(sources: SourceService, database: Database, clock:
     sources.decide_pages(source_id, ids[:1], False)
 
     (row,) = sources.tree(source_id)
-    assert (row.total, row.selected, row.rejected, row.open, row.gone) == (4, 3, 1, 0, 1)
+    assert (row.total, row.selected, row.rejected, row.news, row.gone) == (4, 3, 1, 0, 1)
     assert row.state == "some"
     sources.decide_node(source_id, row.key, "", True)
     assert sources.tree(source_id)[0].state == "all"

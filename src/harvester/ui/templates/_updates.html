@@ -1,0 +1,32 @@
+{#- The updates of a source: the newest one with its steps, and those before it as lines. -#}
+{% from "_list.html" import rows_box %}
+{% from "_pager.html" import pager_bar %}
+{% from "_report.html" import report_text %}
+{% from "_update_card.html" import update_card with context %}
+{% if newest.report.is_open %}
+<div hidden data-poll hx-get="/sources/{{ source.id }}/runs/updates{{ '?page=' ~ earlier.page if earlier.page > 1 }}" hx-target="#live-updates" hx-trigger="every 5s, refresh"></div>
+{% endif %}
+{{ update_card(newest) }}
+{% if earlier.total %}
+<section class="card" id="earlier" aria-labelledby="earlier-title">
+  <h2 id="earlier-title">{{ t("update.earlier") }}</h2>
+  {{ pager_bar(t, num, pager, above=true) }}
+  {% call rows_box(t, pager.link(earlier.page)) %}
+  <table class="users updates" role="table" aria-labelledby="earlier-title">
+    <thead role="rowgroup"><tr role="row">
+      <th role="columnheader" scope="col">{{ t("update.when") }}</th>
+      <th role="columnheader" scope="col">{{ t("update.result") }}</th>
+    </tr></thead>
+    <tbody role="rowgroup">
+      {% for one in earlier.items %}
+      <tr role="row">
+        <th role="rowheader" scope="row"><a id="update-{{ one.update.id }}-link" href="/sources/{{ source.id }}/updates/{{ one.update.id }}">{{ at(one.update.finished_at or one.update.created_at, first=true) }}</a></th>
+        <td role="cell">{{ report_text(t, one) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endcall %}
+  {{ pager_bar(t, num, pager) }}
+</section>
+{% endif %}

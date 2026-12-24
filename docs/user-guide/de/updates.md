@@ -1,0 +1,88 @@
+# Quellen aktuell halten
+
+English: [Keep sources up to date](../en/updates.md)
+
+Websites ändern sich. Eine Aktualisierung holt nach, was seit dem letzten Mal passiert ist, und sagt dir
+genau, was neu, geändert oder verschwunden ist. Das geht auf Knopfdruck oder von selbst nach Zeitplan.
+
+## Jetzt aktualisieren
+
+Öffne die Quelle und drücke „Aktualisieren“. Den Knopf gibt es, sobald etwas gelesen ist. Der Harvester
+macht dann das alles nacheinander:
+
+1. Er sucht die Seiten der Website noch einmal. Bei einer Suche im Netz sucht er nach neuen Treffern, bei
+   einer Liste entfällt dieser Schritt.
+2. Er liest die Seiten, die neu sind oder sich geändert haben könnten. Sagt die Website selbst, dass eine
+   Seite gleich geblieben ist, öffnet er sie nicht.
+3. Er füllt leere Felder mit KI, wenn das für die Quelle eingeschaltet ist. Für unveränderte Seiten
+   kostet das nichts.
+
+Du musst nicht warten. Es kann immer nur eine Aktualisierung einer Quelle laufen, und du kannst sie
+abbrechen. Was bis dahin gelesen ist, bleibt.
+
+## Von selbst aktualisieren
+
+1. Drücke oben bei der Quelle auf „Zeitplan einrichten“.
+2. Wähle „Täglich“, „Wöchentlich“ oder „Monatlich“, dazu den Tag und die Uhrzeit.
+3. Darunter siehst du, wann es das nächste Mal so weit ist. Drücke „Zeitplan speichern“.
+
+Mit „Nie“ schaltest du den Zeitplan wieder ab. Jede Quelle beginnt mit „Nie“.
+
+Füllt KI die Felder der Quelle, steht dort auch, was das im Monat höchstens kostet. Die Grenze, die du
+bei den Metadaten gesetzt hast, gilt für jede Aktualisierung einzeln.
+
+War der Server zur vereinbarten Zeit aus, holt der Harvester die Aktualisierung nach, sobald er wieder
+läuft, aber nur einmal. Hat eine Quelle eine Vereinbarung, ändern nur Admins ihren Zeitplan.
+
+## Was hat sich geändert?
+
+Oben bei der Quelle steht das letzte Ergebnis in einer Zeile, zum Beispiel „Heute 6:00: 3 neu, 2 geändert,
+1 verschwunden“. Drücke auf eine Zahl, um genau diese Seiten zu sehen. Unter „Vorgänge“ findest du auch
+die früheren Aktualisierungen.
+
+| Was du siehst | Was es heißt |
+|---|---|
+| neu | Die Seite wurde zum ersten Mal gelesen |
+| geändert | Der Text oder die Angaben der Seite sind anders als vorher |
+| verschwunden | Die Seite gibt es nicht mehr, oder die Suche hat sie zweimal nacheinander nicht gefunden. Ihr Ergebnis bleibt erhalten |
+| nicht gelesen | Das Lesen hat nicht geklappt. Der frühere Text ist noch da |
+| zu entscheiden | Neue Seiten, die zu keinem deiner Haken passen. Du sagst, ob sie gelesen werden |
+
+Bei jeder Seite steht unter „Verlauf“, was sich wann geändert hat, mit dem Wert vorher und danach. Unter
+„Ergebnisse“ findest du bei „Weitere Filter“ alles, was sich seit einem Tag geändert hat. Werte, die du selbst korrigiert hast,
+überschreibt keine Aktualisierung.
+
+## Neue Seiten, bei denen du entscheidest
+
+Findet der Harvester neue Seiten in einem Bereich mit Haken, liest er sie gleich mit. Passt eine neue Seite
+zu keinem deiner Haken, fragt er dich: „Neu, bitte entscheiden“. Das steht bei der Quelle und auf der
+Startseite.
+
+1. Drücke auf „Ansehen“.
+2. Setze Haken bei dem, was du willst. „Alle auswählen“ und „Keine auswählen“ gelten für die ganze Liste.
+3. Drücke „Lesen starten“, oder warte auf die nächste Aktualisierung.
+
+Was du abwählst, fragt der Harvester nicht noch einmal. Seiten, die schon bei der ersten Suche da waren und
+keinen Haken bekommen haben, gelten nicht als neu.
+
+## Die Startseite
+
+Die Startseite antwortet auf vier Fragen: Was braucht dich? Was läuft gerade? Was hat sich geändert? Was
+kommt als Nächstes? Jeder Teil zeigt höchstens fünf Zeilen, auch bei sehr vielen Quellen.
+
+## Seltener gebraucht
+
+Unter „Weitere Möglichkeiten“ bei der Quelle:
+
+- „Alles neu lesen“ öffnet jede Seite, auch wenn die Website sagt, dass sich nichts geändert hat. Das hilft,
+  wenn ihre Angaben nicht stimmen.
+- „Nur neue Seiten suchen“ liest noch nichts. Du siehst zuerst, was dazugekommen ist.
+
+## Wenn etwas nicht klappt
+
+| Was du siehst | Was du tun kannst |
+|---|---|
+| Die letzte Aktualisierung hat nicht geklappt | Der Satz daneben sagt, warum. Deine Ergebnisse sind noch da. Drücke „Aktualisieren“, oder warte auf das nächste Mal |
+| Die Aktualisierung wartet | Es laufen schon andere, oder die Quelle wird gerade gelesen. Sie beginnt von selbst |
+| Die KI ist angehalten | Der Link daneben führt zum Grund, meist ist es die Kostengrenze |
+| Eine Seite gilt als geändert, sieht aber gleich aus | Sieh unter „Verlauf“ nach. Oft ist es ein Datum oder eine Zahl im Text |

@@ -36,8 +36,8 @@ Before the start you see the cost and the limit once more. If the pages have bee
 - The harvester takes a licence or an author only with evidence: the sentence of the page that says
   so. Press "Show in the text" at the page to read it.
 
-AI can be wrong. All its values have the origin "AI", and you find them under "Results" with "Filter by
-metadata". Look at some of them and correct what is not right.
+AI can be wrong. All its values have the origin "AI", and you find them under "Results" with "More
+filters". Look at some of them and correct what is not right.
 
 ## Cost and limit
 

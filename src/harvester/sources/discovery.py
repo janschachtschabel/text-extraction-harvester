@@ -258,6 +258,12 @@ class DiscoveryService:
             )
             return None if row is None else _view(row)
 
+    def get(self, discovery_id: int) -> DiscoveryView | None:
+        """None: it went with its source."""
+        with self._database.read() as session:
+            row = session.get(Discovery, discovery_id)
+            return None if row is None else _view(row)
+
     # All discoveries
 
     async def _in_thread[**P, T](

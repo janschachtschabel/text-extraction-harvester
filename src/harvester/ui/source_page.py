@@ -17,8 +17,10 @@ from harvester.sources.service import SourceCard, SourceService, SourceView
 from harvester.ui.forms import Problem
 from harvester.ui.i18n import CATALOGUES
 from harvester.ui.routes_workers import queue_of, workers_of
-from harvester.ui.session import see_other
+from harvester.ui.session import language_of, see_other
 from harvester.ui.templating import render
+from harvester.ui.update_report import report_of
+from harvester.updates.service import OPEN, UpdateService
 from harvester.workers.client import MAX_BATCH_URLS
 from harvester.workers.service import WorkerView
 
@@ -53,6 +55,11 @@ def discoveries_of(request: Request) -> DiscoveryService:
 
 def records_of(request: Request) -> RecordService:
     service: RecordService = request.app.state.records
+    return service
+
+
+def updates_of(request: Request) -> UpdateService:
+    service: UpdateService = request.app.state.updates
     return service
 
 
@@ -103,6 +110,11 @@ def stage_of(request: Request, card: SourceCard) -> Stage:
     return "ready" if card.unread > card.failed else "read"
 
 
+def undecided_of(card: SourceCard) -> int:
+    """The new pages that no rule covers, so that somebody has to decide."""
+    return 0 if card.source.removing_at is not None else card.news
+
+
 @dataclass(frozen=True)
 class SearchNews:
     """What to say about the last search for pages."""
@@ -145,6 +157,9 @@ def head_values(request: Request, source_id: int, tab: Tab) -> dict[str, Any]:
     runs: list[RunView] = []
     if stage in ("reading", "paused"):
         runs = queue_of(request).runs(source_id=source_id, limit=1)
+    # A source has at most one that is open, and that is the newest.
+    updates = updates_of(request).list(source_id, limit=2)
+    over = next((one for one in updates if one.state not in OPEN), None)
     return {
         "card": card,
         "source": card.source,
@@ -153,6 +168,9 @@ def head_values(request: Request, source_id: int, tab: Tab) -> dict[str, Any]:
         "searching": search is not None and search.view.state in OPEN_DISCOVERY,
         "run": runs[0] if runs else None,
         "fresh": max(card.unread - card.failed, 0),  # to be read for the first time
+        "undecided": undecided_of(card),
+        "update": updates[0] if updates and updates[0].state in OPEN else None,
+        "last_update": report_of(language_of(request), over) if over else None,
         "tab": tab,
         "tabs": TABS,
     }

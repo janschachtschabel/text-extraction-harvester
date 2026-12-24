@@ -43,7 +43,7 @@ On the left you see the parts of the website, on the right the pages in them.
 
 A dash instead of a tick means: only some of this part is chosen. The Harvester remembers your
 ticks. When it later finds new pages in a part with a tick, they are included. About pages in
-entirely new parts it asks you: "3 pages are waiting for your decision."
+entirely new parts it asks you: "New, please decide".
 
 ### 3. Choose the metadata
 
@@ -87,6 +87,9 @@ longer, the file is made all the same, and beside it you see how many pages were
 
 A table for Excel is safe to open only with the separator that you have chosen under "More settings".
 Only then is it certain that Excel runs nothing from foreign pages as a formula.
+
+Will the website change later? Then press "Update", or let the Harvester do it by itself:
+[Keep sources up to date](updates.md).
 
 ### Only what has changed
 
@@ -188,8 +191,8 @@ engine for it. If none has one, it says so where you would make the search.
 2. Write what you are looking for, one search per line, and press "Search".
 3. Look at the hits and tick those you want to read. Go on as above with "Choose the metadata".
 
-Press "Search again" later, and only hits that you do not have yet are added. What you have left out
-does not come back. One search brings at most 50 new hits.
+Once hits have been read, press "Update" later, or set up a [schedule](updates.md): only hits that you do
+not have yet are added. What you have left out does not come back. One search brings at most 50 new hits.
 
 - If a website brings nothing that fits, press its name and then "Never this domain". You can take
   that back in the settings. The hits from before stay left out.

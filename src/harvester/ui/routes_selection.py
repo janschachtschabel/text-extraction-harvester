@@ -19,7 +19,7 @@ from starlette.responses import Response
 from harvester.accounts.service import Language
 from harvester.sources.errors import NodeNotFoundError, SourceBusyError, SourceInputError
 from harvester.sources.search import covers, domain_of
-from harvester.sources.service import PageFilter, PageView, SourceCard, SourceService
+from harvester.sources.service import PageFilter, PageView, SourceService
 from harvester.sources.tree import TreeNode, host_name
 from harvester.sources.urls import words_of
 from harvester.ui.forms import Form, Problem, RowId, SentForm, whole_number
@@ -40,6 +40,7 @@ _MORE_LEVEL: Final = 200
 _WIDEST_LEVEL: Final = 1000
 # What the list can be narrowed to, in the order of the menu; texts `pages_shown.<key>`.
 _SHOWN: Final[dict[str, PageFilter]] = {
+    "news": PageFilter(is_news=True),
     "open": PageFilter(decision="open"),
     "selected": PageFilter(decision="selected"),
     "rejected": PageFilter(decision="rejected"),
@@ -262,13 +263,7 @@ def _values(request: Request, view: View, opened: Opened) -> dict[str, Any]:
         "place": place,
         "shown": tuple(_SHOWN),
         "title_of": _title_of,
-        "first_time": _is_first_time(values["card"]),
     }
-
-
-def _is_first_time(card: SourceCard) -> bool:
-    """Whether nobody has decided anything yet, so that no page counts as new."""
-    return not card.selected and card.open == card.found
 
 
 def _title_of(page: PageView) -> str:
@@ -341,6 +336,7 @@ def source_branch(request: Request, _user: CurrentUser, source_id: RowId) -> Res
     if not for_live_part(request) or not view.node:
         return see_other(view.path())
     service = sources_of(request)
+    service.get(source_id)  # which may be gone
     tree = _branches(service, View(source_id), language_of(request), view.node, Opened())
     return render(
         request,
@@ -349,7 +345,6 @@ def source_branch(request: Request, _user: CurrentUser, source_id: RowId) -> Res
         view=View(source_id),
         key=view.node,
         wide={},
-        first_time=_is_first_time(service.card(source_id)),
     )
 
 

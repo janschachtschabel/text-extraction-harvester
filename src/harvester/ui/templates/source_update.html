@@ -1,0 +1,4 @@
+{#- One update that is over. -#}
+{% from "_update_card.html" import update_card with context %}
+{{ update_card(one, is_latest=false) }}
+<p><a id="to-updates" href="/sources/{{ source.id }}/runs">{{ t("update.to_all") }}</a></p>

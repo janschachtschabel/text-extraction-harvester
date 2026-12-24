@@ -1,8 +1,17 @@
 {#- The state of a source, its numbers and what can be done next. Its buttons are there on
     the tabs that have none of their own. -#}
 {% from "_source_state.html" import state_pill %}
+{% from "_report.html" import next_time, report_text %}
 {% set base = "/sources/" ~ source.id %}
-{% if tab != "pages" and (run or searching) %}
+{% set may_change = user.role == "admin" or not source.contract %}
+{% macro came_from() %}{% if tab == "runs" %}<input type="hidden" name="next" value="{{ base }}/runs">{% endif %}{% endmacro %}
+{% macro worker_wait() %}
+    <p class="notice notice-warn">{{ t("search.waits") }} {{ t("wait." ~ search.view.waits) }}
+      {% if search.view.waits in ("no_worker", "no_contract_worker", "no_browser_worker", "no_search_worker", "no_ready_worker") %}
+      {% if user.role == "admin" %}<a id="search-workers" href="/workers">{{ t("queue.to_workers") }}</a>{% else %}{{ t("queue.tell_admin") }}{% endif %}
+      {% endif %}</p>
+{% endmacro %}
+{% if tab != "pages" and (run or searching or update) %}
 <div hidden data-poll hx-get="{{ base }}/head?tab={{ tab }}" hx-target="#live-head" hx-trigger="every 5s, refresh"></div>
 {% endif %}
 <section class="card source-head" aria-label="{{ t('source.head') }}">
@@ -14,41 +23,76 @@
       <div><dt>{{ t("source.read") }}</dt><dd>{{ num(card.read) }}</dd></div>
       {% if card.failed %}<div><dt>{{ t("source.failed") }}</dt><dd>{{ num(card.failed) }}</dd></div>{% endif %}
     </dl>
-    {% if tab in ("pages", "runs") %}
+    {% if tab in ("pages", "runs") and not update %}
+    {% set was_read = card.read > 0 %}
     <div class="row source-actions">
-      {% if card.unread and not run %}
-      <a class="button{{ ' secondary' if not fresh }}" id="source-start" href="{{ base }}/{{ 'metadata' if card.last_run is none and fresh else 'start' }}">{{ tn("source.next", fresh) if card.last_run is none and fresh else tn("source.start", fresh) if fresh else tn("source.start_again", card.unread) }}</a>
+      {% if card.unread and not run and (fresh or not was_read) %}
+      <a class="button" id="source-start" href="{{ base }}/{{ 'metadata' if card.last_run is none and fresh else 'start' }}">{{ tn("source.next", fresh) if card.last_run is none and fresh else tn("source.start", fresh) if fresh else tn("source.start_again", card.unread) }}</a>
       {% endif %}
-      {% if card.read and not fresh %}
-      <a class="button" id="source-results" href="{{ base }}/results">{{ t("source.to_results") }}</a>
+      {% if was_read %}
+      {% if not run and not searching %}
+      <form method="post" action="{{ base }}/update">{{ came_from() }}<button id="source-update"{% if fresh %} class="secondary"{% endif %}>{{ t("update.begin") }}</button></form>
       {% endif %}
-      {% if source.kind != "list" and not searching %}
+      {% if not fresh %}
+      <a class="button secondary" id="source-results" href="{{ base }}/results">{{ t("source.to_results") }}</a>
+      {% endif %}
+      {% elif source.kind != "list" and not searching %}
       <form method="post" action="{{ base }}/discover"><button id="source-search"{% if card.found %} class="secondary"{% endif %}>{{ t("source.search_again") if search else t("source.search") }}</button></form>
-      {% elif source.kind == "list" and not run and (user.role == "admin" or not source.contract) %}
+      {% elif source.kind == "list" and not run and may_change %}
       <a class="button{{ ' secondary' if card.found }}" id="source-list" href="{{ base }}/list">{{ t("source.new_list") }}</a>
       {% endif %}
     </div>
     {% endif %}
   </div>
-  {% if run %}
+  {% if update %}
+  <div class="source-news" id="update-now">
+    {% if searching and search.view.waits %}
+    {{ worker_wait() }}
+    {% elif run and run.state == "paused" %}
+    <p class="notice notice-warn">{{ t("source.paused") }} <a id="source-to-runs" href="{{ base }}/runs#run-{{ run.id }}">{{ t("source.to_runs") }}</a></p>
+    {% else %}
+    <progress aria-label="{{ t('update.now') }}"{% if run and run.total %} max="{{ run.total }}" value="{{ run.total - run.open }}"{% endif %}></progress>
+    <p>{{ t("update_waits." ~ update.waits) if update.waits else t("update_now." ~ update.state) }}{% if update.state == "reading" and run %} {{ t("queue.progress", done=num(run.total - run.open), total=num(run.total)) }}.{% endif %}{% if tab != "runs" %} <a id="source-to-runs" href="{{ base }}/runs">{{ t("update.details") }}</a>{% endif %}</p>
+    {% endif %}
+    <form method="post" action="{{ base }}/update/{{ update.id }}/cancel">{{ came_from() }}<button class="secondary small" id="update-cancel">{{ t("update.cancel") }}</button></form>
+  </div>
+  {% elif run %}
   <div class="source-news">
     <progress aria-label="{{ t('source.reading') }}" max="{{ run.total }}" value="{{ run.total - run.open }}"></progress>
     <p>{{ t("source.paused") if run.state == "paused" else t("source.reading") }} {{ t("queue.progress", done=num(run.total - run.open), total=num(run.total)) }}. <a id="source-to-runs" href="{{ base }}/runs">{{ t("source.to_runs") }}</a></p>
   </div>
   {% endif %}
-  {% if searching %}
+  {% if searching and not update %}
   <div class="source-news">
     {% if search.view.waits %}
-    <p class="notice notice-warn">{{ t("search.waits") }} {{ t("wait." ~ search.view.waits) }}
-      {% if search.view.waits in ("no_worker", "no_contract_worker", "no_browser_worker", "no_search_worker", "no_ready_worker") %}
-      {% if user.role == "admin" %}<a id="search-workers" href="/workers">{{ t("queue.to_workers") }}</a>{% else %}{{ t("queue.tell_admin") }}{% endif %}
-      {% endif %}</p>
+    {{ worker_wait() }}
     {% else %}
     <progress aria-label="{{ t('search.running') }}"></progress>
     <p>{{ t("search.running") }} {{ tn("search.found", search.view.found) }} {{ t("search.meanwhile") }}</p>
     {% endif %}
     <form method="post" action="{{ base }}/discover/cancel"><button class="secondary small" id="search-cancel">{{ t("search.cancel") }}</button></form>
   </div>
+  {% endif %}
+  {% if card.read and not run or last_update or source.next_update_at %}
+  <div class="update-line" id="update-line">
+    {% if last_update %}<p><a id="last-update" href="{{ base }}/runs">{{ at(last_update.update.finished_at, first=true) }}</a>: {{ report_text(t, last_update) }}</p>{% endif %}
+    <p>{% if source.next_update_at %}{{ t("schedule.next") }} {{ next_time(t, at, source.next_update_at, now) }}.{% if may_change %} <a id="to-schedule" href="{{ base }}/settings#schedule">{{ t("schedule.change") }}</a>{% endif %}
+      {% else %}{{ t("schedule.none") }}{% if may_change %} <a id="to-schedule" href="{{ base }}/settings#schedule">{{ t("schedule.set_up") }}</a>{% endif %}{% endif %}</p>
+  </div>
+  {% endif %}
+  {% if tab in ("pages", "runs") and card.read and not (update or run or searching) %}
+  <details class="more" id="source-more">
+    <summary id="source-more-summary">{{ t("source.more") }}</summary>
+    <ul class="plain-list">
+      {% if card.failed %}<li><a class="button secondary small" id="source-start-again" href="{{ base }}/start">{{ tn("source.start_again", card.failed) }}</a></li>{% endif %}
+      <li><form method="post" action="{{ base }}/update">{{ came_from() }}<button class="secondary small" id="update-all" name="read_all" value="on">{{ t("update.read_all") }}</button></form> <span class="hint">{{ t("update.read_all_hint") }}</span></li>
+      {% if source.kind != "list" %}
+      <li><form method="post" action="{{ base }}/discover"><button class="secondary small" id="source-search">{{ t("source.only_search") }}</button></form> <span class="hint">{{ t("source.only_search_hint") }}</span></li>
+      {% elif may_change %}
+      <li><a class="button secondary small" id="source-list" href="{{ base }}/list">{{ t("source.new_list") }}</a> <span class="hint">{{ t("source.new_list_hint") }}</span></li>
+      {% endif %}
+    </ul>
+  </details>
   {% endif %}
 </section>
 <nav class="tabs" aria-label="{{ t('source.tabs') }}">

@@ -2,7 +2,7 @@
 {% from "_list.html" import both_ends, filter_fold, rows_box %}
 {% from "_pager.html" import pager_bar %}
 {% include "_source_head.html" %}
-{% if searching or run %}
+{% if searching or run or update %}
 <div hidden data-poll hx-post="/sources/{{ source.id }}/view" hx-trigger="every 5s, refresh" hx-sync="#live-source:drop"></div>
 {% endif %}
 <form id="decide" method="post" action="/sources/{{ source.id }}/decide" hx-post="/sources/{{ source.id }}/decide">
@@ -22,8 +22,8 @@
 {% endif %}
 {% include "_search_result.html" %}
 {% if card.found or pages.total or view.is_filtered %}
-{% if card.open and not first_time %}
-<p class="notice notice-warn">{{ tn("source.undecided", card.open) }} <a id="show-open" href="{{ view.path(node='', origin='', show='open', text='') }}#pages">{{ t("source.show_undecided") }}</a></p>
+{% if undecided %}
+<p class="notice notice-warn">{{ tn("source.undecided", undecided) }} <a id="show-open" href="{{ view.path(node='', origin='', show='news', text='') }}#pages">{{ t("source.show_undecided") }}</a></p>
 {% endif %}
 <div class="selection">
   <section class="card tree" id="tree" aria-labelledby="tree-title">
@@ -114,7 +114,7 @@
             {% if shown_url.link %}<a id="page-{{ page.id }}-link" href="{{ shown_url.link }}" target="_blank" rel="noopener noreferrer">{{ both_ends(shown_url.text) }}</a>{% else %}{{ shown_url.text }}{% endif %}
             {% endif %}
             {% if page.read_state == "failed" and page.error_code %}<span class="page-error">{{ error(page.error_code, "what") }}</span>{% endif %}</th>
-          <td>{% if page.gone_at %}<span class="pill">{{ t("pages_shown.gone") }}</span>{% elif page.read_state %}<span class="pill {{ pills[page.read_state] }}">{{ t("read_state." ~ page.read_state) }}</span>{% elif page.decision == "open" and not first_time %}<span class="pill pill-warn">{{ t("pages.new") }}</span>{% endif %}</td>
+          <td>{% if page.gone_at %}<span class="pill">{{ t("pages_shown.gone") }}</span>{% elif page.read_state %}<span class="pill {{ pills[page.read_state] }}">{{ t("read_state." ~ page.read_state) }}</span>{% elif page.is_news %}<span class="pill pill-warn">{{ t("pages.new") }}</span>{% endif %}</td>
         </tr>
         {% endfor %}
       </tbody>

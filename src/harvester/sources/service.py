@@ -77,6 +77,7 @@ from harvester.sources.tree import (
     covered,
     decide,
     find,
+    is_news,
     shown_title,
 )
 from harvester.sources.urls import clean_url, name_of, node_of, url_key
@@ -216,7 +217,7 @@ class SourceCard:
     source: SourceView
     found: int
     selected: int
-    open: int  # that wait for a decision
+    news: int  # that wait for a decision: see `is_news`
     unread: int  # selected ones that a run with ``only_unread`` would read
     read: int  # with a result, also in part
     failed: int
@@ -270,6 +271,7 @@ class PageFilter:
     read_state: ReadState | Literal["unread"] | None = None
     text: str | None = None  # somewhere in the address or the title
     gone: bool | None = False
+    is_news: bool = False  # only those that wait for a decision
 
 
 @dataclass(frozen=True)
@@ -290,6 +292,7 @@ class PageView:
     read_state: ReadState | None
     error_code: str | None
     snippet: str | None
+    is_news: bool  # it waits for a decision
 
 
 @dataclass(frozen=True)
@@ -1003,9 +1006,15 @@ class SourceService:
             total = session.scalar(select(func.count()).select_from(Page).where(*wanted)) or 0
             pages = max((total + size - 1) // size, 1)
             page = min(max(page, 1), pages)
-            columns = {name: getattr(Page, name) for name in PageView.__dataclass_fields__}
+            columns: dict[str, Any] = {
+                name: getattr(Page, name)
+                for name in PageView.__dataclass_fields__
+                if name != "is_news"
+            }
+            columns["title"] = shown_title()
+            columns["is_news"] = func.coalesce(is_news(source_id), false())
             query = (
-                select(*(columns | {"title": shown_title()}).values())
+                select(*columns.values())
                 .where(*wanted)
                 .order_by(Page.node, Page.id)
                 .limit(size)
@@ -1171,6 +1180,22 @@ def _cards(session: Session, sources: Sequence[Source]) -> list[SourceCard]:
         if decision == "selected" and read_state in (None, "failed"):
             names.append("unread")
         counts[source_id].update(dict.fromkeys(names, count))
+    begun = (
+        select(Run.source_id, func.min(Run.created_at).label("at"))
+        .where(Run.source_id.in_(ids))
+        .group_by(Run.source_id)
+        .subquery()
+    )
+    news = {
+        source_id: count
+        for source_id, count in session.execute(
+            select(Page.source_id, func.count())
+            .join(begun, begun.c.source_id == Page.source_id)
+            .where(Page.decision == "open", Page.gone_at.is_(None))
+            .where(Page.first_seen_at > begun.c.at)
+            .group_by(Page.source_id)
+        )
+    }
     newest = select(func.max(Run.id)).where(Run.source_id.in_(ids)).group_by(Run.source_id)
     runs = {run.source_id: run for run in session.scalars(select(Run).where(Run.id.in_(newest)))}
     running = set(session.scalars(select(Source.id).where(is_running(Source.id))))
@@ -1202,7 +1227,7 @@ def _cards(session: Session, sources: Sequence[Source]) -> list[SourceCard]:
             source=_view(source),
             found=counts[source.id]["found"],
             selected=counts[source.id]["selected"],
-            open=counts[source.id]["open"],
+            news=news.get(source.id, 0),
             unread=counts[source.id]["unread"],
             read=counts[source.id]["read"],
             failed=counts[source.id]["failed"],
@@ -1311,6 +1336,8 @@ def _matching(source_id: int, filter: PageFilter) -> list[ColumnElement[bool]]:
         wanted.append(or_(contains(Page.url, filter.text), contains(shown_title(), filter.text)))
     if filter.gone is not None:
         wanted.append(Page.gone_at.is_not(None) if filter.gone else Page.gone_at.is_(None))
+    if filter.is_news:
+        wanted.append(is_news(source_id))
     return wanted
 
 

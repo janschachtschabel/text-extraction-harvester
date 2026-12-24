@@ -13,8 +13,10 @@ from sqlalchemy import select, update
 from harvester.db import Database
 from harvester.metadata.runner import MetadataRunner
 from harvester.queue.dispatcher import NoWorkerError
+from harvester.queue.models import Run
 from harvester.sources.models import Discovery, Page
 from harvester.sources.service import FoundPage, SourceDraft, SourceService
+from harvester.updates.models import Update
 from harvester.workers.client import ExtractOptions, PageResult
 from sourcing import insert_records
 from ui.conftest import text_of
@@ -184,3 +186,31 @@ class StubDispatcher:
                 "error": error if self.status != "success" else None,
             }
         )
+
+
+def add_update(
+    database: Database, clock: Callable[[], datetime], source_id: int, **values: Any
+) -> int:
+    """One that is over and was begun now, unless ``values`` say something else. ``counts`` are
+    the figures of its report."""
+    known = {"trigger": "schedule", "read_all": False, "state": "done", "counts": {}}
+    known |= {"created_at": clock(), "started_at": clock(), "finished_at": clock()}
+    with database.write() as session:
+        row = Update(source_id=source_id, **(known | values))
+        session.add(row)
+        session.flush()
+        return row.id
+
+
+def add_run(
+    database: Database, clock: Callable[[], datetime], source_id: int, **values: Any
+) -> int:
+    """A run without pages that is over."""
+    known = {"title": "Run", "kind": "harvest", "state": "finished", "contract": False}
+    known |= {"options": {"format": "markdown"}, "pages_per_minute": 60, "pages_at_once": 1}
+    known |= {"created_at": clock(), "finished_at": clock()}
+    with database.write() as session:
+        row = Run(source_id=source_id, **(known | values))
+        session.add(row)
+        session.flush()
+        return row.id

@@ -37,7 +37,7 @@ den schon gelesenen“ oder später „Neu berechnen“.
   Drücke bei der Seite „Im Text zeigen“, um ihn zu lesen.
 
 KI kann sich irren. Alle ihre Werte haben die Herkunft „KI“, und du findest sie unter „Ergebnisse“ mit
-„Nach Metadaten filtern“. Sieh dir einige an und korrigiere, was nicht stimmt.
+„Weitere Filter“. Sieh dir einige an und korrigiere, was nicht stimmt.
 
 ## Kosten und Grenze
 

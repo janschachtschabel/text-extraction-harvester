@@ -199,9 +199,9 @@ def test_the_cards(sources: SourceService, database: Database, site: int, clock:
 
     first, second = sources.list_sources()
     assert (first.source.name, second.source.name) == ("a list", "example.org")
-    assert (first.found, first.selected, first.open, first.read, first.failed) == (5, 4, 0, 2, 1)
+    assert (first.found, first.selected, first.news, first.read, first.failed) == (5, 4, 0, 2, 1)
     assert first.unread == 2  # "/3" and "/5"
-    assert (second.found, second.open, second.last_run, second.running) == (1, 1, None, False)
+    assert (second.found, second.news, second.last_run, second.running) == (1, 0, None, False)
 
     run_id = sources.start_run(paper, BEN, only_unread=True)
     card = sources.card(paper)

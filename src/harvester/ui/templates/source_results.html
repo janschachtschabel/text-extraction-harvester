@@ -50,6 +50,7 @@
 </section>
 <section class="card" id="records" aria-labelledby="records-title">
   <h2 id="records-title">{{ t("records.title") }}</h2>
+  {% if query.update %}<p id="of-update">{{ t("records.of_update") }} {{ at(query.update.finished_at or query.update.created_at) }}. <a href="/sources/{{ source.id }}/results#records">{{ t("records.show_all") }}</a></p>{% endif %}
   {% call filter_fold(t, tn, query.filters_set) %}
   <form class="filters" method="get" action="/sources/{{ source.id }}/results#records">
     <div class="field">
@@ -70,9 +71,14 @@
         {% for one in states %}<option value="{{ one }}"{% if one == query.filter.state %} selected{% endif %}>{{ t("record_state." ~ one) }}</option>{% endfor %}
       </select>
     </div>
-    <details class="more more-filters" id="more-filters"{% if query.filter.missing or query.filter.origin or query.filter.llm or query.value %} open{% endif %}>
+    {% if query.update %}<input type="hidden" name="update" value="{{ query.update.id }}">{% endif %}
+    <details class="more more-filters" id="more-filters"{% if query.filter.missing or query.filter.origin or query.filter.llm or query.value or query.since %} open{% endif %}>
       <summary>{{ t("records.metadata_filters") }}</summary>
       <div class="filters">
+        <div class="field">
+          <label for="filter-since">{{ t("records.since") }}</label>
+          <input id="filter-since" name="since" type="date" value="{{ query.since }}">
+        </div>
         <div class="field">
           <label for="filter-missing">{{ t("records.missing") }}</label>
           <select id="filter-missing" name="missing"><option value="">{{ t("queue.all") }}</option>{{ field_options(groups, query.filter.missing) }}</select>

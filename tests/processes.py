@@ -8,7 +8,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import IO
 
@@ -52,11 +52,13 @@ def wait_for(port: str, path: str, status: int, seconds: float) -> None:
 
 @contextlib.contextmanager
 def running(
-    env: dict[str, str], stdout: IO[str] | int = subprocess.PIPE
+    env: dict[str, str],
+    stdout: IO[str] | int = subprocess.PIPE,
+    command: Sequence[str | Path] = (HARVESTER,),
 ) -> Iterator[subprocess.Popen[str]]:
     """The service as a process of its own. A pipe that nobody reads is full after some hundred
     requests; a longer test gives a file."""
-    process = subprocess.Popen([HARVESTER], env=env, stdout=stdout, text=True)  # noqa: S603
+    process = subprocess.Popen(command, env=env, stdout=stdout, text=True)  # noqa: S603
     try:
         yield process
     finally:

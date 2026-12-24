@@ -44,7 +44,7 @@ Links siehst du die Bereiche der Website, rechts die Seiten darin.
 
 Ein Strich statt eines Hakens heißt: Von diesem Bereich ist nur ein Teil ausgewählt. Der Harvester
 merkt sich deine Haken. Findet er später neue Seiten in einem Bereich mit Haken, sind sie dabei.
-Zu Seiten in ganz neuen Bereichen fragt er dich: „3 Seiten warten auf deine Entscheidung.“
+Zu Seiten in ganz neuen Bereichen fragt er dich: „Neu, bitte entscheiden“.
 
 ### 3. Metadaten wählen
 
@@ -88,6 +88,9 @@ länger, entsteht sie trotzdem, und daneben steht, wie viele Seiten noch nicht f
 
 Öffne eine Tabelle für Excel nur mit dem Trennzeichen, das du unter „Weitere Einstellungen“ gewählt
 hast. Nur damit ist sicher, dass Excel nichts aus fremden Seiten als Formel ausführt.
+
+Die Website ändert sich später? Dann drücke „Aktualisieren“, oder lass das den Harvester von selbst
+machen: [Quellen aktuell halten](updates.md).
 
 ### Nur was sich geändert hat
 
@@ -193,8 +196,9 @@ mindestens ein Worker eine Suchmaschine. Fehlt sie, steht das da, wo du die Such
 3. Sieh dir die Treffer an und setze Haken bei denen, die du lesen willst. Weiter geht es wie oben mit
    „Metadaten wählen“.
 
-Drücke später auf „Noch einmal suchen“: Dann kommen nur Treffer dazu, die du noch nicht hast. Was du
-abgewählt hast, kommt nicht wieder. Eine Suche bringt höchstens 50 neue Treffer.
+Sind Treffer gelesen, drücke später auf „Aktualisieren“, oder richte einen
+[Zeitplan](updates.md) ein: Dann kommen nur Treffer dazu, die du noch nicht hast. Was du abgewählt hast,
+kommt nicht wieder. Eine Suche bringt höchstens 50 neue Treffer.
 
 - Bringt eine Website nur Unpassendes, drücke auf ihren Namen und dann auf „Diese Domain nie“. In den
   Einstellungen kannst du das zurücknehmen. Die Treffer von vorher bleiben dabei abgewählt.

@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import UTC, date, datetime, time
 from typing import Any, Final, Literal, get_args
 from urllib.parse import quote, urlencode
 
@@ -35,7 +35,9 @@ from harvester.ui.forms import (
     SecondId,
     SentForm,
     incomplete,
+    whole_number,
 )
+from harvester.ui.history import history_of
 from harvester.ui.i18n import translate
 from harvester.ui.lists import Place, other_rows, pager_of, place_of
 from harvester.ui.llm_words import line_values
@@ -56,9 +58,11 @@ from harvester.ui.source_page import (
     records_of,
     source_page,
     sources_of,
+    updates_of,
 )
 from harvester.ui.templating import address_of, day_text, render
 from harvester.ui.value_inputs import problem_text, raw_of
+from harvester.updates.service import UpdateNotFoundError, UpdateView
 
 router = APIRouter()
 
@@ -121,6 +125,8 @@ class Query:
     columns: Sequence[str] = ()  # the keys of fields
     field: str = ""  # with ``value``, as they were entered: `RecordFilter.field_value`
     value: str = ""
+    update: UpdateView | None = None  # of which only the figures are wanted: `RecordFilter.run_id`
+    since: str = ""  # a day
 
     @property
     def is_filtered(self) -> bool:
@@ -131,7 +137,7 @@ class Query:
         some = self.filter
         values = (
             *(some.text, some.status, some.state, some.missing, some.origin, some.field_value),
-            some.llm,
+            *(some.llm, some.changed_since, some.run_id),
         )
         return sum(value is not None for value in values)
 
@@ -141,6 +147,7 @@ class Query:
             **{"missing": self.filter.missing, "origin": self.filter.origin},
             "ai": self.filter.llm,
             **{"field": self.value and self.field, "value": self.value},
+            **{"since": self.since, "update": self.update and self.update.id},
             "column": self.columns,
             "page": page if page > 1 else None,
         }
@@ -159,6 +166,8 @@ def _query(request: Request, source_id: int, fields: Mapping[str, FieldDef]) -> 
         entry = Matcher(vocabulary).match(value)
         wanted = (field, entry.value if entry else value)
     missing = values.get("missing", "")
+    since = _day_begins(request, values.get("since", ""))
+    update = _update_in(request, source_id, values.get("update", ""))
     return Query(
         source_id,
         RecordFilter(
@@ -169,12 +178,36 @@ def _query(request: Request, source_id: int, fields: Mapping[str, FieldDef]) -> 
             origin=next((one for one in VALUE_ORIGINS if one == values.get("origin")), None),
             field_value=wanted,
             llm=next((one for one in LLM_STATES if one == values.get("ai")), None),
+            changed_since=since,
+            run_id=update.run_id if update else None,
         ),
         place_of(request, values),
         [one for one in dict.fromkeys(columns) if one in fields][:_MOST_COLUMNS],
         field if field in fields and fields[field].vocabulary else "",
         value if wanted else "",
+        update,
+        values["since"] if since else "",
     )
+
+
+def _day_begins(request: Request, text: str) -> datetime | None:
+    """The moment at which the day begins in the time zone of the settings."""
+    try:
+        day = date.fromisoformat(text)
+        return datetime.combine(day, time(), settings_of(request).zone).astimezone(UTC)
+    except (ValueError, OverflowError):  # no day, or at the end of all of them
+        return None
+
+
+def _update_in(request: Request, source_id: int, text: str) -> UpdateView | None:
+    """An update of this source that has read pages."""
+    if (number := whole_number(text)) is None:
+        return None
+    try:
+        view = updates_of(request).get(number)
+    except UpdateNotFoundError:
+        return None
+    return view if view.source_id == source_id and view.run_id is not None else None
 
 
 def _vocabulary_of(request: Request, field: FieldDef) -> Vocabulary:
@@ -385,18 +418,24 @@ def _record_page(
         "edit": edit,
         "path": f"/sources/{record.source_id}/results/{record.id}",
     }
+    place = place_of(request, request.query_params)
     if for_live_part(request):
         return render(request, "_record_metadata.html", **values)
     values |= {
         "content": evidence.parts,
         "cut": len(record.content) > _MOST_SHOWN,
+        "history": history_of(request, record, place),
+        "history_open": "page" in request.query_params,
     }
     return render(request, "record.html", problem=problem, **values)
 
 
 @router.get("/sources/{source_id}/results/{record_id}")
 def result(request: Request, _user: CurrentUser, source_id: RowId, record_id: SecondId) -> Response:
-    record = _record(request, source_id, record_id)
+    record, place = _record(request, source_id, record_id), place_of(request, request.query_params)
+    path = f"/sources/{source_id}/results/{record_id}?page={place.page}"
+    if elsewhere := other_rows(request, place, path):
+        return elsewhere
     return _record_page(request, record, request.query_params.get("edit"))
 
 

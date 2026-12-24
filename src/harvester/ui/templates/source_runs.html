@@ -1,7 +1,6 @@
-{#- The runs of a source. -#}
-{% if reading_already %}<p class="notice notice-good" role="status">{{ t("source.reading_already") }}</p>{% endif %}
-{% if asked_already %}<p class="notice notice-good" role="status">{{ t("llm_job.asked_already") }}</p>{% endif %}
-<h2 class="visually-hidden">{{ t("source_tab.runs") }}</h2>
+{#- What has been done for a source: its updates, what the language model does, and the single
+    runs, which are folded away once there are updates. -#}
+{% macro ai_part() %}
 <div id="ai">
 {% if jobs or older_jobs or llm_on %}
 <div class="live" id="live-ai" tabindex="-1" data-live>
@@ -9,7 +8,29 @@
 </div>
 {% endif %}
 </div>
+{% endmacro %}
+{% macro run_part() %}
 <div class="live" id="live-runs" tabindex="-1" data-live hx-get="/sources/{{ source.id }}/runs/live" hx-trigger="every 5s, refresh" hx-swap="innerHTML">
 {% include "_queue_runs.html" %}
 </div>
 {% include "_search_result.html" %}
+{% endmacro %}
+{% if reading_already %}<p class="notice notice-good" role="status">{{ t("source.reading_already") }}</p>{% endif %}
+{% if asked_already %}<p class="notice notice-good" role="status">{{ t("llm_job.asked_already") }}</p>{% endif %}
+{% if newest %}
+<div class="live" id="live-updates" tabindex="-1" data-live>
+{% include "_updates.html" %}
+</div>
+{% set ai_waits = jobs | selectattr("job.state", "equalto", "paused") | list %}
+{% if ai_waits %}{{ ai_part() }}{% endif %}
+{# Open while something in it needs a hand, or is no part of an update. #}
+<details class="more" id="single-runs"{% if run and (run.state == "paused" or not update) %} open{% endif %}>
+  <summary>{{ t("update.single_runs") }}</summary>
+  {% if not ai_waits %}{{ ai_part() }}{% endif %}
+  {{ run_part() }}
+</details>
+{% else %}
+<h2 class="visually-hidden">{{ t("source_tab.runs") }}</h2>
+{{ ai_part() }}
+{{ run_part() }}
+{% endif %}

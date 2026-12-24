@@ -7,7 +7,7 @@
 {% macro words(one) %}
 <span class="node-text"><span class="node-name">{{ one.label }}</span>
   {%- if one.blocked %} <span class="pill">{{ t("domain.mark") }}</span>{% endif %}
-  {%- if one.row.open and not first_time | default(false) %} <span class="pill pill-warn">{{ t("tree.open", count=num(one.row.open)) }}</span>{% endif %}
+  {%- if one.row.news %} <span class="pill pill-warn">{{ t("tree.open", count=num(one.row.news)) }}</span>{% endif %}
   {% if one.samples %}<span class="samples">{{ one.samples | join(" · ") }}</span>{% endif %}</span>
 {% endmacro %}
 {% macro level(branches, key) %}

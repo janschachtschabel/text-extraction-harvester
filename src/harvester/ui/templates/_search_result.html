@@ -23,7 +23,7 @@
   <summary id="search-result-summary"><span>{{ t("search.last") }} {{ when(view.finished_at) }}: {{ tn("search.found", view.found) }}{% if view.state == "cancelled" %} {{ t("search.cancelled") }}{% endif %}</span></summary>
   <ul>
     <li>{{ tn("search.added", view.added) }}</li>
-    {% if view.missing %}<li>{{ tn("search.missing", view.missing) }}</li>{% endif %}
+    {% if view.missing %}<li>{{ tn("search.missing_once", view.missing) if view.is_complete else tn("search.missing", view.missing) }}</li>{% endif %}
     {% if view.outside %}<li>{{ tn("search.unfit", view.outside) if source.search else tn("search.outside", view.outside) }}</li>{% endif %}
     {% if view.blocked %}<li>{{ tn("search.blocked", view.blocked) }}</li>{% endif %}
     {% for one in search.notes %}<li>{{ t("search_note." ~ one) }}</li>{% endfor %}

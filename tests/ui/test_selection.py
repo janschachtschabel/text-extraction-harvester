@@ -22,6 +22,7 @@ from ui.source_data import (
     add_discovery,
     add_list,
     add_records,
+    add_run,
     add_website,
     article,
     decisions,
@@ -74,7 +75,9 @@ def test_the_first_sight(ben: TestClient, school: int) -> None:
     assert "Choose pages" in text_of(page)
 
 
-def test_a_tick(app: FastAPI, ben: TestClient, school: int, database: Database) -> None:
+def test_a_tick(
+    app: FastAPI, ben: TestClient, school: int, database: Database, clock: Clock
+) -> None:
     part = decide(ben, school, take=ARTICLES)
     assert "Continue with 65 pages" in text_of(part)
     assert ticks(part)["Read articles"] == "true"
@@ -95,6 +98,11 @@ def test_a_tick(app: FastAPI, ben: TestClient, school: int, database: Database) 
     assert ticks(part)["Read Old 3"] == "false"
     assert decisions(database, school)[f"{SITE}articles/old/3"] == "rejected"
 
+    # What was there and has no tick was left out on purpose: nobody has to decide about it.
+    add_run(database, clock, school)
+    assert "please decide:" not in text_of(ben.get(f"/sources/{school}").text)
+    clock.advance(hours=1)
+
     # Found later: the rules decide what they cover, the rest waits for the reader.
     decide(ben, school, leave="school.example/about/")
     with database.write() as session:
@@ -109,8 +117,8 @@ def test_a_tick(app: FastAPI, ben: TestClient, school: int, database: Database) 
     assert known[f"{SITE}articles/old/9"] == "rejected"
     assert known[f"{SITE}news/1"] == "open"
     page = ben.get(f"/sources/{school}").text
-    assert "2 pages are waiting for your decision." in text_of(page)  # with the start page
-    assert "show=open" in page
+    assert "New, please decide: 1 page " in text_of(page)
+    assert "show=news" in page
 
 
 def test_a_row_for_the_way_pages_were_found(
