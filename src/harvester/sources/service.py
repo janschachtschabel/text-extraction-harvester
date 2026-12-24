@@ -11,7 +11,7 @@ import json
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final, Literal, cast
@@ -66,6 +66,7 @@ from harvester.sources.errors import (
     SourceNotFoundError,
 )
 from harvester.sources.models import Discovery, Page, SelectionRule, Source
+from harvester.sources.search import SearchOrder, checked, covers, domain_of
 from harvester.sources.tree import (
     MAX_ROWS,
     Decision,
@@ -128,6 +129,7 @@ class SourceDraft:
     pages_at_once: int = 8
     preview: PreviewMode = "page_or_screenshot"
     preview_public: bool = True  # screenshots, without a login
+    search: SearchOrder | None = None  # what a search order needs, and nothing else has
 
 
 @dataclass(frozen=True)
@@ -158,6 +160,7 @@ class SourceView:
     import_map: Mapping[str, str]
     preview: PreviewMode
     preview_public: bool
+    search: SearchOrder | None  # only of a search order
     llm_enabled: bool  # the next three: as in `SourceLlm`
     llm_profile_id: int | None
     llm_cap: Decimal | None
@@ -225,7 +228,8 @@ class SourceCard:
 @dataclass(frozen=True)
 class FoundPage:
     """A page as it was found. ``origin`` is ``sitemap:<file name>``, ``wordpress:<post type>``,
-    ``drupal:<type>``, ``feed``, ``link``, ``overview``, ``file`` or ``hand``."""
+    ``drupal:<type>``, ``feed``, ``link``, ``overview``, ``file``, ``hand`` or
+    ``search:<term>``."""
 
     url: str
     origin: str
@@ -233,6 +237,7 @@ class FoundPage:
     type_guess: str | None = None
     lastmod: str | None = None
     extra: Mapping[str, str] | None = None
+    snippet: str | None = None
 
 
 @dataclass(frozen=True)
@@ -283,6 +288,7 @@ class PageView:
     read_at: datetime | None
     read_state: ReadState | None
     error_code: str | None
+    snippet: str | None
 
 
 @dataclass(frozen=True)
@@ -307,6 +313,11 @@ def _checked(draft: SourceDraft) -> dict[str, Any]:
         overview = list(dict.fromkeys(url for url in cleaned if url is not None))
         if None in cleaned or len(overview) > MAX_OVERVIEW_URLS:
             raise SourceInputError("overview_urls_invalid")
+    search = None
+    if draft.kind == "search":
+        search = checked(draft.search or SearchOrder(()))
+        # An agreement is with one website, and a search leads to any.
+        draft = replace(draft, name=draft.name.strip() or search.terms[0], contract=False)
     name = draft.name.strip() or (name_of(start_url)[:_MAX_NAME] if start_url else None)
     if not name:
         raise SourceInputError("name_missing")
@@ -346,6 +357,7 @@ def _checked(draft: SourceDraft) -> dict[str, Any]:
         "pages_at_once": draft.pages_at_once,
         "preview": draft.preview,
         "preview_public": draft.preview_public,
+        "search": None if search is None else search.stored(),
     }
 
 
@@ -446,6 +458,7 @@ def prepare(pages: Iterable[FoundPage]) -> PreparedPages:
             "type_guess": _text(page.type_guess),
             "lastmod": _text(page.lastmod),
             "extra": dict(page.extra) if page.extra else None,
+            "snippet": _text(page.snippet),
         }
         before = rows.setdefault(key, row)
         if before is not row:
@@ -545,10 +558,30 @@ class SourceService:
                 raise ValueError("the kind of a source does not change")
             if draft.contract or source.contract:
                 _require_admin(session, by)
+            before = _blocked(source)
             for name, value in values.items():
                 setattr(source, name, value)
+            _leave_domains(session, source_id, set(_blocked(source)) - set(before))
             source.updated_at = self._now()
         _log.info("source_changed", source_id=source_id, contract=draft.contract)
+
+    def block_domain(self, source_id: int, domain: str) -> None:
+        """No hit of this domain any more: the known ones are left out, and new ones do not come
+        in. `SourceInputError` if it is none or there are too many, `SourceBusyError` as in
+        ``update``."""
+        with self._database.write() as session:
+            self.refuse_changing(session, source_id)
+            source = _source(session, source_id)
+            if source.search is None:
+                raise ValueError("only a search order has domains to block")
+            clean = domain_of(domain)
+            if clean is None:
+                raise SourceInputError("blocked_invalid")
+            order = SearchOrder.of(source.search)
+            order = checked(replace(order, blocked=[*order.blocked, clean]))
+            source.search, source.updated_at = order.stored(), self._now()
+            _leave_domains(session, source_id, [clean])
+        _log.info("source_domain_blocked", source_id=source_id)
 
     def metadata_mark(self, source_id: int) -> str:
         """Another one whenever the metadata of the source or the version of its set are, for
@@ -740,6 +773,43 @@ class SourceService:
             session, source_id, ready.rows, decision=decision, since=ready.since
         )
 
+    def add_hits(
+        self, session: Session, source_id: int, pages: Iterable[FoundPage], most: int
+    ) -> Added:
+        """Store at most ``most`` hits of a search order, in the transaction of the caller. Only
+        an address that is not known counts: a known one keeps its decision and its texts. What
+        the user has left out by a domain or a row of the tree does not come in. ``over_limit``
+        counts the new ones that found no place."""
+        self.refuse_changing(session, source_id)
+        ready, rules = prepare(pages), _rules(session, source_id)
+        known = self.known_keys(session, source_id, [row["url_key"] for row in ready.rows])
+        blocked = _blocked(_source(session, source_id))
+        new = [
+            row
+            for row in ready.rows
+            if row["url_key"] not in known
+            and not covers(blocked, _host(row["node"]))
+            and decide(rules, row["node"], row["origin"]) != "rejected"
+        ]
+        most = max(most, 0)
+        result = ready.left_out + self._store(session, source_id, new[:most])
+        return result + Added(known=len(known), over_limit=len(new[most:]))
+
+    def known_keys(
+        self,
+        session: Session,
+        source_id: int,
+        keys: Collection[str],
+        before: datetime | None = None,
+    ) -> set[str]:
+        """Those of the `url_key`s that the source has, or had ``before`` a moment."""
+        query = select(Page.url_key).where(
+            Page.source_id == source_id, _is_one_of(Page.url_key, keys)
+        )
+        if before is not None:
+            query = query.where(Page.first_seen_at < before)
+        return set(session.scalars(query))
+
     def replace_list(self, source_id: int, pages: Iterable[FoundPage], by: int) -> Added:
         """Make ``pages`` the pages of a list; with contract mode only an admin may, or anybody
         could have any website read in it. Those that are missing now are marked as gone and
@@ -836,11 +906,14 @@ class SourceService:
         if source.kind == "list":
             _take_new_hosts(session, source_id, added)
         rules = _rules(session, source_id)
+        takes_all = source.search is not None and SearchOrder.of(source.search).take == "all"
 
         def decided(node: str, origin: str) -> tuple[Decision, str | None]:
             if decision is not None:
                 return decision, "user"
             by_rule = decide(rules, node, origin)
+            if by_rule == "open" and takes_all:
+                return "selected", "user"  # who has said so once for all new hits
             return by_rule, None if by_rule == "open" else "rule"
 
         new, seen, refilled = [], [], []
@@ -1045,7 +1118,9 @@ class SourceService:
 
 
 def _view(source: Source) -> SourceView:
-    return SourceView(**{name: getattr(source, name) for name in SourceView.__dataclass_fields__})
+    values = {name: getattr(source, name) for name in SourceView.__dataclass_fields__}
+    order = None if source.search is None else SearchOrder.of(source.search)
+    return SourceView(**values | {"search": order})
 
 
 def _cards(session: Session, sources: Sequence[Source]) -> list[SourceCard]:
@@ -1112,6 +1187,26 @@ def _rules(session: Session, source_id: int) -> dict[tuple[str, str], bool]:
     rule = SelectionRule
     query = select(rule.node, rule.origin, rule.take).where(rule.source_id == source_id)
     return {(node, origin): take for node, origin, take in session.execute(query)}
+
+
+def _host(node: str) -> str:
+    return node[: node.index("/")]
+
+
+def _blocked(source: Source) -> Sequence[str]:
+    return () if source.search is None else SearchOrder.of(source.search).blocked
+
+
+def _leave_domains(session: Session, source_id: int, domains: Collection[str]) -> None:
+    """Leave all pages of these domains out, as a decision of the user: when the domains are
+    allowed again, nothing of it holds back new ones."""
+    if not domains:
+        return
+    nodes = session.scalars(select(Page.node).where(Page.source_id == source_id).distinct())
+    left = [node for node in nodes if covers(domains, _host(node))]
+    _set_decision(
+        session, [Page.source_id == source_id, _is_one_of(Page.node, left)], False, "user"
+    )
 
 
 def _take_new_hosts(session: Session, source_id: int, rows: Iterable[dict[str, Any]]) -> None:

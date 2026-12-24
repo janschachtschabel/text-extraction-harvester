@@ -1475,6 +1475,53 @@ div.notice {
   white-space: nowrap;
 }
 
+.page-table th .one-line a {
+  display: inline;
+}
+
+.page-table th .hit-title {
+  font-size: inherit;
+  white-space: normal;
+}
+
+.snippet {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+.with-text {
+  text-decoration: none;
+}
+
+.with-text h2 {
+  text-decoration: underline;
+}
+
+.with-text + * {
+  margin-top: 16px;
+}
+
+.summary-text {
+  display: block;
+  font-weight: 400;
+  color: var(--ink);
+}
+
+.domain-actions {
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.domain-actions p {
+  margin: 0;
+}
+
 .page-error {
   display: block;
   font-size: 13px;

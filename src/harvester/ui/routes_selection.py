@@ -10,16 +10,17 @@ from collections.abc import Collection, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from typing import Any, Final
-from urllib.parse import parse_qsl, unquote, urlencode
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 
 from fastapi import APIRouter
 from starlette.requests import Request
 from starlette.responses import Response
 
 from harvester.accounts.service import Language
-from harvester.sources.errors import NodeNotFoundError
+from harvester.sources.errors import NodeNotFoundError, SourceBusyError, SourceInputError
+from harvester.sources.search import covers, domain_of
 from harvester.sources.service import PageFilter, PageView, SourceCard, SourceService
-from harvester.sources.tree import TreeNode
+from harvester.sources.tree import TreeNode, host_name
 from harvester.sources.urls import words_of
 from harvester.ui.forms import Form, Problem, RowId, SentForm, whole_number
 from harvester.ui.i18n import translate
@@ -120,6 +121,7 @@ class Branch:
     samples: Sequence[str]
     branches: Sequence["Branch"] | None  # None: not loaded
     is_open: bool  # when the page is loaded; later the reader decides
+    blocked: bool = False  # a domain of which a search order takes no hits
     more: int = 0  # of a row for others: how many of them the reader can have next
     wide: int = 0  # and how many rows there are then
 
@@ -169,7 +171,7 @@ def _samples(row: TreeNode) -> list[str]:
 def _others(row: TreeNode, width: int) -> Branch:
     """The last row of a level that has more."""
     more = min(row.more, _MORE_LEVEL, _WIDEST_LEVEL - width)
-    return Branch(row, f"more-{_id_of(row.key)}", "", (), None, False, more, width + more)
+    return Branch(row, f"more-{_id_of(row.key)}", "", (), None, False, more=more, wide=width + more)
 
 
 def _found_branches(service: SourceService, view: View) -> list[Branch]:
@@ -189,6 +191,7 @@ def _branches(
 ) -> list[Branch]:
     width = opened.wide.get(key or "", _LEVEL)
     rows = service.tree(view.source_id, key, width, view.node)
+    order = service.get(view.source_id).search if key is None else None
     alone = key is None and len(rows) == 1  # one website: its folders are what counts
     found = []
     for row in rows:
@@ -206,9 +209,23 @@ def _branches(
                 samples=_samples(row),
                 branches=_branches(service, view, language, row.key, opened) if shown else None,
                 is_open=shown,
+                blocked=order is not None and covers(order.blocked, _host(row.key)),
             )
         )
     return found
+
+
+def _host(node: str) -> str:
+    return node.partition("/")[0]
+
+
+def _start_of(node: str, pages: Sequence[PageView]) -> str:
+    """The start page of a domain, written as in one of its pages: with or without ``www.``."""
+    for page in pages:
+        if _host(page.node) == _host(node):
+            parts = urlsplit(page.url)
+            return f"{parts.scheme}://{parts.netloc}/"
+    return f"https://{_host(node)}/"
 
 
 def _values(request: Request, view: View, opened: Opened) -> dict[str, Any]:
@@ -224,7 +241,12 @@ def _values(request: Request, view: View, opened: Opened) -> dict[str, Any]:
     else:
         tree = _branches(service, view, language, None, opened)
     place = origin_text(language, view.origin) if view.origin else _readable(view.node)
+    order = values["source"].search
     return values | {
+        "host_of": lambda node: host_name(_host(node)),
+        "is_blocked": lambda node: order is not None and covers(order.blocked, _host(node)),
+        "origin_of": lambda page: origin_text(language, page.origin),
+        "start_of": lambda node: _start_of(node, pages.items),
         "view": view,
         "return_to": view.path(page=view.page),
         "tree": tree,
@@ -265,6 +287,9 @@ def pages_page(
     ):
         return elsewhere
     values = _values(request, view, Opened()) | {"list_news": list_news}
+    blocked, order = request.query_params.get("blocked"), values["source"].search
+    if order is not None and blocked is not None and blocked in order.blocked:
+        values["blocked_now"] = host_name(blocked)
     return source_page(request, "_source_pages.html", values, problem)
 
 
@@ -326,6 +351,26 @@ def source_branch(request: Request, _user: CurrentUser, source_id: RowId) -> Res
         wide={},
         first_time=_is_first_time(service.card(source_id)),
     )
+
+
+@router.post("/sources/{source_id}/block")
+def block_domain(
+    request: Request, _user: CurrentUser, source_id: RowId, form: SentForm
+) -> Response:
+    """No hits of this domain any more. What waits for a decision is shown next."""
+    service = sources_of(request)
+    if service.get(source_id).kind != "search":
+        return see_other(f"/sources/{source_id}")
+    try:
+        service.block_domain(source_id, form["domain"])
+    except SourceInputError as error:
+        text = translate(language_of(request), f"source_input.{error.problem}")
+        return pages_page(request, source_id, Problem(422, text))
+    except SourceBusyError:
+        text = translate(language_of(request), "problem.source_in_use")
+        return pages_page(request, source_id, Problem(409, text))
+    query = urlencode({"show": "open", "blocked": domain_of(form["domain"])})
+    return see_other(f"/sources/{source_id}?{query}")
 
 
 @router.post("/sources/{source_id}/decide")

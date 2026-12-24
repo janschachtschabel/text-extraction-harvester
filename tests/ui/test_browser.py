@@ -63,6 +63,7 @@ from ui.source_data import (
     sources_of,
 )
 from ui.test_previews import add_pictures
+from ui.test_search import add_search, add_searcher
 
 pytestmark = pytest.mark.browser
 
@@ -1256,6 +1257,119 @@ def test_long_lists_without_a_script(chromium: Browser, large: tuple[FastAPI, st
             assert page.url.startswith(origin + path)
             page.locator("#pager-previous").click()
             expect(page.locator("#pager-previous")).to_have_count(0)
+
+
+# Search orders
+
+
+@pytest.fixture
+def hits(app: FastAPI, database: Database, clock: Clock) -> Iterator[tuple[FastAPI, str, int]]:
+    """A search order with 1,000 hits on 300 domains, some of them new since the last look."""
+    clock.time = utcnow()
+    app.state.accounts.complete_setup("jan", PASSWORD, None)
+    add_searcher(app)
+    snippet = "Hier steht, was die Suchmaschine über die Seite sagt, und das ist oft lang. "
+    found = [
+        {
+            "url": f"https://www.schulportal-{n % 300}.example/unterricht/solarenergie/seite-{n}",
+            "title": f"Solarenergie im Unterricht: eine Seite mit einem längeren Titel ({n})",
+            "snippet": snippet * 3 if n % 5 else None,
+        }
+        for n in range(1000)
+    ]
+    source_id = add_search(app, database, *found)
+    warnings = ["most_new_reached"]
+    add_discovery(database, clock, source_id, found=1000, added=50, outside=12, warnings=warnings)
+    sources_of(app).decide_node(source_id, "schulportal-1.example/", "", True)
+    with served(app) as origin:
+        yield app, origin, source_id
+
+
+@pytest.mark.parametrize("size", [(1440, 900), (1280, 720), (390, 844), (320, 844)])
+def test_many_hits_stay_short(
+    chromium: Browser, hits: tuple[FastAPI, str, int], size: tuple[int, int]
+) -> None:
+    app, origin, source_id = hits
+    width, height = size
+    with browsing(chromium, "de", width) as page:
+        page.set_viewport_size({"width": width, "height": height})
+        enter(page, app, origin)
+        page.goto(f"{origin}/sources/{source_id}")
+        look(page, "search-hits")
+        rows = page.locator(".list-rows tbody tr")
+        expect(rows).to_have_count(25)
+        expect(page.locator(".tree .node")).to_have_count(51)
+        screens = page.evaluate("document.documentElement.scrollHeight / innerHeight")
+        if width != 320:
+            assert screens <= (1.5 if height >= 900 else 1.75 if width >= 720 else 5), screens
+        lines = rows.evaluate_all("all => Math.max(...all.map(one => one.clientHeight))")
+        assert lines <= 130, lines
+
+        page.locator(".tree .node-count").nth(1).click()
+        expect(page.locator("#domain-block")).to_be_visible()
+        look(page, "search-domain")
+        name = page.locator("#pages-title").inner_text()
+        page.locator("#domain-block").click()
+        expect(page.locator("#domain-blocked")).to_contain_text(name)
+        expect(page.locator(".list-rows")).not_to_contain_text(f"{name} ")
+        expect(page.locator(".tree")).to_contain_text("gesperrt")
+        look(page, "search-domain-blocked")
+        page.goto(f"{origin}/sources/{source_id}/settings")
+        page.locator("#search-more > summary").click()
+        look(page, "search-settings")
+        page.goto(f"{origin}/sources")
+        look(page, "search-sources")
+
+
+@pytest.mark.parametrize("width", [1440, 390])
+def test_a_new_search(chromium: Browser, hits: tuple[FastAPI, str, int], width: int) -> None:
+    app, origin, _ = hits
+    with browsing(chromium, "de", width) as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/sources/new")
+        look(page, "new-source")
+        page.locator("#with-search > summary").click()
+        look(page, "new-search")
+        page.locator("#search-more > summary").click()
+        look(page, "new-search-more")
+        page.fill("#terms", "Solarenergie Unterricht\nWindkraft Schule")
+        page.fill("#allowed", "Unsinn")
+        page.locator("#with-search form > button").click()
+        expect(page.locator("#allowed-problem")).to_be_visible()
+        look(page, "new-search-mistake")
+        page.fill("#allowed", "")
+        page.locator("#with-search form > button").click()
+        expect(page.locator("h1")).to_have_text("Solarenergie Unterricht")
+        expect(page.locator(".live")).to_contain_text("Die Suche")
+        look(page, "search-begun")
+
+
+def test_a_search_without_a_script_and_without_a_worker(
+    chromium: Browser, hits: tuple[FastAPI, str, int]
+) -> None:
+    app, origin, source_id = hits
+    with browsing(chromium, "en", java_script_enabled=False) as page:
+        enter(page, app, origin, "user")
+        page.goto(f"{origin}/sources/new")
+        page.locator("#with-search > summary").click()
+        page.fill("#terms", "solar energy")
+        page.locator("#with-search form > button").click()
+        expect(page.locator("h1")).to_have_text("solar energy")
+        page.goto(f"{origin}/sources/{source_id}")
+        page.locator("[id$=-domain]").first.click()
+        page.locator("#domain-block").click()
+        expect(page.locator("#domain-blocked")).to_be_visible()
+        page.locator("[id$=-domain]").first.click()
+        page.locator("#domain-source").click()
+        expect(page.locator("#start_url")).to_have_value(re.compile(r"^https://www\.schulportal-"))
+    (worker,) = app.state.workers.list_workers()
+    app.state.workers.remove(worker.id)
+    with browsing(chromium, "de", 390) as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/sources/new")
+        page.locator("#with-search > summary").click()
+        expect(page.locator("#terms")).to_have_count(0)
+        look(page, "new-search-no-worker")
 
 
 # Metadata

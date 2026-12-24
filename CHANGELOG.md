@@ -10,6 +10,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- A search of the web is a third kind of source: write what you are looking for, and a worker with a
+  search engine brings pages from anywhere. Searching again adds only what is new, never what you
+  have left out, and at most as many hits as you allow. "Never this domain" keeps a website out, and
+  one that brings good hits becomes a source of its own.
 - Admins connect language models on the page "AI": any endpoint with an interface like OpenAI's. A
   test shows whether the key, the model and the form of the answers work, and the page shows the cost
   of the month.

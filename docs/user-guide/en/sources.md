@@ -118,7 +118,7 @@ the screenshots themselves.
 
 If you already have the addresses, you need no search.
 
-1. Open "Sources", "New source" and then "List or file".
+1. Open "Sources", "New source" and then "A list".
 2. Paste the addresses, one per line, or rows that you have copied from Excel. Or choose a file:
    Excel (xlsx), CSV, TXT or JSON.
 3. On the next page check which column holds the addresses, and press "Take these pages".
@@ -127,6 +127,27 @@ If you already have the addresses, you need no search.
 
 All pages of the list are chosen at once. Other columns, for example a subject, are in the finished
 file, too. When you have a new version later, press "Upload a new list" at the source.
+
+## Search the whole web
+
+To collect pages on a topic from many websites, make a search. At least one worker needs a search
+engine for it. If none has one, it says so where you would make the search.
+
+1. Open "Sources", "New source" and then "A search of the web".
+2. Write what you are looking for, one search per line, and press "Search".
+3. Look at the hits and tick those you want to read. Go on as above with "Choose the metadata".
+
+Press "Search again" later, and only hits that you do not have yet are added. What you have left out
+does not come back. One search brings at most 50 new hits.
+
+- If a website brings nothing that fits, press its name and then "Never this domain". You can take
+  that back in the settings. The hits from before stay left out.
+- If it keeps bringing good hits, press its name and then "Make it a source of its own". That way you
+  get all of its pages.
+- Under "More settings" you say how new the hits should be, in which language, and how many there are
+  at most. There you can also have all new hits chosen at once.
+
+Many hits have no date. So when you choose a period, older pages may be among them, too.
 
 ## When something does not work
 

@@ -124,7 +124,7 @@ def _search_news(view: DiscoveryView | None, source: SourceView) -> SearchNews |
         [one for one in view.warnings if one == "page_limit_reached"]
         + [one for one in warnings if f"search_note.{one}" in known],
         [one for one in warnings if f"search_note.{one}" not in known],
-        advice if advice in known else None,
+        advice if advice in known and source.kind == "website" else None,
         is_https and view.error_code in _UNREACHED,
     )
 
@@ -159,9 +159,9 @@ def source_page(
 
 
 def able_workers(
-    request: Request, *, browser: bool, contract: bool
+    request: Request, *, browser: bool = False, contract: bool = False, search: bool = False
 ) -> tuple[list[WorkerView], WaitReason | None]:
-    """The workers that can read such pages, or why there is none."""
+    """The workers that can read such pages or can search the web, or why there is none."""
     able = [one for one in workers_of(request).list_workers() if one.enabled]
     missing: WaitReason | None = None if able else "no_worker"
     if contract and able:
@@ -170,6 +170,9 @@ def able_workers(
     if browser and able:
         able = [one for one in able if one.version is None or one.features.browser]
         missing = None if able else "no_browser_worker"
+    if search and able:
+        able = [one for one in able if one.version is None or one.features.search]
+        missing = None if able else "no_search_worker"
     return able, missing
 
 

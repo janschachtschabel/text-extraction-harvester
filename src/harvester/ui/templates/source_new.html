@@ -17,12 +17,28 @@
 </section>
 <section class="card" aria-labelledby="list-title">
   <details id="with-list"{% if problem is not none and problem.field in ("text", "file") %} open{% endif %}>
-    <summary><h2 id="list-title">{{ t("source_new.list_title") }}</h2></summary>
-    <p>{{ t("source_new.list_text") }}</p>
+    <summary class="with-text"><span><h2 id="list-title">{{ t("source_new.list_title") }}</h2>
+      <span class="summary-text">{{ t("source_new.list_text") }}</span></span></summary>
     <form method="post" action="/sources/upload" enctype="multipart/form-data">
       {% include "_list_fields.html" %}
       <button class="secondary">{{ t("source_new.list_submit") }}</button>
     </form>
+  </details>
+</section>
+<section class="card" aria-labelledby="search-title">
+  <details id="with-search"{% if search_sent %} open{% endif %}>
+    <summary class="with-text"><span><h2 id="search-title">{{ t("source_new.search_title") }}</h2>
+      <span class="summary-text">{{ t("source_new.search_text") }}</span></span></summary>
+    {% if search_missing %}
+    <p class="notice notice-warn" id="search-missing">{{ t("source_new.no_search") }}
+      {% if user.role == "admin" %}{{ t("source_new.no_search_admin") }} <a href="/workers">{{ t("queue.to_workers") }}</a>{% else %}{{ t("queue.tell_admin") }}{% endif %}</p>
+    {% endif %}
+    {% if search_sent or not search_missing %}
+    <form method="post" action="/sources/search">
+      {% include "_search_fields.html" %}
+      <button class="secondary">{{ t("source_new.search_submit") }}</button>
+    </form>
+    {% endif %}
   </details>
 </section>
 {% endblock %}

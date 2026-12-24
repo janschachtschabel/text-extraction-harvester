@@ -129,7 +129,7 @@ def find(session: Session, source_id: int, name: str, most: int) -> list[TreeNod
             end = node.index("/", start)
             part = node[start:end]
             if part not in matches:
-                matches[part] = wanted in _host_name(_readable(part)).casefold()
+                matches[part] = wanted in host_name(_readable(part)).casefold()
             if matches[part]:
                 key = node[: end + 1]
                 if key in counts:
@@ -155,7 +155,7 @@ def _found(key: str, numbers: list[int]) -> TreeNode:
     return TreeNode(
         key=key,
         origin="",
-        label=f"{_host_name(host)}/{_readable(path)}",
+        label=f"{host_name(host)}/{_readable(path)}",
         depth=key.count("/") - 1,
         total=total,
         selected=selected,
@@ -184,7 +184,7 @@ def _folders(session: Session, source_id: int, node: str) -> list[TreeNode]:
         key = commonpath([row.first, row.last]) + "/"
         if not node:
             key = key[: key.index("/") + 1]  # a host is always a row
-        label = _readable(key[start:]) if node else _host_name(key)
+        label = _readable(key[start:]) if node else host_name(key)
         rows.append(_row(row, key, "", label, has_children=row.last != key))
     return rows
 
@@ -260,7 +260,7 @@ def _readable(path: str) -> str:
     return text if text.isprintable() else path
 
 
-def _host_name(key: str) -> str:
+def host_name(key: str) -> str:
     """The host as people write it, without punycode."""
     host, _, port = key.rstrip("/").partition(":")
     if "xn--" not in host:

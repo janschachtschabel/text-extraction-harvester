@@ -54,6 +54,8 @@ _KINDS: Final[dict[int, WorkerErrorKind]] = {
 type Mode = Literal["fast", "auto", "browser"]
 type Format = Literal["markdown", "text"]
 type Scope = Literal["host", "path"]
+type TimeRange = Literal["day", "month", "year"]
+SEARCH_LANGUAGE: Final = re.compile(r"[a-z]{2,3}(-[a-zA-Z]{2})?")
 
 
 # What is sent
@@ -174,6 +176,21 @@ def screenshot_payload(
     return body
 
 
+def search_payload(
+    query: str,
+    *,
+    page: int = 1,
+    language: str | None = None,
+    time_range: TimeRange | None = None,
+    most: int | None = None,
+) -> dict[str, Any]:
+    """The body of ``POST /v1/search``. ``most``: hits on a page of results; None: as many as the
+    worker likes."""
+    body: dict[str, Any] = {"query": query, "page": page}
+    more = {"max_results": most, "language": language, "time_range": time_range}
+    return body | {name: value for name, value in more.items() if value is not None}
+
+
 # What comes back
 
 
@@ -199,6 +216,7 @@ class WorkerLimits(_Answer):
     rate_limit_per_minute: int | None = None  # None: there is no limit
     site_max_depth: int | None = None
     site_max_pages: int | None = None
+    search_max_results: int | None = None  # that one search may ask for
 
 
 class WorkerInfo(_Answer):
@@ -332,6 +350,29 @@ class ScreenshotResult(_Answer):
         return _code(self.error, None if self.data is None else self.data.upstream_status)
 
 
+class SearchHit(_Answer):
+    url: str
+    title: str  # the address again if there is none
+    snippet: str | None = None
+    published: str | None = None  # as the search engine writes it
+
+
+class FailedEngine(_Answer):
+    source: str
+    reason: str
+
+
+class SearchData(_Answer):
+    results: tuple[SearchHit, ...] = ()  # best first
+    sources_failed: tuple[FailedEngine, ...] = ()
+
+
+class SearchResult(_Answer):
+    status: Literal["success", "partial", "failed"]
+    data: SearchData | None = None
+    error: PageError | None = None
+
+
 def _code(error: PageError | None, status: int | None) -> str | None:
     if error is None:
         return None
@@ -459,6 +500,10 @@ class WorkerClient:
         """Take a picture of the page; ``picture`` fetches it. See ``screenshot_payload``."""
         body = screenshot_payload(url, contract=contract, enforce=enforce)
         return await self._send("POST", "/v1/screenshot", ScreenshotResult, body=body, slow=True)
+
+    async def search(self, body: dict[str, Any]) -> SearchResult:
+        """Ask the search engines behind the worker; ``body`` is a ``search_payload``."""
+        return await self._send("POST", "/v1/search", SearchResult, body=body, slow=True)
 
     async def picture(self, file: ScreenshotFile) -> bytes:
         """The WebP picture of a screenshot, from the worker that has taken it. An answer that is

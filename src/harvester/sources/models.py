@@ -11,7 +11,7 @@ from harvester.db import Base, Usd, UtcDateTime
 
 
 class Source(Base):
-    """A website or a list of addresses, and how its pages are found and read."""
+    """A website, a list of addresses or a search order, and how its pages are found and read."""
 
     __tablename__ = "sources"
     __table_args__ = (
@@ -69,6 +69,8 @@ class Source(Base):
     schedule_day: Mapped[int | None]
     next_update_at: Mapped[datetime | None] = mapped_column(UtcDateTime, index=True)
     schedule_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    # `search.SearchOrder` as JSON; only a search order has it.
+    search: Mapped[dict[str, Any] | None] = mapped_column(JSON(none_as_null=True))
 
 
 class Page(Base):
@@ -94,7 +96,7 @@ class Page(Base):
     url: Mapped[str] = mapped_column(String)
     url_key: Mapped[str] = mapped_column(String)  # `urls.url_key`
     node: Mapped[str] = mapped_column(String)  # `urls.node_of`
-    origin: Mapped[str] = mapped_column(String)  # where it was found: "link", "sitemap:<file>"
+    origin: Mapped[str] = mapped_column(String)  # where it was found: see `FoundPage`
     title: Mapped[str | None] = mapped_column(String)
     type_guess: Mapped[str | None] = mapped_column(String)
     lastmod: Mapped[str | None] = mapped_column(String)  # as the website writes it
@@ -115,6 +117,7 @@ class Page(Base):
     # Why it is gone: it has answered 404 or 410, two complete discoveries in a row did not have
     # it, or a new list does not.
     gone_by: Mapped[str | None] = mapped_column(String)
+    snippet: Mapped[str | None] = mapped_column(String)  # what a search engine says about it
 
 
 class SelectionRule(Base):

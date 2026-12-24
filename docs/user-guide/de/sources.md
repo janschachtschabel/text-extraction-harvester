@@ -119,7 +119,7 @@ heben Browser Bilder auf. Die ZIP-Datei enthält die Bildschirmfotos selbst.
 
 Hast du die Adressen schon, brauchst du keine Suche.
 
-1. Öffne „Quellen“, „Neue Quelle“ und dann „Liste oder Datei“.
+1. Öffne „Quellen“, „Neue Quelle“ und dann „Eine Liste“.
 2. Füge die Adressen ein, eine pro Zeile, oder Zeilen, die du aus Excel kopiert hast. Oder wähle eine
    Datei: Excel (xlsx), CSV, TXT oder JSON.
 3. Prüfe auf der nächsten Seite, in welcher Spalte die Adressen stehen, und drücke „Seiten
@@ -130,6 +130,28 @@ Hast du die Adressen schon, brauchst du keine Suche.
 Alle Seiten der Liste sind gleich ausgewählt. Andere Spalten, zum Beispiel ein Fach, stehen am Ende
 auch in der fertigen Datei. Hast du später eine neue Fassung, drücke bei der Quelle „Neue Liste
 hochladen“.
+
+## Im ganzen Netz suchen
+
+Willst du zu einem Thema Seiten von vielen Websites sammeln, leg eine Suche an. Dafür braucht
+mindestens ein Worker eine Suchmaschine. Fehlt sie, steht das da, wo du die Suche anlegen würdest.
+
+1. Öffne „Quellen“, „Neue Quelle“ und dann „Eine Suche im Netz“.
+2. Schreibe, wonach du suchst, eine Suche pro Zeile, und drücke „Suchen“.
+3. Sieh dir die Treffer an und setze Haken bei denen, die du lesen willst. Weiter geht es wie oben mit
+   „Metadaten wählen“.
+
+Drücke später auf „Noch einmal suchen“: Dann kommen nur Treffer dazu, die du noch nicht hast. Was du
+abgewählt hast, kommt nicht wieder. Eine Suche bringt höchstens 50 neue Treffer.
+
+- Bringt eine Website nur Unpassendes, drücke auf ihren Namen und dann auf „Diese Domain nie“. In den
+  Einstellungen kannst du das zurücknehmen. Die Treffer von vorher bleiben dabei abgewählt.
+- Bringt sie immer wieder Gutes, drücke auf ihren Namen und dann auf „Als eigene Quelle anlegen“. So
+  bekommst du alle ihre Seiten.
+- Unter „Weitere Einstellungen“ legst du fest, wie neu die Treffer sein sollen, in welcher Sprache und
+  wie viele es höchstens sind. Dort lässt du auch alle neuen Treffer gleich auswählen.
+
+Viele Treffer haben kein Datum. Wählst du einen Zeitraum, können darum auch ältere Seiten dabei sein.
 
 ## Wenn etwas nicht klappt
 

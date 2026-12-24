@@ -3,7 +3,7 @@
 import dataclasses
 from dataclasses import dataclass, replace
 from pathlib import PurePath
-from typing import Any, Final, get_args
+from typing import Any, Final, cast, get_args
 from urllib.parse import urlencode
 
 from fastapi import APIRouter
@@ -21,6 +21,14 @@ from harvester.sources.errors import (
     SourceInputError,
 )
 from harvester.sources.files import found_pages, read_pasted, read_table
+from harvester.sources.search import (
+    MAX_DOMAINS,
+    MAX_TERMS,
+    MOST_NEW,
+    Period,
+    SearchOrder,
+    Take,
+)
 from harvester.sources.service import (
     MAX_AT_ONCE,
     MAX_DEPTH,
@@ -31,6 +39,7 @@ from harvester.sources.service import (
     SourceDraft,
     SourceView,
 )
+from harvester.sources.tree import host_name
 from harvester.ui.forms import (
     Form,
     Problem,
@@ -54,6 +63,7 @@ from harvester.ui.source_page import (
     TABS,
     Stage,
     Tab,
+    able_workers,
     discoveries_of,
     estimate,
     head_values,
@@ -83,6 +93,13 @@ _FIELDS: Final[dict[InputProblem, str]] = {
     "pages_per_minute_range": "pages_per_minute",
     "pages_at_once_range": "pages_at_once",
     "llm_cap_invalid": "llm_cap",
+    "terms_missing": "terms",
+    "terms_invalid": "terms",
+    "search_language_invalid": "search_language",
+    "search_choice_invalid": "period",
+    "allowed_invalid": "allowed",
+    "blocked_invalid": "blocked",
+    "most_new_range": "most_new",
 }
 _LIMITS: Final = {
     "most_pages": MAX_PAGES,
@@ -90,7 +107,11 @@ _LIMITS: Final = {
     "most_overview": MAX_OVERVIEW_URLS,
     "most_per_minute": MAX_PER_MINUTE,
     "most_at_once": MAX_AT_ONCE,
+    "most_terms": MAX_TERMS,
+    "most_new": MOST_NEW,
+    "most_domains": MAX_DOMAINS,
 }
+_LANGUAGES: Final = ("de", "en", "es", "fr", "it", "nl", "pl", "tr", "uk")  # of the hits
 _CHOICES: Final[dict[str, tuple[str, ...]]] = {
     "mode": ("auto", "fast", "browser"),
     "format": get_args(Format.__value__),
@@ -174,7 +195,9 @@ class ListQuery:
     def matches(self, one: ListedSource) -> bool:
         wanted, source = self.text.casefold(), one.card.source
         return (not self.state or one.is_in(self.state)) and (
-            wanted in source.name.casefold() or wanted in (source.start_url or "").casefold()
+            wanted in source.name.casefold()
+            or wanted in (source.start_url or "").casefold()
+            or (source.search is not None and wanted in "\n".join(source.search.terms).casefold())
         )
 
 
@@ -218,13 +241,25 @@ def sources_live(request: Request, _user: CurrentUser) -> Response:
 # A new one
 
 
-def _new_page(request: Request, form: Form, problem: Problem | None = None) -> Response:
-    return render(request, "source_new.html", form=form, problem=problem)
+def _new_page(
+    request: Request, form: Form, problem: Problem | None = None, *, search_sent: bool = False
+) -> Response:
+    return render(
+        request,
+        "source_new.html",
+        form=Form(_search_form(SearchOrder(())) | form),
+        search_sent=search_sent,
+        problem=problem,
+        limits=_LIMITS,
+        hit_languages=_LANGUAGES,
+        search_missing=able_workers(request, search=True)[1],
+    )
 
 
 @router.get("/sources/new")
 def new_source(request: Request, _user: CurrentUser) -> Response:
-    return _new_page(request, Form())
+    """With an address, such as that of a domain which keeps bringing good hits."""
+    return _new_page(request, Form(start_url=request.query_params.get("start_url", "")))
 
 
 @router.post("/sources")
@@ -235,6 +270,44 @@ def add_website(request: Request, user: CurrentUser, form: SentForm) -> Response
         source_id = sources_of(request).create(draft, user.id)
     except SourceInputError as error:
         return _new_page(request, form, _input_problem(request, error))
+    discoveries_of(request).begin(source_id, user.id)
+    return see_other(f"/sources/{source_id}")
+
+
+def _search_form(order: SearchOrder) -> dict[str, str]:
+    return {
+        "terms": "\n".join(order.terms),
+        "take": order.take,
+        "period": order.period,
+        "search_language": order.language or "",
+        "most_new": str(order.most_new),
+        "allowed": "\n".join(host_name(one) for one in order.allowed),
+        "blocked": "\n".join(host_name(one) for one in order.blocked),
+    }
+
+
+def _order_of(form: Form) -> SearchOrder:
+    """What the service refuses in its turn when it makes no sense."""
+    return SearchOrder(
+        terms=form["terms"].splitlines(),
+        language=form["search_language"] or None,
+        period=cast(Period, form["period"]),
+        allowed=form["allowed"].replace(",", " ").split(),
+        blocked=form["blocked"].replace(",", " ").split(),
+        most_new=_number(form, "most_new"),
+        take=cast(Take, form["take"]),
+    )
+
+
+@router.post("/sources/search")
+def add_search(request: Request, user: CurrentUser, form: SentForm) -> Response:
+    """Step 1 with search terms: the search begins at once."""
+    try:
+        source_id = sources_of(request).create(
+            SourceDraft("search", search=_order_of(form)), user.id
+        )
+    except SourceInputError as error:
+        return _new_page(request, form, _input_problem(request, error), search_sent=True)
     discoveries_of(request).begin(source_id, user.id)
     return see_other(f"/sources/{source_id}")
 
@@ -381,7 +454,7 @@ def take_list(request: Request, user: CurrentUser, token: str, form: SentForm) -
 @router.post("/sources/{source_id}/discover")
 def discover(request: Request, user: CurrentUser, source_id: RowId) -> Response:
     service = discoveries_of(request)
-    if sources_of(request).get(source_id).kind == "website":
+    if sources_of(request).get(source_id).kind != "list":
         try:
             service.begin(source_id, user.id)
         except SourceBusyError:
@@ -424,6 +497,7 @@ def _draft_of(source: SourceView) -> SourceDraft:
 
 def _form_of(source: SourceView) -> Form:
     return Form(
+        {} if source.search is None else _search_form(source.search),
         name=source.name,
         start_url=source.start_url or "",
         overview_urls="\n".join(source.overview_urls),
@@ -599,6 +673,7 @@ def _settings_page(
         "form": form or _form_of(values["source"]),
         "choices": _CHOICES,
         "limits": _LIMITS,
+        "hit_languages": _LANGUAGES,
         "saved": request.query_params.get("saved") == "1",
     }
     return source_page(request, "source_settings.html", values, problem)
@@ -619,6 +694,8 @@ def change_source(
     draft = _changed(_draft_of(source), form, *names)
     if draft is None:
         return _settings_page(request, source_id, problem=incomplete(request))
+    if source.kind == "search":
+        draft = replace(draft, search=_order_of(form))
     try:
         service.update(source_id, draft, user.id)
     except SourceInputError as error:

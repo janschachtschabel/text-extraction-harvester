@@ -19,6 +19,10 @@
       ("host", t("source_settings.scope.host"), ""),
       ("path", t("source_settings.scope.path"), t("source_settings.scope.path_hint")),
     ], form["scope"]) }}
+    {% elif source.kind == "search" %}
+    <h2>{{ t("sources.is_search") }}</h2>
+    <p class="muted">{{ t("source_settings.search_hint") }}</p>
+    {% include "_search_fields.html" %}
     {% endif %}
     <h2>{{ t("source_settings.reading") }}</h2>
     {% include "_reading_fields.html" %}

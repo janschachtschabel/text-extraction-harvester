@@ -9,7 +9,11 @@
   <p>{{ t("search.try_http") }}</p>
   <form method="post" action="/sources/{{ source.id }}/discover/http"><button class="secondary small" id="search-http">{{ t("search.use_http") }}</button></form>
   {% endif %}
+  {% if source.search %}
+  <p><a id="search-settings" href="/sources/{{ source.id }}/settings">{{ t("search.use_overview") }}</a></p>
+  {% else %}
   <p><a id="search-with-list" href="/sources/new">{{ t("search.use_list") }}</a> · <a id="search-settings" href="/sources/{{ source.id }}/settings">{{ t("search.use_overview") }}</a></p>
+  {% endif %}
 </div>
 {% elif search.more_pages %}
 <div class="notice notice-warn" id="search-limit"><p>{{ t("search.more_pages") }} {{ t("search.more_pages_admin") if user.role == "admin" else t("search.more_pages_user") }}</p></div>
@@ -20,7 +24,7 @@
   <ul>
     <li>{{ tn("search.added", view.added) }}</li>
     {% if view.missing %}<li>{{ tn("search.missing", view.missing) }}</li>{% endif %}
-    {% if view.outside %}<li>{{ tn("search.outside", view.outside) }}</li>{% endif %}
+    {% if view.outside %}<li>{{ tn("search.unfit", view.outside) if source.search else tn("search.outside", view.outside) }}</li>{% endif %}
     {% if view.blocked %}<li>{{ tn("search.blocked", view.blocked) }}</li>{% endif %}
     {% for one in search.notes %}<li>{{ t("search_note." ~ one) }}</li>{% endfor %}
     {% for one in search.page_errors %}<li>{{ t("search.start_page") }} {{ error(one, "what") }}</li>{% endfor %}
