@@ -7,12 +7,13 @@ import pytest
 
 from harvester.metadata import page_values
 from harvester.metadata.definition import SetDefinition, parse_definition
-from harvester.metadata.engine import Computed, Value, compute, extension_of
+from harvester.metadata.engine import Computed, Value, ValueOrigin, compute, extension_of
 from harvester.metadata.page_values import Facts
 from harvester.metadata.service import _package
 from harvester.metadata.vocabulary import Matcher, parse_vocabulary
 
 LABEL = {"de": "Feld"}
+CC = "https://creativecommons.org"
 LEVELS = parse_vocabulary(
     {
         "key": "levels",
@@ -32,6 +33,7 @@ KINDS = parse_vocabulary(
     }
 )
 MATCHERS = {"levels": Matcher(LEVELS), "kinds": Matcher(KINDS)}
+LEVELS_SEK = "https://v.example/s"
 PRIMARY = {"de": "Grundschule", "en": "Primary"}
 
 
@@ -125,6 +127,143 @@ def test_several_columns_for_one_field() -> None:
     assert (found.value, found.detail) == ("2026-02-01", "Jahr")
 
 
+# Licences and images, whose fields belong together
+
+KEY = field("key", "vocabulary", vocabulary="wlo:commonlicense_key", page_sources=["license"])
+VERSION = field("version", page_sources=["license_version"])
+CUSTOM = field("custom", "long_text", page_sources=["custom_license"])
+IMAGE = field("image", "url", page_sources=["image"])
+IMAGE_ORIGIN = field(
+    "from", "vocabulary", vocabulary="wlo:preview_origin", page_sources=["image_origin"]
+)
+BY_SA = {"license": {"id": "CC-BY-SA-4.0", "source": "meta", "confidence": "high"}}
+RESERVED = {"license": {"label": "Alle Rechte vorbehalten", "source": "meta"}}
+PICTURE = "https://i.example/1"
+
+
+def licensed(
+    *fields: dict[str, Any], manual: Mapping[str, Any] | None = None, **known: Any
+) -> tuple[dict[str, tuple[Any, ValueOrigin]], dict[str, str]]:
+    """The values with their origins, and the notes."""
+    matchers = {key: Matcher(one) for key, one in _package()[1].items()}
+    wanted = definition(*(fields or (KEY, VERSION, CUSTOM)))
+    found = compute(wanted, None, facts(**known), manual or {}, matchers)
+    values = {k: (one.value, one.origin) for k, one in found.values.items() if one.value}
+    return values, found.notes
+
+
+def test_a_licence_comes_whole_from_one_origin() -> None:
+    page = {"key": ("CC_BY_SA", "page"), "version": ("4.0", "page")}
+    assert licensed(page_data=BY_SA) == (page, {})
+    fixed = {"key": ("CC_BY", "fixed")}
+    assert licensed(page_data=BY_SA, fixed={"key": "CC_BY"}) == (fixed, {"version": "4.0"})
+    # Also if the page names the same one: nobody has said that it is this version.
+    assert licensed(page_data=BY_SA, fixed={"key": "CC BY-SA"})[0] == {"key": ("CC_BY_SA", "fixed")}
+    assert licensed(page_data=RESERVED, fixed={"key": "CC_BY"}) == (
+        fixed,
+        {"custom": "Alle Rechte vorbehalten"},
+    )
+    other = licensed(page_data=BY_SA, fixed={"custom": "Vertrag"})
+    assert other == (
+        {"custom": ("Vertrag", "fixed")},
+        {"key": "CC BY-SA", "version": "4.0"},
+    )
+    # A version alone is no licence.
+    assert licensed(page_data=BY_SA, fixed={"version": "3.0"})[0] == page
+    assert licensed(VERSION, fixed={"version": "3.0"})[0] == {"version": ("3.0", "fixed")}
+
+
+@pytest.mark.parametrize("origin", ["import", "fixed", "selector"])
+def test_one_text_fills_all_fields_of_a_licence(origin: str) -> None:
+    def given(text: str) -> dict[str, Any]:
+        if origin == "import":
+            return {"imported": {"key": {"Lizenz": text}}, "page_data": {}}
+        return {"fixed" if origin == "fixed" else "selected": {"key": text}}
+
+    both = {"key": ("CC_BY_SA", origin), "version": ("4.0", origin)}
+    for text in ("CC BY-SA 4.0", f"{CC}/licenses/by-sa/4.0/", "CC BY-SA 4.0 International"):
+        assert licensed(**given(text)) == (both, {}), text
+    assert licensed(**given("CC0")) == ({"key": ("CC_0", origin)}, {})
+    assert licensed(**given("CC BY-SA 3.0 DE")) == (
+        both | {"version": ("3.0", origin)},
+        {"version": "CC BY-SA 3.0 DE"},
+    )
+    assert licensed(**given("Alle Rechte vorbehalten")) == (
+        {"custom": ("Alle Rechte vorbehalten", origin)},
+        {},
+    )
+    assert licensed(KEY, **given("CC BY-SA 4.0"))[0] == {"key": ("CC_BY_SA", origin)}
+    assert licensed(KEY, **given("Copyright")) == ({}, {"key": "Copyright"})
+
+
+def test_a_cell_with_another_licence_is_not_overruled_by_the_page() -> None:
+    cells = {"key": {"Lizenz": "Alle Rechte vorbehalten"}}
+    assert licensed(page_data=BY_SA, imported=cells)[0] == {
+        "custom": ("Alle Rechte vorbehalten", "import")
+    }
+    nothing = {"key": {"Lizenz": "unbekannt"}}
+    assert licensed(page_data=BY_SA, imported=nothing)[0]["key"] == ("CC_BY_SA", "page")
+
+
+def test_columns_of_their_own_for_key_and_version() -> None:
+    cells = {"key": {"L": "CC BY"}, "version": {"V": "4"}}
+    assert licensed(page_data=BY_SA, imported=cells)[0] == {
+        "key": ("CC_BY", "import"),
+        "version": ("4.0", "import"),
+    }
+
+
+def test_a_list_of_licences_of_a_user_goes_before_ours() -> None:
+    own = parse_vocabulary(
+        {"key": "own", "name": LABEL, "entries": [{"value": "x", "label": {"de": "CC BY 4.0"}}]}
+    )
+    wanted = definition(KEY | {"vocabulary": "own"}, VERSION)
+    said = facts(fixed={"key": "CC BY 4.0"})
+    found = compute(wanted, None, said, {}, {"own": Matcher(own)}).values
+    assert (found["key"].value, found["version"].value) == ("x", "4.0")
+
+
+def test_the_licence_of_a_country_leaves_a_note() -> None:
+    declared = {"id": "CC-BY-SA-3.0", "url": f"{CC}/licenses/by-sa/3.0/de/"}
+    values, notes = licensed(page_data={"license": declared | {"source": "meta"}})
+    assert values["version"] == ("3.0", "page")
+    assert notes == {"version": f"{CC}/licenses/by-sa/3.0/de/"}
+
+
+def test_a_licence_of_a_user_hides_the_rest_of_the_other() -> None:
+    assert licensed(page_data=BY_SA, manual={"key": "CC_BY_NC"})[0] == {
+        "key": ("CC_BY_NC", "manual")
+    }
+    assert licensed(page_data=RESERVED, manual={"key": "CC_BY"})[0] == {"key": ("CC_BY", "manual")}
+    assert licensed(page_data=BY_SA, manual={"custom": "Vertrag"})[0] == {
+        "custom": ("Vertrag", "manual")
+    }
+    assert licensed(page_data=BY_SA, manual={"key": None})[0] == {}
+    assert licensed(page_data=RESERVED, manual={"key": None})[0].keys() == {"custom"}
+    assert licensed(page_data=BY_SA, manual={"version": "3.0"})[0] == {
+        "key": ("CC_BY_SA", "page"),
+        "version": ("3.0", "manual"),
+    }
+
+
+def test_an_image_and_its_origin_belong_together() -> None:
+    page = {"images": [{"url": "https://i.example/page"}]}
+    both = (IMAGE, IMAGE_ORIGIN)
+    assert licensed(*both, page_data=page)[0]["from"] == ("page", "page")
+    for known in ({"manual": {"image": PICTURE}}, {"fixed": {"image": PICTURE}}):
+        values, notes = licensed(*both, page_data=page, **known)
+        assert (set(values), notes) == ({"image"}, {})
+        assert values["image"][0] == PICTURE
+    assert licensed(*both, page_data=page, manual={"image": None})[0] == {}
+
+    entries = [{"value": one, "label": {"de": one}} for one in ("page", "manual")]
+    own = parse_vocabulary({"key": "own", "name": LABEL, "entries": entries})
+    wanted = definition(IMAGE, IMAGE_ORIGIN | {"vocabulary": "own"})
+    found = compute(wanted, None, facts(page_data=page), {"image": PICTURE}, {"own": Matcher(own)})
+    assert found.values["from"].value == "manual"
+    assert found.values["from"].computed is not None
+
+
 # Values of a user
 
 
@@ -204,6 +343,10 @@ def test_a_value_as_json() -> None:
         ({"label": "CC BY-SA"}, "CC_BY_SA", None, None),
         ({"url": "https://creativecommons.org/licenses/by-nc/"}, "CC_BY_NC", None, None),
         ({"label": "CC BY-SA-ND"}, None, None, "CC BY-SA-ND"),
+        ({"label": "CC BY", "url": f"{CC}/licenses/by-sa/"}, "CC_BY_SA", None, None),
+        ({"label": "CC BY-SA 4.0", "url": f"{CC}/licenses/by-sa/deed.de"}, "CC_BY_SA", "4.0", None),
+        ({"label": "CC BY 4.0", "url": f"{CC}/licenses/by-sa/"}, "CC_BY_SA", None, None),
+        ({"label": "CC BY 5.0"}, None, None, "CC BY 5.0"),
         ({"label": "CC"}, None, None, "CC"),
         ({"label": "not CC BY"}, None, None, "not CC BY"),
         ({"id": "PDM-1.0", "url": "https://c.example/m"}, None, None, "PDM-1.0, https://c.example/m"),
@@ -282,6 +425,29 @@ def test_lrmi(lrmi: dict[str, Any], name: Any, raw: list[str]) -> None:
     assert found is not None
     assert found[0] == raw
     assert found[1] in lrmi
+
+
+def test_an_object_is_found_by_its_address_too() -> None:
+    """Whatever its name is; the note has the name."""
+    wanted = field("l", "vocabulary", vocabulary="levels", page_sources=["educational_level"])
+    for term in (
+        {"@id": "http://v.example/s", "name": "Lower secondary (Germany)"},
+        {"id": "https://v.example/s", "prefLabel": {"de": "Unbekannt", "en": "Unknown"}},
+        {"id": "x", "prefLabel": {"de": "Unbekannt", "en": "Sek I"}},
+        {"@id": "https://v.example/s", "name": "Primary"},
+    ):
+        found = computed(wanted, page_data={"lrmi": {"educationalLevel": term}})
+        assert found.values["l"].value == "https://v.example/s", term
+        assert found.notes == {}
+    aligned = {"alignmentType": "educationalLevel", "targetName": "?", "targetUrl": LEVELS_SEK}
+    found = computed(wanted, page_data={"lrmi": {"educationalAlignment": aligned}})
+    assert found.values["l"].value == LEVELS_SEK
+    unknown = {"@id": "https://v.example/x", "name": "Klasse 5"}
+    found = computed(wanted, page_data={"lrmi": {"educationalLevel": [unknown]}})
+    assert found == Computed({}, {"l": "Klasse 5"})
+    words = field("t", page_sources=["educational_level"])
+    found = computed(words, page_data={"lrmi": {"educationalLevel": unknown}})
+    assert found.values["t"].value == "Klasse 5"
 
 
 def test_the_address_and_the_image() -> None:

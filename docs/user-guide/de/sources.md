@@ -62,6 +62,9 @@ Lange Texte passen in Excel nicht in ein Feld. Nimm den Haken bei „Mit dem Tex
 wenn du nur die Tabelle brauchst. Fertige Dateien werden nach 30 Tagen gelöscht. Die Ergebnisse
 bleiben, du kannst also jederzeit eine neue Datei erstellen.
 
+In einer Tabelle hat jede Spalte einen eigenen Namen. Hätten zwei denselben, bekommt die zweite eine
+Nummer: Heißt ein Feld `a__origin`, steht die Herkunft des Felds `a` in der Spalte `a__origin_2`.
+
 Öffne eine Tabelle für Excel nur mit dem Trennzeichen, das du unter „Weitere Einstellungen“ gewählt
 hast. Nur damit ist sicher, dass Excel nichts aus fremden Seiten als Formel ausführt.
 

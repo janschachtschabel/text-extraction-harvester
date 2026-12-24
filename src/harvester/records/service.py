@@ -27,10 +27,19 @@ from sqlalchemy.orm import Session
 
 from harvester.db import Database, contains
 from harvester.metadata.definition import KEY, FieldDef
-from harvester.metadata.engine import Value, ValueOrigin, corrected, extension_of
+from harvester.metadata.engine import (
+    Value,
+    ValueOrigin,
+    corrected,
+    extension_of,
+    role_of,
+    settled,
+    version_in,
+)
 from harvester.metadata.errors import FieldNotFoundError, MetadataValueError, ValueProblem
 from harvester.metadata.models import ManualValue, MetadataSet, RecordMetadata, mark_due
 from harvester.metadata.service import MetadataService, Recipe, Tools
+from harvester.metadata.values import read_boolean, read_number
 from harvester.queue.models import Run, Task
 from harvester.records.models import Record, RecordText
 from harvester.sources.errors import SourceNotFoundError
@@ -330,16 +339,37 @@ class RecordService:
             value, left = corrected(field, raw, made.tools.matchers, made.take_back(session, key))
             if left:
                 raise MetadataValueError(_problem(field, raw), left)
-            session.add(
-                ManualValue(record_id=record_id, key=key, value=value.value, by=by, at=self._now())
-            )
-            made.store(key, value)
+            before = made.values.get(key)
+            made.set(session, key, value, by, self._now())
+            if role_of(field) == "license":
+                version = version_in(field, raw)
+                if version or before is None or before.value != value.value:
+                    self._set_version(session, made, version, by)
+            made.store(session, key)
 
     def clear_manual(self, record_id: int, key: str) -> None:
-        """Back to the computed value. Without a manual one nothing happens."""
+        """Back to the computed value; the version of a licence goes with the licence. Without a
+        manual one nothing happens."""
         with self._database.write() as session:
             made = self._made(session, record_id)
-            made.store(key, made.take_back(session, key))
+            field = next((one for one in made.fields() if one.key == key), None)
+            is_set = session.get(ManualValue, (record_id, key)) is not None
+            made.reset(session, key)
+            if is_set and field is not None and role_of(field) == "license":
+                self._set_version(session, made, None, None)
+            made.store(session, key)
+
+    def _set_version(
+        self, session: Session, made: "_Made", version: str | None, by: int | None
+    ) -> None:
+        """What a user has set as the version belongs to the licence of before."""
+        for field in made.fields():
+            if role_of(field) == "license_version":
+                made.reset(session, field.key)
+                computed = made.values.get(field.key)
+                value, left = corrected(field, version, made.tools.matchers, computed)
+                if version and not left:
+                    made.set(session, field.key, value, by, self._now())
 
     def _made(self, session: Session, record_id: int) -> "_Made":
         record = session.get(Record, record_id)
@@ -410,15 +440,32 @@ class _Made:
             session.flush()
         return value.computed if value and value.origin == "manual" else value
 
-    def store(self, key: str, value: Value | None) -> None:
+    def set(self, session: Session, key: str, value: Value, by: int | None, now: datetime) -> None:
+        """Without one of a user there, see `take_back`."""
+        row = ManualValue(record_id=self.row.record_id, key=key, value=value.value, by=by, at=now)
+        session.add(row)
+        self.values[key] = value
+
+    def reset(self, session: Session, key: str) -> None:
+        value = self.take_back(session, key)
         self.values.pop(key, None)
         if value is not None:
             self.values[key] = value
-        self.row.values = {name: one.dump() for name, one in self.values.items()}
+
+    def store(self, session: Session, key: str) -> None:
+        """Store the values after that of the ``key`` has changed."""
+        session.flush()
+        manual = select(ManualValue.key).where(ManualValue.record_id == self.row.record_id)
+        keys = session.scalars(manual).all()
+        values = settled(self.fields(), self.values, keys, self.tools.matchers)
+        self.row.values = {name: one.dump() for name, one in values.items()}
         self.row.notes = self.notes
         self.row.revision += 1
         if key == self.tools.definition.type_field:
-            self.row.state = "due"  # the fields of another extension have to be computed
+            # The fields of another extension have to be computed, but those of a newer version of
+            # the set only when the user wants it.
+            self.row.keeps_version = self.row.keeps_version or self.row.state == "done"
+            self.row.state = "due"
 
 
 def _made(session: Session, metadata: MetadataService, record: Record) -> _Made:
@@ -485,11 +532,27 @@ def _matching(source_id: int, filter: RecordFilter) -> list[ColumnElement[bool]]
         has = and_(_holds(filter.origin), exists().select_from(one).where(here))
         wanted.append(exists().where(RecordMetadata.record_id == Record.id, has))
     if filter.field_value is not None:
-        key, value = filter.field_value
-        each = func.json_each(values, _path(key)).table_valued("value")
-        here = exists().select_from(each).where(each.c.value == value)
-        wanted.append(_with(key, and_(_holds(value), here)))
+        wanted.append(_with(filter.field_value[0], _has_value(*filter.field_value)))
     return wanted
+
+
+def _has_value(key: str, text: str) -> ColumnElement[bool]:
+    """Whether the field has this value or, if it takes several, one that is this. A number and
+    yes or no may be written in every way that a field reads."""
+    each = func.json_each(RecordMetadata.values, _path(key)).table_valued("value", "type")
+
+    def one(value: object, *types: str) -> ColumnElement[bool]:
+        here = exists().select_from(each).where(each.c.type.in_(types))
+        if not isinstance(value, bool):
+            here = here.where(each.c.value == value)
+        return and_(_holds(value), here)
+
+    ways = [one(text, "text")]
+    if (number := read_number(text.strip())) is not None:
+        ways.append(one(number, "integer", "real"))
+    if (answer := read_boolean(text.strip())) is not None:
+        ways.append(one(answer, "true" if answer else "false"))
+    return or_(*ways)
 
 
 def is_stale(recipe: Recipe) -> ColumnElement[bool]:
@@ -505,10 +568,10 @@ def _with(key: str, condition: ColumnElement[bool]) -> ColumnElement[bool]:
     return exists().where(RecordMetadata.record_id == Record.id, _holds(key), condition)
 
 
-def _holds(text: str) -> ColumnElement[bool]:
-    """Whether the text stands anywhere in the values. Much faster than to parse them, so it goes
+def _holds(value: object) -> ColumnElement[bool]:
+    """Whether the value stands anywhere in the values. Much faster than to parse them, so it goes
     first."""
-    return func.instr(RecordMetadata.values, json.dumps(text)) > 0
+    return func.instr(RecordMetadata.values, json.dumps(value)) > 0
 
 
 def _path(key: str) -> str:

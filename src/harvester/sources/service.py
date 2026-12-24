@@ -31,6 +31,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import Session
+from sqlalchemy.orm.attributes import flag_modified
 
 from harvester.accounts.models import User
 from harvester.db import Database, contains
@@ -149,7 +150,8 @@ class SourceMetadata:
     extension: str | None = None  # for all pages; None: as the type of content of each says
     fixed_values: Mapping[str, Any] = field(default_factory=dict)
     selectors: Mapping[str, Selector] = field(default_factory=dict)
-    import_map: Mapping[str, str] = field(default_factory=dict)  # a column of the file to a key
+    import_map: Mapping[str, str] = field(default_factory=dict)  # a column of the file to a key;
+    # of several columns for one key, the first one that is filled counts
 
 
 @dataclass(frozen=True)
@@ -502,6 +504,7 @@ class SourceService:
                 key: selector.model_dump() for key, selector in metadata.selectors.items()
             }
             source.import_map = dict(metadata.import_map)
+            flag_modified(source, "import_map")  # another order alone would not be stored
             source.updated_at = self._now()
         _log.info("source_metadata_changed", source_id=source_id, set_id=set_id)
 

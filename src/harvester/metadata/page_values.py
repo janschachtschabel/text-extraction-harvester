@@ -10,6 +10,8 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 
 from harvester.metadata.definition import PageSource
+from harvester.metadata.licenses import read_license
+from harvester.metadata.values import Word
 
 _MAX_DEPTH: Final = 5
 # Where the word for an object is, the best one first. `name` and `@id` are of schema.org,
@@ -21,12 +23,6 @@ _LRMI: Final[Mapping[str, tuple[str, ...]]] = {
     "audience": ("audience", "educationalRole"),
 }
 _LICENSES: Final = ("license", "license_version", "custom_license")
-_ZERO: Final = re.compile(r"CC[ -]?0(?:-(?P<version>\d\.\d))?", re.IGNORECASE)
-_CC: Final = re.compile(
-    r"(?:https?://(?:www\.)?creativecommons\.org/licenses/|CC[ _-]*)BY"
-    r"(?P<more>(?:[ _-]+(?:NC|SA|ND))*)(?:[ _/-]+(?P<version>\d\.\d))?/?",
-    re.IGNORECASE,
-)
 
 
 @dataclass(frozen=True)
@@ -70,6 +66,15 @@ def doubt(source_name: PageSource, facts: Facts) -> str | None:
     return next(filter(None, (_text(declared.get(name)) for name in ("id", "label", "url"))), None)
 
 
+def port(facts: Facts) -> str | None:
+    """How the page names its licence, if that is one that was made for one country."""
+    declared = _license(facts)
+    texts = [_text(declared.get(name)) for name in ("url", "label")]
+    if _is_doubtful(declared) or "license_version" not in _license_parts(declared):
+        return None
+    return next((one for one in texts if (read := read_license(one)) and read.is_port), None)
+
+
 # Licences
 
 
@@ -87,17 +92,14 @@ def _is_doubtful(declared: Mapping[str, Any]) -> bool:
 
 def _license_parts(declared: Mapping[str, Any]) -> dict[str, str]:
     """``license`` as WLO writes it, with the ``license_version`` if there is one, or the
-    ``custom_license``. The worker gives an id only to a licence with a version."""
+    ``custom_license``. The worker gives an id only to a licence with a version. Without one the
+    address counts, and the label only adds the version."""
     id_, label, url = (_text(declared.get(name)) for name in ("id", "label", "url"))
-    for text in [id_] if id_ else [label, url]:
-        zero, other = _ZERO.fullmatch(text), _CC.fullmatch(text)
-        more = set(re.findall("NC|SA|ND", other["more"].upper())) if other else set()
-        found = zero or other
-        if found is None or {"SA", "ND"} <= more:
-            continue
-        words = ["0"] if zero else ["BY", *(one for one in ("NC", "SA", "ND") if one in more)]
-        version = {"license_version": found["version"]} if found["version"] else {}
-        return {"license": "_".join(["CC", *words])} | version
+    found = [one for one in map(read_license, [id_] if id_ else [url, label]) if one]
+    if found:
+        same = (one.version for one in found if one.key == found[0].key)
+        version = next(filter(None, same), None)
+        return {"license": found[0].key} | ({"license_version": version} if version else {})
     words = list(filter(None, (label or id_, url)))
     return {"custom_license": ", ".join(words)} if words else {}
 
@@ -111,7 +113,7 @@ def _lrmi(source_name: PageSource, facts: Facts) -> tuple[Any, str] | None:
         value = declared.get(name) if isinstance(declared, dict) else None
         if name == "educationalAlignment":
             value = [
-                one.get("targetName")
+                {"name": one.get("targetName"), "url": one.get("targetUrl")}
                 for one in (value if isinstance(value, list) else [value])
                 if isinstance(one, dict) and one.get("alignmentType") == "educationalLevel"
             ]
@@ -123,7 +125,7 @@ def _lrmi(source_name: PageSource, facts: Facts) -> tuple[Any, str] | None:
 
 def _words(value: object, first: tuple[str, ...] = (), depth: int = 0) -> list[str]:
     """The texts of a property: itself, those of a list, or of an object the best word, which is
-    in one of the places ``first`` or in one of `_WORDS`."""
+    in one of the places ``first`` or in one of `_WORDS`, together with its other ones."""
     if isinstance(value, str):
         return [value] if value.strip() else []
     if depth == _MAX_DEPTH:
@@ -137,8 +139,13 @@ def _words(value: object, first: tuple[str, ...] = (), depth: int = 0) -> list[s
         value = inner
     # "http://schema.org/name" is "name", too.
     parts = {re.split(r"[/#:]", str(key))[-1]: value[key] for key in value}
-    found = (_words(parts.get(name), first, depth + 1) for name in (*first, *_WORDS))
-    return next(filter(None, found), [])
+    places = [_words(parts.get(name), first, depth + 1) for name in (*first, *_WORDS)]
+    found = [one for one in places if one]
+    if not found or len(found[0]) > 1:  # nothing, or several things
+        return found[0] if found else []
+    every = [word for words in found for word in words]
+    others = [other for word in every for other in (word, *getattr(word, "others", ()))]
+    return [Word(every[0], tuple(others[1:]))]
 
 
 def _text(value: object) -> str:

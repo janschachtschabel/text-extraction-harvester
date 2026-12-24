@@ -35,6 +35,17 @@ def send(client: TestClient, path: str, file: tuple[str, bytes] = ("", b""), **f
     return client.post(path, data=form, files={"file": file})
 
 
+def seen(client: TestClient, path: str) -> str:
+    mark = form_in(client.get(path).text, "/upload")["seen"][0]
+    assert isinstance(mark, str)
+    return mark
+
+
+def remove_entry(client: TestClient, path: str) -> Any:
+    """With yes to the question."""
+    return client.post(path, data=form_in(client.post(path).text, "/entry/remove"))
+
+
 def test_the_lists(app: FastAPI, ben: TestClient) -> None:
     add(app, "Rot")
     words = text_of(ben.get("/metadata/lists").text)
@@ -134,12 +145,43 @@ def test_more_entries(app: FastAPI, ben: TestClient) -> None:
     page = go(ben, send(ben, path, text="rot\nGrün\nGelb\ngrün", how="add"))
     assert "2 entries taken. 2 were already there." in text_of(page)
     assert values(app, list_id) == ["Rot", "Blau", "Grün", "Gelb"]
-    go(ben, send(ben, path, ("a.txt", b"Lila"), how="replace"))
+    go(ben, send(ben, path, ("a.txt", b"Lila"), how="replace", seen=seen(ben, path)))
     assert values(app, list_id) == ["Lila"]
     assert send(ben, path, text="x", how="").status_code == 422
     too_many = "\n".join(map(str, range(5000)))
     answer = send(german(app, ben), path, text=too_many, how="add")
     assert "Einträge: Das sind zu viele." in error_at(answer.text, "text")
+
+
+def test_entries_of_somebody_else_are_not_replaced_unseen(app: FastAPI, ben: TestClient) -> None:
+    list_id = add(app, "Rot", "Blau")
+    path = f"/metadata/lists/{list_id}/upload"
+    mine = seen(ben, path)
+    assert "The 2 old entries go." in text_of(ben.get(path).text)
+    ben.post(f"/metadata/lists/{list_id}/entry", data={"label_de": "Gelb"})
+
+    answer = send(german(app, ben), path, text="Lila\nGrau", how="replace", seen=mine)
+    assert answer.status_code == 409
+    words = text_of(answer.text)
+    assert "Jemand hat diese Liste inzwischen geändert. Jetzt hat sie 3 Einträge." in words
+    assert "Lila\nGrau" in answer.text
+    assert values(app, list_id) == ["Rot", "Blau", "Gelb"]
+    again = form_in(answer.text, "/upload")["seen"][0]
+    assert send(ben, path, text="Lila", how="replace", seen="").status_code == 409
+    assert send(ben, path, text="Lila", how="add", seen=mine).status_code == 303
+    assert send(ben, path, text="Lila", how="replace", seen=again).status_code == 409
+    go(ben, send(ben, path, text="Lila", how="replace", seen=seen(ben, path)))
+    assert values(app, list_id) == ["Lila"]
+
+
+@pytest.mark.parametrize("how", ["add", "replace"])
+def test_a_file_without_entries_changes_nothing(app: FastAPI, ben: TestClient, how: str) -> None:
+    list_id = add(app, "Rot")
+    path = f"/metadata/lists/{list_id}/upload"
+    answer = send(german(app, ben), path, ("a.json", b"[]"), how=how, seen=seen(ben, path))
+    assert answer.status_code == 422
+    assert error_at(answer.text, "file") == "Darin steht kein Eintrag."
+    assert values(app, list_id) == ["Rot"]
 
 
 def test_an_entry(app: FastAPI, ben: TestClient) -> None:
@@ -167,7 +209,7 @@ def test_an_entry(app: FastAPI, ben: TestClient) -> None:
     remove = f"{base}/entry/remove?value=Blau&text=a&page=1"
     asked = ben.post(remove)
     assert "Delete Blau?" in text_of(asked.text)
-    page = go(ben, ben.post(remove, data={"sure": "yes"}))
+    page = go(ben, ben.post(remove, data=form_in(asked.text, "/entry/remove?value=Blau")))
     assert "The entry is deleted." in text_of(page)
     assert values(app, list_id) == ["https://a.example/r", "Grün"]
     assert ben.post(remove, data={"sure": "yes"}).status_code == 303
@@ -197,8 +239,8 @@ def test_an_entry_with_an_extension_stays(app: FastAPI, ben: TestClient) -> None
     form = form_in(ben.get(path).text, "entry?value=Rot")
     for answer in (
         ben.post(path, data=form | {"value": "Red"}),
-        ben.post(f"{base}/entry/remove?value=Rot", data={"sure": "yes"}),
-        send(ben, f"{base}/upload", text="Blau", how="replace"),
+        remove_entry(ben, f"{base}/entry/remove?value=Rot"),
+        send(ben, f"{base}/upload", text="Blau", how="replace", seen=seen(ben, f"{base}/upload")),
     ):
         assert answer.status_code == 409
         assert "chooses an extension in a set: Mein Set." in text_of(answer.text)
@@ -222,7 +264,13 @@ def test_an_entry_that_somebody_else_has_changed(app: FastAPI, ben: TestClient) 
     assert vocabulary(app, list_id).entries[0].label.en == "Crimson"
     assert values(app, list_id) == ["Rot", "Blau", "Grün"]
 
-    ben.post(path.replace("entry?", "entry/remove?"), data={"sure": "yes"})
+    remove = path.replace("entry?", "entry/remove?")
+    old = form_in(ben.post(remove).text, "/entry/remove")
+    ben.post(path, data=form_in(ben.get(path).text, "entry?value=Rot") | {"label_en": "Scarlet"})
+    asked = ben.post(remove, data=old)
+    assert asked.status_code == 409
+    assert "changed in the meantime" in text_of(asked.text)
+    assert remove_entry(ben, remove).status_code == 303
     answer = ben.post(path, data=again)
     assert answer.status_code == 409
     assert "deleted this entry in the meantime" in text_of(answer.text)

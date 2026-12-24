@@ -15,7 +15,7 @@ from harvester.metadata import runner as module
 from harvester.metadata.definition import parse_definition
 from harvester.metadata.engine import compute
 from harvester.metadata.errors import MetadataInputError
-from harvester.metadata.models import RecordMetadata
+from harvester.metadata.models import RecordMetadata, mark_due
 from harvester.metadata.runner import MetadataRunner
 from harvester.metadata.service import MetadataService
 from harvester.queue.models import Run, Task
@@ -177,6 +177,18 @@ def test_which_settings_count(setting: Setting) -> None:
     assert setting.records.stale_count(setting.source_id) == 0
 
 
+def test_the_order_of_the_columns_counts(setting: Setting) -> None:
+    source_id = setting.source_id = setting.add_source("M", 1, A="a", B="b")
+    for order in ("AB", "BA"):
+        setting.use(import_map=dict.fromkeys(order, "t") | {"X": "x"})
+        assert list(setting.sources.get(source_id).import_map) == [*order, "X"]
+        assert setting.runner.recompute(source_id) == (0 if order == "AB" else 1)
+        setting.compute()
+        assert setting.values(4) == {"t": order[0].lower()}
+    setting.use(import_map={"X": "x"} | dict.fromkeys("BA", "t"))  # no field gets another value
+    assert setting.records.stale_count(source_id) == 0
+
+
 def test_another_list_of_a_vocabulary_makes_records_stale(setting: Setting) -> None:
     metadata = setting.metadata
     vocabulary = metadata.get_vocabulary(metadata.import_vocabulary("v.csv", b"value\na\nb"))
@@ -273,6 +285,28 @@ def test_the_sources_take_turns(setting: Setting, monkeypatch: pytest.MonkeyPatc
         order += due - setting.due()
     assert order == [1, 4, 2, 5, 3]
     assert setting.records.records(other, RecordFilter()).total == 2
+
+
+def test_a_source_that_fails_does_not_hold_up_the_others(
+    setting: Setting, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    setting.add_source("M", 2)
+    recipe = MetadataService.recipe
+
+    def broken(self: MetadataService, session: Any, source: Any) -> Any:
+        if source.id == setting.source_id:
+            raise ValueError
+        return recipe(self, session, source)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(MetadataService, "recipe", broken)
+        setting.compute()
+        assert setting.due() == {1, 2, 3}
+        assert not setting.runner._compute_some()  # it does not try again at once
+    monkeypatch.setattr(module, "TRY_AGAIN", 0)
+    setting.runner._aside.clear()
+    setting.compute()
+    assert setting.due() == set()
 
 
 def test_an_error_does_not_hold_up_the_others(
@@ -498,6 +532,54 @@ def test_a_page_fills_wlo_basis_without_an_llm(setting: Setting) -> None:
     }
     assert {one.origin for one in found.values()} == {"page"}
     assert found["ccm:oeh_lrt"].shown("de") == ["Arbeitsblatt"]
+
+
+def test_a_corrected_licence_is_whole(setting: Setting) -> None:
+    """No part of the licence of the page stays beside it, and it comes back as a whole."""
+    template = next(one for one in setting.metadata.list_sets() if one.builtin_key == "wlo_base")
+    setting.use(metadata_set_id=template.id)
+    setting.read(1, metadata=PAGE)
+    setting.compute()
+    records, names = setting.records, ("commonlicense_key", "commonlicense_cc_version")
+    key, version = (f"ccm:{name}" for name in names)
+
+    def now() -> tuple[Any, Any]:
+        """Before the thread computes again, and after it."""
+        first = setting.values()
+        with setting.database.write() as session:
+            mark_due(session, select(RecordMetadata.record_id))
+        setting.compute()
+        assert setting.values() == first
+        return first.get(key), first.get(version)
+
+    records.set_manual(1, key, "CC BY-NC", 1)
+    assert now() == ("CC_BY_NC", None)
+    records.clear_manual(1, version)  # which nobody has set
+    assert now() == ("CC_BY_NC", None)
+    records.set_manual(1, version, "3.0", 1)
+    assert now() == ("CC_BY_NC", "3.0")
+    records.set_manual(1, key, "CC BY", 1)  # the version was that of the other one
+    assert now() == ("CC_BY", None)
+    records.set_manual(1, key, "https://creativecommons.org/licenses/by-nd/2.0/", 1)
+    assert now() == ("CC_BY_ND", "2.0")
+    records.clear_manual(1, key)
+    assert now() == ("CC_BY_SA", "4.0")
+    records.set_manual(1, key, "", 1)
+    assert now() == (None, None)
+    records.clear_manual(1, key)
+    records.set_manual(1, version, "3.0", 1)
+    assert now() == ("CC_BY_SA", "3.0")
+    records.clear_manual(1, version)
+    records.set_manual(1, "ccm:custom_license", "Vertrag", 1)
+    assert now() == (None, None)
+    records.clear_manual(1, "ccm:custom_license")
+    assert now() == ("CC_BY_SA", "4.0")
+
+    records.set_manual(1, "preview:url", "https://b.example/x.png", 1)
+    now()
+    assert setting.values()["hv:preview_origin"] is None
+    records.clear_manual(1, "preview:url")
+    assert setting.values()["hv:preview_origin"] == "page"
 
 
 # Size

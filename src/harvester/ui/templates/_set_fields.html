@@ -65,9 +65,10 @@
         {% if editable %}
         <div class="row">
           <a class="button secondary small" id="add-extension-field" href="{{ base }}/field?{{ {'in': one.key} | urlencode }}">{{ t("sets.add_field") }}</a>
-          <form method="post" action="{{ base }}/extension/remove" data-confirm-title="{{ t('sets.extension_remove_title', name=name) }}" data-confirm-text="{{ t('sets.extension_remove_text') }}" data-confirm-yes="{{ t('workers.remove_yes') }}">
+          <form method="post" action="{{ base }}/extension/remove" data-confirm-title="{{ t('sets.extension_remove_title', name=name) }}" data-confirm-text="{{ open_remove_text }}" data-confirm-yes="{{ t('workers.remove_yes') }}">
             <input type="hidden" name="key" value="{{ one.key }}">
             <input type="hidden" name="sure" value="">
+            <input type="hidden" name="seen" value="{{ open_seen }}">
             <button class="secondary small" id="remove-extension">{{ t("sets.extension_remove") }}</button>
           </form>
         </div>

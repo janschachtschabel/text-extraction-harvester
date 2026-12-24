@@ -10,6 +10,7 @@ of; else the record stays due. So a result may also come late, and in any order.
 The other methods use the database and block, so async code calls them in a thread.
 """
 
+import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
@@ -24,7 +25,7 @@ from harvester.db import Database
 from harvester.metadata.engine import Computed, compute
 from harvester.metadata.models import ManualValue, RecordMetadata, mark_due
 from harvester.metadata.page_values import Facts
-from harvester.metadata.service import MetadataService, Recipe
+from harvester.metadata.service import MetadataService, Recipe, Tools
 from harvester.records.models import Record
 from harvester.records.service import is_stale
 from harvester.sources.errors import SourceNotFoundError
@@ -44,6 +45,10 @@ class _Job:
     revision: int
     facts: Facts
     manual: Mapping[str, Any]
+    set_id: int
+    set_version: int
+    tools: Tools
+    fingerprint: str | None  # None: with an older version of the set than the source has now
 
 
 class MetadataRunner:
@@ -56,6 +61,7 @@ class MetadataRunner:
         self._metadata = metadata
         self._now = now
         self._last_source = 0
+        self._aside: dict[int, float] = {}  # sources with an error, and when to try them again
         self._wake = Event()
         self._stopping = Event()
         # A daemon, so that it never holds up the end of the process.
@@ -81,6 +87,7 @@ class MetadataRunner:
     def recompute(self, source_id: int) -> int:
         """Have the records that are out of date (`RecordService.stale_count`) computed again;
         returns their number."""
+        self._aside.pop(source_id, None)
         with self._database.read() as session:
             source = session.get(Source, source_id)
             if source is None:
@@ -120,37 +127,50 @@ class MetadataRunner:
                 self._wake.wait(pause)
 
     def _compute_some(self) -> bool:
-        """One portion; False if nothing is due."""
+        """One portion; False if nothing is due. A source with an error waits, and the others go
+        on."""
         with self._database.read() as session:
-            source = self._next_source(session)
+            source_id = self._next_source(session)
+        if source_id is None:
+            return False
+        self._last_source = source_id
+        try:
+            self._compute_portion(source_id)
+        except Exception:
+            _log.exception("metadata_failed", source_id=source_id, again_in_seconds=TRY_AGAIN)
+            self._aside[source_id] = time.monotonic() + TRY_AGAIN
+        return True
+
+    def _compute_portion(self, source_id: int) -> None:
+        with self._database.read() as session:
+            source = session.get(Source, source_id)
             if source is None:
-                return False
-            self._last_source = source.id
+                return
             recipe = self._metadata.recipe(session, source)
-            jobs = _jobs(session, source.id, recipe)
+            jobs = _jobs(session, self._metadata, source_id, recipe)
         results: list[tuple[_Job, Computed | None]] = []
         for job in jobs:
             if self._stopping.is_set():
                 break
             results.append((job, _computed(recipe, job)))
-        self._store(source.id, recipe, results)
-        return True
+        self._store(source_id, recipe, results)
 
-    def _next_source(self, session: Session) -> Source | None:
+    def _next_source(self, session: Session) -> int | None:
         """The one after the last one, so that a large source does not hold up the others."""
         query = select(func.min(Record.source_id)).select_from(RecordMetadata).join(Record)
-        query = query.where(RecordMetadata.state == "due")
+        now = time.monotonic()
+        self._aside = {one: until for one, until in self._aside.items() if until > now}
+        query = query.where(RecordMetadata.state == "due", Record.source_id.not_in(self._aside))
         found = session.scalar(query.where(Record.source_id > self._last_source))
-        found = found or session.scalar(query)
-        return None if found is None else session.get(Source, found)
+        return found or session.scalar(query)
 
     def _store(
         self, source_id: int, recipe: Recipe, results: Sequence[tuple[_Job, Computed | None]]
     ) -> None:
         done = [
             {
-                **{"record": job.record_id, "seen": job.revision, "new_set": recipe.set_id},
-                **{"new_version": recipe.set_version, "new_fingerprint": recipe.fingerprint},
+                **{"record": job.record_id, "seen": job.revision, "new_set": job.set_id},
+                **{"new_version": job.set_version, "new_fingerprint": job.fingerprint},
                 "new_values": {key: value.dump() for key, value in computed.values.items()},
                 "new_notes": computed.notes,
                 "now": self._now(),
@@ -189,16 +209,20 @@ _DONE: Final = _STILL.values(
     values=bindparam("new_values", type_=_ROW["values"].type),
     notes=bindparam("new_notes", type_=_ROW.notes.type),
     computed_at=bindparam("now", type_=_ROW.computed_at.type),
+    keeps_version=False,
 )
 # It keeps what it had, and without a fingerprint it counts as out of date.
-_BROKEN: Final = _STILL.values(state="done", fingerprint=None)
+_BROKEN: Final = _STILL.values(state="done", fingerprint=None, keeps_version=False)
 
 
-def _jobs(session: Session, source_id: int, recipe: Recipe) -> list[_Job]:
+def _jobs(
+    session: Session, metadata: MetadataService, source_id: int, recipe: Recipe
+) -> list[_Job]:
     rows = session.execute(
         select(
             *(Record.id, RecordMetadata.revision, Page.url, Page.extra, Record.final_url),
             *(Record.title, Record.language, Record.page_data, Record.selected_values),
+            *(RecordMetadata.keeps_version, RecordMetadata.set_id, RecordMetadata.set_version),
         )
         .select_from(RecordMetadata)
         .join(Record)
@@ -230,13 +254,22 @@ def _jobs(session: Session, source_id: int, recipe: Recipe) -> list[_Job]:
             },
             fixed=recipe.fixed_values,
         )
-        jobs.append(_Job(row.id, row.revision, facts, manual[row.id]))
+        now = made = recipe.set_id, recipe.set_version
+        if row.keeps_version and row.set_id is not None:
+            made = row.set_id, row.set_version
+        jobs.append(
+            _Job(
+                *(row.id, row.revision, facts, manual[row.id], *made),
+                recipe.tools if made == now else metadata.tools(session, *made),
+                recipe.fingerprint if made == now else None,
+            )
+        )
     return jobs
 
 
 def _computed(recipe: Recipe, job: _Job) -> Computed | None:
     """None after an error, which must not hold up the other records."""
-    tools = recipe.tools
+    tools = job.tools
     try:
         return compute(tools.definition, recipe.extension, job.facts, job.manual, tools.matchers)
     except Exception:

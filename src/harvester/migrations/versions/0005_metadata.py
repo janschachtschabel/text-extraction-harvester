@@ -78,6 +78,7 @@ def upgrade() -> None:
         sa.Column("values", sa.JSON(), nullable=False),
         sa.Column("notes", sa.JSON(), nullable=False),
         sa.Column("computed_at", sa.DateTime(), nullable=True),
+        sa.Column("keeps_version", sa.Boolean(), nullable=False, server_default="0"),
         sa.CheckConstraint("state IN ('due', 'done')", name=op.f("ck_record_metadata_state")),
         sa.ForeignKeyConstraint(
             ["record_id"],
@@ -94,6 +95,9 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("record_id", name=op.f("pk_record_metadata")),
     )
     op.create_index(op.f("ix_record_metadata_state"), "record_metadata", ["state"])
+    op.create_index(
+        op.f("ix_record_metadata_set_id_set_version"), "record_metadata", ["set_id", "set_version"]
+    )
     op.create_table(
         "manual_values",
         sa.Column("record_id", sa.Integer(), nullable=False),

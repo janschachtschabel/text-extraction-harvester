@@ -62,6 +62,9 @@ Long texts do not fit into a cell of Excel. Remove the tick at "With the text of
 only need the table. Finished files are deleted after 30 days. The results stay, so you can create a
 new file at any time.
 
+In a table every column has a name of its own. If two would have the same one, the second gets a
+number: with a field called `a__origin`, the origin of the field `a` is in the column `a__origin_2`.
+
 A table for Excel is safe to open only with the separator that you have chosen under "More settings".
 Only then is it certain that Excel runs nothing from foreign pages as a formula.
 

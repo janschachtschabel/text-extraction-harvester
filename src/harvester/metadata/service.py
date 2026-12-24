@@ -15,11 +15,12 @@ from functools import lru_cache
 from importlib.resources import files
 from pathlib import PurePath
 from typing import Any, Final, Literal
+from weakref import WeakValueDictionary
 
 import structlog
 from openpyxl.utils import get_column_letter
 from pydantic import Field
-from sqlalchemy import ColumnElement, func, select
+from sqlalchemy import ColumnElement, delete, exists, func, select
 from sqlalchemy.orm import Session
 
 from harvester.db import Database
@@ -47,7 +48,12 @@ from harvester.metadata.errors import (
     VocabularyChangedError,
     VocabularyNotFoundError,
 )
-from harvester.metadata.models import MetadataSet, MetadataSetVersion, VocabularyRow
+from harvester.metadata.models import (
+    MetadataSet,
+    MetadataSetVersion,
+    RecordMetadata,
+    VocabularyRow,
+)
 from harvester.metadata.vocabulary import (
     MAX_ENTRIES,
     Entry,
@@ -67,6 +73,7 @@ PACKAGE_PREFIX: Final = "wlo:"  # of the keys of the package's vocabularies
 # Another number makes all records out of date, for a release that computes in another way.
 _RULES: Final = 1
 _KEPT_TOOLS: Final = 16
+_KEPT_VERSIONS: Final = 20  # of a set, beside those that records name
 _SET_FORMAT: Final = "harvester-metadata-set"
 _VOCABULARY_FORMAT: Final = "harvester-vocabulary"
 _MAX_NAME: Final = 200
@@ -146,6 +153,8 @@ class MetadataService:
         self._database = database
         self._now = now
         self._tools: dict[tuple[int, int], Tools] = {}  # the last ones, by set and version
+        # Those in use, by the fingerprints of their vocabularies: the versions of a set share them.
+        self._matchers = WeakValueDictionary[str, Matcher]()
 
     # Sets
 
@@ -241,13 +250,16 @@ class MetadataService:
     def import_file(self, content: bytes, by: int | None) -> int:
         """A new set from an exported one, with all of its vocabularies or not at all. One that is
         here already with the same entries is used; otherwise the new one gets a key of its own.
-        A name that is taken gets a number."""
+        A name that is taken gets a number. A type of content may be missing in its vocabulary, as
+        in a set from before a new package has left it out."""
         file = validated(_SetFile, _from_json(content, _SET_FORMAT))
         refuse(_problems_in(file))
         brought = {one.key: one for one in file.vocabularies}
         with self._database.write() as session:
             here = _vocabularies(session, file.definition)
-            refuse(_unknown_in(file.definition, here | brought, "definition."))
+            lists = here | brought
+            lost = _lost_types(file.definition, lists)
+            refuse(_unknown_in(file.definition, lists, "definition.", lost=lost))
             keys = {
                 key: self._take(session, brought[key])
                 for key in _keys_in(file.definition)
@@ -256,6 +268,21 @@ class MetadataService:
             definition = _with_keys(file.definition, keys)
             name = _free_name(session, file.name)
             return self._add_set(session, definition, name, file.description, by)
+
+    def sources_using(
+        self, set_id: int, keys: Collection[str], extension: str | None = None
+    ) -> list[str]:
+        """The names of the sources with this set that have a value, a column or a place for one
+        of these fields, or have chosen the ``extension``: what they lose with it."""
+        found = []
+        with self._database.read() as session:
+            query = select(Source).where(Source.metadata_set_id == set_id)
+            for source in session.scalars(query.order_by(func.lower(Source.name))):
+                used = {*source.fixed_values, *source.selectors, *source.import_map.values()}
+                chosen = extension is not None and source.extension == extension
+                if chosen or not used.isdisjoint(keys):
+                    found.append(source.name)
+        return found
 
     def vocabularies_for(self, definition: SetDefinition) -> dict[str, Vocabulary]:
         """The vocabularies that the fields name, by their keys. For a `Matcher` of each, and
@@ -269,10 +296,13 @@ class MetadataService:
         chosen = select(MetadataSet.id, MetadataSet.version).where(is_set_of(source))
         set_id, version = session.execute(chosen).one()
         tools = self.tools(session, set_id, version)
+        columns: dict[str, list[str]] = {}
+        for column, key in source.import_map.items():
+            columns.setdefault(key, []).append(column)  # the first one that is filled counts
         # The address of a selector does not count: only another reading brings other values.
         parts = [
             *(_RULES, set_id, version, tools.fingerprints, source.extension),
-            *(source.fixed_values, source.import_map, sorted(source.selectors)),
+            *(source.fixed_values, columns, sorted(source.selectors)),
         ]
         text = json.dumps(parts, sort_keys=True)
         return Recipe(
@@ -300,10 +330,15 @@ class MetadataService:
         fingerprints = {key: fingerprint for key, fingerprint in rows}
         if known is not None and known.fingerprints == fingerprints:
             return known
-        vocabularies = _vocabularies(session, definition)
-        # One that only an older version of the set names may have been removed.
-        nothing = {key: Vocabulary(key=key, name=Label()) for key in keys}
-        matchers = {key: Matcher(one) for key, one in (nothing | vocabularies).items()}
+        matchers: dict[str, Matcher] = {}
+        for key in keys:
+            fingerprint = fingerprints.get(key, "")
+            matcher = self._matchers.get(fingerprint)
+            if matcher is None and fingerprint:
+                found = session.scalars(select(VocabularyRow).where(VocabularyRow.key == key))
+                matcher = self._matchers[fingerprint] = Matcher(_from_row(found.one()))
+            # One that only an older version of the set names may have been removed.
+            matchers[key] = matcher or Matcher(Vocabulary(key=key, name=Label()))
         tools = Tools(definition, matchers, fingerprints)
         kept = [*self._tools.items(), ((set_id, version), tools)]
         self._tools = dict(kept[-_KEPT_TOOLS:])
@@ -338,6 +373,16 @@ class MetadataService:
                 MetadataSetVersion(
                     set_id=row.id, version=row.version, definition=definition, created_at=now
                 )
+            )
+            old = MetadataSetVersion
+            is_named = exists().where(
+                RecordMetadata.set_id == old.set_id, RecordMetadata.set_version == old.version
+            )
+            session.execute(
+                delete(old).where(
+                    old.set_id == row.id, old.version <= row.version - _KEPT_VERSIONS, ~is_named
+                ),
+                execution_options={"synchronize_session": False},
             )
 
     # Vocabularies

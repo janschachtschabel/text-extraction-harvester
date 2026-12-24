@@ -3,6 +3,7 @@
 import html
 import json
 import re
+import time
 from collections.abc import Callable
 from typing import Any
 from urllib.parse import unquote, urlencode
@@ -22,6 +23,7 @@ from ui.source_data import HTMX, add_list
 from ui.test_sources import KIND, german, go, multipart
 
 LABEL = {"de": "Feld", "en": "Field"}
+YES = {"sure": "yes"}
 FULL = 3  # the id of the template with extensions
 
 
@@ -45,8 +47,10 @@ def keys(app: FastAPI, set_id: int) -> list[str]:
 
 
 def form_in(page: str, action: str) -> dict[str, Any]:
-    """What a browser would send with the form that has this in its action."""
-    found = re.search(rf'<form[^>]*action="[^"]*{re.escape(action)}"[^>]*>(.*?)</form>', page, re.S)
+    """What a browser would send with the first form that has this in its action."""
+    found = re.search(
+        rf'<form[^>]*action="[^"]*{re.escape(action)}[^"]*"[^>]*>(.*?)</form>', page, re.S
+    )
     assert found, action
     values: dict[str, Any] = {}
 
@@ -75,6 +79,22 @@ def edit(client: TestClient, set_id: int, at: str) -> tuple[str, dict[str, Any]]
     page = client.get(path)
     assert page.status_code == 200
     return path, form_in(page.text, f"field?{urlencode({'at': at})}")
+
+
+def remove(client: TestClient, path: str) -> Any:
+    """Remove the field, with yes to the question."""
+    path = path.replace("field?", "field/remove?")
+    return client.post(path, data=form_in(client.post(path).text, "/field/remove") | YES)
+
+
+def use(app: FastAPI, database: Database, name: str, set_id: int, **settings: Any) -> None:
+    """Add a list that uses the set."""
+    source_id = add_list(app, ["https://a.example/1"], name)
+    with database.write() as session:
+        source = session.get_one(Source, source_id)
+        source.metadata_set_id = set_id
+        for key, value in settings.items():
+            setattr(source, key, value)
 
 
 # The list
@@ -309,7 +329,7 @@ def test_a_new_field(app: FastAPI, ben: TestClient) -> None:
         ({"max_length": "viel"}, "max_length", "Gib eine Zahl ein"),
         ({"instruction_en": "x" * 4001}, "instruction_en", "höchstens 4.000"),
         ({"origin": ["page", "page"]}, "origin-1", "nur einmal"),
-        ({"new_group": "x" * 301}, "new_group", "zu lang"),
+        ({"new_group": "x" * 301}, "new_group", "höchstens 300 Zeichen"),
     ],
 )
 @pytest.mark.parametrize("place", ["at=-/a", "in=-"])
@@ -346,7 +366,7 @@ def test_the_field_that_chooses_the_extension(app: FastAPI, ben: TestClient) -> 
     answer = ben.post(path, data=form | {"type": "text"})
     assert answer.status_code == 422
     assert "decides which extension" in text_of(answer.text)
-    answer = ben.post(path.replace("field?", "field/remove?"), data={"sure": "yes"})
+    answer = remove(ben, path)
     assert answer.status_code == 422
     assert ben.post(path, data=form | {"key": "kind"}).status_code == 303
     assert service_of(app).get_set(set_id).definition.type_field == "kind"
@@ -371,8 +391,7 @@ def test_a_field_with_parts(app: FastAPI, ben: TestClient) -> None:
     ben.post(f"{base}?in=-/place", data={"label_en": "Geo", "type": "object"})
     assert '<option value="object"' in new
     assert '<option value="object"' not in ben.get(f"{base}?in=-/place/geo").text
-    remove = f"{base}/remove?at=-/place/geo/name"
-    answer = ben.post(remove, data={"sure": "yes"})
+    answer = remove(ben, f"{base}?at=-/place/geo/name")
     assert answer.status_code == 422
     assert "One detail has to stay" in text_of(answer.text)
 
@@ -393,7 +412,106 @@ def test_a_field_is_removed_after_a_question(app: FastAPI, ben: TestClient) -> N
     assert ben.post(path, data={"sure": "yes"}).status_code == 409
 
 
+def test_a_field_that_changes_before_it_is_removed(app: FastAPI, ben: TestClient) -> None:
+    set_id = add_set(app, text("a"), text("b"))
+    path, form = edit(ben, set_id, "-/a")
+    old = form_in(ben.get(path).text, "field/remove?at=-%2Fa")
+    ben.post(path, data=form | {"label_en": "New name"})
+    asked = ben.post(path.replace("field?", "field/remove?"), data=old | {"sure": "yes"})
+    assert asked.status_code == 409
+    assert "changed in the meantime" in text_of(asked.text)
+    assert keys(app, set_id) == ["a", "b"]
+    again = form_in(asked.text, "field/remove?at=-%2Fa")
+    assert ben.post(path.replace("field?", "field/remove?"), data=again).status_code == 303
+    assert keys(app, set_id) == ["b"]
+
+
+def test_an_extension_is_removed_after_a_question(
+    app: FastAPI, ben: TestClient, database: Database
+) -> None:
+    set_id = service_of(app).copy(FULL, "Mine", 1)
+    use(app, database, "My list", set_id, extension="event")
+    page = f"/metadata/sets/{set_id}?open=event"
+    path = f"/metadata/sets/{set_id}/extension/remove"
+    shown = ben.get(page).text
+    old = form_in(shown, "/extension/remove")
+    assert "These sources use it: My list." in html.unescape(shown)
+    field = f"/metadata/sets/{set_id}/fields"
+    ben.post(field, data={"shown": "event", "on": "event/schema:location"})
+    ben.post(field, data={"shown": "event", "off": "event/schema:location"})
+    asked = ben.post(path, data=old | {"sure": "yes"})
+    assert asked.status_code == 409
+    words = text_of(asked.text)
+    assert "changed in the meantime" in words
+    assert "These sources use it: My list." in words
+    assert "template" not in words.split("Remove", 1)[1]
+    assert ben.post(path, data=form_in(asked.text, "/extension/remove")).status_code == 303
+    extensions = service_of(app).get_set(set_id).definition.extensions
+    assert "event" not in [one.key for one in extensions]
+
+
+def test_a_field_names_the_sources_that_fill_it(
+    app: FastAPI, ben: TestClient, database: Database
+) -> None:
+    set_id = add_set(app, text("a"), text("b"))
+    use(app, database, "My list", set_id, import_map={"Titel": "a"})
+    path = f"/metadata/sets/{set_id}/field?at=-/a"
+    words = text_of(ben.get(path).text)
+    assert "These sources fill it: My list." in words
+    assert "fill it" not in text_of(ben.get(path.replace("/a", "/b")).text)
+    asked = german(app, ben).post(path.replace("field?", "field/remove?"))
+    assert "Diese Quellen füllen es: My list." in text_of(asked.text)
+
+
+def test_line_breaks_stay_as_they_were(app: FastAPI, ben: TestClient) -> None:
+    """A browser sends CR and LF."""
+    set_id = add_set(app, text("a", instruction={"de": "eins\nzwei"}))
+    path, form = edit(ben, set_id, "-/a")
+    form["instruction_de"] = ["eins\r\nzwei"]
+    assert ben.post(path, data=form).status_code == 303
+    assert service_of(app).get_set(set_id).version == 1
+
+
+@pytest.mark.xdist_group("measured")
+def test_the_largest_template_is_fast(app: FastAPI, ben: TestClient) -> None:
+    set_id = service_of(app).copy(FULL, "Mine", 1)
+    data = {"shown": "-", "off": "-/cclom:title"}
+    calls: list[Callable[[], Any]] = [
+        lambda: ben.get(f"/metadata/sets/{set_id}?open=event"),
+        lambda: ben.get(f"/metadata/sets/{set_id}/field?at=-/cclom:title"),
+        lambda: ben.post(f"/metadata/sets/{set_id}/fields", data=data, headers=HTMX),
+    ]
+    for call in calls:
+        began = time.monotonic()
+        assert call().status_code == 200
+        assert time.monotonic() - began < 1
+
+
 # Two people
+
+
+def test_the_parts_change_below_the_open_form(app: FastAPI, ben: TestClient) -> None:
+    parts = [text("x"), text("y")]
+    set_id = add_set(app, {"key": "a", "label": LABEL, "type": "object", "fields": parts})
+    path, mine = edit(ben, set_id, "-/a")
+    base = f"/metadata/sets/{set_id}/fields"
+    for data in ({"up": "-/a/y"}, {"off": "-/a/x"}):
+        assert ben.post(base, data=data | {"shown": "-/a"}, headers=HTMX).status_code == 200
+    ben.post(base, data={"shown": "-", "off": "-/a"})  # by somebody else; the form has no tick
+    assert ben.post(path, data=mine | {"label_de": "Meins"}).status_code == 303
+    (field,) = service_of(app).get_set(set_id).definition.fields
+    assert (field.label.de, field.active) == ("Meins", False)
+    assert [(one.key, one.active) for one in field.fields] == [("y", True), ("x", False)]
+
+    # Another type would drop the parts, so they count then.
+    path, mine = edit(ben, set_id, "-/a")
+    ben.post(f"/metadata/sets/{set_id}/field?in=-/a", data={"label_en": "Z", "type": "text"})
+    answer = ben.post(path, data=mine | {"type": "text"})
+    assert answer.status_code == 409
+    assert "The single details Y, X, Z" in text_of(answer.text)
+    again = form_in(answer.text, "field?at=-%2Fa")
+    assert ben.post(path, data=again).status_code == 303
+    assert service_of(app).get_set(set_id).definition.fields[0].fields == ()
 
 
 def test_a_field_that_somebody_else_has_changed(app: FastAPI, ben: TestClient) -> None:
@@ -424,7 +542,7 @@ def test_changes_of_other_fields_stay(app: FastAPI, ben: TestClient) -> None:
     assert (first.label.de, second.active) == ("Meins", False)
 
     path, mine = edit(ben, set_id, "-/a")
-    ben.post(f"/metadata/sets/{set_id}/field/remove?at=-/a", data={"sure": "yes"})
+    remove(ben, path)
     answer = ben.post(path, data=mine)
     assert answer.status_code == 409
     assert "no longer in the set" in text_of(answer.text)

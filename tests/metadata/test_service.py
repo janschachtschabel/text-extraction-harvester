@@ -23,11 +23,18 @@ from harvester.metadata.errors import (
     VocabularyChangedError,
     VocabularyNotFoundError,
 )
-from harvester.metadata.models import MetadataSet, MetadataSetVersion, VocabularyRow
+from harvester.metadata.models import (
+    MetadataSet,
+    MetadataSetVersion,
+    RecordMetadata,
+    VocabularyRow,
+)
 from harvester.metadata.service import MAX_FILE, TEMPLATES, MetadataService, read_entries
 from harvester.metadata.vocabulary import Entry
-from harvester.sources.models import Source
+from harvester.records.models import Record
+from harvester.sources.models import Page, Source
 from harvester.sources.service import SourceDraft, SourceMetadata, SourceService
+from harvester.workers.client import Selector
 from sourcing import add_users
 
 ANNA = 1
@@ -193,6 +200,76 @@ def test_a_type_that_the_package_has_left_out(
     assert codes(lambda: metadata.save(copy.id, broken, "Anders", "", expected_edits=edits)) == {
         ("extensions.1.type_value", "unknown")
     }
+
+    copied = metadata.get_set(metadata.import_file(metadata.export_file(copy.id), ANNA))
+    assert copied.definition == copy.definition
+
+
+def test_old_versions_go(
+    metadata: MetadataService, database: Database, clock: Clock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """But not one that a record names."""
+    monkeypatch.setattr(module, "_KEPT_VERSIONS", 3)
+    set_id, other = (metadata.create(fields(), name, "", ANNA) for name in "ST")
+    source_id = SourceService(database, clock).create(SourceDraft("list", "L"), ANNA)
+    with database.write() as session:
+        page = Page(
+            **{"source_id": source_id, "url": "u", "url_key": "u", "node": "n", "origin": "file"},
+            **{"decision": "open", "first_seen_at": clock(), "last_seen_at": clock()},
+        )
+        session.add(page)
+        session.flush()
+        record = Record(
+            **{"page_id": page.id, "source_id": source_id, "status": "new", "state": "success"},
+            **{"word_count": 1, "format": "markdown", "content_hash": "-", "page_data": {}},
+            **{"warnings": [], "first_read_at": clock(), "last_changed_at": clock()},
+            **{"last_checked_at": clock()},
+        )
+        session.add(record)
+        session.flush()
+        known = {"set_id": set_id, "set_version": 2, "values": {}, "notes": {}}
+        session.add(RecordMetadata(record_id=record.id, state="done", **known))
+
+    for number in range(1, 7):
+        definition = fields(TEXT | {"max_length": number})
+        metadata.save(set_id, definition, "S", "", expected_edits=number)
+    with database.read() as session:
+        rows = session.execute(select(MetadataSetVersion.set_id, MetadataSetVersion.version))
+        assert sorted(map(tuple, rows)) == [
+            *((set_id, version) for version in (2, 5, 6, 7)),
+            (other, 1),
+        ]
+
+
+def test_versions_share_their_lists(
+    metadata: MetadataService, database: Database, colours: int
+) -> None:
+    set_id = metadata.create(fields(CHOICE), "S", "", ANNA)
+    metadata.save(set_id, fields(CHOICE, TEXT), "S", "", expected_edits=1)
+    with database.read() as session:
+        first, second = (metadata.tools(session, set_id, version) for version in (1, 2))
+    assert first is not second
+    assert first.matchers["farben"] is second.matchers["farben"]
+
+
+def test_which_sources_use_a_field(
+    metadata: MetadataService, database: Database, clock: Clock
+) -> None:
+    extension = {"key": "e", "label": LABEL, "by_llm": False}
+    set_id = metadata.create(fields(TEXT, extensions=[extension]), "S", "", ANNA)
+    sources = SourceService(database, clock)
+    settings = {
+        "fixed": SourceMetadata(set_id, fixed_values={"a": "x"}),
+        "column": SourceMetadata(set_id, import_map={"Spalte": "a"}),
+        "place": SourceMetadata(set_id, selectors={"a": Selector(css="h1")}),
+        "extension": SourceMetadata(set_id, "e", fixed_values={"b": "x"}),
+        "other": SourceMetadata(None, fixed_values={"a": "x"}),
+    }
+    for name, one in settings.items():
+        sources.change_metadata(sources.create(SourceDraft("list", name), ANNA), one, ANNA)
+    assert metadata.sources_using(set_id, ["a"]) == ["column", "fixed", "place"]
+    assert metadata.sources_using(set_id, ["b"]) == ["extension"]
+    assert metadata.sources_using(set_id, [], "e") == ["extension"]
 
 
 def test_a_definition_is_checked_when_it_is_saved(metadata: MetadataService) -> None:

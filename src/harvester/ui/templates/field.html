@@ -23,7 +23,7 @@
   <p>{{ t("sets.is_template") }}</p>
   <dl class="facts">
     {% set skipped = ["label_" ~ lang, "label_" ~ ("en" if lang == "de" else "de"), "instruction_" ~ ("en" if lang == "de" else "de")] %}
-    {% for one in facts if one.value and one.name not in skipped and not (is_part and one.name in ("origins", "page_sources")) %}
+    {% for one in facts if one.value and one.name not in skipped and one.name != "parts" and not (is_part and one.name in ("origins", "page_sources")) %}
     <div><dt>{{ t("field_form." ~ one.name) }}</dt><dd>{% if one.name == "vocabulary" and known_list %}<a href="/metadata/lists/{{ known_list.id }}">{{ one.value }}</a>{% else %}{{ one.value }}{% endif %}</dd></div>
     {% endfor %}
   </dl>
@@ -32,6 +32,7 @@
 <section class="card form-card">
   <form class="field-form" method="post" action="{{ action }}">
     <input type="hidden" name="seen" value="{{ seen }}">
+    <input type="hidden" name="seen_parts" value="{{ seen_parts }}">
     <div class="pair">
       {{ text_field("label_de", t("field_form.label_de"), problem, value=form["label_de"], required=false) }}
       {{ text_field("label_en", t("field_form.label_en"), problem, value=form["label_en"], hint=t("field_form.label_en_hint"), required=false) }}
@@ -93,7 +94,7 @@
         {{ text_field("new_group", t("field_form.new_group"), problem, value=form["new_group"], required=false) }}
       </div>
       {% endif %}
-      {{ text_field("key", t("field_form.key"), problem, value=form["key"], hint=t("field_form.key_change_hint") if field else t("field_form.key_hint"), required=false) }}
+      {{ text_field("key", t("field_form.key"), problem, value=form["key"], hint=(t("field_form.key_change_hint") ~ " " ~ users) | trim if field else t("field_form.key_hint"), required=false) }}
       <div class="only-text">
         {{ text_field("max_length", t("field_form.max_length"), problem, value=form["max_length"], hint=t("field_form.max_length_hint"), required=false) }}
         {{ text_field("pattern", t("field_form.pattern"), problem, value=form["pattern"], hint=t("field_form.pattern_hint"), required=false) }}
@@ -113,9 +114,10 @@
 {% if field and not view.builtin_key and not chooses %}
 <section class="card form-card" aria-labelledby="remove-title">
   <h2 id="remove-title">{{ t("field_form.remove") }}</h2>
-  <p>{{ t("field_form.remove_text") }}</p>
-  <form method="post" action="{{ remove_action }}" data-confirm-title="{{ t('source.remove_title', name=headline) }}" data-confirm-text="{{ t('field_form.remove_text') }}" data-confirm-yes="{{ t('field_form.remove') }}">
+  <p>{{ remove_text }}</p>
+  <form method="post" action="{{ remove_action }}" data-confirm-title="{{ t('source.remove_title', name=headline) }}" data-confirm-text="{{ remove_text }}" data-confirm-yes="{{ t('field_form.remove') }}">
     <input type="hidden" name="sure" value="">
+    <input type="hidden" name="seen" value="{{ seen_whole }}">
     <button class="secondary" id="remove">{{ t("field_form.remove") }}</button>
   </form>
 </section>

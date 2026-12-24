@@ -1,6 +1,6 @@
 """The metadata sets: the templates, own sets, and the form of a field."""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, get_args
 from urllib.parse import quote, urlencode
@@ -13,6 +13,7 @@ from harvester.accounts.service import Language
 from harvester.metadata.definition import (
     MAX_LEVELS,
     ORIGINS,
+    Extension,
     FieldDef,
     FieldType,
     Group,
@@ -62,6 +63,7 @@ from harvester.ui.forms import (
 from harvester.ui.i18n import CATALOGUES, translate
 from harvester.ui.metadata_words import (
     OtherwiseChangedError,
+    ask,
     file_problem,
     in_use,
     json_file,
@@ -283,10 +285,11 @@ def field_groups(definition: SetDefinition, parent: Place, language: Language) -
     return found
 
 
-def _fields_values(view: SetView, parent: Place, language: Language) -> dict[str, Any]:
+def _fields_values(request: Request, view: SetView, parent: Place) -> dict[str, Any]:
     """What `_set_fields.html` needs, for the page of a set or of an object."""
-    definition = view.definition
+    definition, language = view.definition, language_of(request)
     open_ = parent[0] if len(parent) == 1 and parent != (BASE,) else ""
+    opened = next((one for one in definition.extensions if one.key == open_), None)
     shown = (BASE,) if open_ else parent
     chooser = next((one for one in definition.fields if one.key == definition.type_field), None)
     return {
@@ -298,6 +301,8 @@ def _fields_values(view: SetView, parent: Place, language: Language) -> dict[str
         "extensions": definition.extensions if len(parent) == 1 else (),
         "open": open_,
         "open_groups": field_groups(definition, parent, language) if open_ else [],
+        "open_seen": mark(opened.model_dump()) if opened else "",
+        "open_remove_text": _extension_consequence(request, view, opened) if opened else "",
         "chooser": chooser.label.get(language) if chooser else "",
         "anchor": _anchor,
         "return_to": _address(view.id, parent),
@@ -318,7 +323,7 @@ def _set_page(
         view=view,
         card=_card(language, view),
         note=_note(request) if problem is None else None,
-        **_fields_values(view, (open_ or BASE,), language),
+        **_fields_values(request, view, (open_ or BASE,)),
     )
 
 
@@ -363,35 +368,72 @@ def change_fields(request: Request, _user: CurrentUser, set_id: RowId, form: Sen
         return see_other(f"{_address(set_id, parent)}#{anchor}")
     view = metadata_of(request).get_set(set_id)
     try:
-        values = _fields_values(view, parent, language_of(request))
+        values = _fields_values(request, view, parent)
     except PlaceGoneError:  # the whole extension or object
-        values = _fields_values(view, (BASE,), language_of(request))
+        values = _fields_values(request, view, (BASE,))
     # With the status of the problem htmx would not show the answer.
     message = None if problem is None else problem.text
     return render(request, "_set_fields.html", message=message, **values)
 
 
+def _extension_consequence(request: Request, view: SetView, extension: Extension) -> str:
+    """What is lost with it, and by which sources."""
+    language, definition = language_of(request), view.definition
+    others = [one.fields for one in definition.extensions if one.key != extension.key]
+    kept = {field.key for fields in (definition.fields, *others) for field in fields}
+    keys = {field.key for field in extension.fields} - kept
+    names = [] if view.builtin_key else _users(request, view, keys, extension.key)
+    text = translate(language, "sets.extension_remove_text")
+    if names:
+        users = translate(language, "sets.extension_users", names=some_names(language, names))
+        text = f"{text} {users}"
+    return text
+
+
+def _users(
+    request: Request, view: SetView, keys: Collection[str], extension: str | None = None
+) -> list[str]:
+    return metadata_of(request).sources_using(view.id, keys, extension)
+
+
 @router.post("/metadata/sets/{set_id}/extension/remove")
 def drop_extension(request: Request, _user: CurrentUser, set_id: RowId, form: SentForm) -> Response:
     key, language = form["key"], language_of(request)
-    view = metadata_of(request).get_set(set_id)
-    extension = next((one for one in view.definition.extensions if one.key == key), None)
-    if extension is None:
-        return _gone(request, set_id)
-    if form["sure"] != "yes":
-        name = extension.label.get(language)
-        return render(
+
+    def found(definition: SetDefinition) -> Extension:
+        extension = next((one for one in definition.extensions if one.key == key), None)
+        if extension is None:
+            raise PlaceGoneError
+        return extension
+
+    def change(definition: SetDefinition) -> SetDefinition:
+        if form["seen"] != mark(found(definition).model_dump()):
+            raise OtherwiseChangedError
+        return remove_extension(definition, key)
+
+    def question(*, changed: bool = False) -> Response:
+        view = _own_set(request, set_id)
+        extension = found(view.definition)
+        return ask(
             request,
-            "confirm.html",
-            question=translate(language, "sets.extension_remove_title", name=name),
-            consequence=translate(language, "sets.extension_remove_text"),
+            changed=changed,
+            question=translate(
+                language, "sets.extension_remove_title", name=extension.label.get(language)
+            ),
+            consequence=_extension_consequence(request, view, extension),
             yes=translate(language, "workers.remove_yes"),
             action=f"/metadata/sets/{set_id}/extension/remove",
-            kept={"key": key},
+            kept={"key": key, "seen": mark(extension.model_dump())},
             return_to=_address(set_id, (key,)),
         )
+
     try:
-        _update_fields(request, set_id, lambda definition: remove_extension(definition, key))
+        if form["sure"] != "yes":
+            return question()
+        try:
+            _update_fields(request, set_id, change)
+        except OtherwiseChangedError:
+            return question(changed=True)
     except PlaceGoneError:
         return _gone(request, set_id)
     return see_other(f"/metadata/sets/{set_id}?note=extension_removed#extensions")
@@ -507,6 +549,7 @@ def _facts(
         Fact("pattern", field.pattern or ""),
         Fact("max_length", str(field.max_length or "")),
         Fact("quote", words("field_form.yes") if field.quote else ""),
+        Fact("parts", ", ".join(one.label.get(language) for one in field.fields)),
     ]
 
 
@@ -545,7 +588,10 @@ def _field_of(
         "multiple": form["multiple"] == "on",
         "required": form["required"] == "on",
         "vocabulary": (form["vocabulary"] or None) if type_ == "vocabulary" else None,
-        "instruction": {"de": form["instruction_de"], "en": form["instruction_en"]},
+        # Browsers send every line break as CR and LF.
+        "instruction": {
+            one: form[f"instruction_{one}"].replace("\r\n", "\n") for one in ("de", "en")
+        },
         "pattern": None,
         "max_length": None,
         "quote": form["quote"] == "on",
@@ -606,6 +652,12 @@ def _field_problem(request: Request, error: DefinitionError, path: str) -> Probl
     return Problem(422, sentences(language, error.problems))
 
 
+def _seen(field: FieldDef) -> str:
+    """The mark of what the form changes. The list below it changes the parts, and the page of the
+    set switches the field on and off."""
+    return mark(field.model_dump(exclude={"fields", "active"}))
+
+
 def _groups_for(definition: SetDefinition, parent: Place, language: Language) -> list[Group]:
     """Those of the fields beside it, and those that no field has."""
     here = {one.group for one in fields_in(definition, parent)}
@@ -633,7 +685,7 @@ def _field_page(
     back = _address(view.id, parent)
     values: dict[str, Any] = {}
     if field and field.type == "object":
-        values = _fields_values(view, place, language)
+        values = _fields_values(request, view, place)
     values |= {
         "return_to": f"{base}/field?{urlencode({'at' if field else 'in': '/'.join(place)})}",
     }
@@ -648,7 +700,11 @@ def _field_page(
         facts=_facts(field, definition, vocabularies, language) if field else [],
         known_list=known[0] if known else None,
         form=form or (_field_form(field) if field else Form.of(("origin", o) for o in ORIGINS)),
-        seen=mark(field.model_dump()) if field else "",
+        seen=_seen(field) if field else "",
+        seen_parts=mark(field.model_dump()["fields"]) if field else "",
+        seen_whole=mark(field.model_dump()) if field else "",
+        users=_field_users(request, view, place) if field else "",
+        remove_text=_field_consequence(request, view, place) if field else "",
         changed=changed,
         types=[one for one in TYPES if one != "object" or len(parent) <= MAX_LEVELS],
         vocabularies=vocabularies,
@@ -715,8 +771,12 @@ def save_field(request: Request, _user: CurrentUser, set_id: RowId, form: SentFo
         nonlocal path, key
         path = ""
         old = None if is_new else field_at(definition, place)
-        if old is not None and form["seen"] != mark(old.model_dump()):
-            raise OtherwiseChangedError
+        if old is not None:
+            # With another type the parts get lost, so they count, too.
+            loses_parts = old.type == "object" != form["type"]
+            parts = mark(old.model_dump()["fields"]) if loses_parts else form["seen_parts"]
+            if (form["seen"], form["seen_parts"]) != (_seen(old), parts):
+                raise OtherwiseChangedError
         field, definition = _field_of(form, old, definition, parent, language)
         key = field.key
         if old is None:
@@ -753,24 +813,54 @@ def _noted(address: str, note: str = "saved") -> str:
     return f"{address}{'&' if '?' in address else '?'}note={note}"
 
 
+def _field_users(request: Request, view: SetView, place: Place) -> str:
+    """The names of the sources that fill the field, in words. Only a whole field can be filled."""
+    names = _users(request, view, [place[-1]]) if len(place) == 2 and not view.builtin_key else []
+    if not names:
+        return ""
+    language = language_of(request)
+    return translate(language, "field_form.users", names=some_names(language, names))
+
+
+def _field_consequence(request: Request, view: SetView, place: Place) -> str:
+    text = translate(language_of(request), "field_form.remove_text")
+    return f"{text} {_field_users(request, view, place)}".rstrip()
+
+
 @router.post("/metadata/sets/{set_id}/field/remove")
 def drop_field(request: Request, _user: CurrentUser, set_id: RowId, form: SentForm) -> Response:
-    view, language = _own_set(request, set_id), language_of(request)
+    language = language_of(request)
+
+    def change(definition: SetDefinition) -> SetDefinition:
+        if form["seen"] != mark(field_at(definition, place).model_dump()):
+            raise OtherwiseChangedError
+        return remove_field(definition, place)
+
+    def question(*, changed: bool = False) -> Response:
+        view = _own_set(request, set_id)
+        field = field_at(view.definition, place)
+        address = _address(set_id, place)
+        return ask(
+            request,
+            changed=changed,
+            question=translate(language, "source.remove_title", name=field.label.get(language)),
+            consequence=_field_consequence(request, view, place),
+            yes=translate(language, "field_form.remove"),
+            action=address.replace("/field?", "/field/remove?"),
+            kept={"seen": mark(field.model_dump())},
+            return_to=address,
+        )
+
+    view = _own_set(request, set_id)
     try:
         place = _place(request, "at")
         field = field_at(view.definition, place)
         if form["sure"] != "yes":
-            address = _address(set_id, place)
-            return render(
-                request,
-                "confirm.html",
-                question=translate(language, "source.remove_title", name=field.label.get(language)),
-                consequence=translate(language, "field_form.remove_text"),
-                yes=translate(language, "field_form.remove"),
-                action=address.replace("/field?", "/field/remove?"),
-                return_to=address,
-            )
-        _update_fields(request, set_id, lambda definition: remove_field(definition, place))
+            return question()
+        try:
+            _update_fields(request, set_id, change)
+        except OtherwiseChangedError:
+            return question(changed=True)
     except PlaceGoneError:
         return _gone(request, set_id)
     except DefinitionError as error:

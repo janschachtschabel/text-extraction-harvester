@@ -30,9 +30,10 @@ from harvester.ui.forms import (
     incomplete,
     whole_number,
 )
-from harvester.ui.i18n import translate
+from harvester.ui.i18n import translate, translate_count
 from harvester.ui.metadata_words import (
     OtherwiseChangedError,
+    ask,
     file_problem,
     in_use,
     json_file,
@@ -462,31 +463,41 @@ def save_entry(request: Request, _user: CurrentUser, list_id: RowId, form: SentF
 
 @router.post("/metadata/lists/{list_id}/entry/remove")
 def remove_entry(request: Request, _user: CurrentUser, list_id: RowId, form: SentForm) -> Response:
-    view, language, query = _own_list(request, list_id), language_of(request), request.query_params
+    language, query = language_of(request), request.query_params
     value, text = query.get("value", ""), query.get("text", "")
     page = whole_number(query.get("page", "")) or 1
-    entry = next((one for one in view.vocabulary.entries if one.value == value), None)
-    if entry is not None and form["sure"] != "yes":
+    done = see_other(_address(list_id, text, page, note="entry_removed"))
+
+    def change(entries: Sequence[Entry]) -> Sequence[Entry]:
+        number = _find(entries, value)
+        if form["sure"] != "yes" or form["seen"] != mark(entries[number].model_dump()):
+            raise OtherwiseChangedError
+        return (*entries[:number], *entries[number + 1 :])
+
+    view = _own_list(request, list_id)
+    try:
+        _update_entries(request, list_id, change)
+    except OtherwiseChangedError:
+        entries = _own_list(request, list_id).vocabulary.entries
+        entry = next((one for one in entries if one.value == value), None)
+        if entry is None:
+            return done
         address = f"/metadata/lists/{list_id}/entry"
-        return render(
+        return ask(
             request,
-            "confirm.html",
+            changed=form["sure"] == "yes",
             question=translate(language, "source.remove_title", name=entry.label.get(language)),
             consequence=translate(language, "entry_form.remove_text"),
             yes=translate(language, "entry_form.remove"),
             action=f"{address}/remove?{query}",
+            kept={"seen": mark(entry.model_dump())},
             return_to=f"{address}?{query}",
         )
-    if entry is not None:
-        try:
-            _update_entries(
-                request, list_id, lambda entries: [one for one in entries if one.value != value]
-            )
-        except InUseError as error:
-            form = Form({"text": text, "page": str(page)} | _entry_form(entry))
-            problem = in_use(request, error, "entry_form.in_use")
-            return _entry_page(request, view, entry, form, problem)
-    return see_other(_address(list_id, text, page, note="entry_removed"))
+    except InUseError as error:
+        entry = view.vocabulary.entries[_find(view.vocabulary.entries, value)]
+        form = Form({"text": text, "page": str(page)} | _entry_form(entry))
+        return _entry_page(request, view, entry, form, in_use(request, error, "entry_form.in_use"))
+    return done
 
 
 def _more_page(
@@ -498,6 +509,8 @@ def _more_page(
         row=_row(language_of(request), view),
         form=form,
         problem=problem,
+        seen=str(view.edits),
+        entries=len(view.vocabulary.entries),
         return_to=f"/metadata/lists/{view.id}/upload",
     )
 
@@ -511,7 +524,8 @@ def more_entries(request: Request, _user: CurrentUser, list_id: RowId) -> Respon
 def upload_entries(
     request: Request, _user: CurrentUser, list_id: RowId, upload: SentUpload
 ) -> Response:
-    """Add the entries of a list, or put them in the place of the old ones."""
+    """Add the entries of a list, or put them in the place of the old ones, if these are still
+    those that the user has seen."""
     view, form = _own_list(request, list_id), upload.form
     if form["how"] not in ("add", "replace"):
         return _more_page(request, view, Form(form, how="add"), incomplete(request))
@@ -521,20 +535,34 @@ def upload_entries(
 
     try:
         entries = _entries_in(upload)
+        if not entries:
+            text = translate(language_of(request), "metadata_file.no_entries")
+            return _more_page(
+                request, view, form, Problem(422, text, "file" if upload.name else "text")
+            )
 
-        def change(old: Sequence[Entry]) -> Sequence[Entry]:
+        def change(view: VocabularyView) -> tuple[Label, Sequence[Entry], bool]:
+            old = view.vocabulary.entries
+            name, closed = view.vocabulary.name, view.vocabulary.closed
             if form["how"] == "replace":
+                if form["seen"] != str(view.edits):
+                    raise OtherwiseChangedError
                 counts["added"] = len(entries)
-                return entries
+                return name, entries, closed
             here, added = {fold(one.value) for one in old}, []
             for one in entries:
                 if (value := fold(one.value)) not in here:
                     here.add(value)
                     added.append(one)
             counts.update(added=len(added), known=len(entries) - len(added))
-            return (*old, *added)
+            return name, (*old, *added), closed
 
-        _update_entries(request, list_id, change)
+        _update(request, list_id, change)
+    except OtherwiseChangedError:
+        view = _own_list(request, list_id)
+        count = len(view.vocabulary.entries)
+        text = translate_count(language_of(request), "lists.entries_changed", count)
+        return _more_page(request, view, form, Problem(409, text))
     except InUseError as error:
         return _more_page(request, view, form, in_use(request, error, "entry_form.in_use"))
     except (DefinitionError, MetadataFileError) as error:

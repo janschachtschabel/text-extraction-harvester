@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, CheckConstraint, ForeignKey, Select, String, update
+from sqlalchemy import JSON, CheckConstraint, ForeignKey, Index, Select, String, update
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from harvester.db import Base, UtcDateTime
@@ -46,7 +46,8 @@ class MetadataSet(Base):
 
 
 class MetadataSetVersion(Base):
-    """What a version of a set was, the current one included."""
+    """What a version of a set was, the current one included. Old ones go, unless a record names
+    them."""
 
     __tablename__ = "metadata_set_versions"
 
@@ -62,7 +63,10 @@ class RecordMetadata(Base):
     """The computed values of a record, and what they were made with. ``due``: to be computed."""
 
     __tablename__ = "record_metadata"
-    __table_args__ = (CheckConstraint("state IN ('due', 'done')", name="state"),)
+    __table_args__ = (
+        CheckConstraint("state IN ('due', 'done')", name="state"),
+        Index(None, "set_id", "set_version"),  # tells which versions of a set are in use
+    )
 
     record_id: Mapped[int] = mapped_column(
         ForeignKey("records.id", ondelete="CASCADE"), primary_key=True
@@ -76,6 +80,9 @@ class RecordMetadata(Base):
     values: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # `Value.dump` by key
     notes: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)
     computed_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    # With ``due``: it is computed with the version that it has and not with the newest one, after
+    # a correction that brings other fields.
+    keeps_version: Mapped[bool] = mapped_column(default=False, server_default="0")
 
 
 def mark_due(session: Session, record_ids: Select[int]) -> None:
@@ -84,7 +91,7 @@ def mark_due(session: Session, record_ids: Select[int]) -> None:
     session.execute(
         update(row)
         .where(row.record_id.in_(record_ids))
-        .values(state="due", revision=row.revision + 1),
+        .values(state="due", revision=row.revision + 1, keeps_version=False),
         execution_options={"synchronize_session": False},
     )
 

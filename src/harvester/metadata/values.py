@@ -4,10 +4,10 @@ note; nothing is cut, completed or guessed."""
 import json
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, time
-from typing import Any, Final
+from typing import Any, Final, Self
 
 from harvester.metadata.definition import FieldDef
 from harvester.metadata.patterns import fits
@@ -32,6 +32,17 @@ _BOOLEANS: Final = {
     **dict.fromkeys(("true", "yes", "1", "ja", "wahr"), True),
     **dict.fromkeys(("false", "no", "0", "nein", "falsch"), False),
 }
+
+
+class Word(str):
+    """A name together with the other words for the same thing, such as its address."""
+
+    others: tuple[str, ...]
+
+    def __new__(cls, word: str, others: tuple[str, ...]) -> Self:
+        self = super().__new__(cls, word)
+        self.others = others
+        return self
 
 
 @dataclass(frozen=True)
@@ -66,10 +77,13 @@ def normalize(
                 values.append(value)
         if unused:
             left.append(unused)
-    note = " | ".join(left)
-    if len(note) > _MAX_NOTE:
-        note = note[: _MAX_NOTE - 1] + "…"
-    return Normalized((values if field.multiple else values[0]) if values else None, note or None)
+    return Normalized((values if field.multiple else values[0]) if values else None, as_note(left))
+
+
+def as_note(left: Iterable[str]) -> str | None:
+    """What was left out, each once."""
+    note = " | ".join(dict.fromkeys(left))
+    return (note if len(note) <= _MAX_NOTE else note[: _MAX_NOTE - 1] + "…") or None
 
 
 def _parts(
@@ -135,7 +149,10 @@ def _one(field: FieldDef, raw: Any, matchers: Mapping[str, Matcher]) -> tuple[An
         text = _clean(str(raw)).strip()
         if field.vocabulary:
             matcher = matchers[field.vocabulary]
-            entry = matcher.match(text)
+            others = raw.others if isinstance(raw, Word) else ()
+            # An address says more than a name, which another list may have, too.
+            words = sorted((text, *others), key=lambda one: not one.startswith("http"))
+            entry = next(filter(None, map(matcher.match, words)), None)
             value = entry.value if entry else None
             if value is None and not matcher.vocabulary.closed:
                 value = " ".join(text.split())
@@ -181,7 +198,7 @@ def _of_number(raw: float, *, whole: bool) -> float | None:
     return None if whole else raw
 
 
-def _number(text: str) -> float | None:
+def read_number(text: str) -> float | None:
     for grouped, sign in _THOUSANDS:
         both = grouped.fullmatch(text)
         # "1.234" alone may be either; without a second sign the dot is the decimal one.
@@ -199,11 +216,11 @@ def _integer(text: str) -> int | None:
         both = grouped.fullmatch(text)
         if both and not both[2]:
             text = text.replace(sign, "")
-    value = _number(text)
+    value = read_number(text)
     return value if isinstance(value, int) else None
 
 
-def _boolean(text: str) -> bool | None:
+def read_boolean(text: str) -> bool | None:
     return _BOOLEANS.get(text.casefold())
 
 
@@ -245,9 +262,9 @@ def _url(text: str) -> str | None:
 
 
 _READERS: Final = {
-    "number": _number,
+    "number": read_number,
     "integer": _integer,
-    "boolean": _boolean,
+    "boolean": read_boolean,
     "date": _date,
     "datetime": _datetime,
     "time": _time,

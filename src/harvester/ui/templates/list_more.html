@@ -8,10 +8,11 @@
 {{ form_problem(problem) }}
 <section class="card">
   <form method="post" action="/metadata/lists/{{ row.id }}/upload" enctype="multipart/form-data">
+    <input type="hidden" name="seen" value="{{ seen }}">
     {% include "_entries_fields.html" %}
     {{ radios("how", t("list_form.how"), [
       ("add", t("list_form.add"), t("list_form.add_hint")),
-      ("replace", t("list_form.replace"), t("list_form.replace_hint")),
+      ("replace", t("list_form.replace"), tn("list_form.replace_hint", entries)),
     ], form["how"]) }}
     <div class="row">
       <button>{{ t("list_form.take") }}</button>

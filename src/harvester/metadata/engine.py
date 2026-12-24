@@ -1,22 +1,26 @@
 """From the facts about a page to the values of its record. Pure: the same facts, definition and
 vocabularies always give the same values."""
 
-from collections.abc import Iterator, Mapping
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Any, Literal, Self
+from typing import Any, Final, Literal, Self
 
-from harvester.metadata.definition import FieldDef, Origin, SetDefinition
-from harvester.metadata.page_values import Facts, doubt, read
-from harvester.metadata.values import normalize
+from harvester.metadata.definition import FieldDef, Origin, PageSource, SetDefinition
+from harvester.metadata.licenses import License, is_statement, read_license, read_version
+from harvester.metadata.page_values import Facts, doubt, port, read
+from harvester.metadata.values import as_note, normalize
 from harvester.metadata.vocabulary import Matcher
 
 type ValueOrigin = Origin | Literal["manual"]
+type _Candidate = tuple[Any, str | None]  # a raw value, and the detail of `Value`
+type _Found = tuple[Value | None, str | None]  # with the note
 
 
 @dataclass(frozen=True)
 class Value:
-    """A value of a record. A ``manual`` one may be None: the user wants the field empty, or the
-    field has changed and the value does not fit any more, which a note says then."""
+    """A value of a record. A ``manual`` one may be None: the user wants the field empty, or has
+    corrected another part of the same licence or image, or the field has changed and the value
+    does not fit any more, which a note says then."""
 
     value: Any  # as JSON has it; a list if the field takes several
     label: Any  # of an entry of a vocabulary: {"de": ..., "en": ...}, or a list with them
@@ -70,24 +74,35 @@ def compute(
     if chosen and chosen.type_value and definition.type_field:
         said = {definition.type_field: chosen.type_value}
         facts = replace(facts, fixed=said | dict(facts.fixed))
+    base = definition.fields_for(None)
+    kind = [one for one in base if one.key == definition.type_field]
+    values, _ = _filled(kind, facts, manual, matchers)
+    fields = definition.fields_for(extension_of(definition, extension, values))
+    values, notes = _filled(fields, facts, manual, matchers)
+    return Computed(settled(fields, values, manual, matchers), notes)
+
+
+def _filled(
+    fields: Sequence[FieldDef],
+    facts: Facts,
+    manual: Mapping[str, Any],
+    matchers: Mapping[str, Matcher],
+) -> tuple[dict[str, Value], dict[str, str]]:
     values: dict[str, Value] = {}
     notes: dict[str, str] = {}
-
-    def fill(fields: list[FieldDef]) -> None:
-        for field in fields:
-            value, note = _compute(field, facts, matchers)
-            if field.key in manual:
-                value, left = corrected(field, manual[field.key], matchers, value)
-                note = left or note
-            if value is not None:
-                values[field.key] = value
-            if note:
-                notes[field.key] = note
-
-    base = definition.fields_for(None)
-    fill(base)
-    fill(definition.fields_for(extension_of(definition, extension, values))[len(base) :])
-    return Computed(values, notes)
+    together: dict[str, _Found] = {}
+    for sources, members in _groups(fields):
+        together |= _compute_group(sources, members, facts, matchers)
+    for field in fields:
+        value, note = together.get(field.key) or _compute(field, facts, matchers)
+        if field.key in manual:
+            value, left = corrected(field, manual[field.key], matchers, value)
+            note = left or note
+        if value is not None:
+            values[field.key] = value
+        if note:
+            notes[field.key] = note
+    return values, notes
 
 
 def extension_of(
@@ -107,31 +122,55 @@ def corrected(
 ) -> tuple[Value, str | None]:
     """The value of a user in place of the ``computed`` one, and what of it does not fit. None:
     the field stays empty."""
+    text, role = _text_of(raw), role_of(field)
+    if text and role == "license" and (license_ := read_license(text)):
+        raw = _key_for(field, text, license_, matchers)
+    elif text and role == "license_version":
+        raw = read_version(text) or raw
     found = normalize(field, raw, matchers)
     label = _label(field, found.value, matchers)
     return Value(found.value, label, "manual", None, computed), found.note
 
 
-def _compute(
-    field: FieldDef, facts: Facts, matchers: Mapping[str, Matcher]
-) -> tuple[Value | None, str | None]:
+# One field
+
+
+def _compute(field: FieldDef, facts: Facts, matchers: Mapping[str, Matcher]) -> _Found:
     """The first usable value in the order of the field's origins. Without one, the note has what
     all of them had."""
-    left: dict[str, None] = {}  # in order, each once
+    left: list[str] = []
     for origin in field.origins:
-        for raw, detail in _candidates(origin, field, facts):
-            found = normalize(field, raw, matchers, imported=origin == "import")
-            if found.value is not None:
-                label = _label(field, found.value, matchers)
-                return Value(found.value, label, origin, detail), found.note
-            if found.note:
-                left[found.note] = None
+        value, notes = _first(field, origin, _candidates(origin, field, facts), matchers)
+        if value is not None:
+            return value, as_note(notes)
+        left += notes
         if origin == "page":
-            left |= dict.fromkeys(filter(None, (doubt(name, facts) for name in field.page_sources)))
-    return None, " | ".join(left) or None
+            left += _doubts(field, facts)
+    return None, as_note(left)
 
 
-def _candidates(origin: Origin, field: FieldDef, facts: Facts) -> Iterator[tuple[Any, str | None]]:
+def _first(
+    field: FieldDef,
+    origin: Origin,
+    candidates: Iterable[_Candidate],
+    matchers: Mapping[str, Matcher],
+) -> tuple[Value | None, list[str]]:
+    """The first usable value of these, with what was left out of it, or of all without one."""
+    left = []
+    for raw, detail in candidates:
+        found = normalize(field, raw, matchers, imported=origin == "import")
+        note = [found.note] if found.note else []
+        if found.value is not None:
+            return Value(found.value, _label(field, found.value, matchers), origin, detail), note
+        left += note
+    return None, left
+
+
+def _doubts(field: FieldDef, facts: Facts) -> list[str]:
+    return [one for name in field.page_sources if (one := doubt(name, facts))]
+
+
+def _candidates(origin: Origin, field: FieldDef, facts: Facts) -> Iterator[_Candidate]:
     if origin == "import":
         cells = facts.imported.get(field.key, {})
         if field.multiple and cells:
@@ -145,6 +184,198 @@ def _candidates(origin: Origin, field: FieldDef, facts: Facts) -> Iterator[tuple
     elif origin == "page":
         yield from filter(None, (read(name, facts) for name in field.page_sources))
     # `llm` has nothing here: its values need a call.
+
+
+# Fields that belong together: the parts of a licence, an image and where it comes from. Parts of
+# two licences would make a third one that nobody has named, so all come from the same origin.
+
+_LICENSE: Final = ("license", "license_version", "custom_license")
+_IMAGE: Final = ("image", "image_origin")
+
+
+def role_of(field: FieldDef) -> PageSource | None:
+    """What the field is within its group; its first page source says it."""
+    first = field.page_sources[0] if field.page_sources else None
+    return first if first in _LICENSE + _IMAGE else None
+
+
+def _groups(
+    fields: Iterable[FieldDef],
+) -> Iterator[tuple[tuple[PageSource, ...], list[FieldDef]]]:
+    fields = [one for one in fields if role_of(one)]
+    for sources in (_LICENSE, _IMAGE):
+        members = [one for one in fields if role_of(one) in sources]
+        if members:
+            yield sources, members
+
+
+def _compute_group(
+    sources: tuple[PageSource, ...],
+    members: Sequence[FieldDef],
+    facts: Facts,
+    matchers: Mapping[str, Matcher],
+) -> dict[str, _Found]:
+    """The values of all members from the first origin that names a licence or an image. What the
+    others say about a licence is in the notes of the members that stay empty."""
+    # A version or an origin alone names nothing, unless the set has no field for more.
+    names = [one for one in members if role_of(one) not in ("license_version", "image_origin")]
+    if not any(role_of(one) == sources[0] for one in members):
+        names = list(members)
+    names.sort(key=lambda one: sources.index(role_of(one) or sources[0]))
+    chosen: dict[str, tuple[Value | None, list[str]]] | None = None
+    left: dict[str, list[str]] = {one.key: [] for one in members}
+    for origin in dict.fromkeys(origin for one in names for origin in one.origins):
+        here = [one for one in members if origin in one.origins]
+        said = _said(origin, sources, here, facts, matchers)
+        found = {
+            one.key: _first(one, origin, _in_group(origin, one, said, facts), matchers)
+            for one in here
+        }
+        is_named = any(found[one.key][0] for one in names if one in here)
+        if chosen is None and (is_named or "license" in said or "custom_license" in said):
+            chosen = found
+            if said.get("port"):
+                keys = [one.key for one in here if role_of(one) == "license_version"]
+                for key in keys:
+                    found[key][1].append(said["port"][0])
+        for one in here:
+            value, notes = found[one.key]
+            left[one.key] += notes
+            if value is not None and found is not chosen and sources is _LICENSE:
+                left[one.key].append(_in_words(value))
+            if origin == "page":
+                left[one.key] += _doubts(one, facts)
+    result: dict[str, _Found] = {}
+    chosen = chosen or {}
+    taken = [value.value for value, _ in chosen.values() if value]  # nobody misses these
+    for one in members:
+        value, notes = chosen.get(one.key, (None, []))
+        if value is None:
+            notes = [note for note in left[one.key] if note not in taken]
+        result[one.key] = value, as_note(notes)
+    return result
+
+
+def _said(
+    origin: Origin,
+    sources: tuple[PageSource, ...],
+    members: Sequence[FieldDef],
+    facts: Facts,
+    matchers: Mapping[str, Matcher],
+) -> dict[str, _Candidate]:
+    """What an origin says about a licence or an image as a whole, by the page sources. One text
+    may name a licence with its version, or another licence. ``port``: its name, if it was made
+    for one country."""
+    if origin == "page":
+        found: dict[str, _Candidate] = {}
+        for name in sources:
+            if one := read(name, facts):
+                found[name] = one
+        if text := port(facts):
+            found["port"] = text, None
+        return found
+    if sources is _IMAGE:
+        by_role = {role_of(one): one for one in members}
+        image, place = by_role.get("image"), by_role.get("image_origin")
+        if not image or not _first(image, origin, _candidates(origin, image, facts), matchers)[0]:
+            return {}
+        # Most lists of origins know only that of the page.
+        fits = place is not None and normalize(place, origin, matchers).value is not None
+        return {"image_origin": (origin, None)} if fits else {}
+    other: dict[str, _Candidate] = {}
+    for field in members:
+        if role_of(field) != "license":
+            continue
+        for raw, detail in _candidates(origin, field, facts):
+            text = _text_of(raw)
+            license_ = read_license(text) if text else None
+            if text and license_:
+                found = {"license": (_key_for(field, text, license_, matchers), detail)}
+                if license_.version:
+                    found["license_version"] = license_.version, detail
+                if license_.is_port:
+                    found["port"] = text, None
+                return found
+            if normalize(field, raw, matchers, imported=origin == "import").value is not None:
+                return {"license": (raw, detail)}
+            if text and is_statement(text):
+                other = other or {"custom_license": (text, detail)}
+    return other
+
+
+def _in_group(
+    origin: Origin, field: FieldDef, said: Mapping[str, _Candidate], facts: Facts
+) -> Iterator[_Candidate]:
+    """The candidates of a member: its own ones, then what was said as a whole."""
+    role = role_of(field) or ""
+    if origin != "page" and role == "license" and role in said:
+        yield said[role]
+        return
+    for raw, detail in _candidates(origin, field, facts):
+        text = _text_of(raw) if role == "license_version" else None
+        yield (read_version(text) or raw if text else raw), detail
+    if origin != "page" and role in said:
+        yield said[role]
+
+
+def settled(
+    fields: Sequence[FieldDef],
+    values: Mapping[str, Value],
+    manual: Collection[str],
+    matchers: Mapping[str, Matcher],
+) -> dict[str, Value]:
+    """The values after the users have set those with the keys in ``manual``: what is left of
+    another licence or image is hidden behind an empty value, which goes with the correction."""
+    result = {}
+    for key, value in values.items():
+        shown = value.computed if value.origin == "manual" and key not in manual else value
+        if shown is not None:
+            result[key] = shown
+    for sources, members in _groups(fields):
+        by_hand = {
+            role_of(one): result[one.key].value
+            for one in members
+            if one.key in manual and one.key in result
+        }
+        if sources is _IMAGE:
+            hidden = {"image_origin"} if "image" in by_hand else set()
+        elif by_hand.get("license") is not None or by_hand.get("custom_license") is not None:
+            hidden = set(_LICENSE)
+        else:
+            hidden = {"license_version"} if "license" in by_hand else set()
+        for one in members:
+            if one.key in manual or role_of(one) not in hidden:
+                continue
+            new = "manual" if by_hand.get("image") is not None else None
+            value, _ = corrected(one, new, matchers, result.get(one.key))
+            if value.value is not None or value.computed is not None:
+                result[one.key] = value
+    return result
+
+
+def version_in(field: FieldDef, raw: object) -> str | None:
+    """The version in what a user enters for the licence itself."""
+    text = _text_of(raw) if role_of(field) == "license" else None
+    found = read_license(text) if text else None
+    return found.version if found else None
+
+
+def _key_for(field: FieldDef, text: str, license_: License, matchers: Mapping[str, Matcher]) -> str:
+    """The licence as the field has it: a list of a user may have the whole text."""
+    matcher = matchers[field.vocabulary] if field.vocabulary else None
+    return text if matcher and matcher.match(text) else license_.key
+
+
+def _text_of(raw: object) -> str | None:
+    if isinstance(raw, list | tuple) and len(raw) == 1:
+        raw = raw[0]
+    is_text = isinstance(raw, str | int | float) and not isinstance(raw, bool)
+    return str(raw).strip() if is_text else None
+
+
+def _in_words(value: Value) -> str:
+    shown = value.shown("de")
+    return ", ".join(map(str, shown)) if isinstance(shown, list) else str(shown)
 
 
 def _label(field: FieldDef, value: Any, matchers: Mapping[str, Matcher]) -> Any:

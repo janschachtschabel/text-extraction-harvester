@@ -3,7 +3,7 @@
 import hashlib
 import json
 from collections.abc import Iterable, Iterator, Sequence
-from typing import Final
+from typing import Any, Final
 from urllib.parse import quote
 
 from starlette.requests import Request
@@ -16,6 +16,7 @@ from harvester.metadata.service import TEMPLATES, MetadataService
 from harvester.ui.forms import Problem
 from harvester.ui.i18n import CATALOGUES, translate, translate_count
 from harvester.ui.session import language_of
+from harvester.ui.templating import render
 
 _MOST_SHOWN: Final = 5  # mistakes, or names
 # Parts of a path that say nothing to a reader.
@@ -91,6 +92,16 @@ def file_problem(
 def in_use(request: Request, error: InUseError, key: str) -> Problem:
     language = language_of(request)
     return Problem(409, translate(language, key, names=some_names(language, error.names)))
+
+
+def ask(request: Request, *, changed: bool, consequence: str, **question: Any) -> Response:
+    """The question before something is removed. ``changed``: the user has said yes already, but
+    to something else than what is there now."""
+    if changed:
+        word = translate(language_of(request), "confirm.changed")
+        consequence = f"{word} {consequence}"
+    status = 409 if changed else 200
+    return render(request, "confirm.html", status_code=status, consequence=consequence, **question)
 
 
 def json_file(content: bytes, name: str) -> Response:

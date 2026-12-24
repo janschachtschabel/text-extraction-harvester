@@ -565,6 +565,39 @@ def test_another_type_of_content_brings_other_fields(
     assert shown(records, "o").value is not None
 
 
+def test_a_type_of_content_does_not_bring_a_newer_set(
+    database: Database,
+    clock: Clock,
+    source_id: int,
+    metadata: MetadataService,
+    records: RecordService,
+    compute: Callable[[], None],
+) -> None:
+    store(database, clock, read())
+    compute()
+    known = next(one for one in metadata.list_sets() if one.name == "S")
+    fields = [one for one in FIELDS["fields"] if one["key"] != "t"]
+    newer = parse_definition(FIELDS | {"fields": fields})
+    metadata.save(known.id, newer, "S", "", expected_edits=known.edits)
+
+    records.set_manual(1, "l", "Exercise", 1)
+    compute()
+    view = records.get(1).metadata
+    assert (view.due, view.stale, view.set_version) == (False, True, 1)
+    assert {one.field.key for one in view.fields} == {"t", "n", "p", "l", "m"}
+    assert shown(records, "t").value == Value("Title", None, "page", "title")
+    assert records.stale_count(source_id) == 1
+
+    MetadataRunner(database, metadata, clock).recompute(source_id)
+    compute()
+    view = records.get(1).metadata
+    assert (view.stale, view.set_version) == (False, 2)
+    assert "t" not in {one.field.key for one in view.fields}
+    records.clear_manual(1, "l")
+    compute()
+    assert not records.get(1).metadata.stale
+
+
 def test_a_note_survives_a_correction(
     database: Database, clock: Clock, records: RecordService, compute: Callable[[], None]
 ) -> None:
@@ -668,3 +701,35 @@ def test_the_filters_of_the_metadata(
     assert found(field_value=("l", "s")) == [2]
     assert found(field_value=("t", "ne")) == found(field_value=('"', "s")) == []
     assert found(missing="t", origin="page", field_value=("m", "s")) == [2]
+
+
+def test_the_filter_for_numbers_and_for_yes_and_no(
+    database: Database,
+    clock: Clock,
+    source_id: int,
+    metadata: MetadataService,
+    records: RecordService,
+    compute: Callable[[], None],
+) -> None:
+    kinds = {"b": "boolean", "n": "integer", "f": "number", "t": "text", "s": "integer"}
+    fields = [
+        {"key": key, "label": LABEL, "type": kind, "multiple": key == "s"}
+        for key, kind in kinds.items()
+    ]
+    set_id = metadata.create(parse_definition({"fields": fields}), "Kinds", "", 1)
+    fixed = {"b": "ja", "n": "5", "f": "1,5", "t": "5", "s": ["7", "8"]}
+    settings = SourceMetadata(set_id, fixed_values=fixed)
+    SourceService(database, clock).change_metadata(source_id, settings, 1)
+    store(database, clock, read())
+    compute()
+
+    def total(key: str, value: str) -> int:
+        return records.records(source_id, RecordFilter(field_value=(key, value))).total
+
+    for key, value in (
+        *(("b", "true"), ("b", "ja"), ("b", "1"), ("n", "5"), ("n", "5.0"), ("t", "5")),
+        *(("f", "1.5"), ("f", "1,5"), ("s", "8")),
+    ):
+        assert total(key, value) == 1, (key, value)
+    for key, value in (("b", "false"), ("n", "1"), ("n", "true"), ("f", "1"), ("t", "5.0")):
+        assert total(key, value) == 0, (key, value)
