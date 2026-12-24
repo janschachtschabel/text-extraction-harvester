@@ -188,6 +188,7 @@ class DiscoveryService:
             source = session.get(Source, source_id)
             if source is None:
                 raise SourceNotFoundError
+            self._sources.refuse_changing(session, source_id)
             if source.kind != "website":
                 raise ValueError("only a website has pages to discover")
             is_open = exists().where(Discovery.source_id == source_id, Discovery.state.in_(_OPEN))

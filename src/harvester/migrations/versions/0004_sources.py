@@ -33,6 +33,7 @@ def upgrade() -> None:
         sa.Column("created_by", sa.Integer(), nullable=True),
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.Column("updated_at", sa.DateTime(), nullable=False),
+        sa.Column("removing_at", sa.DateTime(), nullable=True),
         sa.CheckConstraint("kind IN ('website', 'list', 'search')", name=op.f("ck_sources_kind")),
         sa.CheckConstraint("scope IN ('host', 'path')", name=op.f("ck_sources_scope")),
         sa.ForeignKeyConstraint(
@@ -42,6 +43,7 @@ def upgrade() -> None:
             ondelete="SET NULL",
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_sources")),
+        sqlite_autoincrement=True,
     )
     op.create_table(
         "discoveries",
@@ -158,6 +160,7 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_pages")),
         sa.UniqueConstraint("source_id", "url_key", name=op.f("uq_pages_source_id_url_key")),
+        sqlite_autoincrement=True,
     )
     op.create_index(
         op.f("ix_pages_source_id_decision_gone_at_read_state"),

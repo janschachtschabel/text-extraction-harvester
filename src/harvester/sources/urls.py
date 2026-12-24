@@ -1,7 +1,7 @@
 """Addresses of pages: cleaned, compared and put into the tree. No calls, no database."""
 
 import re
-from ipaddress import AddressValueError, IPv4Address
+from ipaddress import AddressValueError, IPv4Address, IPv6Address
 from typing import Final
 from urllib.parse import unquote, urlsplit
 
@@ -32,12 +32,14 @@ def clean_url(raw: str) -> str | None:
     try:
         url = httpx.URL(f"{scheme}://{rest}")  # lower case, punycode, escapes, no dots in the path
         port = url.port
-    except httpx.InvalidURL:
+        host = url.raw_host.decode("ascii").lower()
+    except (httpx.InvalidURL, UnicodeDecodeError, UnicodeEncodeError):
         return None
-    host = url.raw_host.decode("ascii").lower()
     if url.userinfo or (port is not None and not 0 < port < 65536):
         return None
     if ":" in host:
+        if not _is_ipv6(host):
+            return None
         host = f"[{host}]"
     elif len(host) > 253 or not _HOST.fullmatch(host) or (bare and not _is_public_name(host)):
         return None
@@ -46,6 +48,14 @@ def clean_url(raw: str) -> str | None:
     if fragment.startswith(("/", "!")):  # the page of an application in the browser
         clean += f"#{fragment}"
     return clean if len(clean) <= MAX_URL_LENGTH else None
+
+
+def _is_ipv6(host: str) -> bool:
+    try:
+        address = IPv6Address(host)
+    except AddressValueError:
+        return False
+    return address.scope_id is None  # which means something only on one computer
 
 
 def _is_public_name(host: str) -> bool:

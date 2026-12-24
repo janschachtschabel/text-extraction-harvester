@@ -5,14 +5,16 @@ import json
 import time
 import zipfile
 from collections.abc import Sequence
-from datetime import datetime
+from datetime import date, datetime, timedelta
+from datetime import time as dt_time
 from typing import Any
 
 import pytest
 from openpyxl import Workbook
 
-from harvester.sources import files
-from harvester.sources.files import FileError, Table, found_pages, read_table
+from harvester.sources import xlsx as xlsx_module
+from harvester.sources.errors import FileError
+from harvester.sources.files import Table, found_pages, read_table
 from harvester.sources.service import FoundPage
 
 A, B = "https://example.org/a", "https://example.org/b"
@@ -104,6 +106,20 @@ def test_a_file_without_a_header() -> None:
     assert (one.columns, one.rows) == (["A"], [["example.org"]])
 
 
+@pytest.mark.parametrize("first", ["www.example.org/a", "example.org/a", "www.example.org"])
+@pytest.mark.parametrize("second", [A, "keine", "example.org/b"])
+def test_an_address_without_a_scheme_is_no_header(first: str, second: str) -> None:
+    table = read_table("a.csv", f"{first}\n{second}\n".encode())
+    assert table.rows == [[first], [second]]
+
+
+def test_the_column_with_the_addresses_is_not_the_title() -> None:
+    table = read_table("a.csv", f"Name,Fach\n{A},x\n{B},y\n".encode())
+    assert (table.url_column, table.title_column) == (0, None)
+    table = read_table("a.csv", f"Name,Titel\n{A},x\n{B},y\n".encode())
+    assert (table.url_column, table.title_column) == (0, 1)
+
+
 def test_header_names_that_look_like_hosts() -> None:
     table = read_table("a.csv", f"dc.title,dc.identifier\nEins,{A}\nZwei,{B}\n".encode())
     assert table.columns == ["dc.title", "dc.identifier"]
@@ -131,10 +147,35 @@ def test_the_column_with_the_addresses(rows: list[str], column: int | None) -> N
     assert read_table("a.csv", "\n".join(rows).encode()).url_column == column
 
 
-def test_addresses_with_commas_in_one_column() -> None:
-    table = read_table("a.csv", f"url\n{A}\n{B}\n{A},1\n".encode())
-    assert table.columns[0] == "url"
-    assert table.rows[1][0] == B
+@pytest.mark.parametrize("header", ["url\n", "Adressen\n", ""])
+@pytest.mark.parametrize("commas", [1, 2, 3])
+def test_addresses_with_commas_in_one_column(header: str, commas: int) -> None:
+    faz = [f"https://www.example.org/a{n},{n}.html" for n in range(commas)]
+    table = read_table("a.csv", (header + "\n".join([*faz, A, B][:3])).encode())
+    assert table.columns == [header.strip() or "A"]
+    assert [row[0] for row in table.rows] == [*faz, A, B][:3]
+    assert table.url_column == 0
+
+
+@pytest.mark.parametrize(
+    ("text", "columns", "row"),
+    [
+        (f"Name, Vorname;URL\nMaier, Eva;{A}\nMüller, Jan;{B}", ["Name, Vorname", "URL"], 0),
+        (f"Titel;URL\nEins;{A},1\nZwei;{B},2", ["Titel", "URL"], 0),
+        (f"url,fach\n{A},Mathe\n{B},Physik", ["url", "fach"], 0),
+        (f"{A};Mathe\n{B};Physik", ["A", "B"], 0),
+        (f'"{A}","Mathe"\n"{B}","Physik"', ["A", "B"], 0),
+        (f"{A},Bruch rechnen\n{B},Mathe zwei", ["A", "B"], 0),
+        (f"Liste vom Mai\nURL;Fach\n{A};Mathe\n{B};Physik", ["Liste vom Mai", "B"], 1),
+        (f"sep=;\nName, Vorname;URL\nMaier, Eva;{A}", ["Name, Vorname", "URL"], 0),
+        (f"sep=#\r\nTitel#URL\r\nEins#{A}\r\n", ["Titel", "URL"], 0),
+    ],
+)
+def test_the_separator(text: str, columns: list[str], row: int) -> None:
+    table = read_table("a.csv", text.encode())
+    assert table.columns == columns
+    assert table.url_column is not None
+    assert table.rows[row][table.url_column].startswith(A)
 
 
 def test_values_of_other_kinds() -> None:
@@ -163,6 +204,8 @@ def test_the_number_of_rows() -> None:
     assert problem("a.txt", b"a.de\n" * 100_001) == "too_many_rows"
     assert problem("a.json", json.dumps(["a.de"] * 100_001).encode()) == "too_many_rows"
     assert problem("a.jsonl", b'"a.de"\n' * 100_001) == "too_many_rows"
+    # It does not look at what comes after the row that is one too many.
+    assert problem("a.jsonl", b'{"a":[]}\n' * 100_001 + b"broken") == "too_many_rows"
 
 
 def test_the_size_of_everything_else(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -176,7 +219,7 @@ def test_the_size_of_everything_else(monkeypatch: pytest.MonkeyPatch) -> None:
     assert problem("a.json", json.dumps([{"x" * 2001: "1"}]).encode()) == "cell_too_long"
     assert problem("a.txt", b" " * 20_000_001) == "too_large"
     content = xlsx([[A]])
-    monkeypatch.setattr(files, "MAX_UNPACKED_BYTES", 1000)
+    monkeypatch.setattr(xlsx_module, "MAX_UNPACKED_BYTES", 1000)
     assert problem("a.xlsx", content) == "too_large"
 
 
@@ -255,8 +298,8 @@ def test_a_sheet_that_lies_about_its_size() -> None:
 
     far = f'<sheetData><row r="99999999999">{CELL.format(row=1, text=A)}</row></sheetData>'
     began = time.perf_counter()
-    assert problem("a.xlsx", with_sheet(SHEET.format(far))) == "unreadable"
-    assert time.perf_counter() - began < 5
+    assert read_table("a.xlsx", with_sheet(SHEET.format(far))).rows == [[A]]
+    assert time.perf_counter() - began < 1
 
 
 def test_xml_that_grows_or_reads_other_files() -> None:
@@ -270,6 +313,133 @@ def test_the_macros_of_a_file_are_ignored() -> None:
     content = changed(xlsx([["url"], [A]]), "xl/vbaProject.bin", b"Sub AutoOpen()")
     for name in ("a.xlsm", "a.xlsx"):
         assert read_table(name, content).rows == [[A]]
+
+
+def with_strings(strings: str, cells: str) -> bytes:
+    content = with_sheet(SHEET.format(f"<sheetData><row>{cells}</row></sheetData>"))
+    content = changed(
+        content,
+        "xl/sharedStrings.xml",
+        f'<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{strings}</sst>'.encode(),
+    )
+    rels = "xl/_rels/workbook.xml.rels"
+    with zipfile.ZipFile(io.BytesIO(content)) as archive:
+        old = archive.read(rels)
+    if b"sharedStrings" in old:
+        return content
+    kind = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/sharedStrings"
+    new = f'<Relationship Id="s" Type="{kind}" Target="sharedStrings.xml"/></Relationships>'
+    return changed(content, rels, old.replace(b"</Relationships>", new.encode()))
+
+
+def test_the_kinds_of_cells() -> None:
+    strings = (
+        "<si><t>Eins</t></si><si><r><t>Zwei</t></r><r><t xml:space='preserve'> drei</t></r>"
+        "<rPh sb='0' eb='1'><t>phonetic</t></rPh></si><si><t>a_x000D_b _x005F_x000D_</t></si><si/>"
+    )
+    cells = (
+        '<c t="s"><v>0</v></c><c t="s"><v>1</v></c><c t="s"><v>2</v></c><c t="s"><v>3</v></c>'
+        '<c t="str"><f>"a"&amp;"b"</f><v>ab</v></c><c t="b"><v>0</v></c><c t="e"><v>#N/A</v></c>'
+        '<c t="d"><v>2026-12-24T08:30:00</v></c><c r="J1"><v>1.5E2</v></c><c r="K1"/>'
+        f'<c t="inlineStr"><is><t>{A}</t></is></c>'
+    )
+    table = read_table("a.xlsx", with_strings(strings, cells))
+    assert table.rows == [
+        [
+            *("Eins", "Zwei drei", "a\rb _x000D_", "", "ab", "false", "#N/A"),
+            *("2026-12-24 08:30:00", "", "150", "", A),
+        ]
+    ]
+
+
+def test_dates_and_times_in_a_sheet() -> None:
+    row = [A, date(2026, 12, 24), dt_time(8, 30), timedelta(hours=30), 0.5]
+    assert read_table("a.xlsx", xlsx([row])).rows == [
+        [A, "2026-12-24", "08:30:00", "1 day, 6:00:00", "0.5"]
+    ]
+
+
+def test_a_value_far_to_the_right() -> None:
+    far = '<row r="1"><c r="{}1" t="str"><v>{}</v></c></row>' * 2
+    for column, text, code in (
+        ("AX", "x", None),  # the 50th
+        ("AY", "x", "too_many_columns"),
+        ("ZZZZZZZZZZ", "x", "too_many_columns"),
+        ("AY", " ", "no_rows"),
+    ):
+        content = with_sheet(
+            SHEET.format(f"<sheetData>{far.format(*(column, text) * 2)}</sheetData>")
+        )
+        if code is None:
+            assert len(read_table("a.xlsx", content).columns) == 50
+        else:
+            assert problem("a.xlsx", content) == code
+
+
+def test_a_long_shared_string() -> None:
+    cell = f'<c t="s"><v>0</v></c><c t="str"><v>{A}</v></c>'
+    long = "x" * 1500 + " " * 1000 + "y"
+    assert problem("a.xlsx", with_strings(f"<si><t>{long}</t></si>", cell)) == "cell_too_long"
+    # Where no visible cell uses it, it does no harm.
+    unused = f"<si><t>a</t></si><si><t>{long}</t></si>"
+    assert read_table("a.xlsx", with_strings(unused, cell)).rows == [["a", A]]
+
+
+@pytest.mark.parametrize(
+    ("strings", "cells"),
+    [
+        ("<si/>" * 3_000_000, ""),
+        ("<si><t>a</t></si>" * 3_000_000, ""),
+        ("", '</row><row><c r="XFD1"/>' * 1_050_000),
+        ("", "<c><v>1</v></c>" * 3_000_000),
+        ("", "<x>" * 3_000_000),
+        ("", "</row></sheetData><mergeCells>" + "<mergeCell/>" * 3_000_000 + "</mergeCells><!--"),
+        (f"<si><t>{'x' * 2000}</t></si>", '</row><row><c t="s"><v>0</v></c>' * 150_000),
+    ],
+)
+def test_small_files_that_unpack_to_much_work(strings: str, cells: str) -> None:
+    """Each took minutes, or more memory than a small server has."""
+    content = with_strings(strings, cells)
+    small = io.BytesIO()
+    with (
+        zipfile.ZipFile(io.BytesIO(content)) as old,
+        zipfile.ZipFile(small, "w", zipfile.ZIP_DEFLATED) as new,
+    ):
+        for name in old.namelist():
+            new.writestr(name, old.read(name))
+    assert len(small.getvalue()) < 1_000_000
+    began = time.perf_counter()
+    with pytest.raises(FileError):
+        read_table("a.xlsx", small.getvalue())
+    assert time.perf_counter() - began < xlsx_module.MAX_SECONDS + 5
+
+
+def test_the_bounds_of_an_excel_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    content = xlsx([[A, "x"]] * 10, hidden=())
+    monkeypatch.setattr(xlsx_module, "MAX_CELLS", 19)
+    assert problem("a.xlsx", content) == "too_many_cells"
+    monkeypatch.setattr(xlsx_module, "MAX_CELLS", 20)
+    assert len(read_table("a.xlsx", content).rows) == 10
+    monkeypatch.setattr(xlsx_module, "MAX_TEXT", 10 * len(A))
+    assert problem("a.xlsx", content) == "too_large"
+    monkeypatch.setattr(xlsx_module, "MAX_SECONDS", -1)
+    assert problem("a.xlsx", content) == "takes_too_long"
+    monkeypatch.undo()
+    monkeypatch.setattr(xlsx_module, "MAX_STRINGS_BYTES", 10)
+    assert problem("a.xlsx", with_strings("<si/>", "")) == "too_large"
+
+
+def test_a_large_normal_excel_file() -> None:
+    """100,000 rows and 10 columns."""
+    book = Workbook(write_only=True)
+    sheet = book.create_sheet()
+    for n in range(100_000):
+        sheet.append([f"{A}/{n}", f"Titel {n}", "Mathe", n, n / 7, "CC BY", "de", "x", "y", "z"])
+    target = io.BytesIO()
+    book.save(target)
+    table = read_table("a.xlsx", target.getvalue())
+    assert (len(table.rows), len(table.columns)) == (100_000, 10)
+    assert table.rows[-1][:4] == [f"{A}/99999", "Titel 99999", "Mathe", "99999"]
 
 
 # From a table to pages

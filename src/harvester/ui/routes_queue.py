@@ -17,6 +17,7 @@ from harvester.queue.store import (
     RunView,
     TaskFilter,
 )
+from harvester.sources.errors import SourceBusyError
 from harvester.ui.forms import Problem, RowId, SentForm, incomplete, whole_number
 from harvester.ui.i18n import translate
 from harvester.ui.routes_workers import queue_of, wake_dispatcher, workers_of
@@ -248,7 +249,11 @@ def retry_run(request: Request, user: CurrentUser, run_id: RowId, form: SentForm
     task_id = whole_number(form["task"])
     if form["task"] and task_id is None:
         return _queue_page(request, user, incomplete(request))
-    count = queue_of(request).retry_failed(run_id, form["error"] or None, task_id)
+    try:
+        count = queue_of(request).retry_failed(run_id, form["error"] or None, task_id)
+    except SourceBusyError:
+        text = translate(language_of(request), "problem.source_busy")
+        return _queue_page(request, user, Problem(409, text))
     wake_dispatcher(request)
     path = _back(form)
     if not count:

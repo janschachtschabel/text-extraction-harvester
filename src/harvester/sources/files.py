@@ -4,51 +4,33 @@ macro is run, and every bound has an error of its own instead of a silent cut.""
 import csv
 import io
 import json
-import zipfile
+import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, time
 from itertools import islice
 from pathlib import PurePath
-from typing import Any, Final, Literal
+from typing import Any, Final
 
-from openpyxl import load_workbook
 from openpyxl.utils import get_column_letter
 
+from harvester.sources import xlsx
+from harvester.sources.errors import FileError
 from harvester.sources.service import FoundPage
 from harvester.sources.urls import clean_url
 
-type FileProblem = Literal[
-    "too_large",
-    "too_many_rows",
-    "too_many_columns",
-    "cell_too_long",
-    "unknown_format",
-    "unreadable",
-    "no_rows",
-]
-
 MAX_BYTES: Final = 20_000_000
-MAX_UNPACKED_BYTES: Final = 200_000_000  # of an XLSX file, which is a ZIP archive
 MAX_ROWS: Final = 100_000
 MAX_COLUMNS: Final = 50
 MAX_CELL: Final = 2000
-_EXCEL_ROWS: Final = 1_048_576  # of a sheet; a row number beyond it is made up
 _SEPARATORS: Final = ",;\t|"
+_SEPARATOR_LINE: Final = re.compile(r"sep=([^\"\r\n])\r?\n", re.IGNORECASE)
 _SAMPLE: Final = 200  # rows that show which column has what
 _URL_NAMES: Final = frozenset(
     {"url", "link", "adresse", "address", "href", "loc", "website", "webseite", "uri"}
 )
 _TITLE_NAMES: Final = frozenset({"title", "titel", "name", "überschrift", "headline"})
-
-
-class FileError(Exception):
-    """A file that cannot be taken; ``code`` says why."""
-
-    def __init__(self, code: FileProblem) -> None:
-        super().__init__(code)
-        self.code: FileProblem = code
 
 
 @dataclass(frozen=True)
@@ -131,18 +113,20 @@ def _table(rows: Iterable[Sequence[str]], columns: Sequence[str] | None = None) 
         raise FileError("no_rows")
     names = _names(columns, width)
     hints = [name.rpartition(":")[2].strip().casefold() for name in names]
-    title = next((index for index, hint in enumerate(hints) if hint in _TITLE_NAMES), None)
-    return Table(names, kept, _url_column(kept, hints), title)
+    url = _url_column(kept, hints)
+    titles = (index for index, hint in enumerate(hints) if hint in _TITLE_NAMES and index != url)
+    return Table(names, kept, url, next(titles, None))
 
 
 def _has_header(rows: Sequence[Sequence[str]]) -> bool:
     """A header names the columns, so none of its cells is an address. One like ``dc.title``
-    looks like a host name; it counts as one only above another."""
+    looks like a host name; it counts as one only above another, or with ``www.`` or a path."""
     if not rows:
         return False
     for index, cell in enumerate(rows[0]):
         under = rows[1][index] if len(rows) > 1 else cell
-        if clean_url(cell) and ("://" in cell or ("://" not in under and clean_url(under))):
+        plain = "/" in cell or cell.lower().startswith("www.")
+        if clean_url(cell) and (plain or ("://" not in under and clean_url(under))):
             return False
     return True
 
@@ -189,22 +173,49 @@ def _text(content: bytes) -> str:
 
 def _csv(content: bytes) -> Table:
     text = _text(content)
-    return _table(csv.reader(io.StringIO(text, newline=""), delimiter=_separator(text)))
+    named = _SEPARATOR_LINE.match(text)
+    if named:  # for Excel, which does not show this line
+        text = text[named.end() :]
+    separator = named[1] if named else _separator(text)
+    return _table(csv.reader(io.StringIO(text, newline=""), delimiter=separator))
 
 
 def _separator(text: str) -> str:
-    """The one that cuts most of the first rows into the same number of cells."""
+    """The one that cuts most of the first rows into the same number of cells; of two such ones
+    that which gives a column of addresses."""
+    lines = [line.strip() for line in islice(filter(str.strip, io.StringIO(text)), 50)]
 
-    def fit(separator: str) -> tuple[float, int]:
+    def fit(separator: str) -> tuple[float, bool, int]:
         reader = csv.reader(io.StringIO(text, newline=""), delimiter=separator)
         try:
-            widths = Counter(len(row) for row in islice(filter(None, reader), 50))
+            rows = list(islice(filter(None, reader), 50))
         except csv.Error:
-            return 0, 0
+            return 0, False, 0
+        widths = Counter(map(len, rows))
         width, count = widths.most_common(1)[0] if widths else (0, 0)
-        return (count / widths.total(), width) if width > 1 else (0, 0)
+        if width < 2 or _cuts_addresses(lines, separator):
+            return 0, False, 0
+        rows = [row for row in rows if len(row) == width]
+        return count / widths.total(), _url_column(rows, [""] * width) is not None, width
 
-    return max(_SEPARATORS, key=fit)
+    best = max(_SEPARATORS, key=fit)
+    return best if fit(best)[0] else "\t"  # one column; a tab is in no address
+
+
+def _cuts_addresses(lines: Sequence[str], separator: str) -> bool:
+    """Whether this character is a part of the addresses in a file with one column. If the first
+    line has it, too, no header tells: then only a comma counts, which is usual in addresses, and
+    only in lines that look like nothing else."""
+    having = [line for line in lines if separator in line]
+    if not having or (separator in lines[0] and separator != ","):
+        return False
+    whole = [clean_url(line) is not None for line in having]
+    if separator in lines[0]:
+        whole = [
+            one and "://" in line and " " not in line
+            for one, line in zip(whole, having, strict=True)
+        ]
+    return whole[0] and sum(whole) * 2 > len(whole)
 
 
 def _tsv(content: bytes) -> Table:
@@ -237,8 +248,13 @@ def _is_list_of_entries(value: object) -> bool:
 
 def _jsonl(content: bytes) -> Table:
     # Not `splitlines`, which also cuts at characters that JSON allows within a text.
-    lines = _text(content).split("\n")
-    return _entries([json.loads(line) for line in lines if line.strip()])
+    entries: list[Any] = []
+    for line in io.StringIO(_text(content), newline="\n"):
+        if line.strip():
+            entries.append(json.loads(line))
+            if len(entries) > MAX_ROWS:
+                raise FileError("too_many_rows")
+    return _entries(entries)
 
 
 def _entries(entries: list[Any]) -> Table:
@@ -278,32 +294,14 @@ def _cell(value: object) -> str:
 
 
 def _xlsx(content: bytes) -> Table:
-    with zipfile.ZipFile(io.BytesIO(content)) as archive:
-        # The sizes that the archive names are true: `zipfile` reads no more than that.
-        if sum(one.file_size for one in archive.infolist()) > MAX_UNPACKED_BYTES:
-            raise FileError("too_large")
-    # openpyxl uses defusedxml. `data_only`: the results that Excel has stored for the formulas.
-    book = load_workbook(io.BytesIO(content), read_only=True, data_only=True, keep_links=False)
-    try:
-        for sheet in book.worksheets:
-            if sheet.sheet_state != "visible":
-                continue
-            sheet.reset_dimensions()  # some programs write wrong ones
-            try:
-                return _table(_sheet_rows(sheet.iter_rows(values_only=True)))
-            except FileError as error:
-                if error.code != "no_rows":
-                    raise
-    finally:
-        book.close()
+    book = xlsx.Workbook(content, max_columns=MAX_COLUMNS, max_cell=MAX_CELL)
+    for rows in book.sheets():
+        try:
+            return _table([_cell(value) for value in row] for row in rows)
+        except FileError as error:
+            if error.code != "no_rows":
+                raise
     raise FileError("no_rows")
-
-
-def _sheet_rows(rows: Iterable[Sequence[object]]) -> Iterator[list[str]]:
-    for number, row in enumerate(rows):
-        if number >= _EXCEL_ROWS:
-            raise FileError("unreadable")
-        yield [_cell(value) for value in row]
 
 
 _READERS: Final[dict[str, Callable[[bytes], Table]]] = {

@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from fakes.site import Entry, FakePage, FakeSite
 from fakes.worker import Answer, FakeWorker, done, failed
@@ -15,7 +15,7 @@ from harvester.secrets import SecretBox
 from harvester.sources import discovery as discovery_module
 from harvester.sources.discovery import DiscoveryService, DiscoveryView
 from harvester.sources.errors import SourceBusyError, SourceNotFoundError
-from harvester.sources.models import Discovery
+from harvester.sources.models import Discovery, Source
 from harvester.sources.service import FoundPage, PageFilter, SourceDraft, SourceService
 from queue_tools import OPTIONS, Harness, urls
 from sourcing import add_users
@@ -231,6 +231,15 @@ def test_who_can_begin_and_when(tools: Tools) -> None:
     assert tools.latest(source_id).state == "cancelled"
     assert tools.discoveries.begin(source_id, 1) > first
     assert tools.discoveries.latest(99) is None
+
+
+def test_not_while_the_source_is_being_removed(tools: Tools) -> None:
+    source_id = tools.website()
+    with tools.database.write() as session:
+        session.execute(update(Source).values(removing_at=tools.time()))
+    with pytest.raises(SourceBusyError):
+        tools.discoveries.begin(source_id, 1)
+    assert tools.discoveries.latest(source_id) is None
 
 
 # Which worker

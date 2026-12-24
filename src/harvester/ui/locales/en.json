@@ -328,6 +328,7 @@
   "problem.too_many.one": "Too many attempts. Wait {count} minute, then try again.",
   "problem.too_many.other": "Too many attempts. Wait {count} minutes, then try again.",
   "problem.busy": "There is a lot going on right now. Try again in a moment.",
+  "problem.source_busy": "The source of this run is in use right now: it is being read, changed or removed. Wait until that is over, then try again.",
   "error.back": "To the start page",
   "error.foreign_form": "This input did not come from a page of the Harvester. Open the page again and retry.",
   "error.403.title": "You may not do this",

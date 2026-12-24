@@ -106,23 +106,48 @@ def test_the_first_reading(database: Database, clock: Clock, source_id: int) -> 
     assert (seen.read_at, seen.read_state, seen.error_code) == (clock(), "partial", None)
 
 
-def test_the_same_text_only_moves_the_check(
+def test_the_same_page_only_moves_the_check(
     database: Database, clock: Clock, source_id: int
 ) -> None:
-    store(database, clock, read(content="One  two\n"))
+    license = {"id": "CC-BY-4.0", "source": "rel-license"}
+    first = {"license": license, "modified": "2026-12-01"}
+    store(database, clock, read(content="One  two\n", metadata=first, status="partial"))
     began = clock()
     clock.advance(days=1)
-    store(database, clock, read(content=" One\ntwo", title="Other"))
+    second = {"license": license | {"source": "json-ld"}, "modified": "2026-12-24"}
+    again = read(content=" One\ntwo", metadata=second, final_url=SITE + "x", warnings=("w",))
+    store(database, clock, again)
 
     one = record(database)
-    assert (one.status, one.title, one.content, one.run_id) == (
-        "unchanged",
-        "Title",
-        "One  two\n",
-        1,
-    )
+    assert (one.status, one.content, one.run_id) == ("unchanged", "One  two\n", 1)
+    # What does not count as a change is fresh all the same.
+    assert (one.page_data, one.final_url, one.warnings) == (second, SITE + "x", ["w"])
+    assert one.state == "success"
     assert (one.first_read_at, one.last_changed_at) == (began, began)
     assert one.last_checked_at == clock()
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"title": "Other"},
+        {"metadata": {"license": {"id": "CC-BY-SA-4.0"}}},
+        {"metadata": {"license": {"label": "All rights reserved"}}},
+        {"metadata": {"description": "D"}},
+        {"metadata": {"keywords": ["a"]}},
+        {"metadata": {"authors": ["a"]}},
+    ],
+)
+def test_what_else_makes_a_page_a_changed_one(
+    database: Database, clock: Clock, source_id: int, changes: dict[str, Any]
+) -> None:
+    store(database, clock, read(metadata={"license": {"id": "CC-BY-4.0"}}))
+    began = clock()
+    clock.advance(days=1)
+    store(database, clock, read(**({"metadata": {"license": {"id": "CC-BY-4.0"}}} | changes)))
+
+    one = record(database)
+    assert (one.status, one.first_read_at, one.last_changed_at) == ("changed", began, clock())
 
 
 def test_another_text_replaces_the_record(database: Database, clock: Clock, source_id: int) -> None:

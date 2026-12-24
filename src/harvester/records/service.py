@@ -4,6 +4,7 @@ All methods use the database and block, so async code calls them in a thread.
 """
 
 import hashlib
+import json
 from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -62,30 +63,34 @@ def _store(session: Session, page: Page, run_id: int, result: PageResult, now: d
     if data is None:
         raise ValueError("a page that was read has no data")
     content = data.content or ""
-    content_hash = hashlib.sha256(" ".join(content.split()).encode()).hexdigest()
+    page_data = data.metadata or {}
+    content_hash = _hash(content, data.title, page_data)
     known = session.execute(
         select(Record.id, Record.content_hash).where(Record.page_id == page.id)
     ).one_or_none()
+    # What may differ without a change that counts is stored fresh each time.
+    values: dict[str, Any] = {
+        "state": result.status,
+        "final_url": data.final_url,
+        "title": data.title,
+        "warnings": list(data.warnings),
+        "page_data": page_data,
+        "last_checked_at": now,
+    }
     if known is not None and known.content_hash == content_hash:
-        values: dict[str, Any] = {"status": "unchanged", "last_checked_at": now}
+        values["status"] = "unchanged"
     else:
         options = session.scalars(select(Run.options).where(Run.id == run_id)).one()
-        values = {
+        values |= {
             "run_id": run_id,
             "status": "new" if known is None else "changed",
-            "state": result.status,
-            "final_url": data.final_url,
-            "title": data.title,
             "language": data.language,
             "word_count": data.word_count,
             "format": options["format"],
             "content_type": data.content_type,
             "mode_used": data.mode_used,
             "content_hash": content_hash,
-            "warnings": list(data.warnings),
-            "page_data": data.metadata or {},
             "last_changed_at": now,
-            "last_checked_at": now,
             "content": content,
         }
     if known is None:
@@ -96,6 +101,15 @@ def _store(session: Session, page: Page, run_id: int, result: PageResult, now: d
             update(Record).where(Record.id == known.id).values(values),
             execution_options={"synchronize_session": False},
         )
+
+
+def _hash(content: str, title: str | None, page_data: Mapping[str, Any]) -> str:
+    """Of what makes a page another one: its text, whatever its line breaks and spaces, and what
+    it says about its title, content, authors and licence."""
+    fields = page_fields(page_data)
+    names = ("description", "keywords", "authors", "license")
+    parts = [" ".join(content.split()), title, *(fields[name] for name in names)]
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
 
 
 # Reading

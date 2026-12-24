@@ -328,6 +328,7 @@
   "problem.too_many.one": "Zu viele Versuche. Warte {count} Minute und versuche es dann noch einmal.",
   "problem.too_many.other": "Zu viele Versuche. Warte {count} Minuten und versuche es dann noch einmal.",
   "problem.busy": "Gerade ist viel los. Versuche es gleich noch einmal.",
+  "problem.source_busy": "Die Quelle dieses Vorgangs wird gerade anderweitig benutzt: Sie wird gelesen, geändert oder entfernt. Warte, bis das vorbei ist, und versuche es dann noch einmal.",
   "error.back": "Zur Startseite",
   "error.foreign_form": "Diese Eingabe kam nicht von einer Seite des Harvesters. Öffne die Seite neu und versuche es noch einmal.",
   "error.403.title": "Das darfst du nicht",

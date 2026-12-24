@@ -8,7 +8,8 @@ All methods use the database and block, so async code calls them in a thread.
 
 import json
 from collections import Counter, defaultdict
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final, Literal, cast
@@ -19,6 +20,7 @@ from pydantic import ValidationError
 from sqlalchemy import (
     ColumnElement,
     ColumnExpressionArgument,
+    Select,
     bindparam,
     delete,
     exists,
@@ -35,6 +37,7 @@ from harvester.accounts.models import User
 from harvester.db import Database
 from harvester.queue.models import Run
 from harvester.queue.store import QueueStore, RunState
+from harvester.records.models import Record
 from harvester.sources.errors import (
     AdminNeededError,
     InputProblem,
@@ -107,6 +110,7 @@ class SourceView:
     created_by: int | None
     created_at: datetime
     updated_at: datetime
+    removing_at: datetime | None  # not None: `remove` has begun, and all else is refused
 
 
 @dataclass(frozen=True)
@@ -152,7 +156,7 @@ class Added:
     added: int = 0
     known: int = 0  # before, or twice among them
     invalid: int = 0
-    over_limit: int = 0  # beyond `MAX_PAGES`
+    over_limit: int = 0  # beyond `MAX_PAGES`, which counts the pages that are not gone
 
     def __add__(self, other: "Added") -> "Added":
         return Added(
@@ -167,7 +171,7 @@ class Added:
 class PageFilter:
     """Which pages of a source; None: any."""
 
-    node: str | None = None
+    node: str | None = None  # an empty one is any, too
     below: bool = True  # with the pages below the node
     origin: str | None = None
     decision: Decision | None = None
@@ -321,14 +325,22 @@ def _prepare(pages: Iterable[FoundPage]) -> tuple[dict[str, dict[str, Any]], Add
         before = rows.setdefault(key, row)
         if before is not row:
             known += 1
+            if _is_better_title(row, before["origin"], before["title"]):
+                before["title"] = row["title"]
             if before["origin"] == LINK:
                 before["origin"] = row["origin"]
-            for name in ("title", "type_guess", "lastmod", "extra"):
-                before[name] = before[name] or row[name]
+            for name in ("type_guess", "lastmod", "extra"):
+                before[name] = row[name] or before[name]
     return rows, Added(known=known, invalid=invalid)
 
 
-def _is_one_of(column: ColumnExpressionArgument[str], values: Collection[str]) -> Any:
+def _is_better_title(row: Mapping[str, Any], origin: str, title: str | None) -> bool:
+    """Whether a page of this ``origin`` takes over the title of ``row``: the last one, but the
+    text of a link ("more") does not replace what a sitemap, a feed or a file says."""
+    return bool(row["title"]) and (title is None or row["origin"] != LINK or origin == LINK)
+
+
+def _is_one_of(column: ColumnExpressionArgument[Any], values: Collection[str | int]) -> Any:
     """``column IN values``, however many these are."""
     listed = func.json_each(json.dumps(list(values))).table_valued("value")
     return cast(Any, column).in_(select(listed.c.value))
@@ -361,13 +373,16 @@ class SourceService:
         database: Database,
         now: Callable[[], datetime],
         *,
+        queue: QueueStore | None = None,
         on_removed: Callable[[], None] = lambda: None,
     ) -> None:
-        """``on_removed`` is called after a source is gone, for what lies outside the database."""
+        """``queue`` is the store that others use, too, so that both know which sources are being
+        changed. ``on_removed`` is called after a source is gone, for what lies outside the
+        database."""
         self._database = database
         self._now = now
         self._on_removed = on_removed
-        self._queue = QueueStore(database, now)
+        self._queue = queue or QueueStore(database, now)
 
     # Sources
 
@@ -414,22 +429,58 @@ class SourceService:
 
     def remove(self, source_id: int) -> None:
         """Delete a source with its pages and records. It goes in portions, so that others can
-        write in between; when it is broken off, the rest of the source stays."""
+        write in between. The first one marks the source with ``removing_at``: from then on
+        nothing else can begin with it, and when the removal is broken off, also by the end of
+        the process, the next call of this goes on with it."""
         some = select(Page.id).where(Page.source_id == source_id).limit(_REMOVE_CHUNK)
-        while True:
+        with self._changing(source_id, removing=True):
+            while self._delete_pages(some):
+                pass
             with self._database.write() as session:
-                source = _source(session, source_id)
-                if session.scalar(select(_is_running(source_id))):
-                    raise SourceBusyError
-                if session.scalar(some.limit(1)) is None:
-                    session.delete(source)
-                    break
-                session.execute(
-                    delete(Page).where(Page.id.in_(some)),
-                    execution_options={"synchronize_session": False},
-                )
+                session.delete(_source(session, source_id))
         _log.info("source_removed", source_id=source_id)
         self._on_removed()
+
+    def _delete_pages(self, some: Select[int]) -> int:
+        """Delete these pages with their records; returns their number."""
+        with self._database.write() as session:
+            return len(
+                session.scalars(
+                    delete(Page).where(Page.id.in_(some)).returning(Page.id),
+                    execution_options={"synchronize_session": False},
+                ).all()
+            )
+
+    @contextmanager
+    def _changing(self, source_id: int, *, removing: bool = False) -> Iterator[None]:
+        """Have the source for a change in several transactions. `SourceBusyError` before
+        anything is written, if a run, a discovery or another such change is not over."""
+        changing = self._queue.changing_sources
+        mine = False
+        try:
+            # Every one who begins something with a source looks at the set in a writing
+            # transaction, too, and of these there is only one at a time.
+            with self._database.write() as session:
+                source = _source(session, source_id)
+                if source.kind != "list" and not removing:
+                    raise ValueError("only a list can be replaced")
+                if source_id in changing or session.scalar(select(_is_running(source_id))):
+                    raise SourceBusyError
+                if removing:
+                    source.removing_at = source.removing_at or self._now()
+                elif source.removing_at is not None:
+                    raise SourceBusyError
+                changing.add(source_id)
+                mine = True
+            yield
+        finally:
+            if mine:
+                changing.discard(source_id)
+
+    def refuse_changing(self, session: Session, source_id: int) -> None:
+        """`SourceBusyError` while the source is being removed or gets a new list. For those who
+        begin something with it, in their writing transaction."""
+        self._queue.refuse_changing(session, source_id)
 
     # Pages
 
@@ -443,36 +494,61 @@ class SourceService:
     ) -> Added:
         """Store found pages in the transaction of the caller, at most some thousand at once. A
         new page follows the rules, or gets the ``decision`` of a user, as does a known one
-        then. What was found last replaces older titles and dates, but never with nothing."""
+        then. What was found last replaces older titles and dates, but never with nothing, and
+        the text of a link only that of another link."""
+        self.refuse_changing(session, source_id)
         rows, left_out = _prepare(pages)
         return left_out + self._store(session, source_id, list(rows.values()), decision=decision)
 
     def replace_list(self, source_id: int, pages: Iterable[FoundPage]) -> Added:
         """Make ``pages`` the pages of a list. Those that are missing now are marked as gone and
-        keep their decision and their record. Without a usable address nothing changes."""
+        keep their decision and their record. Without a usable address nothing changes.
+
+        A source has room for `MAX_PAGES` pages that are not gone. Those that are gone and have
+        no record make room when there are more than that in all, the first ones first.
+
+        It goes in portions and stores the new pages first. When it is broken off, old and new
+        pages are there together, and nothing says so; the same upload once more repairs it."""
         rows, result = _prepare(pages)
         if not rows:
             return result
-        with self._database.read() as session:
-            if _source(session, source_id).kind != "list":
-                raise ValueError("only a list can be replaced")
         values = list(rows.values())
-        for start in range(0, len(values), _CHUNK):
+        kept, left = values[:MAX_PAGES], len(values[MAX_PAGES:])
+        result += Added(over_limit=left)
+        keys = [row["url_key"] for row in kept]
+        with self._changing(source_id):
+            for start in range(0, len(kept), _CHUNK):
+                with self._database.write() as session:
+                    chunk = kept[start : start + _CHUNK]
+                    result += self._store(session, source_id, chunk, whole_list=True)
             with self._database.write() as session:
-                chunk = values[start : start + _CHUNK]
-                result += self._store(session, source_id, chunk, new_address=True)
-        with self._database.write() as session:
-            session.execute(
-                update(Page)
+                session.execute(
+                    update(Page)
+                    .where(
+                        Page.source_id == source_id,
+                        Page.gone_at.is_(None),
+                        ~_is_one_of(Page.url_key, keys),
+                    )
+                    .values(gone_at=self._now()),
+                    execution_options={"synchronize_session": False},
+                )
+                count = select(func.count()).select_from(Page).where(Page.source_id == source_id)
+                too_many = (session.scalar(count) or 0) - MAX_PAGES
+            unread = (
+                select(Page.id)
                 .where(
                     Page.source_id == source_id,
-                    Page.gone_at.is_(None),
-                    ~_is_one_of(Page.url_key, rows),
+                    Page.gone_at.is_not(None),
+                    ~exists().where(Record.page_id == Page.id),
                 )
-                .values(gone_at=self._now()),
-                execution_options={"synchronize_session": False},
+                .order_by(Page.gone_at, Page.id)
             )
-        _log.info("source_list_replaced", source_id=source_id, pages=len(rows))
+            while too_many > 0:
+                deleted = self._delete_pages(unread.limit(min(too_many, _CHUNK)))
+                if not deleted:
+                    break
+                too_many -= deleted
+        _log.info("source_list_replaced", source_id=source_id, pages=len(kept))
         return result
 
     def _store(
@@ -482,9 +558,10 @@ class SourceService:
         rows: Sequence[dict[str, Any]],
         *,
         decision: Decision | None = None,
-        new_address: bool = False,
+        whole_list: bool = False,
     ) -> Added:
-        """``new_address``: a known page takes over how its address is written now."""
+        """``whole_list``: the rows are a part of a new list. A known page takes over how its
+        address is written now, and the limit is the caller's, since old pages leave later."""
         source, now = _source(session, source_id), self._now()
         if not rows:
             return Added()
@@ -493,17 +570,19 @@ class SourceService:
             for page in session.execute(
                 select(
                     *(Page.id, Page.url_key, Page.url, Page.node, Page.origin),
-                    *(Page.decision, Page.decided_by),
+                    *(Page.title, Page.decision, Page.decided_by, Page.gone_at),
                 ).where(
                     Page.source_id == source_id,
                     _is_one_of(Page.url_key, [row["url_key"] for row in rows]),
                 )
             )
         }
-        count = select(func.count()).select_from(Page).where(Page.source_id == source_id)
-        room = max(MAX_PAGES - (session.scalar(count) or 0), 0)
         unknown = [row for row in rows if row["url_key"] not in known]
-        added = unknown[:room]
+        added = unknown
+        if not whole_list:
+            live = select(func.count()).where(Page.source_id == source_id, Page.gone_at.is_(None))
+            returning = sum(page.gone_at is not None for page in known.values())
+            added = unknown[: max(MAX_PAGES - (session.scalar(live) or 0) - returning, 0)]
         if source.kind == "list":
             _take_new_hosts(session, source_id, added)
         rules = _rules(session, source_id)
@@ -526,14 +605,16 @@ class SourceService:
             page = known.get(row["url_key"])
             if page is None:
                 continue
-            url, node = (row["url"], row["node"]) if new_address else (page.url, page.node)
+            url, node = (row["url"], row["node"]) if whole_list else (page.url, page.node)
             origin = row["origin"] if page.origin == LINK else page.origin
             choice, by = page.decision, page.decided_by
             if decision is not None or by != "user":
                 choice, by = decided(node, origin)
+            title = row["title"] if _is_better_title(row, page.origin, page.title) else None
             seen.append(
                 {"page_id": page.id, "new_url": url, "new_node": node, "new_origin": origin}
-                | {f"new_{name}": row[name] for name in ("title", "type_guess", "lastmod")}
+                | {"new_title": title}
+                | {f"new_{name}": row[name] for name in ("type_guess", "lastmod")}
                 | {"new_extra": row["extra"], "new_decision": choice, "new_decided_by": by}
                 | {"seen_at": now}
             )
@@ -588,7 +669,7 @@ class SourceService:
         """Take or leave single pages, whatever the rules say."""
         with self._database.write() as session:
             _source(session, source_id)
-            pages = (Page.source_id == source_id, Page.id.in_(page_ids))
+            pages = (Page.source_id == source_id, _is_one_of(Page.id, page_ids))
             _set_decision(session, pages, take, "user")
 
     def decide_filtered(self, source_id: int, filter: PageFilter, take: bool) -> None:
@@ -599,9 +680,11 @@ class SourceService:
 
     def start_run(self, source_id: int, by: int, *, only_unread: bool) -> int:
         """Read the selected pages that are not gone; with ``only_unread`` those without a
-        result, which includes the failed ones."""
+        result, which includes the failed ones. `SourceBusyError` while another run of the source
+        is active or paused, or the source is being removed or gets a new list."""
         with self._database.read() as session:
             source = _source(session, source_id)
+            self._queue.refuse_second_run(session, source_id)  # `create_run` looks again
             query = select(Page.url, Page.id).where(
                 Page.source_id == source_id, Page.decision == "selected", Page.gone_at.is_(None)
             )
@@ -680,7 +763,7 @@ def _take_new_hosts(session: Session, source_id: int, rows: Iterable[dict[str, A
 
 def _matching(source_id: int, filter: PageFilter) -> list[ColumnElement[bool]]:
     wanted = [Page.source_id == source_id]
-    if filter.node is not None:
+    if filter.node:  # the row "and n more" of the hosts has an empty one
         wanted.append(below(filter.node) if filter.below else Page.node == filter.node)
     if filter.origin is not None:
         wanted.append(Page.origin == filter.origin)

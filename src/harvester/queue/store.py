@@ -17,6 +17,8 @@ from sqlalchemy.orm import Session
 
 from harvester.db import Database
 from harvester.queue.models import Run, SitePause, Task
+from harvester.sources.errors import SourceBusyError, SourceNotFoundError
+from harvester.sources.models import Source
 from harvester.workers.client import MAX_URL_LENGTH, ExtractOptions, PageResult
 from harvester.workers.models import Worker
 
@@ -197,8 +199,28 @@ class QueueStore:
     def __init__(self, database: Database, now: Callable[[], datetime]) -> None:
         self._database = database
         self._now = now
+        # The sources that are being removed or get a new list just now. It changes, and is
+        # asked, within a writing transaction. In memory, so that a crash locks nothing.
+        self.changing_sources: set[int] = set()
 
     # Steering
+
+    def refuse_changing(self, session: Session, source_id: int) -> None:
+        """Raise `SourceBusyError` while the source is being removed or gets a new list."""
+        source = session.execute(
+            select(Source.removing_at).where(Source.id == source_id)
+        ).one_or_none()
+        if source is None:
+            raise SourceNotFoundError
+        if source.removing_at is not None or source_id in self.changing_sources:
+            raise SourceBusyError
+
+    def refuse_second_run(self, session: Session, source_id: int) -> None:
+        """The same, and while a run of the source is active or paused."""
+        self.refuse_changing(session, source_id)
+        running = exists().where(Run.source_id == source_id, Run.state.in_(("active", "paused")))
+        if session.scalar(select(running)):
+            raise SourceBusyError
 
     def create_run(
         self,
@@ -217,7 +239,8 @@ class QueueStore:
         """Queue ``urls`` in their order, the same one only once. An address that no worker can
         read fails at once with ``invalid_url``. ``contract`` and not the options decides about
         contract mode, so that the caller has to ask for it. ``page_ids``: the page of the source
-        for each of the ``urls``."""
+        for each of the ``urls``. A source has only one run at a time that is not over, else
+        `SourceBusyError`."""
         if options.contract and not contract:
             raise ValueError("contract mode has to be asked for with contract=True")
         if pages_per_minute < 1 or pages_at_once < 1:
@@ -245,6 +268,8 @@ class QueueStore:
         if not rows:
             raise ValueError("a run needs at least one page")
         with self._database.write() as session:
+            if source_id is not None:
+                self.refuse_second_run(session, source_id)
             run = Run(
                 title=title,
                 kind=kind,
@@ -304,11 +329,14 @@ class QueueStore:
         """Queue failed pages again, with all attempts: all of the run, those with one error, or
         a single one. A finished run goes on with them. Returns their number, which is 0 for a
         cancelled run. An address that no worker can read stays failed, and a page whose answer
-        was unreadable keeps this error, so that it is sent alone."""
+        was unreadable keeps this error, so that it is sent alone. `SourceBusyError` when the
+        run is finished and its source is in use by another run or change."""
         with self._database.write() as session:
             run = _run(session, run_id)
             if run.state == "cancelled":
                 return 0
+            if run.state == "finished" and run.source_id is not None:
+                self.refuse_second_run(session, run.source_id)
             wanted = [
                 Task.run_id == run_id,
                 Task.state == "failed",

@@ -16,6 +16,8 @@ class Source(Base):
     __table_args__ = (
         CheckConstraint("kind IN ('website', 'list', 'search')", name="kind"),
         CheckConstraint("scope IN ('host', 'path')", name="scope"),
+        # The id of a removed row is never used again, so an old tab cannot reach another source.
+        {"sqlite_autoincrement": True},
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
@@ -36,6 +38,8 @@ class Source(Base):
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(UtcDateTime)
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    # When its removal began. It goes on from there after a crash; nothing else begins any more.
+    removing_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
 
 
 class Page(Base):
@@ -51,6 +55,8 @@ class Page(Base):
         Index(None, "source_id", "node"),
         # Begins with (source_id, decision); the rest counts the pages without reading the rows.
         Index(None, "source_id", "decision", "gone_at", "read_state"),
+        # As for the sources.
+        {"sqlite_autoincrement": True},
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)

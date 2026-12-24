@@ -1,3 +1,5 @@
+import random
+
 import pytest
 
 from harvester.sources.urls import clean_url, node_of, url_key, words_of
@@ -44,6 +46,11 @@ from harvester.sources.urls import clean_url, node_of, url_key, words_of
         ("https://example.org:99999/", None),
         ("https://example.org:x/", None),
         ("https://[::1/", None),
+        ("http://[::1%25a]]/", None),
+        ("http://[::1%25ü]/", None),
+        ("http://[fe80::1%25eth0]/", None),
+        ("http://[v1.a:b]/", None),
+        ("http://[::ffff:192.0.2.1]/a", "http://[::ffff:192.0.2.1]/a"),
         ("https://example.org/a\nb", None),
         ("https://example.org/\ud800", None),
     ],
@@ -52,6 +59,21 @@ def test_clean_url(raw: str, clean: str | None) -> None:
     assert clean_url(raw) == clean
     if clean is not None:
         assert clean_url(clean) == clean
+
+
+def test_a_cleaned_address_has_a_key_and_a_node() -> None:
+    """Links are foreign: none of them may break the portion it came with."""
+    dice = random.Random(5)  # noqa: S311 - no secret
+    parts = ["http://", "https://", "[", "]", "::1", "%25", "%", ":", "/", "?", "#", "@", "//"]
+    parts += ["a", "1", "ü", ".", "example.org", "www.", "192.0.2.1", "\u200d", "ß", "xn--", "\\"]
+    good = 0
+    for _ in range(20_000):
+        raw = dice.choice(("http://[::1", "http://", "")) + "".join(dice.choices(parts, k=5))
+        url = clean_url(raw)
+        if url is not None:
+            good += 1
+            assert (url_key(url) + node_of(url) + words_of(url)).isprintable(), raw
+    assert good > 1000
 
 
 @pytest.mark.parametrize(

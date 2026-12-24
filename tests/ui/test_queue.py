@@ -14,6 +14,8 @@ from harvester.db import Database
 from harvester.queue.dispatcher import Dispatcher
 from harvester.queue.models import SitePause
 from harvester.queue.store import QueueStore, TaskFilter
+from harvester.sources.errors import SourceBusyError
+from harvester.ui.i18n import CATALOGUES
 from harvester.workers.service import CheckResult
 from queue_tools import OPTIONS, ready_worker, urls
 from ui.conftest import browse, text_of
@@ -161,6 +163,18 @@ def test_retry(full: None, ben: TestClient, queue: QueueStore, wakes: list[bool]
     assert answer.headers["location"] == "/queue?state=failed"
     assert len(wakes) == 4 - 1
     assert ben.post("/queue/runs/3/retry", data={"task": "x"}).status_code == 422
+
+
+def test_a_retry_while_the_source_is_in_use(
+    full: None, ben: TestClient, queue: QueueStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def busy(*_args: object) -> int:
+        raise SourceBusyError
+
+    monkeypatch.setattr(queue, "retry_failed", busy)
+    answer = ben.post("/queue/runs/3/retry", data={})
+    assert answer.status_code == 409
+    assert CATALOGUES["en"]["problem.source_busy"] in answer.text
 
 
 def test_a_cancelled_run_offers_no_retry(

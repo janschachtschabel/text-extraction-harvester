@@ -52,7 +52,7 @@ def create_public_app(
     exports = app.state.exports = ExportService(
         database, settings.data_dir, now, keep=timedelta(days=settings.export_days)
     )
-    sources = app.state.sources = SourceService(database, now, on_removed=exports.wake)
+    sources = app.state.sources = SourceService(database, now, queue=queue, on_removed=exports.wake)
     app.state.records = RecordService(database)
     app.state.discoveries = DiscoveryService(database, sources, dispatcher, now=now)
     app.state.kept_keys = KeptKeys(now)

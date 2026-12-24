@@ -18,6 +18,26 @@ type InputProblem = Literal[
     "pages_at_once_range",
 ]
 
+type FileProblem = Literal[
+    "too_large",
+    "too_many_rows",
+    "too_many_columns",
+    "too_many_cells",
+    "cell_too_long",
+    "takes_too_long",
+    "unknown_format",
+    "unreadable",
+    "no_rows",
+]
+
+
+class FileError(Exception):
+    """A file that cannot be taken; ``code`` says why."""
+
+    def __init__(self, code: FileProblem) -> None:
+        super().__init__(code)
+        self.code: FileProblem = code
+
 
 class SourceError(Exception):
     """The base of all errors of the sources."""
@@ -53,7 +73,7 @@ class AdminNeededError(SourceError):
 
 
 class SourceBusyError(SourceError):
-    """A run or a discovery of the source is not over."""
+    """A run or a discovery of the source is not over, or it is being removed or gets a new list."""
 
     def __init__(self) -> None:
         super().__init__("the source is in use")
