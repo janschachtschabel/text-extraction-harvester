@@ -74,6 +74,7 @@ from harvester.sources.tree import (
     TreeNode,
     below,
     children,
+    count_news,
     covered,
     decide,
     find,
@@ -1180,22 +1181,7 @@ def _cards(session: Session, sources: Sequence[Source]) -> list[SourceCard]:
         if decision == "selected" and read_state in (None, "failed"):
             names.append("unread")
         counts[source_id].update(dict.fromkeys(names, count))
-    begun = (
-        select(Run.source_id, func.min(Run.created_at).label("at"))
-        .where(Run.source_id.in_(ids))
-        .group_by(Run.source_id)
-        .subquery()
-    )
-    news = {
-        source_id: count
-        for source_id, count in session.execute(
-            select(Page.source_id, func.count())
-            .join(begun, begun.c.source_id == Page.source_id)
-            .where(Page.decision == "open", Page.gone_at.is_(None))
-            .where(Page.first_seen_at > begun.c.at)
-            .group_by(Page.source_id)
-        )
-    }
+    news = count_news(session, ids)
     newest = select(func.max(Run.id)).where(Run.source_id.in_(ids)).group_by(Run.source_id)
     runs = {run.source_id: run for run in session.scalars(select(Run).where(Run.id.in_(newest)))}
     running = set(session.scalars(select(Source.id).where(is_running(Source.id))))

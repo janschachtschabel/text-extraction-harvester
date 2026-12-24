@@ -29,7 +29,8 @@ by then stays.
 "Never" switches the schedule off again. Every source begins with "Never".
 
 If AI fills the fields of the source, you also see there what it costs at most in a month. The limit that
-you have set at the metadata counts for each update by itself.
+you have set at the metadata counts for each update by itself. The metadata page says the
+same. If the prices of the model are missing, no limit works, and both places say so.
 
 If the server was off at the agreed time, the Harvester makes up for the update as soon as it runs again,
 but only once. If a source has an agreement, only admins change its schedule.

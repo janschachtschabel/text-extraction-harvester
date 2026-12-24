@@ -23,7 +23,7 @@ from harvester.sources.errors import (
 )
 from harvester.sources.models import Discovery
 from harvester.sources.search import SearchOrder
-from harvester.sources.service import FoundPage, SourceDraft
+from harvester.sources.service import FoundPage, PageFilter, SourceDraft
 from harvester.updates import service as service_module
 from harvester.updates.models import Change
 from harvester.updates.schedule import ScheduleInputError
@@ -193,6 +193,59 @@ def test_new_pages_that_no_rule_covers_wait_for_a_decision(
             assert visited(fake) == ["a/1", "a/2"]
 
     run(test)
+
+
+def test_what_an_update_before_the_first_reading_finds_waits_for_a_decision(
+    tools: Updates, fake: FakeWorker
+) -> None:
+    """The figure of the report, the list behind its link and the card of the source agree."""
+
+    async def test() -> None:
+        def hits(count: int) -> None:
+            fake.hits["climate"] = [
+                {"url": f"https://n.example/{n}", "title": str(n)} for n in range(count)
+            ]
+
+        order = SearchOrder(("climate",), take="review")
+        source_id = tools.sources.create(SourceDraft("search", search=order), 1)
+        async with tools.running():
+            for count, new in ((3, 3), (5, 2)):
+                hits(count)
+                view = await tools.update(source_id)
+                assert tools.figures(view.id) == {"undecided": new}
+                assert _waiting(tools, source_id) == count
+            tools.sources.decide_filtered(source_id, PageFilter(is_news=True), False)
+            assert _waiting(tools, source_id) == 0
+
+    run(test)
+
+
+def test_what_the_update_that_reads_first_finds_waits_for_a_decision(
+    tools: Updates, fake: FakeWorker
+) -> None:
+    async def test() -> None:
+        fake.sites[HOST] = site({"a/1": None, "a/2": None, "b/1": None, "b/2": None})
+        source_id = tools.sources.create(SourceDraft("website", start_url=HOME), 1)
+        known = [FoundPage(f"{HOME}{path}", "link") for path in ("", "a/1", "b/1")]
+        with tools.database.write() as session:
+            tools.sources.add_found(session, source_id, known)
+        tools.sources.decide_node(source_id, f"{HOST}/a/", "", take=True)
+        tools.jump(hours=1)
+        assert _waiting(tools, source_id) == 0  # they were left out on purpose
+        async with tools.running():
+            view = await tools.update(source_id)
+            assert tools.figures(view.id) == {"new": 2, "undecided": 1}
+            assert _waiting(tools, source_id) == 1
+            assert tools.figures((await tools.update(source_id)).id).get("undecided") is None
+            assert _waiting(tools, source_id) == 1
+
+    run(test)
+
+
+def _waiting(tools: Updates, source_id: int) -> int:
+    found = tools.sources.pages(source_id, PageFilter(is_news=True)).total
+    assert tools.sources.card(source_id).news == found
+    return found
 
 
 def test_a_list_is_read_without_a_search(tools: Updates, fake: FakeWorker) -> None:

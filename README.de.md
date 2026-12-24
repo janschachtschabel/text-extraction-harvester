@@ -9,10 +9,12 @@ auffrischen. Ein Container, alle Daten in einem Volume, Seiten auf Deutsch und E
 
 ## Stand
 
-In Entwicklung: Pakete 1 bis 6 von 8. Du gibst die Adresse einer Website oder eine Liste ein, wählst
-die Seiten aus, lässt sie lesen und mit Metadaten beschreiben, auf Wunsch durch KI, und lädst das
-Ergebnis als Tabelle, JSON oder ZIP herunter. Nach Zeitplan holt der Harvester nach, was neu, geändert
-oder verschwunden ist. Die Auswahl per Chat fehlt noch. Die [Pakete](docs/packages.md) (Englisch) zeigen, was als Nächstes kommt.
+In Entwicklung: Pakete 1 bis 6 von 8. Du gibst die Adresse einer Website oder eine Liste ein oder
+lässt das Web nach einem Thema durchsuchen und wählst die Seiten aus. Sie werden gelesen und mit
+Metadaten beschrieben, auf Wunsch durch KI, und du lädst das Ergebnis als Tabelle, JSON oder ZIP
+herunter. Nach Zeitplan holt der Harvester nach, was neu, geändert oder verschwunden ist, und andere
+Programme holen die neuesten Daten über einen festen Link. Die Auswahl per Chat fehlt noch. Die
+[Pakete](docs/packages.md) (Englisch) zeigen, was als Nächstes kommt.
 
 ## Starten
 

@@ -7,6 +7,7 @@
   <h2 id="set-title">{{ t("source_metadata.title") }}</h2>
   {% for one in sets if one.chosen %}<p><strong>{{ one.name }}</strong><br>{{ one.text }}</p>{% endfor %}
   <p>{{ t("source_metadata.llm_on") if source.llm_enabled else t("source_metadata.llm_off") }}</p>
+  {% include "_schedule_cost.html" %}
   <p class="notice notice-warn">{{ t("source_metadata.contract") }}</p>
   {% if step %}<p class="card-action"><a class="button" href="/sources/{{ source.id }}/start">{{ t("source_metadata.next") }}</a></p>{% endif %}
 </section>

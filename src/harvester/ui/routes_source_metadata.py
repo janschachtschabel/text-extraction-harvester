@@ -54,6 +54,7 @@ from harvester.ui.source_page import (
     sources_of,
 )
 from harvester.ui.templating import cap_text, error_text, render
+from harvester.ui.update_words import ScheduleCost, schedule_cost
 from harvester.ui.value_inputs import ValueInput, checked, input_for, raw_of
 from harvester.workers.client import (
     MAX_SELECTORS,
@@ -348,7 +349,15 @@ def _form_values(
             Draft(_set_id(draft), draft.extension, draft.llm.profile_id),
             card.selected,
         ),
+        "schedule_cost": _schedule_cost(request, card.source, draft.llm),
     }
+
+
+def _schedule_cost(request: Request, source: SourceView, llm: _Llm) -> ScheduleCost | None:
+    cap = read_cap(llm.cap)
+    if not llm.enabled or cap == 0:  # 0: what was entered is no limit
+        return None
+    return schedule_cost(request, source.schedule, llm.profile_id, cap)
 
 
 def _set_id(draft: _Draft) -> int | None:
@@ -389,6 +398,17 @@ def source_metadata(request: Request, _user: CurrentUser, source_id: RowId) -> R
     if _is_new(card) and not card.selected and card.source.removing_at is None:
         return see_other(f"/sources/{source_id}")
     return _page(request, source_id)
+
+
+@router.get("/sources/{source_id}/metadata/cost")
+def schedule_cost_part(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
+    """What the schedule would cost with the limit in the address. Only htmx asks for it."""
+    if not for_live_part(request):
+        return see_other(f"/sources/{source_id}/metadata")
+    source, asked = sources_of(request).get(source_id), Form(request.query_params)
+    llm = _Llm(asked["llm"] == "on", whole_number(asked["llm_profile"]), asked["llm_cap"].strip())
+    cost = _schedule_cost(request, source, llm)
+    return render(request, "_schedule_cost.html", source=source, schedule_cost=cost)
 
 
 @router.post("/sources/{source_id}/metadata")

@@ -78,6 +78,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- A file with all pages leaves out the pages that no longer exist. Tick "With pages that no longer
+  exist" to have them, as before.
+- The first update after the upgrade reads every selected page once, since no date of an earlier
+  reading is stored. Pages that have stayed the same cost no AI.
 - The column with the titles of an uploaded list is now kept as a column, too, so that it can go into
   a field.
 

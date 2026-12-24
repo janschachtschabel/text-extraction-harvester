@@ -17,9 +17,24 @@ LANGUAGES: Final[tuple[Language, ...]] = ("de", "en")
 _LOCALES: Final = Path(__file__).parent / "locales"
 _PLACEHOLDER: Final = re.compile(r"\{([a-z_]+)\}")
 
+
+def read_catalogue(text: str) -> dict[str, str]:
+    """`ValueError` for a key that is there twice, of which JSON would drop the first."""
+
+    def unique(pairs: list[tuple[str, str]]) -> dict[str, str]:
+        texts = dict(pairs)
+        if len(texts) < len(pairs):
+            names = [key for key, _ in pairs]
+            raise ValueError(f"twice: {sorted({key for key in names if names.count(key) > 1})}")
+        return texts
+
+    texts: dict[str, str] = json.loads(text, object_pairs_hook=unique)
+    return texts
+
+
 # Loaded once, at import.
 CATALOGUES: Final[Mapping[Language, Mapping[str, str]]] = {
-    language: json.loads((_LOCALES / f"{language}.json").read_text(encoding="utf-8"))
+    language: read_catalogue((_LOCALES / f"{language}.json").read_text(encoding="utf-8"))
     for language in LANGUAGES
 }
 

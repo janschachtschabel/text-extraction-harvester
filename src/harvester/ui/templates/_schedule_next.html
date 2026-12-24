@@ -1,6 +1,5 @@
 {#- What the schedule in the form means: when it comes next, and what its AI could cost. -#}
 {% if next_at %}
 <p>{{ t("schedule.next") }} <strong>{{ at(next_at) }}</strong>.</p>
-{% if no_limit %}<p class="notice notice-warn">{{ t("schedule.no_limit") }} <a href="/sources/{{ source.id }}/metadata">{{ t("schedule.set_limit") }}</a></p>
-{% elif most_cost %}<p>{{ t("schedule.cost", most=most_cost) }} <span class="muted">{{ tn("schedule.cost_why", times, each=each_cost) }}</span></p>{% endif %}
+{% with set_limit = true %}{% include "_schedule_cost.html" %}{% endwith %}
 {% endif %}

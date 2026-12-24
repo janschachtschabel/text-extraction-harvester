@@ -4,20 +4,21 @@ A node is a text that ends in ``/`` (`urls.node_of`), so all that lies below it 
 the index on ``(source_id, node)``.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from os.path import commonpath
 from typing import Any, Final, Literal
 from urllib.parse import unquote
 
 import httpx
-from sqlalchemy import ColumnElement, Row, and_, func, select
+from sqlalchemy import ColumnElement, Row, Subquery, and_, func, null, or_, select, union_all
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
 from harvester.queue.models import Run
 from harvester.records.models import Record
 from harvester.sources.models import Page
 from harvester.sources.urls import words_of
+from harvester.updates.models import Update
 
 type NodeState = Literal["all", "some", "none"]
 type Decision = Literal["open", "selected", "rejected"]
@@ -79,10 +80,49 @@ def decide(rules: Mapping[tuple[str, str], bool], node: str, origin: str) -> Dec
 
 
 def is_news(source_id: int) -> ColumnElement[bool]:
-    """A page that no rule covers, and that was found after somebody began to read the source.
-    What was there before and was not ticked was left out on purpose."""
-    first = select(func.min(Run.created_at)).where(Run.source_id == source_id).scalar_subquery()
-    return and_(Page.decision == "open", Page.gone_at.is_(None), Page.first_seen_at > first)
+    """A page that waits for a decision: no rule covers it, and it was found by the first update
+    or the first reading of the source, or after them. What was there before and was not ticked
+    was left out on purpose."""
+    began = _began([source_id])
+    return _is_news(
+        select(began.c.ran).scalar_subquery(), select(began.c.updated).scalar_subquery()
+    )
+
+
+def count_news(session: Session, source_ids: Sequence[int]) -> dict[int, int]:
+    """How many pages `is_news` finds in each source that has some."""
+    began = _began(source_ids)
+    query = (
+        select(Page.source_id, func.count())
+        .join(began, began.c.source_id == Page.source_id)
+        .where(_is_news(began.c.ran, began.c.updated))
+        .group_by(Page.source_id)
+    )
+    return {source_id: count for source_id, count in session.execute(query)}
+
+
+def _began(source_ids: Sequence[int]) -> Subquery:
+    """When the first run and the first update of each source began. An update that still waits
+    has found nothing."""
+    moments = union_all(
+        select(Run.source_id, Run.created_at.label("ran"), null().label("updated")).where(
+            Run.source_id.in_(source_ids)
+        ),
+        select(Update.source_id, null(), Update.started_at).where(Update.source_id.in_(source_ids)),
+    ).subquery()
+    one = moments.c
+    return (
+        select(
+            one.source_id, func.min(one.ran).label("ran"), func.min(one.updated).label("updated")
+        )
+        .group_by(one.source_id)
+        .subquery()
+    )
+
+
+def _is_news(ran: ColumnElement[Any], updated: ColumnElement[Any]) -> ColumnElement[bool]:
+    is_late = or_(Page.first_seen_at > ran, Page.first_seen_at >= updated)
+    return and_(Page.decision == "open", Page.gone_at.is_(None), is_late)
 
 
 def _counts(source_id: int) -> list[ColumnElement[Any]]:

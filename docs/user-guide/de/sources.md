@@ -100,6 +100,8 @@ bestimmten Tag“. In der Datei stehen dann die Seiten, die seitdem neu oder ge�
 Metadaten sich geändert haben. Der Tag beginnt um Mitternacht in der Zeitzone des Harvesters
 (`TIME_ZONE`, ohne Einstellung die von Berlin).
 
+Auch in einer Datei mit allen Seiten fehlen die, die es nicht mehr gibt, außer du verlangst sie.
+
 Setze den Haken bei „Mit Seiten, die es nicht mehr gibt“, wenn ein anderes Programm auch diese löschen
 soll. Sie haben in der Datei den Status `gone`. In einer Datei mit Änderungen stehen dann auch die
 Seiten, die du abgewählt hast, mit dem Status `deselected` und ohne ihren Text.

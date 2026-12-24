@@ -3,7 +3,7 @@
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Any, Final, cast
+from typing import Any, Final, Literal, cast
 
 from starlette.requests import Request
 
@@ -14,7 +14,7 @@ from harvester.sources.service import SourceView
 from harvester.ui.forms import Form, Problem, whole_number
 from harvester.ui.i18n import format_number, translate, translate_count
 from harvester.ui.lists import Place, Sheet, pager_of
-from harvester.ui.llm_words import jobs_of
+from harvester.ui.llm_words import jobs_of, profile_for
 from harvester.ui.routes_workers import queue_of
 from harvester.ui.session import language_of, settings_of
 from harvester.ui.source_page import discoveries_of, updates_of
@@ -23,22 +23,10 @@ from harvester.ui.update_report import Report, report_of
 from harvester.updates.schedule import Every, Schedule, ScheduleInputError
 from harvester.updates.service import OPEN, UpdateView
 
-_MOST_LOOKED_AT: Final = 1000  # updates, to know the last one of each source
 # How often a schedule can come in a month, at most.
 _A_MONTH: Final[Mapping[str, int]] = {"daily": 31, "weekly": 5, "monthly": 1}
 _USUAL: Final = {"at": "06:00", "weekday": "0", "monthday": "1"}
 _FIELDS: Final = {"at_invalid": "at"}  # `ScheduleInputError.problem` to the field of the form
-
-
-def updates_by_source(request: Request) -> tuple[dict[int, UpdateView], dict[int, UpdateView]]:
-    """The open update of each source, and the last one that is over, as far as the newest ones
-    of all sources tell."""
-    service = updates_of(request)
-    open_, over = (
-        {one.source_id: one for one in reversed(service.list(is_open=state, limit=_MOST_LOOKED_AT))}
-        for state in (True, False)
-    )
-    return open_, over
 
 
 # One update with its steps
@@ -166,22 +154,40 @@ def schedule_problem(language: Language, form: Form, error: ScheduleInputError) 
 
 def schedule_values(request: Request, source: SourceView, form: Form) -> dict[str, Any]:
     """When the source would be updated next, and what its language model could cost then."""
-    language = language_of(request)
-    values: dict[str, Any] = {"next_at": None, "most_cost": "", "each_cost": "", "times": 0}
-    values |= {"no_limit": False, "source": source, "zone": settings_of(request).zone.key}
+    values: dict[str, Any] = {"next_at": None, "schedule_cost": None}
+    values |= {"source": source, "zone": settings_of(request).zone.key}
     try:
         schedule = schedule_of(form)
     except ScheduleInputError:
         return values
     values["next_at"] = updates_of(request).next_after(schedule)
-    if schedule.every == "never" or not source.llm_enabled:
-        return values
-    if source.llm_cap is None:
-        return values | {"no_limit": True}
-    times = _A_MONTH[schedule.every]
-    most = (source.llm_cap * times).quantize(Decimal("0.01"))
-    return values | {
-        "times": times,
-        "most_cost": limit_text(language, most),
-        "each_cost": limit_text(language, source.llm_cap),
-    }
+    if source.llm_enabled:
+        cost = schedule_cost(request, schedule.every, source.llm_profile_id, source.llm_cap)
+        values["schedule_cost"] = cost
+    return values
+
+
+@dataclass(frozen=True)
+class ScheduleCost:
+    """What the language model could cost on a schedule: `_schedule_cost.html`."""
+
+    problem: Literal["no_prices", "no_limit"] | None = None  # why nobody can say it
+    times: int = 0  # in a month, at most
+    each: str = ""
+    most: str = ""
+
+
+def schedule_cost(
+    request: Request, every: str, profile_id: int | None, cap: Decimal | None
+) -> ScheduleCost | None:
+    """For a source that uses the language model with this choice. None: it has no schedule."""
+    if every not in _A_MONTH:
+        return None
+    profile = profile_for(request, profile_id)
+    if profile is not None and profile.price_input is None:
+        return ScheduleCost("no_prices")
+    if cap is None:
+        return ScheduleCost("no_limit")
+    language, times = language_of(request), _A_MONTH[every]
+    most = (cap * times).quantize(Decimal("0.01"))
+    return ScheduleCost(None, times, limit_text(language, cap), limit_text(language, most))

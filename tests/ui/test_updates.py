@@ -16,9 +16,10 @@ from conftest import Clock
 from harvester.accounts.service import Language
 from harvester.db import Database
 from harvester.llm.errors import PauseReason
+from harvester.llm.profiles import ProfileData
 from harvester.records.models import Record
 from harvester.sources.models import Page, Source
-from harvester.sources.service import FoundPage, PageFilter, SourceDraft
+from harvester.sources.service import FoundPage, PageFilter, SourceDraft, SourceMetadata
 from harvester.ui.i18n import CATALOGUES, LANGUAGES
 from harvester.ui.templating import day_time
 from harvester.updates.models import Change, Update
@@ -271,6 +272,62 @@ def test_what_a_schedule_means_before_it_is_saved(
     assert "USD" not in ben.get(f"{path}?every=never", headers=HTMX).text
 
 
+@pytest.mark.parametrize("cap", [Decimal(5), None])
+def test_without_prices_no_limit_is_promised(
+    app: FastAPI,
+    ben: TestClient,
+    anna: TestClient,
+    database: Database,
+    school: int,
+    cap: Decimal | None,
+) -> None:
+    free = ProfileData("Own", price_input=None, price_cached=None, price_output=None)
+    app.state.llm_profiles.create(free, "k")
+    with database.write() as session:
+        session.execute(update(Source).values(llm_enabled=True, llm_cap=cap))
+    path = f"/sources/{school}/schedule?every=daily&at=06:00"
+    part = ben.get(path, headers=HTMX).text
+    assert "No limit works" in text_of(part)
+    assert "USD" not in part
+    assert "at most" not in part
+    assert 'href="/llm"' not in part
+    assert 'href="/llm"' in anna.get(path, headers=HTMX).text
+
+
+def test_what_the_schedule_costs_stands_at_the_metadata_too(
+    app: FastAPI, ben: TestClient, database: Database, school: int
+) -> None:
+    app.state.llm_profiles.create(ProfileData("One"), "k")
+    sets = app.state.metadata.list_sets()
+    wlo = next(one.id for one in sets if one.builtin_key == "wlo_base")
+    sources_of(app).change_metadata(school, SourceMetadata(wlo), 1)
+    path = f"/sources/{school}/metadata"
+    with database.write() as session:
+        session.execute(update(Source).values(llm_enabled=True, llm_cap=Decimal(5)))
+    assert "a month" not in text_of(ben.get(path).text)  # there is no schedule
+    updates_of(app).set_schedule(school, "weekly", "06:00", 0, 1)
+    page = text_of(ben.get(path).text)
+    assert "at most 25 USD a month" in page
+    assert "read, updated or computed again" in page
+    # The same words as at the schedule.
+    part = ben.get(f"/sources/{school}/schedule?every=weekly&at=06:00&weekday=0", headers=HTMX)
+    assert text_of(part.text).partition(". ")[2] in page
+
+    # What the form says counts, before it is saved.
+    cost = f"{path}/cost"
+    assert "at most 10 USD a month" in text_of(
+        ben.get(f"{cost}?llm=on&llm_cap=2", headers=HTMX).text
+    )
+    assert "no limit" in text_of(ben.get(f"{cost}?llm=on&llm_cap=", headers=HTMX).text)
+    for query in ("llm_cap=2", "llm=on&llm_cap=x"):
+        assert text_of(ben.get(f"{cost}?{query}", headers=HTMX).text) == ""
+    assert ben.get(f"{cost}?llm=on").headers["location"] == path
+
+    with database.write() as session:
+        session.execute(update(Source).values(llm_cap=None))
+    assert "no limit for the AI" in text_of(ben.get(path).text)
+
+
 def test_a_schedule_of_a_contract_source(
     app: FastAPI, anna: TestClient, ben: TestClient, school: int
 ) -> None:
@@ -489,6 +546,7 @@ def test_the_history_of_a_page(
     later = MORNING + timedelta(hours=2)
     add_change(database, record_id, later, key="gone:field", old=None, new=unknown)
     page = ben.get(path).text
+    assert 'id="history-older"' not in page  # there are only three
     history = page[page.index('id="history"') :]
     text = text_of(history)
     assert text.index("gone:field") < text.index("Title") < text.index("an old text")
@@ -504,6 +562,10 @@ def test_the_history_of_a_page(
         add_change(database, record_id, moment, key="title", old=f"T{number + 1}", new=f"T{number}")
     page = ben.get(path).text
     assert len(re.findall(r'class="change"', page)) == 25
+    # On a phone the rest is folded away, without a script.
+    latest, _, older = page.partition('id="history-older"')
+    assert len(re.findall(r'class="change"', latest)) == 5
+    assert "Show older ones" in text_of(older)
     page = ben.get(f"{path}?page=2").text
     assert len(re.findall(r'class="change"', page)) == 8
     assert re.search(r'<details[^>]*id="history-fold"[^>]* open', page)
@@ -546,6 +608,20 @@ def test_what_the_start_page_says_first(
     add_update(database, clock, broken)
     needs = ben.get("/").text
     assert texts["error.timeout.what"] not in text_of(needs)
+
+
+def test_a_failed_update_is_not_forgotten_for_those_of_others(
+    app: FastAPI, ben: TestClient, database: Database, clock: Clock, school: int
+) -> None:
+    other = add_list(app, ["https://a.example/1"], "Other")
+    add_update(database, clock, school, state="failed", reason="timeout")
+    now = clock()
+    row = {"source_id": other, "trigger": "schedule", "read_all": False, "state": "done"}
+    row |= {"counts": {}, "created_at": now, "started_at": now, "finished_at": now}
+    with database.write() as session:
+        session.execute(insert(Update), [row] * 1100)
+    for path in ("/", "/sources?state=needs"):
+        assert CATALOGUES["en"]["start_needs.update_failed"] in text_of(ben.get(path).text), path
 
 
 def test_the_start_page_with_a_thousand_sources(

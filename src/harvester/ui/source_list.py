@@ -7,8 +7,7 @@ from typing import Final
 from starlette.requests import Request
 
 from harvester.sources.service import SourceCard
-from harvester.ui.source_page import Stage, sources_of, stage_of, undecided_of
-from harvester.ui.update_words import updates_by_source
+from harvester.ui.source_page import Stage, sources_of, stage_of, undecided_of, updates_of
 from harvester.updates.service import UpdateView
 
 
@@ -52,7 +51,7 @@ GROUPS: Final[dict[str, frozenset[Stage]]] = {
 
 def listed_sources(request: Request) -> Sequence[ListedSource]:
     """By name."""
-    open_, over = updates_by_source(request)
+    open_, over = (updates_of(request).newest(is_open=state) for state in (True, False))
     return [
         ListedSource(
             card,

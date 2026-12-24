@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 from harvester.queue.models import Task
 from harvester.records.models import Record
 from harvester.sources.models import Page
+from harvester.sources.tree import is_news
 from harvester.updates.models import Change, Update
 
 CONTENT: Final = "content"  # the keys of what is no field of the metadata
@@ -43,10 +44,8 @@ def figures(session: Session, update: Update) -> Figures:
     )
     undecided = 0
     if update.discovery_id is not None:
-        open_ = pages.where(
-            Page.decision == "open", Page.gone_at.is_(None), Page.first_seen_at >= begun
-        )
-        undecided = session.scalar(open_) or 0
+        news = pages.where(is_news(update.source_id), Page.first_seen_at >= begun)
+        undecided = session.scalar(news) or 0
     new = changed = failed = 0
     unchanged = update.counts.get("unchanged", 0)
     if update.run_id is not None:

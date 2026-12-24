@@ -5,6 +5,20 @@
 {% set shown = address(value) %}
 {% if shown.link %}<a href="{{ shown.link }}" target="_blank" rel="noopener noreferrer">{{ shown.text }}</a>{% else %}{{ value }}{% endif %}
 {% endmacro %}
+{% macro changes(some) %}
+<ol class="changes">
+  {% for one in some %}
+  <li class="change">
+    <p><strong>{{ one.label }}</strong> <span class="muted">{{ at(one.at) }}</span></p>
+    <dl>
+      {% for side, text, words in [("before", one.old, one.old_words), ("now", one.new, one.new_words)] %}
+      <div class="change-{{ side }}"><dt>{{ t("history." ~ side) }}{% if words %} ({{ words }}){% endif %}</dt> <dd>{% if text %}{{ text }}{% else %}<span class="muted">{{ t("history.nothing") }}</span>{% endif %}</dd></div>
+      {% endfor %}
+    </dl>
+  </li>
+  {% endfor %}
+</ol>
+{% endmacro %}
 {% block title %}{{ record.title or address(record.url).text }}{% endblock %}
 {% block heading %}{{ record.title or address(record.url).text }}{% endblock %}
 {% block content %}
@@ -56,18 +70,13 @@
       <summary><span>{{ tn("history.count", history.total) }} {{ at(history.last_at) }}</span></summary>
       {{ pager_bar(t, num, history.pager, above=true) }}
       <div class="changes-box" role="group" aria-labelledby="history-title" tabindex="0">
-      <ol class="changes">
-        {% for one in history.changes %}
-        <li class="change">
-          <p><strong>{{ one.label }}</strong> <span class="muted">{{ at(one.at) }}</span></p>
-          <dl>
-            {% for side, text, words in [("before", one.old, one.old_words), ("now", one.new, one.new_words)] %}
-            <div class="change-{{ side }}"><dt>{{ t("history." ~ side) }}{% if words %} ({{ words }}){% endif %}</dt> <dd>{% if text %}{{ text }}{% else %}<span class="muted">{{ t("history.nothing") }}</span>{% endif %}</dd></div>
-            {% endfor %}
-          </dl>
-        </li>
-        {% endfor %}
-      </ol>
+      {{ changes(history.changes[:5]) }}
+      {% if history.changes | length > 5 %}
+      <details class="more older-changes" id="history-older">
+        <summary>{{ t("history.older") }}</summary>
+        {{ changes(history.changes[5:]) }}
+      </details>
+      {% endif %}
       </div>
       {{ pager_bar(t, num, history.pager) }}
     </details>

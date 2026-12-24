@@ -944,11 +944,13 @@ button.link {
    know the pseudo-element folds it everywhere. */
 @supports selector(::details-content) {
   @media (min-width: 720px) {
-    .filter-fold > summary {
+    .filter-fold > summary,
+    .older-changes > summary {
       display: none;
     }
 
-    .filter-fold::details-content {
+    .filter-fold::details-content,
+    .older-changes::details-content {
       content-visibility: visible;
     }
   }
@@ -2411,6 +2413,14 @@ mark:target {
   margin: 0 0 16px;
   padding: 0;
   list-style: none;
+}
+
+.changes:has(+ .older-changes) {
+  margin-bottom: 0;
+}
+
+.older-changes {
+  margin-bottom: 0;
 }
 
 .change {

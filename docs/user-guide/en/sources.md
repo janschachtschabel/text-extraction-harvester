@@ -98,6 +98,8 @@ pages or only changes?", either "Changed since the last file" or "Changed since 
 file then has the pages that are new or changed since then, or whose metadata have changed. The day
 begins at midnight in the time zone of the harvester (`TIME_ZONE`, that of Berlin if it is not set).
 
+A file with all pages leaves out those that no longer exist, too, unless you ask for them.
+
 Tick "With pages that no longer exist" if another program is to delete those as well. They have the
 status `gone` in the file. A file with changes then also has the pages that you have left out, with
 the status `deselected` and without their text.

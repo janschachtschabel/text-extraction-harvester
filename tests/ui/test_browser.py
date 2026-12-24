@@ -1313,7 +1313,15 @@ def test_updates_stay_short(
         page.goto(f"{base}/results/1")
         look(page, "updates-record")
         page.locator("#history-fold > summary").click()
+        # On a phone the latest 5, and the others on demand.
+        expect(page.locator(".change:visible")).to_have_count(5 if width < 720 else 25)
         look(page, "updates-history")
+        if width < 720:
+            assert page.locator("#history").bounding_box()["height"] < 2.2 * height  # type: ignore[index]
+            page.locator("#history-older > summary").click()
+            expect(page.locator(".change:visible")).to_have_count(25)
+        else:
+            expect(page.locator("#history-older > summary")).to_be_hidden()
         page.locator("#history #pager-next").click()
         expect(page.locator(".change")).to_have_count(5)
 

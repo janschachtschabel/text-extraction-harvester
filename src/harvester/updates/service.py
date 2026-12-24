@@ -322,6 +322,14 @@ class UpdateService:
         with self._database.read() as session:
             return session.scalar(query) or 0
 
+    def newest(self, *, is_open: bool) -> dict[int, UpdateView]:
+        """By source: the open update, or the last one that is over."""
+        wanted = _IS_OPEN if is_open else ~_IS_OPEN
+        ids = select(func.max(Update.id)).where(wanted).group_by(Update.source_id)
+        with self._database.read() as session:
+            found = session.execute(_VIEW.where(Update.id.in_(ids)))
+            return {row[0].source_id: _view(*row) for row in found}
+
     def history(self, record_id: int, page: int = 1, size: int = PAGE_SIZE) -> ChangePage:
         """What readings have changed about a record, the newest first. A ``page`` beyond the last
         one is the last."""

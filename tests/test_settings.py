@@ -1,3 +1,5 @@
+import subprocess
+import sys
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -50,6 +52,19 @@ def test_the_time_zone(monkeypatch: pytest.MonkeyPatch) -> None:
     assert load_settings().zone == ZoneInfo("Europe/Berlin")
     monkeypatch.setenv("TIME_ZONE", "America/New_York")
     assert load_settings().zone == ZoneInfo("America/New_York")
+
+
+def test_the_time_zones_do_not_need_the_system() -> None:
+    """Not every image has them in /usr/share/zoneinfo."""
+    code = "from harvester.settings import Settings; print(Settings().zone.key)"
+    done = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", code],
+        env={"PYTHONTZPATH": ""},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.stdout == "Europe/Berlin\n", done.stderr
 
 
 def test_an_empty_variable_counts_as_not_set(monkeypatch: pytest.MonkeyPatch) -> None:
