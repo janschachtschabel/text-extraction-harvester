@@ -1,0 +1,435 @@
+{
+ "name": "Nur Seitendaten",
+ "definition": {
+  "groups": [
+   {
+    "id": "description",
+    "label": {
+     "de": "Beschreibung",
+     "en": "Description"
+    }
+   },
+   {
+    "id": "typification",
+    "label": {
+     "de": "Einordnung",
+     "en": "Classification"
+    }
+   },
+   {
+    "id": "license",
+    "label": {
+     "de": "Lizenz und Urheber",
+     "en": "Licence and authors"
+    }
+   },
+   {
+    "id": "preview",
+    "label": {
+     "de": "Vorschaubild",
+     "en": "Preview image"
+    }
+   },
+   {
+    "id": "page",
+    "label": {
+     "de": "Adresse und Daten",
+     "en": "Address and dates"
+    }
+   }
+  ],
+  "fields": [
+   {
+    "key": "cclom:title",
+    "label": {
+     "de": "Titel",
+     "en": "Title"
+    },
+    "type": "text",
+    "required": true,
+    "group": "description",
+    "instruction": {
+     "de": "Schreibe einen aussagekräftigen, eigenständigen Titel, der den Inhalt prägnant zusammenfasst. Der Titel muss ohne zusätzlichen Kontext verständlich sein. Verwende NICHT den Namen der Website oder Plattform. Vermeide generische Floskeln wie 'Überblick über…' oder 'Informationen zu…'. Maximal 80 Zeichen. Beispiele: 'Künstliche Intelligenz in der Hochschullehre', 'Photosynthese – Ablauf und Bedeutung für Ökosysteme', 'Demokratie im antiken Griechenland'.",
+     "en": "Write a concise, self-contained title summarizing the resource content. The title must be understandable without additional context. Do NOT use the website or platform name. Avoid generic phrases like 'Overview of…' or 'Information about…'. Maximum 80 characters. Examples: 'Artificial Intelligence in Higher Education', 'Photosynthesis – Process and Significance', 'Democracy in Ancient Greece'."
+    },
+    "origins": [
+     "import",
+     "fixed",
+     "page",
+     "selector"
+    ],
+    "page_sources": [
+     "title"
+    ]
+   },
+   {
+    "key": "cclom:general_description",
+    "label": {
+     "de": "Beschreibung",
+     "en": "Description"
+    },
+    "type": "long_text",
+    "group": "description",
+    "instruction": {
+     "de": "Schreibe eine informative Zusammenfassung in 2–4 Sätzen (mind. 40 Zeichen). Beschreibe den zentralen Inhalt, das Ziel und ggf. die Zielgruppe. Schreibe sachlich in dritter Person – keine Ich-Form, keine Anrede. Vermeide Wiederholungen des Titels. Beispiele: 'Das Arbeitsblatt vermittelt Grundlagen der Bruchrechnung für die Klassen 5–6. Anhand von Alltagsbeispielen üben Lernende das Kürzen und Erweitern von Brüchen.', 'Der Fachartikel analysiert den Einfluss von KI-Werkzeugen auf die Hochschuldidaktik und zeigt Chancen und Risiken anhand aktueller Studien auf.'",
+     "en": "Write an informative summary in 2–4 sentences (min. 40 characters). Describe the core content, purpose, and target audience. Write objectively in third person – no first person, no direct address. Avoid repeating the title. Examples: 'This worksheet teaches fraction basics for grades 5–6. Learners practice simplifying and expanding fractions using real-world examples.', 'The article analyzes the impact of AI tools on higher education pedagogy, presenting opportunities and risks based on current studies.'"
+    },
+    "origins": [
+     "import",
+     "fixed",
+     "page",
+     "selector"
+    ],
+    "page_sources": [
+     "description"
+    ]
+   },
+   {
+    "key": "cclom:general_keyword",
+    "label": {
+     "de": "Schlagwörter",
+     "en": "Keywords"
+    },
+    "type": "text",
+    "multiple": true,
+    "group": "description",
+    "instruction": {
+     "de": "Extrahiere 3–8 fachlich relevante Schlagwörter, die den Inhalt treffend beschreiben. Verwende etablierte Fachbegriffe, keine ganzen Sätze. Jedes Schlagwort soll eigenständig suchbar sein. Vermeide zu allgemeine Begriffe wie 'Bildung' oder 'Lernen', wenn spezifischere passen. Beispiele: 'Bruchrechnung', 'Mathematik', 'Klasse 5', 'Arbeitsblatt'; 'Künstliche Intelligenz', 'Hochschuldidaktik', 'Prompt Engineering', 'ChatGPT'; 'Photosynthese', 'Biologie', 'Chloroplasten', 'Lichtreaktion'.",
+     "en": "Extract 3–8 subject-relevant keywords accurately describing the content. Use established technical terms, not full sentences. Each keyword should be independently searchable. Avoid overly generic terms like 'education' when more specific ones apply. Examples: 'Fractions', 'Mathematics', 'Grade 5', 'Worksheet'; 'Artificial Intelligence', 'Higher Education', 'Prompt Engineering', 'ChatGPT'; 'Photosynthesis', 'Biology', 'Chloroplasts', 'Light Reaction'."
+    },
+    "origins": [
+     "import",
+     "fixed",
+     "page",
+     "selector"
+    ],
+    "page_sources": [
+     "keywords"
+    ]
+   },
+   {
+    "key": "ccm:educationalcontext",
+    "label": {
+     "de": "Bildungsstufe",
+     "en": "Education Level"
+    },
+    "type": "vocabulary",
+    "multiple": true,
+    "group": "typification",
+    "vocabulary": "wlo:educationalcontext",
+    "instruction": {
+     "de": "Bestimme die passende(n) Bildungsstufe(n). Wähle nur aus der Liste. Achte auf Alters-/Niveauhinweise: Klasse 1–4 → Primarstufe; Klasse 5–10 → Sekundarstufe I; Oberstufe/Abitur → Sekundarstufe II; Uni/FH → Hochschule. Mehrfachauswahl möglich.",
+     "en": "Determine the appropriate education level(s). Choose only from the list. Look for age/level indicators: grades 1–4 → primary; grades 5–10 → Secondary I; upper secondary → Secondary II; university → Higher Education. Multiple selections allowed."
+    },
+    "origins": [
+     "import",
+     "fixed",
+     "page",
+     "selector"
+    ],
+    "page_sources": [
+     "educational_level"
+    ]
+   },
+   {
+    "key": "ccm:oeh_lrt",
+    "label": {
+     "de": "Lernressourcentyp",
+     "en": "Learning Resource Type"
+    },
+    "type": "vocabulary",
+    "multiple": true,
+    "group": "typification",
+    "vocabulary": "wlo:oeh_lrt",
+    "instruction": {
+     "de": "Was die Seite anbietet. Wähle nur aus der Liste, z. B. 'Arbeitsblatt', 'Video (Material)', 'Simulation', 'Kurs'. Mehrere sind möglich.",
+     "en": "What the page offers. Choose only from the list, e.g. 'Arbeitsblatt' (worksheet), 'Video (Material)', 'Simulation', 'Kurs' (course). Several are possible."
+    },
+    "origins": [
+     "import",
+     "fixed",
+     "page",
+     "selector"
+    ],
+    "page_sources": [
+     "resource_type"
+    ]
+   },
+   {
+    "key": "ccm:educationalintendedenduserrole",
+    "label": {
+     "de": "Zielgruppe",
+     "en": "Intended Audience"
+    },
+    "type": "vocabulary",
+    "multiple": true,
+    "group": "typification",
+    "vocabulary": "wlo:educationalintendedenduserrole",
+    "instruction": {
+     "de": "Bestimme die Zielgruppe(n) der Ressource. Wähle nur aus der Liste. Typische Zuordnungen: Unterrichtsmaterialien → Lehrer/in + Lerner/in; Elternratgeber → Eltern; Verwaltungsvorlagen → Verwaltung. Mehrfachauswahl möglich.",
+     "en": "Determine the target audience(s). Choose only from the list. Typical mappings: teaching materials → teacher + learner; parent guides → parent; admin templates → manager. Multiple selections allowed."
+    },
+    "origins": [
+     "import",
+     "fixed",
+     "page",
+     "selector"
+    ],
+    "page_sources": [
+     "audience"
+    ]
+   },
+   {
+    "key": "cclom:general_language",
+    "label": {
+     "de": "Sprache",
+     "en": "Language"
+    },
+    "type": "vocabulary",
+    "group": "description",
+    "vocabulary": "wlo:general_language",
+    "instruction": {
+     "de": "Erkenne die Hauptsprache des Textes. Nur die dominante Sprache – nicht Sprachen aus Zitaten oder Links. Wähle aus der Liste. Beispiele: 'Deutsch' (deutschsprachiger Text), 'Englisch' (englischsprachiger Text), 'Französisch' (französischsprachiger Text).",
+     "en": "Detect the main language of the text. Only the dominant language – not languages from quotes or links. Choose from the list. Examples: 'German' (German text), 'English' (English text), 'French' (French text)."
+    },
+    "origins": [
+     "import",
+     "fixed",
+     "page",
+     "selector"
+    ],
+    "page_sources": [
+     "language"
+    ]
+   },
+   {
+    "key": "cm:author",
+    "label": {
+     "de": "Autor:in / Urheber:in",
+     "en": "Author / Creator"
+    },
+    "type": "text",
+    "multiple": true,
+    "group": "license",
+    "instruction": {
+     "de": "Extrahiere namentlich genannte Autor:innen oder Urheber:innen. Format: 'Vorname Nachname'. Bei Organisationen den vollständigen Namen. Nur explizit im Text genannte Personen – keine Herausgeber, Plattformbetreiber oder Redaktionen. Beispiele: 'Prof. Dr. Maria Schmidt'; 'Max Mustermann', 'Erika Musterfrau'; 'Landesinstitut für Schulentwicklung'.",
+     "en": "Extract explicitly named author(s) or creator(s). Format: 'First Last'. For organizations, use full name. Only persons explicitly named in the text – no editors, platform operators, or editorial teams. Examples: 'Prof. Dr. Maria Schmidt'; 'John Doe', 'Jane Smith'; 'National Institute for School Development'."
+    },
+    "origins": [
+     "import",
+     "fixed",
+     "page",
+     "selector"
+    ],
+    "page_sources": [
+     "authors"
+    ],
+    "quote": true
+   },
+   {
+    "key": "ccm:oeh_publisher_combined",
+    "label": {
+     "de": "Herausgeber",
+     "en": "Publisher"
+    },
+    "type": "text",
+    "group": "license",
+    "instruction": {
+     "de": "Extrahiere den Verlag, die Plattform oder die herausgebende Organisation – nicht den/die Autor:in. Suche im Impressum und in Copyright-Hinweisen. Nur ein Name. Beispiele: 'Bundeszentrale für politische Bildung', 'Cornelsen Verlag', 'Serlo Education e.V.'.",
+     "en": "Extract the publisher, platform, or publishing organization – not the author. Look in the imprint and in copyright notices. Only one name. Examples: 'Federal Agency for Civic Education', 'Oxford University Press', 'Khan Academy'."
+    },
+    "origins": [
+     "import",
+     "fixed",
+     "page",
+     "selector"
+    ],
+    "page_sources": [
+     "site_name"
+    ]
+   },
+   {
+    "key": "ccm:commonlicense_key",
+    "label": {
+     "de": "Lizenz (Creative Commons)",
+     "en": "Licence (Creative Commons)"
+    },
+    "type": "vocabulary",
+    "group": "license",
+    "vocabulary": "wlo:commonlicense_key",
+    "instruction": {
+     "de": "Die Creative-Commons-Lizenz, unter der der Inhalt der Seite steht. Suche nach einem Lizenzhinweis, einem CC-Symbol oder einem Link zu creativecommons.org. Nennt die Seite keine Creative-Commons-Lizenz, bleibt das Feld leer: 'frei nutzbar' oder 'nur für nicht-kommerzielle Zwecke' ist noch keine.",
+     "en": "The Creative Commons licence of the content of the page. Look for a licence note, a CC symbol or a link to creativecommons.org. If the page names no Creative Commons licence, the field stays empty: 'free to use' or 'non-commercial use only' is not one yet."
+    },
+    "origins": [
+     "import",
+     "fixed",
+     "page",
+     "selector"
+    ],
+    "page_sources": [
+     "license"
+    ],
+    "quote": true
+   },
+   {
+    "key": "ccm:commonlicense_cc_version",
+    "label": {
+     "de": "Version der Lizenz",
+     "en": "Licence version"
+    },
+    "type": "text",
+    "group": "license",
+    "instruction": {
+     "de": "Die Versionsnummer der Creative-Commons-Lizenz, wie sie auf der Seite steht, z. B. '3.0' bei 'CC BY 3.0 DE' oder bei einem Link zu creativecommons.org/licenses/by/3.0. Ist keine Version zu sehen, bleibt das Feld leer; angenommen wird keine.",
+     "en": "The version number of the Creative Commons licence as the page shows it, e.g. '3.0' for 'CC BY 3.0 DE' or for a link to creativecommons.org/licenses/by/3.0. If no version is visible, the field stays empty; none is assumed."
+    },
+    "origins": [
+     "import",
+     "fixed",
+     "page",
+     "selector"
+    ],
+    "page_sources": [
+     "license_version"
+    ],
+    "quote": true,
+    "pattern": "^[0-9]+(\\.[0-9]+)?$"
+   },
+   {
+    "key": "ccm:custom_license",
+    "label": {
+     "de": "Andere Lizenz",
+     "en": "Other licence"
+    },
+    "type": "long_text",
+    "group": "license",
+    "instruction": {
+     "de": "Extrahiere individuelle Lizenzbedingungen, die NICHT zu einer Standard-CC-Lizenz passen. Das können Copyright-Vermerke, Nutzungshinweise oder Links zu eigenen Lizenztexten sein. NUR befüllen, wenn keine passende CC-Lizenz zutrifft. Beispiele: '© 2024 Universität München – nur für Bildungszwecke', 'Frei nutzbar für nicht-kommerzielle Lehre', 'https://example.com/nutzungsbedingungen'.",
+     "en": "Extract individual license terms that do NOT match a standard CC license. This can include copyright statements, usage notices, or links to custom license texts. Only populate if no standard CC license applies. Examples: '© 2024 University of Munich – educational use only', 'Free for non-commercial teaching', 'https://example.com/terms-of-use'."
+    },
+    "origins": [
+     "import",
+     "fixed",
+     "page",
+     "selector"
+    ],
+    "page_sources": [
+     "custom_license"
+    ],
+    "quote": true
+   },
+   {
+    "key": "preview:url",
+    "label": {
+     "de": "Vorschaubild",
+     "en": "Preview image"
+    },
+    "type": "url",
+    "group": "preview",
+    "instruction": {
+     "de": "Die Webadresse eines Bildes, das die Seite gut zeigt. Meist nennt die Seite es selbst.",
+     "en": "The web address of an image that shows the page well. Mostly the page names it itself."
+    },
+    "origins": [
+     "import",
+     "fixed",
+     "page",
+     "selector"
+    ],
+    "page_sources": [
+     "image"
+    ]
+   },
+   {
+    "key": "hv:preview_origin",
+    "label": {
+     "de": "Herkunft des Vorschaubilds",
+     "en": "Origin of the preview image"
+    },
+    "type": "vocabulary",
+    "group": "preview",
+    "vocabulary": "wlo:preview_origin",
+    "instruction": {
+     "de": "Woher das Vorschaubild kommt: von der Seite selbst oder als Bildschirmfoto.",
+     "en": "Where the preview image comes from: from the page itself or as a screenshot."
+    },
+    "origins": [
+     "import",
+     "fixed",
+     "page",
+     "selector"
+    ],
+    "page_sources": [
+     "image_origin"
+    ]
+   },
+   {
+    "key": "ccm:wwwurl",
+    "label": {
+     "de": "Adresse der Seite",
+     "en": "Address of the page"
+    },
+    "type": "url",
+    "group": "page",
+    "instruction": {
+     "de": "Die Webadresse der Seite. Der Harvester trägt sie selbst ein.",
+     "en": "The web address of the page. The Harvester fills it in itself."
+    },
+    "origins": [
+     "import",
+     "fixed",
+     "page",
+     "selector"
+    ],
+    "page_sources": [
+     "url"
+    ]
+   },
+   {
+    "key": "schema:datePublished",
+    "label": {
+     "de": "Veröffentlichungsdatum",
+     "en": "Date Published"
+    },
+    "type": "date",
+    "group": "page",
+    "instruction": {
+     "de": "Der Tag, an dem der Inhalt veröffentlicht wurde, wenn die Seite ihn nennt, z. B. '2024-03-15'. Ist nur eine Änderung datiert, gehört sie zum Änderungsdatum.",
+     "en": "The day on which the content was published, if the page names it, e.g. '2024-03-15'. If only a change has a date, it belongs to the date modified."
+    },
+    "origins": [
+     "import",
+     "fixed",
+     "page",
+     "selector"
+    ],
+    "page_sources": [
+     "published"
+    ]
+   },
+   {
+    "key": "schema:dateModified",
+    "label": {
+     "de": "Änderungsdatum",
+     "en": "Date modified"
+    },
+    "type": "date",
+    "group": "page",
+    "instruction": {
+     "de": "Der Tag, an dem der Inhalt zuletzt geändert wurde, wenn die Seite ihn nennt, z. B. als 'Stand: 15.03.2024' oder 'Zuletzt aktualisiert am ...'.",
+     "en": "The day on which the content was last changed, if the page names it, e.g. as 'As of 15 March 2024' or 'Last updated on ...'."
+    },
+    "origins": [
+     "import",
+     "fixed",
+     "page",
+     "selector"
+    ],
+    "page_sources": [
+     "modified"
+    ]
+   }
+  ]
+ }
+}

@@ -4,12 +4,13 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+import sqlalchemy as sa
 from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from sqlalchemy import Column, Engine, String, inspect, select, text
+from sqlalchemy import Column, Engine, String, TableClause, insert, inspect, select, text
 from sqlalchemy.exc import IntegrityError, StatementError
 
 from harvester.accounts.models import LoginSession, User
@@ -286,3 +287,73 @@ def test_the_migration_to_sources_keeps_runs_and_tasks(engine: Engine) -> None:
         assert connection.execute(text("SELECT id, url, page_id FROM tasks")).all() == [
             (9, "https://a.example/", None)
         ]
+
+
+T = NOW.isoformat(" ")
+ROWS_OF_0004: dict[str, dict[str, object]] = {
+    "sources": {
+        **{"id": 3, "name": "Quelle", "kind": "website", "start_url": "https://a.example/"},
+        **{"overview_urls": "[]", "max_pages": 10, "depth": 2, "scope": "host", "mode": "auto"},
+        **{"format": "markdown", "languages": "[]", "contract": 0, "contract_note": None},
+        **{"pages_per_minute": 60, "pages_at_once": 2, "created_by": None},
+        **{"created_at": T, "updated_at": T, "removing_at": None},
+    },
+    "pages": {
+        **{"id": 4, "source_id": 3, "url": "https://a.example/", "url_key": "a.example/"},
+        **{"node": "a.example", "origin": "start", "title": None, "type_guess": None},
+        **{"lastmod": None, "decision": "open", "decided_by": None, "first_seen_at": T},
+        **{"last_seen_at": T, "gone_at": None, "read_at": None, "read_state": None},
+        **{"error_code": None, "extra": None},
+    },
+    "records": {
+        **{"id": 5, "page_id": 4, "source_id": 3, "run_id": None, "status": "new"},
+        **{"state": "success", "final_url": None, "title": "T", "language": "de"},
+        **{"word_count": 1, "format": "markdown", "content_type": None, "mode_used": None},
+        **{"content_hash": "h", "warnings": "[]", "page_data": '{"title": "T"}'},
+        **{"first_read_at": T, "last_changed_at": T, "last_checked_at": T},
+    },
+    "record_texts": {"record_id": 5, "content": "Text"},
+}
+
+
+def _table(name: str) -> TableClause:
+    return sa.table(name, *(sa.column(one) for one in ROWS_OF_0004[name]))
+
+
+def test_the_migration_to_metadata_keeps_sources_and_records(engine: Engine) -> None:
+    config = Config()
+    config.set_main_option("script_location", "harvester:migrations")
+
+    def rows(query: str) -> list[tuple[object, ...]]:
+        with engine.begin() as connection:
+            return [tuple(row) for row in connection.execute(text(query))]
+
+    def everything() -> dict[str, list[dict[str, object]]]:
+        """The rows of before with their columns of before."""
+        with engine.begin() as connection:
+            return {
+                name: [dict(row) for row in connection.execute(select(_table(name))).mappings()]
+                for name in ROWS_OF_0004
+            }
+
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0004")
+        for name, values in ROWS_OF_0004.items():
+            connection.execute(insert(_table(name)).values(values))
+        # There were other sources, too.
+        connection.execute(text("UPDATE sqlite_sequence SET seq = 8 WHERE name = 'sources'"))
+    before = everything()
+    assert before == {name: [values] for name, values in ROWS_OF_0004.items()}
+    migrate(engine)
+
+    assert rows(
+        "SELECT metadata_set_id, extension, fixed_values, selectors, import_map FROM sources"
+    ) == [(None, None, "{}", "{}", "{}")]
+    assert rows("SELECT selected_values FROM records") == [("{}",)]
+    assert rows('SELECT record_id, state, "values", notes FROM record_metadata') == [
+        (5, "due", "{}", "{}")
+    ]
+    assert everything() == before
+    # The id of a removed source is still never used again.
+    assert rows("SELECT seq FROM sqlite_sequence WHERE name = 'sources'") == [(8,)]

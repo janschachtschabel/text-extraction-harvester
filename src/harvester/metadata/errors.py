@@ -1,0 +1,106 @@
+"""What can go wrong with sets and vocabularies. No text holds a name or a value."""
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Literal
+
+type ProblemCode = Literal[
+    "missing",  # something needed is not there or empty
+    "unknown",  # it names something that does not exist
+    "invalid",  # of another kind than expected
+    "twice",
+    "not_for_type",  # a setting that fields of this type do not have
+    "unsafe",  # a pattern that may take forever
+    "too_long",
+    "too_many",
+    "too_deep",
+]
+type InputProblem = Literal[
+    "name_missing",
+    "name_invalid",
+    "name_taken",
+    "description_too_long",
+    "key_invalid",
+    "key_taken",
+]
+type FileProblem = Literal["too_large", "unreadable", "unknown_format"]
+
+
+@dataclass(frozen=True)
+class Problem:
+    """``path`` says where, for example ``fields.3.vocabulary`` or ``entries.0.value``."""
+
+    path: str
+    code: ProblemCode
+
+
+class MetadataError(Exception):
+    """The base of all errors of the metadata."""
+
+
+class DefinitionError(MetadataError):
+    """A set or a vocabulary does not fit together; ``problems`` has the first ones."""
+
+    def __init__(self, problems: Sequence[Problem]) -> None:
+        super().__init__(", ".join(sorted({one.code for one in problems})))
+        self.problems = list(problems)
+
+
+class MetadataInputError(MetadataError):
+    """A name, a key or a description is not usable."""
+
+    def __init__(self, problem: InputProblem) -> None:
+        super().__init__(problem)
+        self.problem: InputProblem = problem
+
+
+class MetadataFileError(MetadataError):
+    """A file that is no set or vocabulary at all."""
+
+    def __init__(self, code: FileProblem) -> None:
+        super().__init__(code)
+        self.code: FileProblem = code
+
+
+class SetNotFoundError(MetadataError):
+    def __init__(self) -> None:
+        super().__init__("no such metadata set")
+
+
+class ExtensionNotFoundError(MetadataError):
+    def __init__(self) -> None:
+        super().__init__("the metadata set has no such extension")
+
+
+class VocabularyNotFoundError(MetadataError):
+    def __init__(self) -> None:
+        super().__init__("no such vocabulary")
+
+
+class SetChangedError(MetadataError):
+    """Somebody else has saved the set in between."""
+
+    def __init__(self) -> None:
+        super().__init__("the metadata set has changed")
+
+
+class VocabularyChangedError(MetadataError):
+    """Somebody else has saved the vocabulary in between."""
+
+    def __init__(self) -> None:
+        super().__init__("the vocabulary has changed")
+
+
+class BuiltinError(MetadataError):
+    """What comes with the package is read-only; a copy is not."""
+
+    def __init__(self) -> None:
+        super().__init__("comes with the package")
+
+
+class InUseError(MetadataError):
+    """A source uses the set, or a set the vocabulary; ``names`` are theirs."""
+
+    def __init__(self, names: Sequence[str]) -> None:
+        super().__init__("in use")
+        self.names = list(names)

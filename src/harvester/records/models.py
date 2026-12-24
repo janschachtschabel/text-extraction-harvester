@@ -39,6 +39,8 @@ class Record(Base):
     first_read_at: Mapped[datetime] = mapped_column(UtcDateTime)
     last_changed_at: Mapped[datetime] = mapped_column(UtcDateTime)
     last_checked_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    # What the selectors of the source have found, by the keys of the fields.
+    selected_values: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, server_default="{}")
 
 
 class RecordText(Base):

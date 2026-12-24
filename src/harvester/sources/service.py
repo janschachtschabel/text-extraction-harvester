@@ -10,7 +10,7 @@ import json
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Final, Literal, cast
 
@@ -34,6 +34,9 @@ from sqlalchemy.orm import Session
 
 from harvester.accounts.models import User
 from harvester.db import Database, contains
+from harvester.metadata.definition import SetDefinition
+from harvester.metadata.errors import ExtensionNotFoundError, SetNotFoundError
+from harvester.metadata.models import MetadataSet
 from harvester.queue.models import Run
 from harvester.queue.store import QueueStore, RunState
 from harvester.records.models import Record
@@ -57,7 +60,7 @@ from harvester.sources.tree import (
     shown_title,
 )
 from harvester.sources.urls import clean_url, name_of, node_of, url_key
-from harvester.workers.client import ExtractOptions, Format, Mode, Scope
+from harvester.workers.client import ExtractOptions, Format, Mode, Scope, Selector
 
 type SourceKind = Literal["website", "list", "search"]
 type ReadState = Literal["success", "partial", "failed"]
@@ -119,6 +122,23 @@ class SourceView:
     created_at: datetime
     updated_at: datetime
     removing_at: datetime | None  # not None: `remove` has begun, and all else is refused
+    metadata_set_id: int | None  # the next five: as in `SourceMetadata`
+    extension: str | None
+    fixed_values: Mapping[str, Any]
+    selectors: Mapping[str, Mapping[str, Any]]
+    import_map: Mapping[str, str]
+
+
+@dataclass(frozen=True)
+class SourceMetadata:
+    """Which metadata the records of a source get, and from where. The keys are those of fields;
+    one that the set does not have does nothing."""
+
+    metadata_set_id: int | None = None  # None: the template with the data of the page alone
+    extension: str | None = None  # for all pages; None: as the type of content of each says
+    fixed_values: Mapping[str, Any] = field(default_factory=dict)
+    selectors: Mapping[str, Selector] = field(default_factory=dict)
+    import_map: Mapping[str, str] = field(default_factory=dict)  # a column of the file to a key
 
 
 @dataclass(frozen=True)
@@ -436,6 +456,31 @@ class SourceService:
                 setattr(source, name, value)
             source.updated_at = self._now()
         _log.info("source_changed", source_id=source_id, contract=draft.contract)
+
+    def change_metadata(self, source_id: int, metadata: SourceMetadata, by: int) -> None:
+        """What the records say already stays until they are computed again. `SetNotFoundError`,
+        `ExtensionNotFoundError`, and the rights and `SourceBusyError` as in ``update``."""
+        with self._database.write() as session:
+            self.refuse_changing(session, source_id)
+            source = _source(session, source_id)
+            if source.contract:
+                _require_admin(session, by)
+            set_id, extension = metadata.metadata_set_id, metadata.extension
+            chosen = None if set_id is None else session.get(MetadataSet, set_id)
+            if set_id is not None and chosen is None:
+                raise SetNotFoundError
+            if extension is not None:
+                known = SetDefinition.model_validate(chosen.definition if chosen else {})
+                if extension not in {one.key for one in known.extensions}:
+                    raise ExtensionNotFoundError
+            source.metadata_set_id, source.extension = set_id, extension
+            source.fixed_values = dict(metadata.fixed_values)
+            source.selectors = {
+                key: selector.model_dump() for key, selector in metadata.selectors.items()
+            }
+            source.import_map = dict(metadata.import_map)
+            source.updated_at = self._now()
+        _log.info("source_metadata_changed", source_id=source_id, set_id=set_id)
 
     def get(self, source_id: int) -> SourceView:
         with self._database.read() as session:

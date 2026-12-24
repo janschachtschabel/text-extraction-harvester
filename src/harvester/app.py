@@ -8,6 +8,7 @@ from fastapi import FastAPI
 from harvester.accounts.service import AccountService
 from harvester.db import Database, utcnow
 from harvester.exports.service import ExportService
+from harvester.metadata.service import MetadataService
 from harvester.queue.dispatcher import Dispatcher
 from harvester.queue.store import QueueStore
 from harvester.records.service import RecordService, store_result
@@ -54,6 +55,8 @@ def create_public_app(
         database, settings.data_dir, now, keep=timedelta(days=settings.export_days)
     )
     sources = app.state.sources = SourceService(database, now, queue=queue, on_removed=exports.wake)
+    metadata = app.state.metadata = MetadataService(database, now)
+    metadata.sync_builtin()
     app.state.records = RecordService(database)
     app.state.discoveries = DiscoveryService(database, sources, dispatcher, now=now)
     app.state.kept_keys = KeptKeys(now)

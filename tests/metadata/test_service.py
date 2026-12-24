@@ -1,0 +1,511 @@
+"""Sets and vocabularies in the database and as files."""
+
+import json
+from collections.abc import Callable
+from typing import Any
+
+import pytest
+from sqlalchemy import func, select, update
+
+from conftest import Clock
+from harvester.db import Database
+from harvester.metadata import service as module
+from harvester.metadata.definition import Label, SetDefinition, parse_definition
+from harvester.metadata.errors import (
+    BuiltinError,
+    DefinitionError,
+    InUseError,
+    MetadataFileError,
+    MetadataInputError,
+    SetChangedError,
+    SetNotFoundError,
+    VocabularyChangedError,
+    VocabularyNotFoundError,
+)
+from harvester.metadata.models import MetadataSet, MetadataSetVersion, VocabularyRow
+from harvester.metadata.service import MAX_FILE, TEMPLATES, MetadataService, read_entries
+from harvester.metadata.vocabulary import Entry
+from harvester.sources.models import Source
+from harvester.sources.service import SourceDraft, SourceService
+from sourcing import add_users
+
+ANNA = 1
+LABEL = {"de": "Feld"}
+TEXT = {"key": "a", "label": LABEL, "type": "text"}
+CHOICE = {"key": "c", "label": LABEL, "type": "vocabulary", "vocabulary": "farben"}
+COLOURS = [
+    Entry(value="r", label=Label(de="Rot", en="Red"), synonyms=("Rouge",)),
+    Entry(value="b", label=Label(de="Blau")),
+]
+
+
+@pytest.fixture
+def metadata(database: Database, clock: Clock) -> MetadataService:
+    add_users(database)
+    return MetadataService(database, clock)
+
+
+@pytest.fixture
+def colours(metadata: MetadataService) -> int:
+    return metadata.create_vocabulary(Label(de="Farben"), COLOURS)
+
+
+def fields(*values: dict[str, Any], **more: Any) -> SetDefinition:
+    return parse_definition({"fields": list(values)} | more)
+
+
+def count(database: Database, table: type) -> int:
+    with database.read() as session:
+        return session.scalar(select(func.count()).select_from(table)) or 0
+
+
+def codes(call: Callable[[], object]) -> set[tuple[str, str]]:
+    with pytest.raises(DefinitionError) as caught:
+        call()
+    return {(one.path, one.code) for one in caught.value.problems}
+
+
+def problem(call: Callable[[], object]) -> str:
+    with pytest.raises(MetadataInputError) as caught:
+        call()
+    return caught.value.problem
+
+
+def file_code(call: Callable[[], object]) -> str:
+    with pytest.raises(MetadataFileError) as caught:
+        call()
+    return caught.value.code
+
+
+# Sets
+
+
+def test_a_set_is_kept_as_it_was_made(metadata: MetadataService, clock: Clock) -> None:
+    definition = fields(TEXT)
+    set_id = metadata.create(definition, " Mein Set ", " Für mich ", ANNA)
+    view = metadata.get_set(set_id)
+    assert (view.name, view.description, view.version) == ("Mein Set", "Für mich", 1)
+    assert (view.definition, view.created_by, view.created_at) == (definition, ANNA, clock())
+    assert view.builtin_key is None
+    assert list(view.used_by) == []
+
+
+def test_another_definition_is_another_version(
+    metadata: MetadataService, database: Database
+) -> None:
+    first, second = fields(TEXT), fields(TEXT, TEXT | {"key": "b"})
+    set_id = metadata.create(first, "S", "", ANNA)
+    assert metadata.save(set_id, second, "S", "", expected_version=1) == 2
+    assert metadata.save(set_id, second, "T", "neu", expected_version=2) == 2
+    assert (metadata.get_set(set_id).name, metadata.get_set(set_id).version) == ("T", 2)
+    with database.read() as session:
+        query = select(MetadataSetVersion).order_by(MetadataSetVersion.version)
+        kept = {one.version: one.definition for one in session.scalars(query)}
+    assert kept == {1: first.dump(), 2: second.dump()}
+
+
+def test_nobody_overwrites_the_work_of_another(metadata: MetadataService) -> None:
+    set_id = metadata.create(fields(TEXT), "S", "", ANNA)
+    metadata.save(set_id, fields(), "S", "", expected_version=1)
+    with pytest.raises(SetChangedError):
+        metadata.save(set_id, fields(TEXT), "S", "", expected_version=1)
+    assert metadata.get_set(set_id).definition == fields()
+
+
+def test_a_set_names_only_vocabularies_that_exist(
+    metadata: MetadataService, database: Database
+) -> None:
+    broken = fields(TEXT, CHOICE)
+    unknown = {("fields.1.vocabulary", "unknown")}
+    assert codes(lambda: metadata.create(broken, "S", "", ANNA)) == unknown
+    assert count(database, MetadataSet) == 0
+    set_id = metadata.create(fields(TEXT), "S", "", ANNA)
+    assert codes(lambda: metadata.save(set_id, broken, "S", "", expected_version=1)) == unknown
+
+
+def test_a_type_value_is_in_the_vocabulary(metadata: MetadataService, colours: int) -> None:
+    def definition(value: str) -> SetDefinition:
+        one = {"key": "e", "label": LABEL, "type_value": value}
+        return fields(CHOICE, type_field="c", extensions=[one])
+
+    metadata.create(definition("r"), "S", "", ANNA)
+    assert codes(lambda: metadata.create(definition("g"), "T", "", ANNA)) == {
+        ("extensions.0.type_value", "unknown")
+    }
+
+
+def test_a_definition_is_checked_when_it_is_saved(metadata: MetadataService) -> None:
+    broken = SetDefinition().model_copy(update={"type_field": "x"})
+    assert codes(lambda: metadata.create(broken, "S", "", ANNA)) == {("type_field", "unknown")}
+
+
+@pytest.mark.parametrize(
+    ("name", "description", "code"),
+    [
+        (" ", "", "name_missing"),
+        ("x" * 201, "", "name_invalid"),
+        ("a\nb", "", "name_invalid"),
+        ("S", "", "name_taken"),
+        ("T", "x" * 2001, "description_too_long"),
+    ],
+)
+def test_names_are_checked(
+    metadata: MetadataService, name: str, description: str, code: str
+) -> None:
+    metadata.create(fields(), "S", "", ANNA)
+    assert problem(lambda: metadata.create(fields(), name, description, ANNA)) == code
+
+
+def test_a_copy_belongs_to_the_one_who_made_it(metadata: MetadataService) -> None:
+    metadata.sync_builtin()
+    template = metadata.list_sets()[2]
+    copy = metadata.get_set(metadata.copy(template.id, "Meins", ANNA))
+    assert copy.definition == template.definition
+    assert (copy.builtin_key, copy.version, copy.created_by) == (None, 1, ANNA)
+    assert problem(lambda: metadata.copy(template.id, "Meins", ANNA)) == "name_taken"
+
+
+def test_a_used_set_stays(metadata: MetadataService, database: Database, clock: Clock) -> None:
+    set_id = metadata.create(fields(TEXT), "S", "", ANNA)
+    sources = SourceService(database, clock)
+    draft = SourceDraft("website", name="Quelle", start_url="https://a.example")
+    source_id = sources.create(draft, ANNA)
+    with database.write() as session:
+        session.execute(update(Source).values(metadata_set_id=set_id))
+    with pytest.raises(InUseError) as caught:
+        metadata.remove(set_id)
+    assert caught.value.names == ["Quelle"] == list(metadata.get_set(set_id).used_by)
+    with database.write() as session:
+        session.execute(update(Source).values(metadata_set_id=None))
+    metadata.remove(set_id)
+    assert count(database, MetadataSet) == count(database, MetadataSetVersion) == 0
+    assert sources.get(source_id).metadata_set_id is None
+
+
+def test_what_is_not_there_is_said(metadata: MetadataService) -> None:
+    of_sets: list[Callable[[], object]] = [
+        lambda: metadata.get_set(9),
+        lambda: metadata.save(9, fields(), "S", "", expected_version=1),
+        lambda: metadata.copy(9, "S", ANNA),
+        lambda: metadata.remove(9),
+        lambda: metadata.export_file(9),
+    ]
+    for call in of_sets:
+        with pytest.raises(SetNotFoundError):
+            call()
+    of_vocabularies: list[Callable[[], object]] = [
+        lambda: metadata.get_vocabulary(9),
+        lambda: metadata.remove_vocabulary(9),
+        lambda: metadata.copy_vocabulary(9, Label(de="V")),
+        lambda: metadata.export_vocabulary(9),
+    ]
+    for call in of_vocabularies:
+        with pytest.raises(VocabularyNotFoundError):
+            call()
+
+
+# Set files
+
+
+def test_an_exported_set_comes_back_equal(metadata: MetadataService, database: Database) -> None:
+    metadata.sync_builtin()
+    template = next(one for one in metadata.list_sets() if one.builtin_key == "wlo_full")
+    before = count(database, VocabularyRow)
+    copy = metadata.get_set(metadata.import_file(metadata.export_file(template.id), ANNA))
+    assert copy.definition == template.definition
+    assert copy.name == "WLO Basis mit Erweiterungen (2)"
+    assert copy.builtin_key is None
+    assert count(database, VocabularyRow) == before  # they are here already
+
+
+def test_a_set_brings_its_vocabularies_along(
+    metadata: MetadataService, colours: int, database: Database
+) -> None:
+    set_id = metadata.create(fields(CHOICE), "S", "D", ANNA)
+    content = metadata.export_file(set_id)
+    metadata.remove(set_id)
+    metadata.remove_vocabulary(colours)
+    copy = metadata.get_set(metadata.import_file(content, ANNA))
+    assert (copy.name, copy.description, copy.definition) == ("S", "D", fields(CHOICE))
+    assert list(metadata.vocabularies_for(copy.definition)["farben"].entries) == COLOURS
+
+
+def test_another_list_under_the_same_key_gets_its_own(
+    metadata: MetadataService, colours: int
+) -> None:
+    content = metadata.export_file(metadata.create(fields(CHOICE), "S", "", ANNA))
+    view = metadata.get_vocabulary(colours)
+    metadata.save_vocabulary(
+        colours, Label(de="F"), COLOURS[:1], closed=True, expected_fingerprint=view.fingerprint
+    )
+    first, second = (metadata.get_set(metadata.import_file(content, ANNA)) for _ in range(2))
+    assert first.definition.fields[0].vocabulary == "farben-2"
+    assert second.definition == first.definition  # and not a third one
+    assert len(metadata.vocabularies_for(first.definition)["farben-2"].entries) == 2
+
+
+@pytest.mark.parametrize(
+    ("key", "new"), [("wlo:taxonid", "taxonid"), ("wlo:", "x"), ("wlo:_a", "a"), ("a:b", "a:b")]
+)
+def test_a_foreign_list_never_looks_like_one_of_the_package(
+    metadata: MetadataService, key: str, new: str
+) -> None:
+    metadata.sync_builtin()
+    data = set_file(fields=[CHOICE | {"vocabulary": key}], vocabularies=[a_list(key=key)])
+    definition = metadata.get_set(metadata.import_file(data, ANNA)).definition
+    assert definition.fields[0].vocabulary == new
+    assert new in {one.vocabulary.key for one in metadata.list_vocabularies()}
+
+
+def test_a_set_may_use_the_vocabularies_that_are_here(
+    metadata: MetadataService, colours: int
+) -> None:
+    metadata.import_file(set_file(fields=[CHOICE]), ANNA)
+    assert list(metadata.get_vocabulary(colours).used_by) == ["S"]
+
+
+def set_file(*, fields: object = (), **values: Any) -> bytes:
+    head = {"format": "harvester-metadata-set", "version": 1, "name": "S"}
+    return json.dumps(head | {"definition": {"fields": fields}} | values).encode()
+
+
+def entries(number: int) -> list[dict[str, Any]]:
+    return [{"value": str(one), "label": {"de": "x"}} for one in range(number)]
+
+
+def a_list(number: int = 1, **values: Any) -> dict[str, Any]:
+    return {"key": "farben", "name": {"de": "F"}, "entries": entries(number)} | values
+
+
+@pytest.mark.parametrize(
+    ("content", "problems"),
+    [
+        (set_file(fields=[TEXT | {"type": "x"}]), {("definition.fields.0.type", "invalid")}),
+        (set_file(fields=[TEXT, TEXT]), {("definition.fields.1.key", "twice")}),
+        (set_file(fields=[CHOICE]), {("definition.fields.0.vocabulary", "unknown")}),
+        (
+            set_file(fields=[CHOICE], vocabularies=[a_list(100_000)]),
+            {("vocabularies.0.entries", "too_many")},
+        ),
+        (
+            set_file(fields=[CHOICE], vocabularies=[a_list(), a_list()]),
+            {("vocabularies.1.key", "twice")},
+        ),
+        (
+            set_file(vocabularies=[a_list(entries=[*entries(1), *entries(1)])]),
+            {("vocabularies.0.entries.1.value", "twice")},
+        ),
+        (
+            set_file(
+                fields=[CHOICE, CHOICE | {"key": "d", "vocabulary": "z"}], vocabularies=[a_list()]
+            ),
+            {("definition.fields.1.vocabulary", "unknown")},
+        ),
+        (set_file(version=2), {("version", "invalid")}),
+        (set_file(script="x"), {("script", "unknown")}),
+        (set_file(name=""), {("name", "invalid")}),
+    ],
+    ids=lambda one: "file" if isinstance(one, bytes) else None,
+)
+def test_a_foreign_set_comes_whole_or_not_at_all(
+    metadata: MetadataService, database: Database, content: bytes, problems: set[tuple[str, str]]
+) -> None:
+    assert codes(lambda: metadata.import_file(content, ANNA)) == problems
+    assert count(database, MetadataSet) == count(database, VocabularyRow) == 0
+
+
+@pytest.mark.parametrize(
+    ("content", "code"),
+    [
+        (b"PK\x03\x04", "unreadable"),
+        (b"\xff\xfe", "unreadable"),
+        (b"[" * 100_000, "unreadable"),
+        (b"[]", "unknown_format"),
+        (b"{}", "unknown_format"),
+        (b" " * (MAX_FILE + 1), "too_large"),
+    ],
+    ids=str,
+)
+def test_what_is_no_set_file_is_said(metadata: MetadataService, content: bytes, code: str) -> None:
+    assert file_code(lambda: metadata.import_file(content, ANNA)) == code
+
+
+def test_a_deep_set_file_is_refused(metadata: MetadataService) -> None:
+    one: dict[str, Any] = dict(TEXT)
+    for _ in range(300):
+        one = {"key": "o", "label": LABEL, "type": "object", "fields": [one]}
+    assert {code for _, code in codes(lambda: metadata.import_file(set_file(fields=[one]), ANNA))}
+
+
+# Vocabularies
+
+
+def test_a_vocabulary_gets_a_key_from_its_name(metadata: MetadataService, colours: int) -> None:
+    view = metadata.get_vocabulary(colours)
+    assert (view.vocabulary.key, view.vocabulary.closed, view.builtin) == ("farben", True, False)
+    assert list(view.vocabulary.entries) == COLOURS
+    again = metadata.create_vocabulary(Label(de="Farben"))
+    assert metadata.get_vocabulary(again).vocabulary.key == "farben_2"
+    name = Label(de="V")
+    assert problem(lambda: metadata.create_vocabulary(name, key="farben")) == "key_taken"
+    assert problem(lambda: metadata.create_vocabulary(name, key="wlo:x")) == "key_invalid"
+
+
+def test_a_vocabulary_is_changed_by_one_at_a_time(metadata: MetadataService, colours: int) -> None:
+    old = metadata.get_vocabulary(colours).fingerprint
+
+    def save() -> None:
+        metadata.save_vocabulary(
+            colours, Label(de="Töne"), COLOURS[:1], closed=False, expected_fingerprint=old
+        )
+
+    save()
+    view = metadata.get_vocabulary(colours)
+    assert (view.vocabulary.key, view.vocabulary.name.de) == ("farben", "Töne")
+    assert view.fingerprint == view.vocabulary.fingerprint != old
+    with pytest.raises(VocabularyChangedError):
+        save()
+
+
+def test_a_used_vocabulary_stays(metadata: MetadataService, colours: int) -> None:
+    set_id = metadata.create(fields(CHOICE), "S", "", ANNA)
+    with pytest.raises(InUseError) as caught:
+        metadata.remove_vocabulary(colours)
+    assert caught.value.names == ["S"]
+    metadata.remove(set_id)
+    metadata.remove_vocabulary(colours)
+    assert metadata.list_vocabularies() == []
+
+
+def test_a_vocabulary_file_comes_back_equal(metadata: MetadataService, colours: int) -> None:
+    content = metadata.export_vocabulary(colours)
+    copy = metadata.get_vocabulary(metadata.import_vocabulary("x.json", content)).vocabulary
+    first = metadata.get_vocabulary(colours).vocabulary
+    assert (copy.name, copy.entries, copy.key) == (first.name, first.entries, "farben_2")
+    other = metadata.get_vocabulary(metadata.copy_vocabulary(colours, Label(de="Neu"))).vocabulary
+    assert (other.key, other.entries) == ("neu", first.entries)
+
+
+def test_a_table_becomes_a_vocabulary_with_the_name_of_the_file(metadata: MetadataService) -> None:
+    content = b"value;label_de;label_en;synonyms\nr;Rot;Red;Rouge\nb;Blau;;\n"
+    view = metadata.get_vocabulary(metadata.import_vocabulary("Farben.csv", content))
+    assert view.vocabulary.name == Label(de="Farben")
+    assert list(view.vocabulary.entries) == COLOURS
+
+
+@pytest.mark.parametrize(
+    ("name", "content"),
+    [
+        ("a.csv", "Synonyme,Englisch,Deutsch,Wert\nRouge,Red,Rot,r\n,,Blau,b\n"),
+        ("a.csv", "r,Rot,Red,Rouge\nb,Blau,,\n"),
+        ("a.json", json.dumps([one.model_dump() for one in COLOURS])),
+    ],
+)
+def test_entries_are_read_from_lists_of_many_kinds(name: str, content: str) -> None:
+    assert read_entries(name, content.encode()) == COLOURS
+
+
+@pytest.mark.parametrize(
+    ("name", "content"), [("a.csv", "Rot\nBlau\n"), ("a.json", '["Rot", "Blau"]')]
+)
+def test_a_list_of_words_is_enough(name: str, content: str) -> None:
+    words = [Entry(value=one, label=Label(de=one)) for one in ("Rot", "Blau")]
+    assert read_entries(name, content.encode()) == words
+
+
+def test_an_unusable_list_is_said(metadata: MetadataService, database: Database) -> None:
+    def load(name: str, content: bytes) -> Callable[[], object]:
+        return lambda: metadata.import_vocabulary(name, content)
+
+    assert file_code(load("a.json", b"{}")) == "unknown_format"
+    assert file_code(load("a.json", b"3")) == "unknown_format"
+    assert file_code(load("a.json", b"{")) == "unreadable"
+    assert file_code(load("a.pdf", b"%PDF")) == "unknown_format"
+    assert file_code(load("a.csv", b"x" * (MAX_FILE + 1))) == "too_large"
+    long = "\n".join(f"w{number}" for number in range(100_000)).encode()
+    assert codes(load("a.csv", long)) == {("entries", "too_many")}
+    assert codes(load("a.json", b'["a", "a"]')) == {("entries.1.value", "twice")}
+    assert count(database, VocabularyRow) == 0
+
+
+# The package
+
+
+def test_the_templates_are_there_and_read_only(metadata: MetadataService) -> None:
+    metadata.create(fields(), "Aaa", "", ANNA)
+    metadata.sync_builtin()
+    views = metadata.list_sets()
+    assert [one.builtin_key for one in views] == [*TEMPLATES, None]
+    assert metadata.get_set(None).builtin_key == "page_data"
+    template = views[0]
+    with pytest.raises(BuiltinError):
+        metadata.save(template.id, fields(), "S", "", expected_version=1)
+    with pytest.raises(BuiltinError):
+        metadata.remove(template.id)
+    listed = metadata.list_vocabularies()[0]
+    assert listed.builtin
+    with pytest.raises(BuiltinError):
+        metadata.remove_vocabulary(listed.id)
+    with pytest.raises(BuiltinError):
+        metadata.save_vocabulary(
+            listed.id, Label(de="V"), [], closed=True, expected_fingerprint=listed.fingerprint
+        )
+
+
+def test_the_sources_without_a_set_use_the_first_template(
+    metadata: MetadataService, database: Database, clock: Clock
+) -> None:
+    metadata.sync_builtin()
+    draft = SourceDraft("website", name="Quelle", start_url="https://a.example")
+    SourceService(database, clock).create(draft, ANNA)
+    assert [list(one.used_by) for one in metadata.list_sets()] == [["Quelle"], [], []]
+
+
+def test_a_second_start_changes_nothing(metadata: MetadataService, clock: Clock) -> None:
+    metadata.sync_builtin()
+    before = metadata.list_sets(), metadata.list_vocabularies()
+    clock.advance(days=1)
+    metadata.sync_builtin()
+    assert (metadata.list_sets(), metadata.list_vocabularies()) == before
+
+
+def test_a_new_package_keeps_the_ids(
+    metadata: MetadataService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    metadata.sync_builtin()
+    old = {one.builtin_key: one for one in metadata.list_sets()}
+    listed = {one.vocabulary.key: one for one in metadata.list_vocabularies()}
+    mine = metadata.create(fields(), "Neuer Name", "", ANNA)
+
+    sets, vocabularies = module._package()
+    subjects = vocabularies["wlo:taxonid"]
+    fewer = subjects.model_copy(update={"entries": subjects.entries[1:]})
+    package = (
+        {"page_data": ("Neuer Name", fields(TEXT).dump()), "wlo_base": sets["wlo_base"]},
+        {key: one for key, one in vocabularies.items() if key != "wlo:price"}
+        | {"wlo:taxonid": fewer},
+    )
+    monkeypatch.setattr(module, "_package", lambda: package)
+    metadata.sync_builtin()
+
+    page = metadata.get_set(old["page_data"].id)
+    assert (page.name, page.version, page.definition) == ("Neuer Name", 2, fields(TEXT))
+    assert metadata.get_set(old["wlo_base"].id) == old["wlo_base"]
+    assert metadata.get_set(old["wlo_full"].id).builtin_key is None  # now of the users
+    assert metadata.get_set(mine).name == "Neuer Name (2)"
+    changed = metadata.get_vocabulary(listed["wlo:taxonid"].id)
+    assert changed.vocabulary == fewer
+    assert changed.fingerprint == fewer.fingerprint
+    assert not metadata.get_vocabulary(listed["wlo:price"].id).builtin
+
+
+def test_no_log_line_has_a_name(
+    metadata: MetadataService, capsys: pytest.CaptureFixture[str]
+) -> None:
+    set_id = metadata.create(fields(TEXT), "Geheim", "", ANNA)
+    metadata.save(set_id, fields(), "Geheim", "", expected_version=1)
+    metadata.remove(set_id)
+    metadata.remove_vocabulary(metadata.create_vocabulary(Label(de="Geheim")))
+    printed = capsys.readouterr().out
+    assert "metadata_set_created" in printed
+    assert "Geheim" not in printed

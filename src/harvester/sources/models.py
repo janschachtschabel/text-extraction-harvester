@@ -40,6 +40,14 @@ class Source(Base):
     updated_at: Mapped[datetime] = mapped_column(UtcDateTime)
     # When its removal began. It goes on from there after a crash; nothing else begins any more.
     removing_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
+    # None: the template "Nur Seitendaten" (`metadata.service.DEFAULT_SET`).
+    metadata_set_id: Mapped[int | None] = mapped_column(ForeignKey("metadata_sets.id"))
+    extension: Mapped[str | None] = mapped_column(String)  # the key of one, for all pages
+    # By the keys of fields: a value for all pages, and `workers.client.Selector` as JSON.
+    fixed_values: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, server_default="{}")
+    selectors: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, server_default="{}")
+    # The column of an uploaded file to the key of the field that it fills.
+    import_map: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, server_default="{}")
 
 
 class Page(Base):

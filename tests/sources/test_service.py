@@ -12,6 +12,9 @@ from sqlalchemy import select, update
 
 from conftest import Clock, in_parallel
 from harvester.db import Database
+from harvester.metadata.definition import parse_definition
+from harvester.metadata.errors import ExtensionNotFoundError, SetNotFoundError
+from harvester.metadata.service import MetadataService
 from harvester.queue.models import Run, Task
 from harvester.queue.store import QueueStore
 from harvester.records.models import Record
@@ -30,8 +33,10 @@ from harvester.sources.service import (
     FoundPage,
     PageFilter,
     SourceDraft,
+    SourceMetadata,
     SourceService,
 )
+from harvester.workers.client import Selector
 from sourcing import add_users
 
 SITE = "https://example.org"
@@ -936,3 +941,49 @@ def test_a_page_has_the_title_that_was_read(
         (page,) = sources.pages(site, PageFilter(text=text)).items
         assert page.title == "Brüche kürzen"
     assert sources.pages(site, PageFilter(text="mehr")).items == []
+
+
+# Metadata
+
+
+def test_a_source_says_which_metadata_it_gets(
+    sources: SourceService, database: Database, clock: Clock, site: int
+) -> None:
+    extension = {"key": "e", "label": {"de": "E"}, "by_llm": False}
+    definition = parse_definition({"extensions": [extension]})
+    set_id = MetadataService(database, clock).create(definition, "S", "", BEN)
+    view = sources.get(site)
+    assert (view.metadata_set_id, view.extension) == (None, None)
+    assert not (view.fixed_values)
+    assert not (view.selectors)
+    assert not (view.import_map)
+
+    metadata = SourceMetadata(
+        set_id, "e", {"a": ["x"]}, {"b": Selector(css="h1", attr="id")}, {"Spalte": "c"}
+    )
+    sources.change_metadata(site, metadata, BEN)
+    view = sources.get(site)
+    assert (view.metadata_set_id, view.extension) == (set_id, "e")
+    assert view.fixed_values == {"a": ["x"]}
+    assert view.selectors == {"b": {"css": "h1", "attr": "id", "all": False}}
+    assert view.import_map == {"Spalte": "c"}
+
+    with pytest.raises(SetNotFoundError):
+        sources.change_metadata(site, SourceMetadata(99), BEN)
+    for wrong in (SourceMetadata(set_id, "f"), SourceMetadata(None, "e")):
+        with pytest.raises(ExtensionNotFoundError):
+            sources.change_metadata(site, wrong, BEN)
+    assert sources.get(site) == view
+
+
+def test_the_metadata_of_a_source_have_the_rights_of_its_settings(
+    sources: SourceService, site: int
+) -> None:
+    sources.update(site, replace(WEBSITE, contract=True, contract_note="Mail"), ANNA)
+    with pytest.raises(AdminNeededError):
+        sources.change_metadata(site, SourceMetadata(), BEN)
+    sources.change_metadata(site, SourceMetadata(), ANNA)
+    with sources._changing(site, ANNA, removing=True), pytest.raises(SourceBusyError):
+        sources.change_metadata(site, SourceMetadata(), ANNA)
+    with pytest.raises(SourceNotFoundError):
+        sources.change_metadata(99, SourceMetadata(), ANNA)
