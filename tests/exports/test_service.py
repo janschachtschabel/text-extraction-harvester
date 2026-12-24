@@ -22,13 +22,16 @@ from harvester.db import Database
 from harvester.exports import service as module
 from harvester.exports.service import ExportNotFoundError, ExportService, ExportView
 from harvester.exports.writers import ExportOptions
+from harvester.metadata.definition import parse_definition
+from harvester.metadata.runner import MetadataRunner
+from harvester.metadata.service import MetadataService
 from harvester.queue.models import Run, Task
 from harvester.records.models import RecordText
 from harvester.records.service import store_result
 from harvester.secrets import SecretBox
 from harvester.settings import Settings
 from harvester.sources.errors import SourceNotFoundError
-from harvester.sources.service import FoundPage, SourceDraft, SourceService
+from harvester.sources.service import FoundPage, SourceDraft, SourceMetadata, SourceService
 from processes import environment, running
 from queue_tools import bad, good
 from sourcing import add_users, insert_records
@@ -40,6 +43,7 @@ type MakeExports = Callable[[], ExportService]
 @pytest.fixture
 def sources(database: Database, clock: Clock) -> SourceService:
     add_users(database)
+    MetadataService(database, clock).sync_builtin()
     return SourceService(database, clock)
 
 
@@ -179,6 +183,64 @@ def test_every_format(source_id: int, exports: ExportService) -> None:
         assert [row["import.Fach"] for row in csv.DictReader(f)] == ["F1", "F2", "F3", "F4"]
     with zipfile.ZipFile(built(exports, source_id, "zip")) as archive:
         assert len(archive.namelist()) == 5
+
+
+def test_the_metadata(
+    database: Database, clock: Clock, sources: SourceService, source_id: int, exports: ExportService
+) -> None:
+    """With the fields of the source's set, and others that a record still has."""
+
+    def field(key: str, **more: Any) -> dict[str, Any]:
+        return {"key": key, "label": {"de": "Feld"}, "type": "text"} | more
+
+    metadata = MetadataService(database, clock)
+    metadata.import_vocabulary("k.csv", b"a\nb")
+    kind = field("kind", type="vocabulary", vocabulary="k")
+    more = [
+        {
+            "key": one,
+            "label": {"de": one},
+            "type_value": one,
+            "fields": [field(f"of {one}"[3:] * 2)],
+        }
+        for one in "ab"
+    ]
+    first = parse_definition(
+        {"fields": [field("old"), kind], "type_field": "kind"} | {"extensions": more}
+    )
+    set_id = metadata.create(first, "Set", "", 1)
+    fixed = {"old": "O", "new": "N", "aa": "A", "bb": "B"}
+    settings = SourceMetadata(set_id, import_map={"Fach": "kind"}, fixed_values=fixed)
+    sources.change_metadata(source_id, settings, 1)
+    runner = MetadataRunner(database, metadata, clock)
+
+    document = json.loads(built(exports, source_id).read_bytes())
+    assert document["set"] == "Set v1"
+    assert (document["records"][0]["metadata_set"], document["records"][0]["metadata"]) == (
+        None,
+        {},
+    )
+    runner._compute_some()
+    second = first.model_copy(
+        update={"fields": (parse_definition({"fields": [field("new")]}).fields[0], first.fields[1])}
+    )
+    metadata.save(set_id, second, "Set", "", expected_version=1)
+    pages = [FoundPage(f"{SITE}{n}", "file", extra={"Fach": "a"}) for n in range(1, 3)]
+    sources.replace_list(source_id, pages, 1)
+    runner._compute_some()
+
+    document = json.loads(built(exports, source_id, only="all").read_bytes())
+    assert document["set"] == "Set v2"
+    records = document["records"]
+    assert [one["metadata_set"] for one in records] == ["Set v2", "Set v2", "Set v1", "Set v1"]
+    assert records[0]["metadata"] == {"new": "N", "kind": "a", "aa": "A"}
+    assert records[0]["labels"] == {"kind": "a"}
+    assert records[0]["origins"]["kind"] == {"origin": "import", "detail": "Fach"}
+    assert records[3]["metadata"] == {"old": "O"}
+    with built(exports, source_id, "csv", only="all").open(newline="", encoding="utf-8-sig") as f:
+        header = next(csv.reader(f, delimiter=";"))
+    names = [name.removesuffix("__origin") for name in header if name.endswith("__origin")]
+    assert names == ["new", "kind", "aa", "old"]  # `bb` is of a type that no page has
 
 
 def test_a_name_without_letters(

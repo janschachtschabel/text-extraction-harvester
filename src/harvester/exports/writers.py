@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, BinaryIO, Final, Literal
 
+from harvester.metadata.engine import Value
 from harvester.records.service import PAGE_FIELDS, PageFields
 
 _BETWEEN: Final = " | "  # the entries of a list in one cell
@@ -30,16 +31,23 @@ class ExportOptions:
     content: bool = True  # with the texts
     separator: Literal[";", ","] = ";"  # of a CSV file
     only: Literal["all", "selected"] = "selected"
+    # What a CSV file has for a value of a vocabulary. JSON has both.
+    vocabulary: Literal["labels", "values"] = "labels"
+    language: Literal["de", "en"] = "de"  # of the labels
+    origins: bool = True  # with where each value comes from
 
 
 @dataclass(frozen=True)
 class ExportHead:
-    """What is known before the first record. ``columns``: those of the uploaded files."""
+    """What is known before the first record. ``fields``: the keys of the metadata, ``columns``:
+    those of the uploaded files."""
 
     source: str
     run: int | None  # the newest one
+    set: str  # the metadata set of the source, with its version
     exported_at: datetime
     count: int
+    fields: Sequence[str]
     columns: Sequence[str]
 
 
@@ -60,20 +68,30 @@ class ExportRecord:
     content: str
     language: str | None
     word_count: int
+    metadata_set: str | None  # that the metadata were computed with, if any
+    metadata: Mapping[str, Value]
     page: PageFields
     imported: Mapping[str, str]
 
 
-_OWN: Final = tuple(ExportRecord.__dataclass_fields__)[:-2]  # without `page` and `imported`
+_OWN: Final = tuple(ExportRecord.__dataclass_fields__)[:-3]  # up to `metadata`
 
 
 def _own_fields(options: ExportOptions) -> list[str]:
     return [name for name in _OWN if options.content or name != "content"]
 
 
-def _as_dict(record: ExportRecord, fields: Iterable[str]) -> dict[str, Any]:
-    own = {name: getattr(record, name) for name in fields}
-    return own | {"page": record.page, "import": record.imported}
+def _as_dict(record: ExportRecord, fields: Iterable[str], options: ExportOptions) -> dict[str, Any]:
+    entry = {name: getattr(record, name) for name in fields}
+    values = {key: one for key, one in record.metadata.items() if one.value is not None}
+    entry["metadata"] = {key: one.value for key, one in values.items()}
+    if options.origins:
+        entry["origins"] = {
+            key: {"origin": one.origin} | ({"detail": one.detail} if one.detail else {})
+            for key, one in values.items()
+        }
+    entry["labels"] = {key: one.shown(options.language) for key, one in values.items() if one.label}
+    return entry | {"page": record.page, "import": record.imported}
 
 
 def _json(value: object) -> bytes:
@@ -87,7 +105,7 @@ def _write_document(
     records: Iterable[dict[str, Any]], head: ExportHead, target: BinaryIO | gzip.GzipFile
 ) -> None:
     exported_at = f"{head.exported_at:%Y-%m-%dT%H:%M:%SZ}"
-    start = {"source": head.source, "run": head.run, "exported_at": exported_at}
+    start = {"source": head.source, "run": head.run, "set": head.set, "exported_at": exported_at}
     target.write(_json(start | {"count": head.count})[:-1] + b', "records": [')
     for number, record in enumerate(records):
         target.write((b",\n" if number else b"\n") + _json(record))
@@ -98,7 +116,7 @@ def write_json(
     records: Iterable[ExportRecord], head: ExportHead, target: BinaryIO, options: ExportOptions
 ) -> None:
     fields = _own_fields(options)
-    _write_document((_as_dict(record, fields) for record in records), head, target)
+    _write_document((_as_dict(record, fields, options) for record in records), head, target)
 
 
 def write_jsonl(
@@ -106,7 +124,7 @@ def write_jsonl(
 ) -> None:
     fields = _own_fields(options)
     for record in records:
-        target.write(_json(_as_dict(record, fields)) + b"\n")
+        target.write(_json(_as_dict(record, fields, options)) + b"\n")
 
 
 def write_csv(
@@ -116,21 +134,47 @@ def write_csv(
     text = codecs.getwriter("utf-8-sig")(target, "replace")
     table = csv.writer(text, delimiter=options.separator, lineterminator="\r\n")
     fields = _own_fields(options)
-    table.writerow(
-        fields
-        + [f"page.{name}" for name in PAGE_FIELDS]
-        + [f"import.{column}" for column in head.columns]
-    )
+    # The fields have names of the users, so these give way: first to ours, then to each other.
+    after = [f"page.{name}" for name in PAGE_FIELDS] + [f"import.{one}" for one in head.columns]
+    taken = {*fields, *after}
+    names = [_free(key, taken) for key in head.fields]
+    if options.origins:
+        origins = [_free(f"{name}__origin", taken) for name in names]
+        names = [name for pair in zip(names, origins, strict=True) for name in pair]
+    table.writerow([_cell(name) for name in fields + names + after])
     for record in records:
         values = [getattr(record, name) for name in fields]
+        for key in head.fields:
+            one = record.metadata.get(key)
+            shown = one and (
+                one.shown(options.language) if options.vocabulary == "labels" else one.value
+            )
+            values.append(shown)
+            if options.origins:
+                values.append(one and one.origin)
         values += [record.page[name] for name in PAGE_FIELDS]
         values += [record.imported.get(column) for column in head.columns]
         table.writerow([_cell(value) for value in values])
 
 
-def _cell(value: str | int | list[str] | None) -> str | int | None:
+def _free(name: str, taken: set[str]) -> str:
+    """The name, or with a number if another column has it already."""
+    first, number = name, 2
+    while name in taken:
+        name, number = f"{first}_{number}", number + 1
+    taken.add(name)
+    return name
+
+
+def _cell(value: Any) -> str | int | float | None:
+    if isinstance(value, dict) or (
+        isinstance(value, list) and value and isinstance(value[0], dict)
+    ):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, bool):
+        return "true" if value else "false"
     if isinstance(value, list):
-        value = _BETWEEN.join(value)
+        value = _BETWEEN.join(map(str, value))
     return f"'{value}" if isinstance(value, str) and value.startswith(_FORMULA) else value
 
 
@@ -157,7 +201,7 @@ def _with_files(
     """The metadata of each record, once its text is in the archive."""
     fields = _own_fields(ExportOptions(content=False))
     for number, record in enumerate(records, 1):
-        entry = _as_dict(record, fields)
+        entry = _as_dict(record, fields, options)
         if options.content:
             name = "-".join(filter(None, (f"{number:04d}", slug(record.title or ""))))
             ending = "md" if record.content_format == "markdown" else "txt"

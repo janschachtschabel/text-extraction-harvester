@@ -1,17 +1,28 @@
 """What becomes of a result, and the records as users see them."""
 
 import asyncio
+from collections.abc import Callable
 from typing import Any
 
 import pytest
 from sqlalchemy import delete, select, update
 
 from conftest import Clock
+from harvester.accounts.models import User
 from harvester.app import create_public_app
 from harvester.db import Database
+from harvester.metadata.definition import parse_definition
+from harvester.metadata.engine import Value
+from harvester.metadata.errors import FieldNotFoundError, MetadataValueError
+from harvester.metadata.models import ManualValue
+from harvester.metadata.runner import MetadataRunner
+from harvester.metadata.service import MetadataService
 from harvester.queue.models import Run, Task
 from harvester.records.models import Record, RecordText
 from harvester.records.service import (
+    FieldView,
+    ManualView,
+    MetadataView,
     RecordCounts,
     RecordFilter,
     RecordNotFoundError,
@@ -22,12 +33,32 @@ from harvester.records.service import (
 from harvester.secrets import SecretBox
 from harvester.settings import Settings
 from harvester.sources.models import Page
-from harvester.sources.service import FoundPage, SourceDraft, SourceService
+from harvester.sources.service import FoundPage, SourceDraft, SourceMetadata, SourceService
 from harvester.workers.client import PageError, PageResult
 from queue_tools import Harness, bad, good, page_data
 from sourcing import add_users
 
 SITE = "https://example.org/"
+LABEL = {"de": "Feld"}
+FIELDS: dict[str, Any] = {
+    "fields": [
+        {"key": "t", "label": LABEL, "type": "text", "page_sources": ["title"], "max_length": 9},
+        {"key": "n", "label": LABEL, "type": "integer"},
+        {"key": "p", "label": LABEL, "type": "text", "pattern": "[a-z]+"},
+        {"key": "l", "label": LABEL, "type": "vocabulary", "vocabulary": "levels"},
+        {
+            **{"key": "m", "label": LABEL, "type": "vocabulary", "vocabulary": "levels"},
+            **{"multiple": True, "page_sources": ["keywords"]},
+        },
+    ],
+    "type_field": "l",
+    "extensions": [
+        {
+            **{"key": "e", "label": LABEL, "type_value": "s"},
+            "fields": [{"key": "o", "label": LABEL, "type": "text"}],
+        }
+    ],
+}
 
 
 @pytest.fixture
@@ -42,8 +73,20 @@ def source_id(database: Database, clock: Clock) -> int:
 
 
 @pytest.fixture
-def records(database: Database) -> RecordService:
-    return RecordService(database)
+def metadata(database: Database, clock: Clock, source_id: int) -> MetadataService:
+    """With the set "S", which the source uses; its fields are those of `FIELDS`."""
+    service = MetadataService(database, clock)
+    service.sync_builtin()
+    service.import_vocabulary("levels.csv", "value;de;en\nü;Übung;Exercise\ns;Spiel;Game".encode())
+    set_id = service.create(parse_definition(FIELDS), "S", "", 1)
+    settings = SourceMetadata(set_id, fixed_values={"n": "3", "l": "Spiel", "o": "x"})
+    SourceService(database, clock).change_metadata(source_id, settings, 1)
+    return service
+
+
+@pytest.fixture
+def records(database: Database, metadata: MetadataService, clock: Clock) -> RecordService:
+    return RecordService(database, metadata, clock)
 
 
 def read(**changes: Any) -> PageResult:
@@ -281,7 +324,8 @@ def test_the_queue_stores_what_it_reads(
 
     asyncio.run(work())
     assert harness.counts(run_id) == {"done": 3}
-    assert RecordService(database).counts(source_id).total == 3
+    with database.read() as session:
+        assert len(session.scalars(select(Record)).all()) == 3
 
 
 def test_the_app_stores_results(database: Database, secrets: SecretBox) -> None:
@@ -376,7 +420,7 @@ def test_the_counts(
     store(database, clock, bad(), 3)
 
     assert records.counts(source_id) == RecordCounts(
-        total=3, new=1, changed=1, unchanged=1, partial=1, outdated=1
+        total=3, new=1, changed=1, unchanged=1, partial=1, outdated=1, due=3
     )
 
 
@@ -413,3 +457,214 @@ def test_strange_page_data_is_left_out() -> None:
 
     assert fields["authors"] == ["A"]
     assert [value for name, value in fields.items() if name != "authors" and value] == []
+
+
+# Metadata
+
+
+@pytest.fixture
+def compute(database: Database, metadata: MetadataService, clock: Clock) -> Callable[[], None]:
+    runner = MetadataRunner(database, metadata, clock)
+
+    def work() -> None:
+        while runner._compute_some():
+            pass
+
+    return work
+
+
+def shown(records: RecordService, key: str, record_id: int = 1) -> FieldView:
+    fields = records.get(record_id).metadata.fields
+    return next(one for one in fields if one.field.key == key)
+
+
+def test_a_correction_and_its_end(
+    database: Database,
+    clock: Clock,
+    records: RecordService,
+    compute: Callable[[], None],
+) -> None:
+    store(database, clock, read(metadata={"title": "Page"}))
+    compute()
+    computed = Value("Page", None, "page", "title")
+    assert shown(records, "t") == FieldView(shown(records, "t").field, computed, None, None)
+
+    records.set_manual(1, "t", " Mine ", 2)
+    mine = shown(records, "t")
+    assert mine.value == Value("Mine", None, "manual", None, computed=computed)
+    assert mine.manual == ManualView("Mine", 2, clock())
+    records.set_manual(1, "t", "Again", 1)
+    assert shown(records, "t").value == Value("Again", None, "manual", None, computed=computed)
+
+    store(database, clock, read(metadata={"title": "New"}))  # an update leaves it alone
+    compute()
+    now = shown(records, "t").value
+    assert now == Value("Again", None, "manual", None, Value("New", None, "page", "title"))
+
+    records.set_manual(1, "t", "", 1)  # nothing, and on purpose
+    emptied = shown(records, "t")
+    assert emptied.manual == ManualView(None, 1, clock())
+    assert emptied.value is not None
+    assert emptied.value.value is None
+    for _ in range(2):
+        records.clear_manual(1, "t")
+        assert shown(records, "t").value == Value("New", None, "page", "title")
+        assert shown(records, "t").manual is None
+    assert not records.get(1).metadata.due
+
+
+@pytest.mark.parametrize(
+    ("key", "raw", "problem", "left"),
+    [
+        ("t", "x" * 10, "too_long", "x" * 10),
+        ("n", "drei", "invalid", "drei"),
+        ("p", "A1", "wrong_form", "A1"),
+        ("l", "Tafel", "not_in_list", "Tafel"),
+        ("m", ["Spiel", "Tafel"], "not_in_list", "Tafel"),
+    ],
+)
+def test_a_wrong_input_changes_nothing(
+    database: Database,
+    clock: Clock,
+    records: RecordService,
+    compute: Callable[[], None],
+    key: str,
+    raw: Any,
+    problem: str,
+    left: str,
+) -> None:
+    store(database, clock, read())
+    compute()
+    records.set_manual(1, "p", "a", 1)
+    before = records.get(1)
+    with pytest.raises(MetadataValueError) as caught:
+        records.set_manual(1, key, raw, 1)
+    assert (caught.value.problem, caught.value.left) == (problem, left)
+    assert records.get(1) == before
+    with pytest.raises(FieldNotFoundError):
+        records.set_manual(1, "unknown", "x", 1)
+    with pytest.raises(RecordNotFoundError):
+        records.set_manual(9, key, raw, 1)
+    with pytest.raises(RecordNotFoundError):
+        records.clear_manual(9, key)
+
+
+def test_another_type_of_content_brings_other_fields(
+    database: Database, clock: Clock, records: RecordService, compute: Callable[[], None]
+) -> None:
+    store(database, clock, read())
+    compute()
+    assert shown(records, "o").value == Value("x", None, "fixed", None)
+    records.set_manual(1, "l", "Exercise", 1)
+    assert records.get(1).metadata.due
+    compute()
+    view = records.get(1).metadata
+    assert (view.due, "o" in [one.field.key for one in view.fields]) == (False, False)
+    records.clear_manual(1, "l")
+    compute()
+    assert shown(records, "o").value is not None
+
+
+def test_a_note_survives_a_correction(
+    database: Database, clock: Clock, records: RecordService, compute: Callable[[], None]
+) -> None:
+    store(database, clock, read(metadata={"keywords": ["Tafel"]}))
+    compute()
+    assert shown(records, "m").note == "Tafel"
+    records.set_manual(1, "m", "Game", 1)
+    assert shown(records, "m").value == Value(
+        ["s"], [{"de": "Spiel", "en": "Game"}], "manual", None
+    )
+    records.clear_manual(1, "m")
+    assert (shown(records, "m").value, shown(records, "m").note) == (None, "Tafel")
+
+
+def test_corrections_outlive_the_field(
+    database: Database,
+    clock: Clock,
+    source_id: int,
+    metadata: MetadataService,
+    records: RecordService,
+    compute: Callable[[], None],
+) -> None:
+    store(database, clock, read())
+    compute()
+    records.set_manual(1, "t", "mine", 1)
+    runner = MetadataRunner(database, metadata, clock)
+
+    def change(*fields: dict[str, Any]) -> MetadataView:
+        known = next(one for one in metadata.list_sets() if one.name == "S")
+        definition = parse_definition({"fields": list(fields)})
+        metadata.save(known.id, definition, "S", "", expected_version=known.version)
+        runner.recompute(source_id)
+        compute()
+        return records.get(1).metadata
+
+    title, number = FIELDS["fields"][:2]
+    removed = change(number)
+    assert [one.field.key for one in removed.fields] == ["n"]
+    assert removed.kept == {"t": ManualView("mine", 1, clock())}
+
+    changed = change(title | {"type": "integer", "max_length": None}).fields[0]
+    assert changed.value == Value(None, None, "manual", None)
+    assert (changed.note, changed.manual) == ("mine", ManualView("mine", 1, clock()))
+    assert records.records(source_id, RecordFilter(missing="t")).total == 1
+
+    back = change(title)
+    assert back.fields[0].value == Value(
+        "mine", None, "manual", None, Value("Title", None, "page", "title")
+    )
+    assert (back.fields[0].note, back.kept) == (None, {})
+
+    change(title | {"type": "integer", "max_length": None})
+    records.clear_manual(1, "t")
+    cleared = records.get(1).metadata.fields[0]
+    assert (cleared.value, cleared.note, cleared.manual) == (None, None, None)
+
+
+def test_who_corrected_may_go(
+    database: Database, clock: Clock, records: RecordService, compute: Callable[[], None]
+) -> None:
+    store(database, clock, read())
+    records.set_manual(1, "t", "early", 2)  # before anything was computed
+    assert shown(records, "t").value == Value("early", None, "manual", None)
+    compute()
+    with database.write() as session:
+        session.execute(delete(User).where(User.id == 2))
+    manual = shown(records, "t").manual
+    assert manual is not None
+    assert (manual.value, manual.by) == ("early", None)
+    with database.write() as session:
+        session.execute(delete(Record))
+        assert session.scalars(select(ManualValue)).all() == []
+
+
+def test_the_filters_of_the_metadata(
+    database: Database,
+    clock: Clock,
+    source_id: int,
+    records: RecordService,
+    compute: Callable[[], None],
+) -> None:
+    store(database, clock, read(metadata={"title": "One", "keywords": ["Übung", "Spiel"]}), 1)
+    store(database, clock, read(title="Much too long", metadata={"keywords": ["Spiel"]}), 2)
+    compute()
+    records.set_manual(2, "n", "5", 1)
+    records.set_manual(1, "l", "", 1)
+    store(database, clock, read(), 3)  # not computed yet
+
+    def found(**filter: Any) -> list[int]:
+        return [one.page_id for one in records.records(source_id, RecordFilter(**filter)).items]
+
+    assert found(missing="t") == [2, 3]
+    assert found(missing="l") == [1, 3]
+    assert found(missing="n") == [3]
+    assert found(missing="gone") == found(missing='"') == [1, 2, 3]
+    assert found(origin="manual") == [1, 2]
+    assert found(origin="page") == [1, 2]
+    assert found(origin="selector") == []
+    assert found(field_value=("m", "ü")) == [1]
+    assert found(field_value=("m", "s")) == [1, 2]
+    assert found(field_value=("l", "s")) == [2]
+    assert found(field_value=("t", "ne")) == found(field_value=('"', "s")) == []
+    assert found(missing="t", origin="page", field_value=("m", "s")) == [2]

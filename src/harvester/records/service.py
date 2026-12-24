@@ -5,19 +5,36 @@ All methods use the database and block, so async code calls them in a thread.
 
 import hashlib
 import json
+import re
 from collections import Counter
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final, Literal
 
-from sqlalchemy import ColumnElement, func, insert, or_, select, update
+from sqlalchemy import (
+    ColumnElement,
+    and_,
+    exists,
+    false,
+    func,
+    insert,
+    or_,
+    select,
+    update,
+)
 from sqlalchemy.orm import Session
 
 from harvester.db import Database, contains
+from harvester.metadata.definition import KEY, FieldDef
+from harvester.metadata.engine import Value, ValueOrigin, corrected, extension_of
+from harvester.metadata.errors import FieldNotFoundError, MetadataValueError, ValueProblem
+from harvester.metadata.models import ManualValue, MetadataSet, RecordMetadata, mark_due
+from harvester.metadata.service import MetadataService, Recipe, Tools
 from harvester.queue.models import Run, Task
 from harvester.records.models import Record, RecordText
-from harvester.sources.models import Page
+from harvester.sources.errors import SourceNotFoundError
+from harvester.sources.models import Page, Source
 from harvester.workers.client import PageResult
 
 type RecordStatus = Literal["new", "changed", "unchanged"]
@@ -76,8 +93,15 @@ def _store(session: Session, page: Page, run_id: int, result: PageResult, now: d
     page_data = data.metadata or {}
     content_hash = _hash(content, data.title, page_data)
     known = session.execute(
-        select(Record.id, Record.content_hash).where(Record.page_id == page.id)
+        select(
+            *(Record.id, Record.content_hash, Record.final_url),
+            *(Record.page_data, Record.selected_values),
+        ).where(Record.page_id == page.id)
     ).one_or_none()
+    options = session.scalars(select(Run.options).where(Run.id == run_id)).one()
+    found = data.structured.values if data.structured else {}
+    # Also what was not found, since that tells which selectors the page was read with.
+    selected = {key: found.get(name) for name, key in options.get("selector_keys", {}).items()}
     # What may differ without a change that counts is stored fresh each time.
     values: dict[str, Any] = {
         "run_id": run_id,
@@ -87,13 +111,13 @@ def _store(session: Session, page: Page, run_id: int, result: PageResult, now: d
         "mode_used": data.mode_used,
         "warnings": list(data.warnings),
         "page_data": page_data,
+        "selected_values": selected,
         "last_checked_at": now,
     }
     is_same = known is not None and known.content_hash == content_hash
     if is_same:
         values["status"] = "unchanged"
     else:
-        options = session.scalars(select(Run.options).where(Run.id == run_id)).one()
         values |= {
             "status": "new" if known is None else "changed",
             "language": data.language,
@@ -109,6 +133,7 @@ def _store(session: Session, page: Page, run_id: int, result: PageResult, now: d
             insert(Record).values(values | first).returning(Record.id)
         ).one()
         session.execute(insert(RecordText).values(record_id=record_id, content=content))
+        session.execute(insert(RecordMetadata).values(record_id=record_id, state="due"))
         return
     changes = [update(Record).where(Record.id == known.id).values(values)]
     if not is_same:
@@ -116,6 +141,9 @@ def _store(session: Session, page: Page, run_id: int, result: PageResult, now: d
         changes.append(text.values(content=content))
     for change in changes:
         session.execute(change, execution_options={"synchronize_session": False})
+    before = (known.final_url, known.page_data, known.selected_values)
+    if not is_same or before != (data.final_url, page_data, selected):
+        mark_due(session, select(Record.id).where(Record.id == known.id))
 
 
 def _hash(content: str, title: str | None, page_data: Mapping[str, Any]) -> str:
@@ -137,6 +165,42 @@ class RecordFilter:
     text: str | None = None  # somewhere in the address or the title
     status: RecordStatus | None = None
     state: RecordState | None = None
+    missing: str | None = None  # the key of a field without a value
+    origin: ValueOrigin | None = None  # of at least one value
+    field_value: tuple[str, str] | None = None  # the key of a field, and one of its values
+
+
+@dataclass(frozen=True)
+class ManualView:
+    """What a user has set; ``value`` None: the field stays empty."""
+
+    value: Any
+    by: int | None
+    at: datetime
+
+
+@dataclass(frozen=True)
+class FieldView:
+    """A field of a record. If ``manual`` is there with a value, but ``value.value`` is None, the
+    field has changed since and the user's value does not fit it any more."""
+
+    field: FieldDef
+    value: Value | None
+    note: str | None  # what stood somewhere and was left out
+    manual: ManualView | None
+
+
+@dataclass(frozen=True)
+class MetadataView:
+    """The metadata of a record, with the fields of the set as they were computed."""
+
+    set_name: str
+    set_version: int
+    due: bool  # they will be computed in a moment
+    stale: bool  # the source would give others now
+    computed_at: datetime | None  # None: never yet, so there are only fields
+    fields: Sequence[FieldView]
+    kept: Mapping[str, ManualView]  # by key; what users have set for fields that are not there
 
 
 @dataclass(frozen=True)
@@ -172,6 +236,7 @@ class RecordView(RecordRow):
     page: PageFields
     imported: Mapping[str, str]  # the columns of an uploaded file
     content: str
+    metadata: MetadataView
 
 
 @dataclass(frozen=True)
@@ -190,6 +255,7 @@ class RecordCounts:
     unchanged: int = 0
     partial: int = 0
     outdated: int = 0
+    due: int = 0  # whose metadata wait to be computed
 
 
 _OUTDATED: Final = func.coalesce(Page.read_state == "failed", False)
@@ -204,8 +270,12 @@ _ROW: Final[tuple[Any, ...]] = (
 class RecordService:
     """Safe to use from several threads."""
 
-    def __init__(self, database: Database) -> None:
+    def __init__(
+        self, database: Database, metadata: MetadataService, now: Callable[[], datetime]
+    ) -> None:
         self._database = database
+        self._metadata = metadata
+        self._now = now
 
     def records(self, source_id: int, filter: RecordFilter, page: int = 1) -> RecordPage:
         """50 of the records, in the order in which they were first read. A ``page`` beyond the
@@ -232,9 +302,10 @@ class RecordService:
         query = query.join(RecordText, RecordText.record_id == Record.id)
         with self._database.read() as session:
             found = session.execute(query.where(Record.id == record_id)).one_or_none()
-        if found is None:
-            raise RecordNotFoundError
-        *row, record, extra, content = found
+            if found is None:
+                raise RecordNotFoundError
+            *row, record, extra, content = found
+            metadata = _metadata_view(session, _made(session, self._metadata, record))
         values: dict[str, Any] = dict(zip(RecordRow.__dataclass_fields__, row, strict=True))
         for name in ("run_id", "final_url", "format", "content_type", "mode_used", "warnings"):
             values[name] = getattr(record, name)
@@ -243,7 +314,49 @@ class RecordService:
             page=page_fields(record.page_data),
             imported=extra or {},
             content=content,
+            metadata=metadata,
         )
+
+    def set_manual(self, record_id: int, key: str, raw: object, by: int) -> None:
+        """Correct a value, for good: no computation replaces it. ``raw`` is what `normalize` takes;
+        nothing at all leaves the field empty on purpose. The field is that of the set with which
+        the record was computed. `FieldNotFoundError`, and `MetadataValueError` if anything of
+        ``raw`` does not fit."""
+        with self._database.write() as session:
+            made = self._made(session, record_id)
+            field = next((one for one in made.fields() if one.key == key), None)
+            if field is None:
+                raise FieldNotFoundError
+            value, left = corrected(field, raw, made.tools.matchers, made.take_back(session, key))
+            if left:
+                raise MetadataValueError(_problem(field, raw), left)
+            session.add(
+                ManualValue(record_id=record_id, key=key, value=value.value, by=by, at=self._now())
+            )
+            made.store(key, value)
+
+    def clear_manual(self, record_id: int, key: str) -> None:
+        """Back to the computed value. Without a manual one nothing happens."""
+        with self._database.write() as session:
+            made = self._made(session, record_id)
+            made.store(key, made.take_back(session, key))
+
+    def _made(self, session: Session, record_id: int) -> "_Made":
+        record = session.get(Record, record_id)
+        if record is None:
+            raise RecordNotFoundError
+        return _made(session, self._metadata, record)
+
+    def stale_count(self, source_id: int) -> int:
+        """The records whose metadata were computed with other settings than the source has now,
+        without those that wait to be computed anyway."""
+        with self._database.read() as session:
+            source = session.get(Source, source_id)
+            if source is None:
+                raise SourceNotFoundError
+            wanted = is_stale(self._metadata.recipe(session, source))
+            query = select(func.count()).select_from(RecordMetadata).join(Record)
+            return session.scalar(query.where(Record.source_id == source_id, wanted)) or 0
 
     def counts(self, source_id: int) -> RecordCounts:
         counts: Counter[str] = Counter()
@@ -259,7 +372,100 @@ class RecordService:
                 names += ["partial"] if state == "partial" else []
                 names += ["outdated"] if outdated else []
                 counts.update(dict.fromkeys(names, count))
+            due = select(func.count()).select_from(RecordMetadata).join(Record)
+            due = due.where(RecordMetadata.state == "due", Record.source_id == source_id)
+            counts["due"] = session.scalar(due) or 0
         return RecordCounts(**counts)
+
+
+@dataclass(frozen=True)
+class _Made:
+    """The metadata of a record, and the set they were computed with."""
+
+    row: RecordMetadata
+    recipe: Recipe  # of the source now
+    tools: Tools
+    values: dict[str, Value]
+    notes: dict[str, str]
+
+    def fields(self) -> list[FieldDef]:
+        """Those that the record has, and any other one with a value, as when the source has
+        another extension now."""
+        definition = self.tools.definition
+        chosen = extension_of(definition, self.recipe.extension, self.values)
+        fields = {one.key: one for one in definition.fields_for(chosen)}
+        for extension in definition.extensions:
+            for one in extension.fields:
+                if one.key in self.values:
+                    fields.setdefault(one.key, one)
+        return list(fields.values())
+
+    def take_back(self, session: Session, key: str) -> Value | None:
+        """Remove what a user has set, if there is something; returns the computed value."""
+        manual, value = session.get(ManualValue, (self.row.record_id, key)), self.values.get(key)
+        if manual is not None:
+            if manual.value is not None and value is not None and value.value is None:
+                self.notes.pop(key, None)  # it says that the manual value does not fit
+            session.delete(manual)
+            session.flush()
+        return value.computed if value and value.origin == "manual" else value
+
+    def store(self, key: str, value: Value | None) -> None:
+        self.values.pop(key, None)
+        if value is not None:
+            self.values[key] = value
+        self.row.values = {name: one.dump() for name, one in self.values.items()}
+        self.row.notes = self.notes
+        self.row.revision += 1
+        if key == self.tools.definition.type_field:
+            self.row.state = "due"  # the fields of another extension have to be computed
+
+
+def _made(session: Session, metadata: MetadataService, record: Record) -> _Made:
+    row = session.get_one(RecordMetadata, record.id)
+    recipe = metadata.recipe(session, session.get_one(Source, record.source_id))
+    tools = recipe.tools
+    if row.set_id is not None and row.set_version is not None:  # else never yet, or it is removed
+        tools = metadata.tools(session, row.set_id, row.set_version)
+    values = {key: Value.load(one) for key, one in row.values.items()}
+    return _Made(row, recipe, tools, values, dict(row.notes))
+
+
+def _metadata_view(session: Session, made: _Made) -> MetadataView:
+    row, recipe = made.row, made.recipe
+    set_id, version = recipe.set_id, recipe.set_version
+    if row.set_id is not None and row.set_version is not None:
+        set_id, version = row.set_id, row.set_version
+    query = select(ManualValue).where(ManualValue.record_id == row.record_id)
+    manual = {
+        one.key: ManualView(one.value, one.by, one.at)
+        for one in session.scalars(query.order_by(ManualValue.key))
+    }
+    return MetadataView(
+        set_name=session.scalars(select(MetadataSet.name).where(MetadataSet.id == set_id)).one(),
+        set_version=version,
+        due=row.state == "due",
+        stale=row.state == "done" and row.fingerprint != recipe.fingerprint,
+        computed_at=row.computed_at,
+        fields=[
+            FieldView(
+                one, made.values.get(one.key), made.notes.get(one.key), manual.pop(one.key, None)
+            )
+            for one in made.fields()
+        ],
+        kept=manual,
+    )
+
+
+def _problem(field: FieldDef, raw: object) -> ValueProblem:
+    """Why a value does not fit; the kind of the field says the rest."""
+    if field.type == "vocabulary":
+        return "not_in_list"
+    if field.type not in ("text", "long_text"):
+        return "invalid"
+    lines = raw if isinstance(raw, list) else str(raw).splitlines() if field.multiple else [raw]
+    longest = max(len(str(one).strip()) for one in lines)
+    return "too_long" if field.max_length and longest > field.max_length else "wrong_form"
 
 
 def _matching(source_id: int, filter: RecordFilter) -> list[ColumnElement[bool]]:
@@ -270,7 +476,47 @@ def _matching(source_id: int, filter: RecordFilter) -> list[ColumnElement[bool]]
         wanted.append(Record.status == filter.status)
     if filter.state is not None:
         wanted.append(Record.state == filter.state)
+    values = RecordMetadata.values
+    if filter.missing is not None:
+        wanted.append(~_with(filter.missing, _part(values, filter.missing).is_not(None)))
+    if filter.origin is not None:
+        one = func.json_each(values).table_valued("value")
+        here = func.json_extract(one.c.value, "$.origin") == filter.origin
+        has = and_(_holds(filter.origin), exists().select_from(one).where(here))
+        wanted.append(exists().where(RecordMetadata.record_id == Record.id, has))
+    if filter.field_value is not None:
+        key, value = filter.field_value
+        each = func.json_each(values, _path(key)).table_valued("value")
+        here = exists().select_from(each).where(each.c.value == value)
+        wanted.append(_with(key, and_(_holds(value), here)))
     return wanted
+
+
+def is_stale(recipe: Recipe) -> ColumnElement[bool]:
+    row = RecordMetadata
+    return and_(row.state == "done", row.fingerprint.is_distinct_from(recipe.fingerprint))
+
+
+def _with(key: str, condition: ColumnElement[bool]) -> ColumnElement[bool]:
+    """Records whose metadata have this key and meet the condition. A text that is no key would be
+    an error in a path."""
+    if not re.fullmatch(KEY, key):
+        return false()
+    return exists().where(RecordMetadata.record_id == Record.id, _holds(key), condition)
+
+
+def _holds(text: str) -> ColumnElement[bool]:
+    """Whether the text stands anywhere in the values. Much faster than to parse them, so it goes
+    first."""
+    return func.instr(RecordMetadata.values, json.dumps(text)) > 0
+
+
+def _path(key: str) -> str:
+    return f'$."{key}".value'
+
+
+def _part(values: Any, key: str) -> ColumnElement[Any]:
+    return func.json_extract(values, _path(key))
 
 
 def page_fields(metadata: Mapping[str, Any]) -> PageFields:

@@ -24,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 from harvester.workers.errors import WorkerError, WorkerErrorKind
 
 MAX_BATCH_URLS: Final = 20
+MAX_SELECTORS: Final = 50  # with more, the worker refuses the whole batch
 MAX_URL_LENGTH: Final = 2048  # one longer address makes the worker refuse the whole batch
 MAX_ANSWER_BYTES = 100_000_000
 # The wait for one piece of an answer is bounded by the timeout; this bounds the whole call, also
@@ -80,6 +81,9 @@ class ExtractOptions(BaseModel):
     selectors: dict[
         Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")], Selector
     ] = {}
+    # The key of the field that each selector fills, by its name, for whoever stores the results.
+    # It is not sent, since a worker takes only plain names.
+    selector_keys: dict[str, str] = {}
 
     def payload(self, urls: Sequence[str], *, enforce: bool = False) -> dict[str, Any]:
         """The body of ``POST /v1/batch``. ``enforce``: ask for robots.txt to be respected,

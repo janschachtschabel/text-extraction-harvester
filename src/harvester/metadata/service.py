@@ -6,8 +6,9 @@ works with copies of it.
 All methods use the database and block, so async code calls them in a thread.
 """
 
+import hashlib
 import json
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from functools import lru_cache
@@ -18,7 +19,7 @@ from typing import Any, Final, Literal
 import structlog
 from openpyxl.utils import get_column_letter
 from pydantic import Field
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.orm import Session
 
 from harvester.db import Database
@@ -50,6 +51,7 @@ from harvester.metadata.models import MetadataSet, MetadataSetVersion, Vocabular
 from harvester.metadata.vocabulary import (
     MAX_ENTRIES,
     Entry,
+    Matcher,
     Vocabulary,
     parse_vocabulary,
     vocabulary_problems,
@@ -62,6 +64,9 @@ MAX_FILE: Final = 5_000_000
 DEFAULT_SET: Final = "page_data"  # the template of the sources that have chosen none
 TEMPLATES: Final = (DEFAULT_SET, "wlo_base", "wlo_full")
 PACKAGE_PREFIX: Final = "wlo:"  # of the keys of the package's vocabularies
+# Another number makes all records out of date, for a release that computes in another way.
+_RULES: Final = 1
+_KEPT_TOOLS: Final = 16
 _SET_FORMAT: Final = "harvester-metadata-set"
 _VOCABULARY_FORMAT: Final = "harvester-vocabulary"
 _MAX_NAME: Final = 200
@@ -100,6 +105,29 @@ class VocabularyView:
     used_by: Sequence[str]  # the names of the sets
 
 
+@dataclass(frozen=True)
+class Tools:
+    """A version of a set, ready to work with."""
+
+    definition: SetDefinition
+    matchers: Mapping[str, Matcher]
+    fingerprints: Mapping[str, str]  # of the vocabularies, by their keys
+
+
+@dataclass(frozen=True)
+class Recipe:
+    """What the metadata of a source are computed with now."""
+
+    set_id: int
+    set_version: int
+    tools: Tools
+    extension: str | None  # as in `Source`, as are the next two
+    fixed_values: Mapping[str, Any]
+    import_map: Mapping[str, str]
+    selected: Collection[str]  # the fields that have a selector
+    fingerprint: str  # another one whenever the same page could get other values
+
+
 class _SetFile(Strict):
     format: Literal["harvester-metadata-set"]
     version: Literal[1]
@@ -115,6 +143,7 @@ class MetadataService:
     def __init__(self, database: Database, now: Callable[[], datetime]) -> None:
         self._database = database
         self._now = now
+        self._tools: dict[tuple[int, int], Tools] = {}  # the last ones, by set and version
 
     # Sets
 
@@ -229,6 +258,52 @@ class MetadataService:
         `Vocabulary.fingerprint` tells when it needs a new one."""
         with self._database.read() as session:
             return _vocabularies(session, definition)
+
+    # For the records, in the transaction of the caller
+
+    def recipe(self, session: Session, source: Source) -> Recipe:
+        chosen = select(MetadataSet.id, MetadataSet.version).where(is_set_of(source))
+        set_id, version = session.execute(chosen).one()
+        tools = self.tools(session, set_id, version)
+        # The address of a selector does not count: only another reading brings other values.
+        parts = [
+            *(_RULES, set_id, version, tools.fingerprints, source.extension),
+            *(source.fixed_values, source.import_map, sorted(source.selectors)),
+        ]
+        text = json.dumps(parts, sort_keys=True)
+        return Recipe(
+            set_id,
+            version,
+            tools,
+            source.extension,
+            source.fixed_values,
+            source.import_map,
+            source.selectors.keys(),
+            hashlib.sha256(text.encode()).hexdigest(),
+        )
+
+    def tools(self, session: Session, set_id: int, version: int) -> Tools:
+        """The vocabularies are those of now; only the sets have versions."""
+        known = self._tools.get((set_id, version))
+        if known is None:
+            row = session.get_one(MetadataSetVersion, (set_id, version))
+            definition = SetDefinition.model_validate(row.definition)
+        else:
+            definition = known.definition
+        keys = _keys_in(definition)
+        query = select(VocabularyRow.key, VocabularyRow.fingerprint)
+        rows = session.execute(query.where(VocabularyRow.key.in_(keys)))
+        fingerprints = {key: fingerprint for key, fingerprint in rows}
+        if known is not None and known.fingerprints == fingerprints:
+            return known
+        vocabularies = _vocabularies(session, definition)
+        # One that only an older version of the set names may have been removed.
+        nothing = {key: Vocabulary(key=key, name=Label()) for key in keys}
+        matchers = {key: Matcher(one) for key, one in (nothing | vocabularies).items()}
+        tools = Tools(definition, matchers, fingerprints)
+        kept = [*self._tools.items(), ((set_id, version), tools)]
+        self._tools = dict(kept[-_KEPT_TOOLS:])
+        return tools
 
     def _add_set(
         self, session: Session, definition: SetDefinition, name: str, text: str, by: int | None
@@ -439,6 +514,13 @@ def _package() -> tuple[dict[str, tuple[str, dict[str, Any]]], dict[str, Vocabul
 
 
 # Rows
+
+
+def is_set_of(source: Source) -> ColumnElement[bool]:
+    """The condition for the set that a source uses."""
+    if source.metadata_set_id is None:
+        return MetadataSet.builtin_key == DEFAULT_SET
+    return MetadataSet.id == source.metadata_set_id
 
 
 def _set(session: Session, set_id: int) -> MetadataSet:

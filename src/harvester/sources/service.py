@@ -35,8 +35,12 @@ from sqlalchemy.orm import Session
 from harvester.accounts.models import User
 from harvester.db import Database, contains
 from harvester.metadata.definition import SetDefinition
-from harvester.metadata.errors import ExtensionNotFoundError, SetNotFoundError
-from harvester.metadata.models import MetadataSet
+from harvester.metadata.errors import (
+    ExtensionNotFoundError,
+    MetadataInputError,
+    SetNotFoundError,
+)
+from harvester.metadata.models import MetadataSet, mark_due
 from harvester.queue.models import Run
 from harvester.queue.store import QueueStore, RunState
 from harvester.records.models import Record
@@ -60,7 +64,14 @@ from harvester.sources.tree import (
     shown_title,
 )
 from harvester.sources.urls import clean_url, name_of, node_of, url_key
-from harvester.workers.client import ExtractOptions, Format, Mode, Scope, Selector
+from harvester.workers.client import (
+    MAX_SELECTORS,
+    ExtractOptions,
+    Format,
+    Mode,
+    Scope,
+    Selector,
+)
 
 type SourceKind = Literal["website", "list", "search"]
 type ReadState = Literal["success", "partial", "failed"]
@@ -289,12 +300,21 @@ def _checked(draft: SourceDraft) -> dict[str, Any]:
     }
 
 
-def _options(source: SourceDraft | Source) -> ExtractOptions:
+def _options(
+    source: SourceDraft | Source, selectors: Mapping[str, Mapping[str, Any]] | None = None
+) -> ExtractOptions:
+    """``selectors``: by the keys of the fields."""
+    # The worker takes only plain names, and the keys have signs like ":".
+    named = {f"f{number}": key for number, key in enumerate(selectors or {}, 1)}
     return ExtractOptions(
         mode=cast(Mode, source.mode),
         format=cast(Format, source.format),
         languages=tuple(source.languages),
         contract=source.contract,
+        selectors={
+            name: Selector.model_validate((selectors or {})[key]) for name, key in named.items()
+        },
+        selector_keys=named,
     )
 
 
@@ -459,7 +479,10 @@ class SourceService:
 
     def change_metadata(self, source_id: int, metadata: SourceMetadata, by: int) -> None:
         """What the records say already stays until they are computed again. `SetNotFoundError`,
-        `ExtensionNotFoundError`, and the rights and `SourceBusyError` as in ``update``."""
+        `ExtensionNotFoundError`, `MetadataInputError` with too many selectors, and the rights
+        and `SourceBusyError` as in ``update``."""
+        if len(metadata.selectors) > MAX_SELECTORS:
+            raise MetadataInputError("too_many_selectors")
         with self._database.write() as session:
             self.refuse_changing(session, source_id)
             source = _source(session, source_id)
@@ -647,7 +670,7 @@ class SourceService:
             for page in session.execute(
                 select(
                     *(Page.id, Page.url_key, Page.url, Page.node, Page.origin),
-                    *(Page.title, Page.decision, Page.decided_by, Page.gone_at),
+                    *(Page.title, Page.decision, Page.decided_by, Page.gone_at, Page.extra),
                 ).where(
                     Page.source_id == source_id,
                     _is_one_of(Page.url_key, [row["url_key"] for row in rows]),
@@ -670,7 +693,7 @@ class SourceService:
             by_rule = decide(rules, node, origin)
             return by_rule, None if by_rule == "open" else "rule"
 
-        new, seen = [], []
+        new, seen, refilled = [], [], []
         for row in added:
             choice, by = decided(row["node"], row["origin"])
             new.append(
@@ -687,6 +710,8 @@ class SourceService:
             choice, by = page.decision, page.decided_by
             if decision is not None or by != "user":
                 choice, by = decided(node, origin)
+            if row["extra"] and row["extra"] != page.extra:
+                refilled.append(page.id)
             title = row["title"] if _is_better_title(row, page.origin, page.title) else None
             seen.append(
                 {"page_id": page.id, "new_url": url, "new_node": node, "new_origin": origin}
@@ -699,6 +724,8 @@ class SourceService:
             session.connection().execute(insert(Page), new)
         if seen:
             session.connection().execute(_REFRESH, seen)
+        if refilled:  # the metadata may use the columns
+            mark_due(session, select(Record.id).where(_is_one_of(Record.page_id, refilled)))
         return Added(added=len(new), known=len(seen), over_limit=len(unknown) - len(new))
 
     def tree(self, source_id: int, node: str | None = None) -> list[TreeNode]:
@@ -774,7 +801,7 @@ class SourceService:
         return self._queue.create_run(
             source.name,
             [url for url, _ in pages],
-            _options(source),
+            _options(source, source.selectors),
             contract=source.contract,
             pages_per_minute=source.pages_per_minute,
             pages_at_once=source.pages_at_once,
