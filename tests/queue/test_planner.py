@@ -271,3 +271,56 @@ def test_a_page_that_goes_alone() -> None:
     assert [one.task_ids for one in result] == [(1,), (2,), (3, 4, 5)]
     result = planned([worker(free_jobs=1)], [PlanRun(1, (*alone, *others))])
     assert [one.task_ids for one in result] == [(1,)]
+
+
+# A small batch waits for more pages, while a worker allows few requests
+
+SOON = NOW + timedelta(seconds=7)
+POLITE = SiteLimit(pages_per_minute=60, pages_at_once=8)
+
+
+def filling(tokens: float, in_work: int = 0, limit: SiteLimit = POLITE) -> PlanSite:
+    return PlanSite(limit, None, {"group-1": GroupUse(tokens, in_work, NOW)})
+
+
+def test_a_small_batch_waits_for_more_pages() -> None:
+    patient, site = worker(fill_until=SOON), {"a": filling(3, in_work=5)}
+
+    assert planned([patient], [run(pages=20)], site) == []
+    assert len(pages(planned([worker(fill_until=NOW)], [run(pages=20)], site))) == 3
+    assert len(pages(planned([worker()], [run(pages=20)], site))) == 3
+
+
+def test_a_batch_that_cannot_grow_goes_out_at_once() -> None:
+    patient = worker(fill_until=SOON)
+
+    def sent(the_run: PlanRun, site: PlanSite, by: PlanWorker = patient) -> int:
+        return len(pages(planned([by], [the_run], {"a": site})))
+
+    assert sent(run(pages=3), filling(3, in_work=5)) == 3  # the last ones
+    assert sent(run(pages=20), filling(10)) == 8  # as many as the website ever takes at once
+    assert sent(run(pages=99), filling(100, 0, WIDE)) == 20  # a full batch
+    assert sent(run(pages=20), filling(1, 0, SiteLimit(6, 8))) == 1  # the next page is far away
+    assert sent(run(pages=20), filling(100, 0, WIDE), worker(free_pages=5, fill_until=SOON)) == 5
+
+
+def test_a_batch_waits_for_room_at_the_worker() -> None:
+    busy = worker(free_pages=5, in_work=15, fill_until=SOON)
+
+    assert planned([busy], [run(pages=20)]) == []
+    assert len(pages(planned([busy], [run(pages=5)]))) == 5
+
+
+def test_a_batch_waits_for_other_websites_of_its_run() -> None:
+    patient, last = worker(fill_until=SOON), run(pages=2)
+
+    assert planned([patient], [replace(last, more_at=NOW + timedelta(seconds=3))]) == []
+    assert len(pages(planned([patient], [replace(last, more_at=SOON)]))) == 2
+
+
+def test_a_page_that_goes_alone_does_not_wait() -> None:
+    the_run = PlanRun(1, (Candidate(1, "a", alone=True), *(Candidate(n, "a") for n in range(2, 9))))
+
+    result = planned([worker(fill_until=SOON)], [the_run], {"a": filling(3, in_work=2)})
+
+    assert [one.task_ids for one in result] == [(1,)]

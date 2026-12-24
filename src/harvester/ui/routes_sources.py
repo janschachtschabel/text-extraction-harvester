@@ -374,6 +374,7 @@ def _start_page(
         form = Form(form, which="all")
     pages = _pages_of(card, form["which"])
     per_minute = whole_number(form["pages_per_minute"].strip()) or card.source.pages_per_minute
+    at_once = whole_number(form["pages_at_once"].strip()) or card.source.pages_at_once
     values |= {
         "form": form,
         "choices": _CHOICES,
@@ -383,6 +384,7 @@ def _start_page(
             card,
             pages,
             per_minute=per_minute,
+            at_once=at_once,
             browser=(form["mode"] or card.source.mode) == "browser",
             # Without its fields the form is that of a user, who cannot change it.
             contract=form["contract"] == "on" if form["mode"] else card.source.contract,

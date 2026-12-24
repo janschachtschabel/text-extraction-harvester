@@ -18,6 +18,7 @@ jobs, 404 for an unknown job.
 - ``rate_limit_per_minute`` (None: no limit), ``max_open_jobs``;
 - ``outcomes``: what becomes of an address, one `Outcome` after the other; the last one stays.
   An address without an entry succeeds;
+- ``spacing``: seconds between the pages of a batch that are of the same website (0: none);
 - ``latency``: seconds until a page is done, by ``clock``. Read when a batch arrives. The items
   of a site structure get done one after the other, and its job shows an item once the one that
   found it is done;
@@ -234,6 +235,8 @@ class FakeWorker:
         self.rate_limit_per_minute = rate_limit_per_minute
         self.max_open_jobs = 5
         self.latency = latency
+        self.spacing = 0.0
+        self._free_at: dict[str, float] = {}  # when a website may be visited again
         self.outcomes: dict[str, list[Outcome]] = {}
         self.sites: dict[str, FakeSite] = {}
         self.site_max_depth = 5
@@ -466,7 +469,13 @@ class FakeWorker:
     def _accept(self, raw: bytes) -> dict[str, Any]:
         body = self._body(raw, "BatchRequest")
         now = self._clock()
-        pages = [_Page(url, self._outcome(url), now, now + self.latency) for url in body["urls"]]
+        pages: list[_Page] = []
+        for url in body["urls"]:
+            host = urlsplit(url).hostname or ""
+            begins = max(self._free_at.get(host, now), now)
+            pages.append(_Page(url, self._outcome(url), now, begins + self.latency))
+            if self.spacing:
+                self._free_at[host] = begins + self.spacing
         accepted = self._open("batch", body, pages)
         self.batches.append(body)
         self.visits += [Visit(urlsplit(url).hostname or "", url, now) for url in body["urls"]]

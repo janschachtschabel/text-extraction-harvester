@@ -111,6 +111,7 @@ class Offer:
     requests: int | None = None  # free ones, each for one batch; None: any number
     closing: int = 0  # closed jobs that still take up a slot, since it has not deleted them yet
     pages: int | None = None  # at most so many; None: as many as it has room for
+    fill_until: datetime | None = None  # as in ``PlanWorker``
 
 
 @dataclass(frozen=True)
@@ -133,6 +134,7 @@ class _Sites:
     open: list[str]  # those that may get a page now
     last: str  # the last one looked at
     unseen: bool  # there are more
+    more_at: datetime | None  # when one of the others may get a page
 
 
 class Scheduler:
@@ -253,17 +255,26 @@ class Scheduler:
         # have a token, but nobody to use it.
         groups = {order.id: {one.group for one in slots if order.run.fits(one)} for order in orders}
         times: list[datetime] = list(paused.values())
+        # A batch that waits for more pages goes out then.
+        times += [one.fill_until for one in slots if one.fill_until and one.fill_until > now]
         found: list[_Sites] = []
         for order in orders:
             hosts, unseen = self._sites(session, order.id)
             open_hosts: list[str] = []
+            later: list[datetime] = []
             for host in hosts:
-                at = None if host in paused else free_at(host, order.limit, groups[order.id])
+                if host in paused:
+                    later.append(paused[host])
+                    continue
+                at = free_at(host, order.limit, groups[order.id])
                 if at is not None and at <= now:
                     open_hosts.append(host)
-                elif at is not None:
+                    continue
+                later.append(at or now)  # a page that is in work there can be done at any time
+                if at is not None:
                     times.append(at)
-            found.append(_Sites(order, open_hosts, hosts[-1] if hosts else "", unseen))
+            more_at = min(later, default=None)
+            found.append(_Sites(order, open_hosts, hosts[-1] if hosts else "", unseen, more_at))
 
         # Runs that cannot get anything now leave their share to the others.
         room = sum(one.free_pages for one in slots)
@@ -278,7 +289,8 @@ class Scheduler:
                 times.append(now + _SCAN_AGAIN)
             if chosen:
                 pages = _pages(session, one.order.id, chosen, now, most)
-                runs.append(replace(one.order.run, candidates=pages))
+                more_at = now if one.unseen or cut else one.more_at
+                runs.append(replace(one.order.run, candidates=pages, more_at=more_at))
 
         limits = _limits(session, orders, runs)
         all_groups = {one.group for one in slots}
@@ -420,8 +432,10 @@ def _slots(
             group=one.group,
             free_pages=free_pages(one),
             free_jobs=free_jobs(one.id),
+            in_work=pages[one.id],
             can_unblock=one.can_unblock,
             has_browser=one.features.browser,
+            fill_until=offers.get(one.id, Offer()).fill_until,
             batch_pages=min(max(one.limits.batch_max_urls or MAX_BATCH_URLS, 1), MAX_BATCH_URLS),
         )
         for one in workers

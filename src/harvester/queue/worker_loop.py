@@ -87,6 +87,7 @@ class WorkerLoop:
         if view.state == "faulty" and view.last_error == "unreadable_jobs":
             self._health.try_now(now())
         self._book = JobBook()
+        self._fill_until = now()  # until then a small batch waits for more pages
         self._put_off = False  # the planner waits until more urgent requests are through
         self._batches: set[asyncio.Task[None]] = set()
 
@@ -142,7 +143,12 @@ class WorkerLoop:
         """What the planner may use. The requests are kept for it until ``settle``."""
         spare = self._spare(now)
         self._budget.kept = spare or 0
-        return Offer(spare, self._book.closing, pages=1 if self._health.distrusted else None)
+        return Offer(
+            spare,
+            self._book.closing,
+            pages=1 if self._health.distrusted else None,
+            fill_until=self._fill_until,
+        )
 
     def settle(self) -> None:
         """The round is over; what it has not used is free again."""
@@ -172,8 +178,10 @@ class WorkerLoop:
 
     def submit(self, batch: Batch) -> None:
         """Send a batch. A failure gives its pages back."""
-        self._budget.take(self._now())
+        now = self._now()
+        self._budget.take(now)
         self._budget.kept = max(self._budget.kept - 1, 0)
+        self._fill_until = now + timedelta(seconds=self._budget.fill_seconds())
         task = asyncio.create_task(self._submit_safely(batch))
         self._batches.add(task)
         task.add_done_callback(self._batches.discard)

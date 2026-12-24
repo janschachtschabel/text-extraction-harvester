@@ -8,6 +8,7 @@ from typing import Any, Final, Literal
 from starlette.requests import Request
 from starlette.responses import Response
 
+from harvester.queue.limits import RequestBudget
 from harvester.queue.store import RunView, WaitReason
 from harvester.sources.discovery import DiscoveryService, DiscoveryView
 from harvester.sources.service import SourceCard, SourceService, SourceView
@@ -16,6 +17,8 @@ from harvester.ui.i18n import CATALOGUES
 from harvester.ui.routes_workers import queue_of, workers_of
 from harvester.ui.session import see_other
 from harvester.ui.templating import render
+from harvester.workers.client import MAX_BATCH_URLS
+from harvester.workers.service import WorkerView
 
 # What a reader sees first of a source; texts `source_state.<key>`.
 type Stage = Literal[
@@ -139,11 +142,13 @@ def estimate(
     pages: int,
     *,
     per_minute: int,
+    at_once: int,
     browser: bool,
     contract: bool,
 ) -> Estimate:
     """The least time for ``pages`` of the selected ones. A website gets so many pages per
-    minute from every address in the internet, so the website with the most pages decides."""
+    minute from every address in the internet, so the website with the most pages decides, unless
+    the workers allow too few requests for all of them."""
     able = [one for one in workers_of(request).list_workers() if one.enabled]
     missing: WaitReason | None = None if able else "no_worker"
     if contract and able:
@@ -158,4 +163,14 @@ def estimate(
     # Of the largest one some may have been read already, but no more than of all together.
     largest = max((row.selected for row in rows if not row.more), default=0)
     largest = max(largest - (card.selected - pages), math.ceil(pages / websites))
-    return Estimate(pages, max(math.ceil(largest / (per_minute * groups)), 1), missing)
+    minutes = largest / (per_minute * groups)
+    if able:
+        batch = min(at_once * websites, MAX_BATCH_URLS)
+        minutes = max(minutes, pages / sum(_most_pages(one, batch) for one in able))
+    return Estimate(pages, max(math.ceil(minutes), 1), missing)
+
+
+def _most_pages(worker: WorkerView, batch: int) -> float:
+    budget = RequestBudget()
+    budget.per_minute = worker.limits.rate_limit_per_minute
+    return budget.most_pages(batch)

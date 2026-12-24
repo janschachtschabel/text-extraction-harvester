@@ -16,6 +16,9 @@ _POLL_SHARE: Final = 0.5  # of these; the rest is for batches, deletions and che
 _POLL_SECONDS: Final = 2.0
 _CHECK_SECONDS: Final = 60.0
 _CHECK_SHARE: Final = 0.25  # most of these requests that checks may use
+_BATCH_REQUESTS: Final = 5  # that a batch may take: to send it, to ask for it, to delete it
+_LEAST_REQUESTS: Final = 3  # that every batch takes
+_LONGEST_FILL: Final = 10.0  # seconds
 _CALL_SHARE: Final = 0.25  # what single calls get of them when others want them, too
 
 type SiteGroup = tuple[str, str]  # a website and the IP group that visits it
@@ -122,6 +125,17 @@ class RequestBudget:
         if allowed is None:
             return _POLL_SECONDS
         return max(_POLL_SECONDS, 60 * jobs / (allowed * _POLL_SHARE))
+
+    def fill_seconds(self) -> float:
+        """How long after a batch the next small one waits for more pages: as long as the worker
+        needs to allow the requests of a batch again, within bounds."""
+        allowed = self._allowed
+        return 0.0 if allowed is None else min(60 * _BATCH_REQUESTS / allowed, _LONGEST_FILL)
+
+    def most_pages(self, batch: int) -> float:
+        """How many pages per minute the requests allow at most, with ``batch`` pages in each."""
+        allowed = self._allowed
+        return math.inf if allowed is None else allowed / _LEAST_REQUESTS * batch
 
     def call_seconds(self) -> float:
         """How often a single call may go before everything else, and how often a caller that

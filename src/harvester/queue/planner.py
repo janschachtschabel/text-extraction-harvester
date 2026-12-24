@@ -1,4 +1,8 @@
-"""Which page goes to which worker. A pure function: no clock, no database, no memory."""
+"""Which page goes to which worker. A pure function: no clock, no database, no memory.
+
+A batch costs a worker the same few requests however many pages it has. So when these are scarce, a
+small one waits some seconds for more pages (``PlanWorker.fill_until``), unless none can come.
+"""
 
 from collections import deque
 from collections.abc import Mapping, Sequence
@@ -18,10 +22,12 @@ class PlanWorker:
     group: str
     free_pages: int
     free_jobs: int
+    in_work: int = 0  # pages, whose room gets free
     ready: bool = True
     batch_pages: int = MAX_BATCH_URLS  # an operator can allow fewer
     can_unblock: bool = False
     has_browser: bool = False
+    fill_until: datetime | None = None  # before that a batch that can still grow does not go out
 
 
 @dataclass(frozen=True)
@@ -44,6 +50,7 @@ class PlanRun:
     active: bool = True
     contract: bool = False
     browser: bool = False  # its pages are read in a browser
+    more_at: datetime | None = None  # when other pages than the candidates may go out, if soon
 
     def fits(self, worker: PlanWorker) -> bool:
         """Whether the worker is able to read its pages."""
@@ -103,6 +110,7 @@ class _Use:
 
     pages: int
     turn: tuple[int, float]  # smaller: longer ago
+    sent: int = 0  # by this plan
 
 
 class _Plan:
@@ -125,8 +133,40 @@ class _Plan:
             run, sites = turns.popleft()
             if self._place_one(run, sites):
                 turns.append((run, sites))
-        rest = [Assignment(*key, tuple(ids)) for key, ids in self._open.items()]
+        rest = [
+            Assignment(*key, tuple(ids)) for key, ids in self._open.items() if not self._waits(*key)
+        ]
         return sorted(self._full + rest, key=lambda one: one.task_ids[0])
+
+    def _waits(self, worker_id: int, run_id: int) -> bool:
+        """Whether the batch being filled should wait for more pages."""
+        now = self._given.now
+        worker = next(one for one in self._given.workers if one.id == worker_id)
+        until = worker.fill_until
+        if until is None or until <= now:
+            return False
+        if not worker.in_work and all(one.worker is not worker for one in self._rooms):
+            return False  # as many pages as it ever takes
+        run = next(one for one in self._given.runs if one.id == run_id)
+        if run.more_at is not None and run.more_at < until:
+            return True
+        placed = {one for ids in self._open.values() for one in ids}
+        placed.update(one for full in self._full for one in full.task_ids)
+        hosts = {page.host for page in run.candidates if page.id not in placed and not page.alone}
+        return any(self._gives_more(host, worker.group, until) for host in hosts)
+
+    def _gives_more(self, host: str, group: str, until: datetime) -> bool:
+        """Whether the group may send the website another page before ``until``, after those of
+        this plan. A page that is in work there now may be done by then."""
+        site = self._given.sites[host]
+        if site.paused_until is not None and site.paused_until >= until:
+            return False
+        known = site.groups.get(group) or GroupUse(site.limit.burst)
+        sent = 0 if (use := self._use.get((host, group))) is None else use.sent
+        if not known.in_work and sent >= site.limit.pages_at_once:
+            return False
+        seconds = (until - self._given.now).total_seconds()
+        return known.tokens - sent + seconds * site.limit.pages_per_minute / 60 >= 1
 
     def _sites(self, run: PlanRun) -> deque[deque[Candidate]]:
         """The pages that may go out now, by website."""
@@ -197,6 +237,7 @@ class _Plan:
             self._rooms.remove(room)
         use = self._use[page.host, worker.group]
         use.pages -= 1
+        use.sent += 1
         self._turn += 1
         use.turn = (2, self._turn)
 

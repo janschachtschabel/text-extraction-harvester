@@ -121,7 +121,9 @@ def test_batches_that_are_taken_do_not_hide_a_job_that_cannot_be_read(
 
 
 def test_a_worker_whose_jobs_are_all_unreadable(database: Database, secrets: SecretBox) -> None:
-    harness = Harness(database, secrets, scale=240)
+    # The clock of the test is simulated: on a fast one the time that the computer needs for a
+    # request counts 240 times, and one that is busy broke the bounds below.
+    harness = Harness(database, secrets, simulated=True)
     pages = [url for n in range(6) for url in urls(2, f"h{n}.example")]
 
     async def test() -> None:
@@ -136,22 +138,26 @@ def test_a_worker_whose_jobs_are_all_unreadable(database: Database, secrets: Sec
                 return one.state, one.last_error
 
             async with harness.running():
-                await harness.until(lambda: harness.state() == "ready")
-                await harness.until(lambda: problem() == ("faulty", "unreadable_jobs"))
-                await harness.until(lambda: not fake.job_ids)
+                await harness.simulate_until(lambda: harness.state() == "ready", 10)
+                distrusted = ("faulty", "unreadable_jobs")
+                await harness.simulate_until(lambda: problem() == distrusted, 300)
+                await harness.simulate_until(lambda: not fake.job_ids, 100)
                 before, ended = len(fake.batches), harness.time.timestamp()
                 assert before >= 5
                 times = []
                 for trial in (1, 2):
-                    await harness.until(lambda n=before + trial: len(fake.batches) == n)  # type: ignore[misc]
+                    await harness.simulate_until(
+                        lambda n=before + trial: len(fake.batches) == n,  # type: ignore[misc]
+                        400,
+                    )
                     times.append(harness.time.timestamp())
                     assert len(fake.batches[-1]["urls"]) == 1
-                    assert problem() == ("faulty", "unreadable_jobs")  # though /v1/info is good
-                assert 240 < times[0] - ended < 330
-                assert 350 < times[1] - times[0] < 420  # a minute until it is given up
+                    assert problem() == distrusted  # though /v1/info is good
+                assert 290 < times[0] - ended <= 301
+                assert 360 <= times[1] - times[0] < 375  # a minute until it is given up
                 fake._view = view  # type: ignore[method-assign]
-                await harness.until(lambda: harness.state() == "ready")
-                await harness.until(lambda: harness.finished(*runs))
+                await harness.simulate_until(lambda: harness.state() == "ready", 400)
+                await harness.simulate_until(lambda: harness.finished(*runs), 400)
 
     run(test)
 

@@ -133,3 +133,12 @@ def test_checks_leave_requests_for_the_rest(per_minute: int | None, seconds: flo
     budget.per_minute = per_minute
 
     assert budget.check_seconds() == pytest.approx(seconds)
+
+
+def test_a_small_batch_waits_as_long_as_its_requests_take_to_be_allowed_again() -> None:
+    budget = RequestBudget()
+    assert budget.fill_seconds() == 0  # no limit, nothing to save
+    budget.per_minute = 60
+    assert budget.fill_seconds() == pytest.approx(60 * 5 / 42)
+    budget.per_minute = 5
+    assert budget.fill_seconds() == 10  # a few seconds, however little the worker allows

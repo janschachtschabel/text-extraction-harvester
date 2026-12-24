@@ -5,6 +5,8 @@ import contextlib
 import time
 from collections.abc import AsyncIterator, Callable, Sequence
 from datetime import UTC, datetime, timedelta
+from heapq import heappop, heappush
+from itertools import count
 from typing import Any, Final
 
 from sqlalchemy import select
@@ -21,6 +23,7 @@ from harvester.workers.client import (
     PageData,
     PageError,
     PageResult,
+    WorkerClient,
     WorkerFeatures,
     WorkerInfo,
     WorkerLimits,
@@ -118,6 +121,77 @@ class FastTime:
     async def sleep(self, seconds: float) -> None:
         await asyncio.sleep(seconds / self.scale)
 
+    @contextlib.asynccontextmanager
+    async def running(self) -> AsyncIterator[None]:
+        """Nothing to prepare, other than for `SimulatedTime`."""
+        yield
+
+
+class SimulatedTime:
+    """A clock that stands still while anything is at work, and else jumps to the end of the next
+    sleep. So neither the computer nor what runs beside the test has a part in what it shows:
+    work takes no time, and a day of waiting takes a moment. Only within ``running``."""
+
+    def __init__(self) -> None:
+        self._now = START
+        self._sleeps: list[tuple[datetime, int, asyncio.Future[None]]] = []
+        self._number = count()
+        self._at_work = 0  # calls to a worker and functions in a thread
+
+    def __call__(self) -> datetime:
+        return self._now
+
+    def timestamp(self) -> float:
+        return self._now.timestamp()
+
+    async def sleep(self, seconds: float) -> None:
+        end = asyncio.get_running_loop().create_future()
+        moment = self._now + timedelta(seconds=max(seconds, 0))
+        heappush(self._sleeps, (moment, next(self._number), end))
+        await end
+
+    @contextlib.asynccontextmanager
+    async def running(self) -> AsyncIterator[None]:
+        loop: Any = asyncio.get_running_loop()
+        in_thread, send = loop.run_in_executor, WorkerClient._send
+
+        def counted(*given: Any) -> Any:
+            self._at_work += 1
+            work = in_thread(*given)
+            work.add_done_callback(self._done)
+            return work
+
+        async def sending(*given: Any, **named: Any) -> Any:
+            self._at_work += 1
+            try:
+                return await send(*given, **named)
+            finally:
+                self._done()
+
+        loop.run_in_executor = counted
+        WorkerClient._send = sending  # type: ignore[method-assign]
+        jumps = asyncio.create_task(self._jump(loop))
+        try:
+            yield
+        finally:
+            jumps.cancel()
+            loop.run_in_executor = in_thread
+            WorkerClient._send = send  # type: ignore[method-assign]
+
+    def _done(self, _: object = None) -> None:
+        self._at_work -= 1
+
+    async def _jump(self, loop: Any) -> None:
+        while True:
+            await asyncio.sleep(0)
+            if self._at_work:
+                await asyncio.sleep(0.0002)
+            elif not loop._ready and self._sleeps:  # nobody has anything left to do now
+                moment, _, end = heappop(self._sleeps)
+                if not end.done():  # else nobody waits for it any more
+                    self._now = max(self._now, moment)
+                    end.set_result(None)
+
 
 class Harness:
     """A dispatcher on a fast clock, with real HTTP to fake workers."""
@@ -129,8 +203,9 @@ class Harness:
         *,
         scale: float = 90,
         handler: ResultHandler = ignore_result,
+        simulated: bool = False,
     ) -> None:
-        self.time = FastTime(scale)
+        self.time = SimulatedTime() if simulated else FastTime(scale)
         self.database = database
         self.workers = WorkerService(database, secrets, self.time)
         self.store = QueueStore(database, self.time)
@@ -157,12 +232,13 @@ class Harness:
     @contextlib.asynccontextmanager
     async def running(self) -> AsyncIterator[None]:
         """Run the dispatcher; the next time begins like a new process."""
-        self.dispatcher = self._dispatcher()
-        self.dispatcher.start()
-        try:
-            yield
-        finally:
-            await self.dispatcher.stop()
+        async with self.time.running():
+            self.dispatcher = self._dispatcher()
+            self.dispatcher.start()
+            try:
+                yield
+            finally:
+                await self.dispatcher.stop()
 
     async def until(self, condition: Callable[[], object], seconds: float = 15) -> None:
         """Wait until ``condition`` holds, in real seconds."""
@@ -171,8 +247,15 @@ class Harness:
             assert time.monotonic() < deadline, f"it did not happen in time: {self.summary()}"
             await asyncio.sleep(0.005)
 
+    async def simulate_until(self, condition: Callable[[], object], seconds: float) -> None:
+        """Wait until ``condition`` holds, at most so many seconds of the simulated clock."""
+        deadline = self.time.timestamp() + seconds
+        while not condition():
+            assert self.time.timestamp() < deadline, f"not in time: {self.summary()}"
+            await self.time.sleep(0.5)
+
     async def passes(self, seconds: float) -> None:
-        """Let time pass, in seconds of the fast clock."""
+        """Let time pass, in seconds of the harness's clock."""
         await self.time.sleep(seconds)
 
     def summary(self) -> str:

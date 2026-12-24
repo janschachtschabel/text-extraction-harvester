@@ -300,6 +300,20 @@ def test_the_start(app: FastAPI, ben: TestClient, wakes: list[bool]) -> None:
     assert len(queue_of(app).runs(source_id=source_id)) == 1
 
 
+def test_the_requests_of_a_worker_are_in_the_estimate(app: FastAPI, ben: TestClient) -> None:
+    source_id = add_list(app, [f"https://a.example/{n}" for n in range(600)])
+    ready_worker(workers_of(app), "One", rate_limit=60)
+
+    def estimate(per_minute: str, at_once: str) -> str:
+        values = READ | {"mode": "auto", "pages_per_minute": per_minute, "pages_at_once": at_once}
+        return text_of(ben.get(f"/sources/{source_id}/start", params=values, headers=HTMX).text)
+
+    assert "at least 10 minutes" in estimate("60", "8")
+    # 42 of the 60 requests are for the harvester, and a batch takes three of them.
+    assert "at least 3 minutes" in estimate("6000", "50")
+    assert "at least 43 minutes" in estimate("60", "1")
+
+
 def test_two_clicks_at_the_same_moment(app: FastAPI, ben: TestClient, wakes: list[bool]) -> None:
     source_id = add_list(app, ["https://a.example/1"])
     calls: list[Callable[[], object]] = [
