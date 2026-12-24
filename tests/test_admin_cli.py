@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import itertools
 import os
 import re
 import sqlite3
@@ -22,7 +23,7 @@ from harvester.admin_cli import main
 from harvester.db import Database, create_db_engine
 from harvester.secrets import SecretBox
 from harvester.workers.service import WorkerService
-from processes import environment, running, wait_for
+from processes import HARVESTER, environment, running, wait_for
 
 PASSWORD = "correct horse"  # noqa: S105
 WORKER_KEY = "the-key-of-the-worker"
@@ -386,6 +387,114 @@ def test_restore_beside_a_running_server_is_refused(
         process.kill()
         process.wait(10)
         assert main(["restore", str(archive)]) == 0  # the lock ends with the process
+
+
+class Interrupted(BaseException):
+    """What a KeyboardInterrupt is like."""
+
+
+@pytest.mark.parametrize("fails_at", range(1, 6))
+def test_a_restore_that_fails_changes_nothing(
+    archive: Path, engine: Engine, data_dir: Path, monkeypatch: pytest.MonkeyPatch, fails_at: int
+) -> None:
+    engine.dispose()
+    (data_dir / "harvester.db-wal").write_bytes(b"the last changes")
+    before = snapshot(data_dir)
+    replace, calls = os.replace, itertools.count(1)
+
+    def failing(source: Path, target: Path) -> None:
+        if next(calls) == fails_at:
+            raise Interrupted
+        replace(source, target)
+
+    monkeypatch.setattr(os, "replace", failing)
+    with pytest.raises(Interrupted):
+        main(["restore", str(archive)])
+
+    assert snapshot(data_dir) == before
+
+
+def test_a_restore_that_fails_leaves_an_empty_folder_empty(
+    archive: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    folder = tmp_path / "new"
+    monkeypatch.setenv("DATA_DIR", str(folder))
+    replace = os.replace
+
+    def failing(source: Path, target: Path) -> None:
+        if target.name == "secret.key":
+            raise Interrupted
+        replace(source, target)
+
+    monkeypatch.setattr(os, "replace", failing)
+    with pytest.raises(Interrupted):
+        main(["restore", str(archive)])
+
+    assert snapshot(folder) == {}
+
+
+def test_after_a_killed_restore_nothing_starts(
+    archive: Path, engine: Engine, data_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An empty folder would let any visitor create the main admin."""
+    engine.dispose()
+    # Killed at the third move: the database is set aside, no new one is there.
+    code = (
+        "import os, sys; from harvester.admin_cli import main; real = os.replace; left = [2]\n"
+        "def replace(*paths):\n"
+        "    if not left[0]: os.kill(os.getpid(), 9)\n"
+        "    left[0] -= 1; real(*paths)\n"
+        "os.replace = replace; main(['restore', sys.argv[1]])"
+    )
+    env = environment(DATA_DIR=str(data_dir))
+    killed = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", code, archive], env=env, timeout=15, check=False
+    )
+    assert killed.returncode == -9
+    assert not (data_dir / "harvester.db").exists()
+
+    start = subprocess.run(  # noqa: S603
+        [HARVESTER], env=env, capture_output=True, text=True, timeout=15, check=False
+    )
+    assert start.returncode == 1
+    assert '"restore_unfinished"' in start.stdout
+    assert "harvester-admin restore" in start.stdout
+    capsys.readouterr()
+    assert main(["backup"]) == 1
+    assert "harvester-admin restore" in capsys.readouterr().err
+
+    assert main(["restore", str(archive)]) == 0
+    assert names_in(data_dir / "harvester.db") == ["Anna"]
+    with running(env):
+        wait_for(env["INTERNAL_PORT"], "/ready", 200, 15)
+
+
+def test_forget_worker_keys(
+    archive: Path, engine: Engine, data_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The way out when the key file is lost and there is no backup."""
+    engine.dispose()
+    (data_dir / "secret.key").unlink()
+    capsys.readouterr()
+
+    assert main(["forget-worker-keys"]) == 2
+    assert "--yes" in capsys.readouterr().err
+    assert not (data_dir / "secret.key").exists()
+
+    assert main(["forget-worker-keys", "--yes"]) == 0
+    assert "1 " in capsys.readouterr().out
+    first = (data_dir / "secret.key").read_bytes()
+    assert stat.S_IMODE((data_dir / "secret.key").stat().st_mode) == 0o600
+    env = environment(DATA_DIR=str(data_dir))
+    with running(env):
+        wait_for(env["INTERNAL_PORT"], "/ready", 200, 15)
+        assert main(["forget-worker-keys", "--yes"]) == 1  # the server holds the key in memory
+        assert "stop it first" in capsys.readouterr().err
+    assert (data_dir / "secret.key").read_bytes() == first
+
+    (data_dir / "secret.key").write_bytes(b"damaged")
+    assert main(["forget-worker-keys", "--yes"]) == 0
+    assert SecretBox.open(data_dir)
 
 
 def test_reset_password_makes_no_secret_key(token: str, data_dir: Path) -> None:

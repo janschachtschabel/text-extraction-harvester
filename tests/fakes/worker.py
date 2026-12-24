@@ -6,9 +6,10 @@
 
 It serves ``GET /v1/info``, ``POST /v1/batch`` and ``GET`` and ``DELETE /v1/jobs/{id}`` from a
 thread of its own. Every body is checked against the stored API description, as the service does
-it (422), and the refusals of the service are the same: 401, 403 for ``compliance: ignore`` with a
-user key, 400 without jobs, 429 with ``Retry-After`` over the rate limit or with more than
-``max_open_jobs`` unfinished jobs, 404 for an unknown job.
+it (422), and the refusals of the service are the same: 401, 403 for a ``compliance`` that the key
+may not choose (``features["compliance_choice"]`` and ``["compliance_default"]``), 400 without
+jobs, 429 with ``Retry-After`` over the rate limit or with more than ``max_open_jobs`` unfinished
+jobs, 404 for an unknown job.
 
 **What a test can change at any time** (plain attributes):
 
@@ -17,11 +18,14 @@ user key, 400 without jobs, 429 with ``Retry-After`` over the rate limit or with
 - ``outcomes``: what becomes of an address, one `Outcome` after the other; the last one stays.
   An address without an entry succeeds;
 - ``latency``: seconds until a page is done, by ``clock``. Read when a batch arrives;
-- ``answer``: a `Answer` that replaces every answer of the service (HTML, a 503, a redirect).
+- ``page_items``: a page of a job ends after so many items, as in the service when they are large;
+- ``answer``: an `Answer` that replaces every answer of the service (HTML, a 503, a redirect), and
+  ``answers``: the same for one route, by method and path: ``("GET", "/v1/jobs/{id}")``;
+- ``drop_after_accept``: a batch is accepted, and then the connection breaks off.
 
-**What a test can do:** ``hold()`` lets no page finish until ``release()``; ``die()`` closes the
-port and all connections until ``revive()``, which keeps the jobs, as the service does;
-``forget_jobs()`` loses them.
+**What a test can do:** ``hold()`` lets no page finish until ``release()``, and a job without a
+finished page is ``queued`` meanwhile; ``die()`` closes the port and all connections until
+``revive()``, which keeps the jobs, as the service does; ``forget_jobs()`` loses them.
 
 **What a test can see:** ``visits`` (every page with its host and the time it was started, by
 ``clock``), ``page_times(host)``, ``batches`` (the bodies accepted), ``calls`` (every request).
@@ -47,6 +51,7 @@ from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
+from starlette.types import Receive, Scope, Send
 
 from fakes import contract
 
@@ -181,6 +186,14 @@ def _iso(moment: float) -> str:
     return datetime.fromtimestamp(moment, UTC).isoformat()
 
 
+class _BrokenOff(Response):
+    """The head of an answer; then the server closes the connection, as the body is missing."""
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        headers = [(b"content-length", b"100")]
+        await send({"type": "http.response.start", "status": 202, "headers": headers})
+
+
 class _Server(uvicorn.Server):
     def __init__(self, config: uvicorn.Config) -> None:
         super().__init__(config)
@@ -211,7 +224,10 @@ class FakeWorker:
         self.max_open_jobs = 5
         self.latency = latency
         self.outcomes: dict[str, list[Outcome]] = {}
+        self.page_items: int | None = None
         self.answer: Answer | None = None
+        self.answers: dict[tuple[str, str], Answer] = {}
+        self.drop_after_accept = False
         self.visits: list[Visit] = []
         self.batches: list[dict[str, Any]] = []
         self.calls: list[Call] = []
@@ -315,10 +331,13 @@ class FakeWorker:
                 )
             )
             try:
-                if self.answer is not None:
-                    given = self.answer
+                route = re.sub(r"^/v1/jobs/[^/]+$", "/v1/jobs/{id}", request.url.path)
+                given = self.answer or self.answers.get((request.method, route))
+                if given is not None:
                     return Response(given.body, given.status, given.headers)
                 status, envelope = self._route(request, raw)
+                if self.drop_after_accept and status == 202:
+                    return _BrokenOff()
                 return JSONResponse({**envelope, "trace_id": trace_id}, status)
             except _RefusedError as refusal:
                 return JSONResponse(
@@ -402,9 +421,7 @@ class FakeWorker:
         details = contract.problems("BatchRequest", body)
         if details:
             raise _RefusedError(422, "invalid_request", "The request is invalid.", details=details)
-        if body.get("compliance") == "ignore" and self.role != "admin":
-            message = "Only administrators may switch the compliance checks off."
-            raise _RefusedError(403, "forbidden", message)
+        self._check_compliance(body.get("compliance"))
         self._finish_pages()
         if sum(job.finished_at is None for job in self._jobs.values()) >= self.max_open_jobs:
             message = f"At most {self.max_open_jobs} batches and site jobs may be unfinished."
@@ -424,6 +441,15 @@ class FakeWorker:
             "total": len(pages),
             "status_url": f"/v1/jobs/{job.id}",
         }
+
+    def _check_compliance(self, asked: str | None) -> None:
+        if asked in (None, self.features["compliance_default"]) or self.role == "admin":
+            return
+        if asked == "ignore":
+            message = "Only administrators may switch the compliance checks off."
+            raise _RefusedError(403, "forbidden", message)
+        if not self.features["compliance_choice"]:
+            raise _RefusedError(403, "forbidden", "Changing the compliance mode is not allowed.")
 
     def _outcome(self, url: str) -> Outcome:
         """The next outcome of the address."""
@@ -448,7 +474,8 @@ class FakeWorker:
         offset = _query_number(request, "offset", 0, least=0)
         limit = _query_number(request, "limit", 100, least=1, most=500)
         outcomes = Counter(page.outcome.status for page in job.pages if page.done)
-        total, end = len(job.pages), offset + limit
+        total, end = len(job.pages), offset + min(limit, self.page_items or limit)
+        waits = self._held and not outcomes
         status, error = "success", None
         if job.finished_at is not None:
             if outcomes["failed"] == total:
@@ -465,7 +492,7 @@ class FakeWorker:
         data = {
             "id": job.id,
             "kind": "batch",
-            "state": "running" if job.finished_at is None else "completed",
+            "state": "completed" if job.finished_at else "queued" if waits else "running",
             "created_at": _iso(job.created_at),
             "finished_at": None if job.finished_at is None else _iso(job.finished_at),
             "progress": {

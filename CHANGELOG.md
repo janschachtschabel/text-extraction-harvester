@@ -21,4 +21,5 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - `harvester-admin backup` writes the database and the secret key into one file, and
   `harvester-admin restore` puts it back; `harvester-admin reset-password` helps a locked-out admin.
 - Keys for other services are stored encrypted, with a secret key that the first start creates.
+- `harvester-admin forget-worker-keys` lets the harvester start again after the secret key is lost.
 - A second harvester on the same data does not start.

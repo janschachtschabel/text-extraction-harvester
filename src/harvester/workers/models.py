@@ -15,7 +15,7 @@ class Worker(Base):
     __tablename__ = "workers"
     __table_args__ = (
         CheckConstraint(
-            "state IN ('ready', 'busy', 'limited', 'faulty', 'unreachable', 'off')", name="state"
+            "state IN ('ready', 'limited', 'faulty', 'unreachable', 'off')", name="state"
         ),
         # The id of a removed worker is never used again, so a late result cannot reach another.
         {"sqlite_autoincrement": True},

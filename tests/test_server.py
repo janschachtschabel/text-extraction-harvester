@@ -147,6 +147,7 @@ def test_a_lost_secret_key_ends_the_start(
     assert line["event"] == "secret_key_unusable"
     assert str(tmp_path / "secret.key") in line["message"]
     assert "harvester-admin restore" in line["message"]
+    assert "harvester-admin forget-worker-keys" in line["message"]
     assert not (tmp_path / "secret.key").exists()
 
 

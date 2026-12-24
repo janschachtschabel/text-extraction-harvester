@@ -32,7 +32,7 @@ def upgrade() -> None:
         sa.Column("last_seen_at", sa.DateTime(), nullable=True),
         sa.Column("created_at", sa.DateTime(), nullable=False),
         sa.CheckConstraint(
-            "state IN ('ready', 'busy', 'limited', 'faulty', 'unreachable', 'off')",
+            "state IN ('ready', 'limited', 'faulty', 'unreachable', 'off')",
             name=op.f("ck_workers_state"),
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_workers")),

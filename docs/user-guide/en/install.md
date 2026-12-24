@@ -140,8 +140,8 @@ Docker Manager with the [current one](../../../docker-compose.yml).
 ## Backup
 
 All data is in one Docker volume. Deleting the project with its volume deletes the data. A backup is
-one file with everything in it. The commands below run in the folder of the project. At Hostinger, open the web console of the VPS and
-go there first:
+one file with everything in it. The commands below run in the folder of the project. At Hostinger,
+open the web console of the VPS and go there first:
 
 ```bash
 cd /docker/text-extraction-harvester
@@ -220,6 +220,20 @@ docker compose exec harvester harvester-admin reset-password NAME
 The command shows the start password. Log in with it and choose your own. After many failed
 attempts you may have to wait up to an hour first, or restart the project.
 
+## Lost secret key
+
+The file `secret.key` in the volume encrypts the keys of your workers. If it is lost or damaged and
+you have no backup, delete the stored keys, so that the harvester starts again:
+
+```bash
+cd /docker/text-extraction-harvester
+docker compose stop
+docker compose run --rm harvester harvester-admin forget-worker-keys --yes
+docker compose up -d --wait
+```
+
+Everything else stays. Then enter the key of each worker again.
+
 ## When something does not work
 
 | What you see | What helps |
@@ -228,7 +242,8 @@ attempts you may have to wait up to an hour first, or restart the project.
 | That file says `denied` or `unauthorized` | The image is not public, see [below](#the-image-must-be-public) |
 | `404 page not found` at your domain | Does `DOMAIN` hold exactly this name? Deploy again after a change |
 | The harvester restarts again and again, and the log names `DOMAIN` | `DOMAIN` must be the bare name, for example `srv123456.hstgr.cloud`, without `https://`, slash, port or blanks |
-| The harvester restarts again and again, and the log names `secret.key` | This file is missing or damaged, and the stored keys cannot be read without it. [Restore a backup](#restore-a-backup) |
+| The harvester restarts again and again, and the log names `secret.key` | This file is missing or damaged, and the stored keys cannot be read without it. [Restore a backup](#restore-a-backup), or [give the stored keys up](#lost-secret-key) |
+| The harvester restarts again and again, and the log says `restore_unfinished` | A restore was interrupted. Stop the harvester and [restore the backup](#restore-a-backup) once more |
 | The harvester restarts again and again, and the log says `data_folder_in_use` | A second harvester uses the same data. Stop one of the two |
 | A warning about the certificate | Wait a minute. Does the A record of your domain point to the VPS? |
 | At `http://<your domain>:8090` the login page comes back after the login | You have logged in there over HTTPS before, and the browser keeps the secure cookie. Use `https://<your domain>` |

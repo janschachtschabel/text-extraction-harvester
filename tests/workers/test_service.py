@@ -21,6 +21,7 @@ from harvester.workers.service import (
     WorkerService,
     WorkerState,
     WorkerView,
+    forget_keys,
     normalize_base_url,
     stores_keys,
 )
@@ -327,16 +328,72 @@ def test_a_worker_without_jobs_is_of_no_use(workers: WorkerService) -> None:
     assert (only(workers).state, only(workers).last_error) == ("faulty", "jobs_off")
 
 
-def test_a_check_leaves_a_busy_worker_busy(workers: WorkerService, database: Database) -> None:
+def test_a_good_call_without_info(workers: WorkerService, clock: Clock) -> None:
     view = add(workers)
-    with database.write() as session:
-        worker = session.get(Worker, view.id)
-        assert worker
-        worker.state = "busy"
-
     workers.record_check(view.id, CheckResult(info=info()))
+    clock.advance(minutes=1)
 
-    assert only(workers).state == "busy"
+    workers.record_check(view.id, CheckResult())
+
+    assert only(workers).last_seen_at == clock()
+    assert (only(workers).state, only(workers).version) == ("ready", "0.1.17")
+
+
+@pytest.mark.parametrize("change", [{"key": "a-new-key"}, {"base_url": "https://new.example"}])
+def test_a_check_of_the_old_key_or_address_does_not_count(
+    workers: WorkerService, change: dict[str, str]
+) -> None:
+    view = add(workers)
+    used = workers.client_data(view.id)
+    given = {"base_url": view.base_url, "key": ""} | change
+    workers.update(view.id, "Uno", given["base_url"], given["key"], 20, None)
+
+    workers.record_check(view.id, CheckResult(error="unauthorized"), used)
+    assert (only(workers).state, only(workers).last_error) == ("unreachable", None)
+
+    workers.record_check(view.id, CheckResult(info=info()), workers.client_data(view.id))
+    assert only(workers).state == "ready"
+
+
+@pytest.mark.parametrize(
+    ("features", "enforced"),
+    [
+        (WorkerFeatures(), False),
+        (WorkerFeatures(compliance_default="report"), False),
+        (WorkerFeatures(compliance_default="enforce"), True),
+        (WorkerFeatures(compliance_default="ignore", compliance_choice=True), True),
+    ],
+)
+def test_whether_robots_are_respected(
+    workers: WorkerService, features: WorkerFeatures, enforced: bool
+) -> None:
+    view = add(workers)
+    assert not view.enforces_robots
+    workers.record_check(
+        view.id,
+        CheckResult(
+            info=WorkerInfo(version="1", role="user", features=features, limits=WorkerLimits())
+        ),
+    )
+
+    assert only(workers).enforces_robots == enforced
+
+
+def test_forget_the_keys(workers: WorkerService, database: Database, clock: Clock) -> None:
+    first, second = add(workers), add(workers, "Two")
+    workers.set_enabled(second.id, False)
+
+    assert forget_keys(database, clock()) == 2
+
+    assert not stores_keys(database)
+    one, two = workers.list_workers()
+    assert (one.state, one.last_error) == ("faulty", "key_unreadable")
+    assert two.state == "off"
+    with pytest.raises(SecretUnreadableError):
+        workers.client_data(first.id)
+    workers.update(first.id, "One", first.base_url, KEY, 20, None)
+    assert workers.client_data(first.id).key == KEY
+    assert stores_keys(database)
 
 
 def test_the_group(workers: WorkerService) -> None:
@@ -377,5 +434,6 @@ def test_the_database_refuses_an_unknown_state(database: Database, tmp_path: Pat
     connection = sqlite3.connect(tmp_path / "harvester.db")
     checks = connection.execute("SELECT sql FROM sqlite_master WHERE name = 'workers'").fetchone()
     connection.close()
-    for state in ("ready", "busy", "limited", "faulty", "unreachable", "off"):
+    assert "busy" not in checks[0]  # derived from the pages in work
+    for state in ("ready", "limited", "faulty", "unreachable", "off"):
         assert f"'{state}'" in checks[0]

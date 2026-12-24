@@ -1,6 +1,7 @@
 """``harvester-admin``: maintenance on the command line of the container.
 
-It works on the files in ``DATA_DIR``, also while the service runs, except for ``restore``.
+It works on the files in ``DATA_DIR``, also while the service runs, except for
+``restore`` and ``forget-worker-keys``.
 Results go to stdout, so a script can use them; everything else goes to stderr. Exit codes: 0
 done, 1 failed, 2 wrong arguments or settings.
 """
@@ -14,15 +15,25 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from harvester.accounts.errors import AccountError
 from harvester.accounts.service import recover_access
-from harvester.backup import NotABackupError, file_stamp, restore_backup, write_backup
+from harvester.backup import (
+    NotABackupError,
+    UnfinishedRestoreError,
+    file_stamp,
+    require_whole_data,
+    restore_backup,
+    write_backup,
+)
 from harvester.db import (
     Database,
     DataDirInUseError,
     create_db_engine,
+    hold_data_dir,
     prepare_data_dir,
     utcnow,
 )
+from harvester.secrets import replace_key
 from harvester.settings import ConfigError, load_settings
+from harvester.workers.service import forget_keys
 
 
 def _reset_password(database_path: Path, name: str) -> str:
@@ -55,6 +66,21 @@ def _restore(data_dir: Path, file: Path) -> None:
         print("The replaced files are kept; delete them when all is well:")
         for path in kept:
             print(f"  {path}")
+
+
+def _forget_worker_keys(data_dir: Path, database_path: Path) -> None:
+    # A running service would go on with the old secret key and store new keys with it.
+    with hold_data_dir(data_dir):
+        engine = create_db_engine(database_path)
+        try:
+            count = forget_keys(Database(engine), utcnow())
+        finally:
+            engine.dispose()
+        replace_key(data_dir)
+    print(
+        f"The keys of {count} workers are deleted, and there is a new secret key. Start the "
+        "harvester again and enter the key of each worker."
+    )
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -97,6 +123,17 @@ def _parser() -> argparse.ArgumentParser:
     restore.add_argument(
         "file", type=Path, metavar="FILE", help="a file written by backup; - reads standard input"
     )
+    forget = commands.add_parser(
+        "forget-worker-keys",
+        help="delete the stored keys of all workers and create a new secret key; stop the service "
+        "first",
+        description=(
+            "Delete the stored keys of all workers and create a new secret key. This is the way "
+            "out when secret.key is lost or damaged and there is no backup. Stop the service "
+            "first. The workers stay and need their keys again."
+        ),
+    )
+    forget.add_argument("--yes", action="store_true", help="confirm that the keys are deleted")
     return parser
 
 
@@ -113,14 +150,23 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigError as error:
         return _fail(str(error), 2)
     path = settings.database_path
-    if arguments.command != "restore" and not path.is_file():
-        return _fail(f"there is no database {path}; check DATA_DIR")
+    if arguments.command != "restore":
+        try:
+            require_whole_data(settings.data_dir)
+        except UnfinishedRestoreError as error:
+            return _fail(str(error))
+        if not path.is_file():
+            return _fail(f"there is no database {path}; check DATA_DIR")
+    if arguments.command == "forget-worker-keys" and not arguments.yes:
+        return _fail("this deletes the stored keys of all workers; confirm it with --yes", 2)
     try:
         match arguments.command:
             case "reset-password":
                 print(_reset_password(path, arguments.name))
             case "backup":
                 print(_backup(settings.data_dir, arguments.output))
+            case "forget-worker-keys":
+                _forget_worker_keys(settings.data_dir, path)
             case "restore":
                 _restore(settings.data_dir, arguments.file)
     except (AccountError, DataDirInUseError) as error:

@@ -31,9 +31,10 @@ from harvester.workers.errors import (
 )
 from harvester.workers.models import Worker
 
-# ready: takes pages; busy: has as many as it may; limited: asked for a pause (429); faulty: it
-# answers, but not usefully; unreachable: no answer, or not checked yet; off: switched off.
-type WorkerState = Literal["ready", "busy", "limited", "faulty", "unreachable", "off"]
+# ready: takes pages; limited: asked for a pause (429); faulty: it answers, but not usefully;
+# unreachable: no answer, or not checked yet; off: switched off. That a ready worker is busy is not
+# stored: a view compares its pages in work with ``max_pages``.
+type WorkerState = Literal["ready", "limited", "faulty", "unreachable", "off"]
 
 DEFAULT_MAX_PAGES: Final = 20
 MAX_MAX_PAGES: Final = 80  # four batches of 20 pages, the most a worker gets at once
@@ -80,6 +81,12 @@ class WorkerView:
         """Whether the worker can do contract mode."""
         return self.role == "admin" and self.features.unblock
 
+    @property
+    def enforces_robots(self) -> bool:
+        """Whether robots.txt is respected outside contract mode: it is the worker's default, or
+        the harvester may ask for it."""
+        return self.features.compliance_choice or self.features.compliance_default == "enforce"
+
 
 @dataclass(frozen=True)
 class ClientData:
@@ -87,11 +94,13 @@ class ClientData:
 
     base_url: str
     key: str = field(repr=False)
+    sealed: str = field(repr=False)  # the key as stored, which tells one entry from the next
 
 
 @dataclass(frozen=True)
 class CheckResult:
-    """What a call to a worker showed: ``info`` after a good one, else ``error``."""
+    """What a call to a worker showed: ``error`` after a failed one; ``info`` when it was a check.
+    The wait of a limited worker (``retry_after``) is not stored; the dispatcher keeps it."""
 
     info: WorkerInfo | None = None
     error: WorkerProblem | None = None
@@ -209,7 +218,21 @@ def _require_free(session: Session, name_key: str, base_url: str, own_id: int | 
 def stores_keys(database: Database) -> bool:
     """Whether the database holds keys that only the present secret key can read."""
     with database.read() as session:
-        return session.scalar(select(Worker.id).limit(1)) is not None
+        kept = select(Worker.id).where(Worker.key_sealed != "").limit(1)
+        return session.scalar(kept) is not None
+
+
+def forget_keys(database: Database, now: datetime) -> int:
+    """Clear the keys of all workers and return their number. The workers stay, each without a
+    usable key until an admin enters it again."""
+    with database.write() as session:
+        workers = session.scalars(select(Worker)).all()
+        for worker in workers:
+            worker.key_sealed = ""
+            worker.last_error, worker.last_error_at = "key_unreadable", now
+            if worker.enabled:
+                worker.state, worker.state_since = "faulty", now
+    return len(workers)
 
 
 class WorkerService:
@@ -311,7 +334,8 @@ class WorkerService:
         ``SecretUnreadableError`` when the key was stored with another secret key."""
         with self._database.read() as session:
             worker = _worker(session, worker_id)
-        return ClientData(worker.base_url, self._secrets.reveal(worker.key_sealed))
+        sealed = worker.key_sealed
+        return ClientData(worker.base_url, self._secrets.reveal(sealed), sealed)
 
     async def check(self, base_url: str, key: str) -> CheckResult:
         """Ask a worker who it is and resolve its address; uses no database. An address or a key
@@ -327,11 +351,20 @@ class WorkerService:
             )
         return CheckResult(info=answer, address=address)
 
-    def record_check(self, worker_id: int, result: CheckResult) -> None:
+    def record_check(
+        self, worker_id: int, result: CheckResult, used: ClientData | None = None
+    ) -> None:
         """Store what a check or another call showed, and the state that follows from it. A
-        worker that is off stays off, and a busy one stays busy after a good check."""
+        worker that is off stays off. ``used``: what the call was made with; when the address or
+        the key has been changed since, the result says nothing about the worker and is dropped.
+        """
         with self._database.write() as session:
             worker = _worker(session, worker_id)
+            if used is not None and (used.base_url, used.sealed) != (
+                worker.base_url,
+                worker.key_sealed,
+            ):
+                return
             worker.address = result.address or worker.address
             problem = result.error
             if result.info is not None:
@@ -339,14 +372,14 @@ class WorkerService:
                 worker.version, worker.role = info.version, info.role
                 worker.features = info.features.model_dump()
                 worker.limits = info.limits.model_dump()
-                worker.last_seen_at = self._now()
                 if not info.features.jobs:
                     problem = "jobs_off"
-            state = _state_after(problem)
+            if result.error is None:
+                worker.last_seen_at = self._now()
             if problem is not None:
                 worker.last_error, worker.last_error_at = problem, self._now()
-            if worker.enabled and not (state == "ready" and worker.state == "busy"):
-                self._set_state(worker, state)
+            if worker.enabled:
+                self._set_state(worker, _state_after(problem))
 
     def _set_state(self, worker: Worker, state: WorkerState) -> None:
         if worker.state == state:

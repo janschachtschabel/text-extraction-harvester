@@ -194,6 +194,33 @@ def test_the_fake_worker_answers_as_the_service() -> None:
         assert len(worker.page_times("example.org")) == 3 * (1 + worker.max_open_jobs) + 1
 
 
+@pytest.mark.parametrize(
+    ("role", "choice", "default", "asked", "status"),
+    [
+        ("admin", False, "enforce", "ignore", 202),
+        ("user", True, "enforce", "ignore", 403),
+        ("user", True, "ignore", "ignore", 202),
+        ("user", True, "report", "enforce", 202),
+        ("user", False, "report", "enforce", 403),
+        ("user", False, "enforce", "enforce", 202),
+        ("user", False, "report", None, 202),
+    ],
+)
+def test_the_fake_worker_knows_who_may_choose_the_compliance(
+    role: str, choice: bool, default: str, asked: str | None, status: int
+) -> None:
+    with FakeWorker(role=role) as worker:
+        worker.features |= {"compliance_choice": choice, "compliance_default": default}
+        answer = httpx.post(
+            f"{worker.url}/v1/batch",
+            json={"urls": [PAGE]} | ({} if asked is None else {"compliance": asked}),
+            headers={"authorization": f"Bearer {worker.key}"},
+            trust_env=False,
+        )
+
+        assert answer.status_code == status
+
+
 def test_the_latency_and_the_rate_limit_follow_the_clock() -> None:
     now = 120.0
 

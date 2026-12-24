@@ -9,7 +9,9 @@ does not break an older harvester.
 """
 
 import asyncio
+import math
 import re
+import zlib
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -22,6 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 from harvester.workers.errors import WorkerError, WorkerErrorKind
 
 MAX_BATCH_URLS: Final = 20
+MAX_URL_LENGTH: Final = 2048  # one longer address makes the worker refuse the whole batch
 MAX_ANSWER_BYTES = 100_000_000
 # The wait for one piece of an answer is bounded by the timeout; this bounds the whole call, also
 # for a worker that sends its answer in drops.
@@ -64,13 +67,17 @@ class ExtractOptions(BaseModel):
     format: Format = "markdown"
     contract: bool = False
     links: bool = False
-    languages: tuple[str, ...] = Field(default=(), max_length=5)
+    languages: tuple[
+        Annotated[str, StringConstraints(pattern=r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})?$")], ...
+    ] = Field(default=(), max_length=5)
     selectors: dict[
         Annotated[str, StringConstraints(pattern=r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")], Selector
     ] = {}
 
-    def payload(self, urls: Sequence[str]) -> dict[str, Any]:
-        """The body of ``POST /v1/batch``."""
+    def payload(self, urls: Sequence[str], *, enforce: bool = False) -> dict[str, Any]:
+        """The body of ``POST /v1/batch``. ``enforce``: ask for robots.txt to be respected,
+        whatever the worker's default is. Only for a worker with ``compliance_choice``; another
+        one may refuse the batch. Contract mode wins."""
         if not 1 <= len(urls) <= MAX_BATCH_URLS:
             raise ValueError(f"a batch has 1 to {MAX_BATCH_URLS} pages, not {len(urls)}")
         body: dict[str, Any] = {
@@ -83,6 +90,8 @@ class ExtractOptions(BaseModel):
             body["languages"] = list(self.languages)
         if self.contract:
             body |= {"compliance": "ignore", "unblock": True}
+        elif enforce:
+            body["compliance"] = "enforce"
         if self.selectors:
             text = {"type": "string"}
             body["structured"] = {
@@ -118,6 +127,8 @@ class WorkerFeatures(_Answer):
     ocr: bool = False
     transcribe: bool = False
     search: bool = False
+    compliance_choice: bool = False
+    compliance_default: str | None = None  # "enforce", "report" or "ignore"
 
 
 class WorkerLimits(_Answer):
@@ -142,7 +153,7 @@ class PageError(_Answer):
 
     @property
     def retry_after(self) -> float | None:
-        """The wait in seconds that the worker names in the details."""
+        """The wait in seconds that the worker names in the details, if it is a usable one."""
         for detail in self.details or ():
             seconds = detail.get("retry_after_seconds")
             if isinstance(seconds, int | float) and not isinstance(seconds, bool):
@@ -242,6 +253,7 @@ class WorkerClient:
             headers={
                 "Authorization": f"Bearer {key}",
                 "Accept": "application/json",
+                "Accept-Encoding": "gzip",
                 "User-Agent": _USER_AGENT,
             },
             timeout=_TIMEOUT,
@@ -264,10 +276,12 @@ class WorkerClient:
     async def info(self) -> WorkerInfo:
         return await self._call("GET", "/v1/info", WorkerInfo)
 
-    async def submit(self, urls: Sequence[str], options: ExtractOptions) -> str:
+    async def submit(
+        self, urls: Sequence[str], options: ExtractOptions, *, enforce: bool = False
+    ) -> str:
         """Hand over 1 to 20 pages and return the id of the job. The items of the job have the
-        order of ``urls``."""
-        body = options.payload(urls)
+        order of ``urls``. ``enforce``: see ``ExtractOptions.payload``."""
+        body = options.payload(urls, enforce=enforce)
         return (await self._call("POST", "/v1/batch", JobAccepted, body=body)).id
 
     async def job(self, job_id: str, offset: int = 0) -> JobPage:
@@ -306,7 +320,7 @@ class WorkerClient:
                 ) as response,
             ):
                 content = await _read(response)
-        except (httpx.DecodingError, httpx.InvalidURL):
+        except httpx.InvalidURL:
             raise WorkerError("invalid_answer") from None
         except (httpx.TransportError, TimeoutError):
             raise WorkerError("unreachable") from None
@@ -319,12 +333,27 @@ class WorkerClient:
 
 
 async def _read(response: httpx.Response) -> bytes:
-    """The body, at most ``MAX_ANSWER_BYTES`` after decompression."""
+    """The body, at most ``MAX_ANSWER_BYTES``. It is unpacked here and not by httpx, which takes
+    several layers of compression and unpacks each piece whole: a small answer could fill the
+    memory before anyone sees its size."""
+    bad = WorkerError("invalid_answer", status=response.status_code)
+    encoding = response.headers.get("content-encoding", "identity").strip().lower()
+    if encoding not in ("identity", "gzip"):
+        raise bad
+    unpacker = zlib.decompressobj(31) if encoding == "gzip" else None
     content = bytearray()
-    async for part in response.aiter_bytes():
+    async for part in response.aiter_raw():
+        if unpacker is not None:
+            try:  # one byte more than allowed shows that there is more
+                part = unpacker.decompress(part, MAX_ANSWER_BYTES + 1 - len(content))
+            except zlib.error:
+                raise bad from None
         content += part
-        if len(content) > MAX_ANSWER_BYTES:
-            raise WorkerError("invalid_answer", status=response.status_code)
+        # Anything after the end of the compressed data would pile up in `unused_data`.
+        if len(content) > MAX_ANSWER_BYTES or (unpacker is not None and unpacker.unused_data):
+            raise bad
+    if unpacker is not None and not unpacker.eof:
+        raise bad
     return bytes(content)
 
 
@@ -360,13 +389,20 @@ def _retry_after(header: str | None) -> float | None:
         return _bounded(float(header))
     try:
         moment = parsedate_to_datetime(header)
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=UTC)
     return _bounded((moment - datetime.now(UTC)).total_seconds())
 
 
-def _bounded(seconds: float) -> float:
-    """No worker may stop its use for more than an hour with one number."""
-    return min(max(float(seconds), 0.0), _MAX_RETRY_AFTER)
+def _bounded(seconds: float) -> float | None:
+    """A wait of at most an hour, so no worker can stop its use for longer with one number. None
+    for a number that is no wait."""
+    try:
+        seconds = float(seconds)
+    except OverflowError:  # an integer beyond every float
+        return None
+    if not math.isfinite(seconds) or seconds < 0:
+        return None
+    return min(seconds, _MAX_RETRY_AFTER)

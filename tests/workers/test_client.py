@@ -1,6 +1,7 @@
 """The client against a fake worker over real HTTP."""
 
 import asyncio
+import gzip
 import json
 import socket
 import traceback
@@ -13,7 +14,7 @@ from pydantic import ValidationError
 from fakes.worker import Answer, FakeWorker, done, failed
 from harvester.logging import configure_logging
 from harvester.workers import client as client_module
-from harvester.workers.client import ExtractOptions, Selector, WorkerClient
+from harvester.workers.client import ExtractOptions, PageError, Selector, WorkerClient
 from harvester.workers.errors import WorkerError
 
 PAGE = "https://example.org/a"
@@ -79,7 +80,7 @@ def test_a_batch_from_start_to_deletion(worker: FakeWorker) -> None:
         worker.hold()
         job_id = await client.submit([PAGE + "1", PAGE + "2", PAGE + "3"], OPTIONS)
         page = await client.job(job_id)
-        assert (page.id, page.state, page.next_offset) == (job_id, "running", None)
+        assert (page.id, page.state, page.next_offset) == (job_id, "queued", None)
         assert [item.result for item in page.items] == [None] * 3
 
         worker.release()
@@ -118,6 +119,24 @@ def test_the_pages_of_a_long_job(worker: FakeWorker) -> None:
         rest = await client.job(worker_job.id, first.next_offset)
         assert rest.next_offset is None
         assert [item.index for item in rest.items] == list(range(100, 150))
+
+    call(worker, run)
+
+
+def test_a_job_page_may_end_early(worker: FakeWorker) -> None:
+    """The service ends a page before its results pass 20 MB, also of a small batch."""
+    worker.page_items = 2
+
+    async def run(client: WorkerClient) -> None:
+        job_id = await client.submit([PAGE + str(n) for n in range(5)], OPTIONS)
+        offset, seen = 0, []
+        while True:
+            page = await client.job(job_id, offset)
+            seen.append([item.index for item in page.items])
+            if page.next_offset is None:
+                break
+            offset = page.next_offset
+        assert seen == [[0, 1], [2, 3], [4]]
 
     call(worker, run)
 
@@ -181,6 +200,16 @@ def test_the_full_payload_is_accepted(worker: FakeWorker) -> None:
     }
 
 
+def test_robots_are_asked_for_outside_contract_mode(worker: FakeWorker) -> None:
+    contract = ExtractOptions(contract=True)
+    assert OPTIONS.payload([PAGE], enforce=True)["compliance"] == "enforce"
+    assert contract.payload([PAGE], enforce=True)["compliance"] == "ignore"
+
+    call(worker, lambda client: client.submit([PAGE], OPTIONS, enforce=True))
+
+    assert worker.batches[0]["compliance"] == "enforce"
+
+
 def test_a_batch_has_1_to_20_pages() -> None:
     assert len(OPTIONS.payload([PAGE] * 20)["urls"]) == 20
     for count in (0, 21):
@@ -194,6 +223,10 @@ def test_a_batch_has_1_to_20_pages() -> None:
         {"mode": "slow"},
         {"format": "html"},
         {"languages": ["de"] * 6},
+        {"languages": ["german"]},
+        {"languages": ["DE"]},
+        {"languages": ["de\n"]},
+        {"languages": [""]},
         {"selectors": {"dc:title": {"css": "h1"}}},  # the worker takes no such name
         {"strategy": "auto"},
     ],
@@ -204,6 +237,25 @@ def test_options_the_worker_would_refuse(options: dict[str, object]) -> None:
 
 
 # Every kind of error
+
+
+def test_a_batch_that_was_accepted_without_an_answer(worker: FakeWorker) -> None:
+    worker.drop_after_accept = True
+
+    assert refusal(worker, lambda client: client.submit([PAGE], OPTIONS)).kind == "unreachable"
+    assert len(worker.job_ids) == 1
+
+
+def test_an_answer_for_one_route_only(worker: FakeWorker) -> None:
+    worker.answers["GET", "/v1/jobs/{id}"] = Answer(503)
+
+    async def run(client: WorkerClient) -> None:
+        job_id = await client.submit([PAGE], OPTIONS)
+        with pytest.raises(WorkerError):
+            await client.job(job_id)
+        await client.delete_job(job_id)
+
+    call(worker, run)
 
 
 def test_no_worker_listens(worker: FakeWorker) -> None:
@@ -277,9 +329,11 @@ def test_the_rate_limit(worker: FakeWorker) -> None:
     [
         ("30", 30),
         ("0", 0),
-        ("9" * 400, 3600),
-        ("Thu, 01 Jan 2015 00:00:00 GMT", 0),
+        ("4000", 3600),
+        ("9" * 400, None),
+        ("Thu, 01 Jan 2015 00:00:00 GMT", None),
         ("Fri, 31 Dec 2100 00:00:00 GMT", 3600),
+        ("Fri, 31 Dec " + "9" * 20 + " 23:59:59 GMT", None),
         ("soon", None),
         ("-5", None),
         ("nan", None),
@@ -292,6 +346,28 @@ def test_retry_after(worker: FakeWorker, header: str, seconds: float | None) -> 
     error = refusal(worker)
 
     assert (error.kind, error.retry_after) == ("overloaded", seconds)
+
+
+@pytest.mark.parametrize(
+    ("raw", "seconds"),
+    [
+        ("7.5", 7.5),
+        ("4000", 3600),
+        ("-1", None),
+        ("NaN", None),
+        ("Infinity", None),
+        ("1e999", None),
+        ("9" * 400, None),
+        ("true", None),
+        ('"7"', None),
+    ],
+)
+def test_the_wait_in_the_details_of_a_page(raw: str, seconds: float | None) -> None:
+    error = PageError.model_validate_json(
+        f'{{"code": "rate_limited", "message": "", "details": [{{"retry_after_seconds": {raw}}}]}}'
+    )
+
+    assert error.retry_after == seconds
 
 
 @pytest.mark.parametrize(
@@ -363,6 +439,48 @@ def test_an_answer_over_the_limit(worker: FakeWorker, monkeypatch: pytest.Monkey
     assert refusal(worker).kind == "invalid_answer"
 
 
+def info_body(worker: FakeWorker) -> bytes:
+    return httpx.get(
+        f"{worker.url}/v1/info",
+        headers={"Authorization": f"Bearer {worker.key}", "Accept-Encoding": "identity"},
+        trust_env=False,
+    ).content
+
+
+def test_a_compressed_answer(worker: FakeWorker) -> None:
+    packed = gzip.compress(info_body(worker))
+    worker.calls.clear()
+    worker.answer = Answer(200, packed, {"Content-Encoding": "GZIP"})
+
+    assert call(worker, lambda client: client.info()).version == worker.version
+    assert worker.calls[0].headers["accept-encoding"] == "gzip"
+
+    for body in (packed[:-9], packed + b"more", b"plain", b""):
+        worker.answer = Answer(200, body, {"Content-Encoding": "gzip"})
+        assert refusal(worker).kind == "invalid_answer"
+
+
+@pytest.mark.parametrize("encoding", ["gzip, gzip", "br", "deflate", "gzip, br"])
+def test_another_compression_is_refused(worker: FakeWorker, encoding: str) -> None:
+    """Stacked layers could blow up a small answer far beyond the limit."""
+    packed = gzip.compress(gzip.compress(info_body(worker)))
+    worker.answer = Answer(200, packed, {"Content-Encoding": encoding})
+
+    assert refusal(worker).kind == "invalid_answer"
+
+
+def test_the_limit_counts_after_decompression(
+    worker: FakeWorker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    body = info_body(worker)
+    monkeypatch.setattr(client_module, "MAX_ANSWER_BYTES", len(body))
+    worker.answer = Answer(200, gzip.compress(body), {"Content-Encoding": "gzip"})
+    assert call(worker, lambda client: client.info())
+
+    worker.answer = Answer(200, gzip.compress(body + b" "), {"Content-Encoding": "gzip"})
+    assert refusal(worker).kind == "invalid_answer"
+
+
 def test_a_redirect_is_not_followed(worker: FakeWorker) -> None:
     worker.answer = Answer(307, headers={"Location": f"{worker.url}/v1/info?moved"})
 
@@ -388,7 +506,7 @@ def test_the_base_url_may_have_a_path() -> None:
 
     def answer(request: httpx.Request) -> httpx.Response:
         seen.append(str(request.url))
-        return httpx.Response(503)
+        return httpx.Response(503, stream=httpx.ByteStream(b""))
 
     async def run() -> None:
         transport = httpx.MockTransport(answer)

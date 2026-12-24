@@ -23,10 +23,29 @@ _DATABASE: Final = "harvester.db"
 _MEMBERS: Final = (_DATABASE, KEY_FILE)
 _MAX_KEY_BYTES: Final = 1000
 _PIECE: Final = 1 << 20
+# It lies in the data folder while the files are being replaced.
+_MARKER: Final = "restore.unfinished"
 
 
 class NotABackupError(Exception):
     """The file is not a whole backup of the harvester."""
+
+
+class UnfinishedRestoreError(Exception):
+    """A restore was killed while it replaced the files; the text says what to do."""
+
+    def __init__(self, data_dir: Path) -> None:
+        super().__init__(
+            f"a restore of the data in {data_dir} was interrupted. Run it again: "
+            "harvester-admin restore FILE. The files from before are kept as *.before-restore-*"
+        )
+
+
+def require_whole_data(data_dir: Path) -> None:
+    """Raise ``UnfinishedRestoreError`` when a restore has been killed halfway. The files may be
+    missing or not belong together, and without a database anybody could create the main admin."""
+    if (data_dir / _MARKER).exists():
+        raise UnfinishedRestoreError(data_dir)
 
 
 def file_stamp(now: datetime) -> str:
@@ -80,7 +99,8 @@ def _add(archive: tarfile.TarFile, path: Path) -> None:
 
 def restore_backup(data_dir: Path, source: IO[bytes], now: datetime) -> list[Path]:
     """Replace the data in ``data_dir`` with the backup read from ``source``, and return where
-    the replaced files are kept. Nothing changes unless the whole backup is good. Raises
+    the replaced files are kept. Nothing changes unless the whole backup is good and all files are
+    in place; when the process is killed in between, ``require_whole_data`` finds it. Raises
     ``NotABackupError``, or ``DataDirInUseError`` while a harvester uses the folder."""
     with (
         hold_data_dir(data_dir),
@@ -90,10 +110,7 @@ def restore_backup(data_dir: Path, source: IO[bytes], now: datetime) -> list[Pat
         folder = Path(name)
         _unpack(source, folder)
         _check(folder)
-        kept = _set_aside(data_dir, f".before-restore-{file_stamp(now)}")
-        for member in _MEMBERS:
-            os.replace(folder / member, data_dir / member)
-        return kept
+        return _replace(data_dir, folder, f".before-restore-{file_stamp(now)}")
 
 
 def _unpack(source: IO[bytes], folder: Path) -> None:
@@ -142,19 +159,47 @@ def _check(folder: Path) -> None:
         raise NotABackupError
 
 
-def _set_aside(data_dir: Path, suffix: str) -> list[Path]:
-    """Rename the present files, if any. After a crash the -wal file holds the last changes; it
-    keeps to its database, so that SQLite finds it there. The -shm file is only an index of it."""
-    (data_dir / f"{_DATABASE}-shm").unlink(missing_ok=True)
-    moves = {
+def _replace(data_dir: Path, folder: Path, suffix: str) -> list[Path]:
+    """Set the present files aside, if any, and move those in ``folder`` into their place: all of
+    them or none. After a crash the -wal file holds the last changes; it keeps to its database, so
+    that SQLite finds it there. The -shm file is only an index of it."""
+    aside = {
         data_dir / f"{_DATABASE}-wal": data_dir / f"{_DATABASE}{suffix}-wal",
         data_dir / _DATABASE: data_dir / f"{_DATABASE}{suffix}",
         data_dir / KEY_FILE: data_dir / f"{KEY_FILE}{suffix}",
     }
-    for kept in moves.values():
+    for kept in aside.values():
         if kept.exists():  # a second restore in the same second
             raise FileExistsError(errno.EEXIST, "the file exists already, try again", str(kept))
-    present = {old: kept for old, kept in moves.items() if old.exists()}
-    for old, kept in present.items():
-        os.replace(old, kept)
-    return list(present.values())
+    present = [(old, kept) for old, kept in aside.items() if old.exists()]
+    moves = present + [(folder / member, data_dir / member) for member in _MEMBERS]
+    marker = data_dir / _MARKER
+    again = marker.exists()  # after a killed one the marker is right until a restore succeeds
+    marker.touch(mode=0o600)
+    _sync(data_dir)
+    done: list[tuple[Path, Path]] = []
+    try:
+        (data_dir / f"{_DATABASE}-shm").unlink(missing_ok=True)
+        for source, target in moves:
+            os.replace(source, target)
+            done.append((source, target))
+        _sync(data_dir)
+    except BaseException:
+        for source, target in reversed(done):
+            target.rename(source)
+        _sync(data_dir)
+        if not again:
+            marker.unlink()
+        raise
+    marker.unlink()
+    _sync(data_dir)
+    return [kept for _, kept in present]
+
+
+def _sync(folder: Path) -> None:
+    """Have the names in ``folder`` on the disk, so that a power failure does not undo a move."""
+    handle = os.open(folder, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(handle)
+    finally:
+        os.close(handle)

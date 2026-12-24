@@ -6,13 +6,18 @@ to the encrypted values from then on: without it nobody can read them, so a back
 
 import os
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import Final, Self
 
 from cryptography.fernet import Fernet, InvalidToken
 
 KEY_FILE: Final = "secret.key"
-_RESTORE: Final = "Restore a backup with: harvester-admin restore FILE"
+_WAYS_OUT: Final = (
+    "Restore a backup with: harvester-admin restore FILE. Without a backup, give the stored keys "
+    "up with: harvester-admin forget-worker-keys --yes"
+)
 
 
 class SecretKeyError(Exception):
@@ -35,9 +40,9 @@ def is_key(content: bytes) -> bool:
     return True
 
 
-def _create(path: Path) -> None:
-    """Write a new key to ``path`` unless a file is there. It appears whole or not at all, and of
-    several processes at the same time one wins."""
+@contextmanager
+def _new_key_file(path: Path) -> Iterator[str]:
+    """A complete file with a new key beside ``path``, under a name of its own."""
     # mkstemp: readable only for the owner.
     handle, name = tempfile.mkstemp(prefix=f".{KEY_FILE}-", dir=path.parent)
     try:
@@ -45,12 +50,25 @@ def _create(path: Path) -> None:
             file.write(Fernet.generate_key())
             file.flush()
             os.fsync(file.fileno())
-        try:
-            os.link(name, path)
-        except FileExistsError:
-            return  # the other one's key counts
+        yield name
     finally:
-        os.unlink(name)
+        with suppress(FileNotFoundError):  # moved into place
+            os.unlink(name)
+
+
+def _create(path: Path) -> None:
+    """Write a new key to ``path`` unless a file is there. It appears whole or not at all, and of
+    several processes at the same time one wins."""
+    # An existing file means that the other one's key counts.
+    with _new_key_file(path) as name, suppress(FileExistsError):
+        os.link(name, path)
+
+
+def replace_key(data_dir: Path) -> None:
+    """Begin with a new key file. Nothing that was encrypted before can be read any more."""
+    path = data_dir / KEY_FILE
+    with _new_key_file(path) as name:
+        os.replace(name, path)
 
 
 class SecretBox:
@@ -71,12 +89,12 @@ class SecretBox:
         except FileNotFoundError:
             raise SecretKeyError(
                 f"the file {path} is missing, and the stored keys cannot be read without it. "
-                f"{_RESTORE}"
+                f"{_WAYS_OUT}"
             ) from None
         except OSError as error:
             raise SecretKeyError(f"{path}: {error.strerror}") from None
         if not is_key(content):
-            raise SecretKeyError(f"the file {path} is damaged. {_RESTORE}")
+            raise SecretKeyError(f"the file {path} is damaged. {_WAYS_OUT}")
         return cls(content)
 
     def seal(self, raw: str) -> str:

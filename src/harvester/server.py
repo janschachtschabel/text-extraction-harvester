@@ -26,6 +26,7 @@ import uvicorn
 from fastapi import FastAPI
 
 from harvester.app import create_public_app
+from harvester.backup import UnfinishedRestoreError, require_whole_data
 from harvester.db import (
     Database,
     DataDirInUseError,
@@ -145,20 +146,24 @@ async def _run(settings: Settings, database: Database, secrets: SecretBox) -> No
 def main() -> None:
     """Start the service. An invalid configuration is logged and ends the process with
     ``EXIT_CONFIG_ERROR`` (2). ``EXIT_DATA_ERROR`` (1) is for data that cannot be used: the folder
-    belongs to another process, the database cannot be opened or migrated, or the secret key is
-    lost."""
+    belongs to another process, a restore of it was interrupted, the database cannot be opened or
+    migrated, or the secret key is lost."""
     configure_logging("INFO", "json")  # until the settings are known
     try:
         settings = load_settings()
         configure_logging(settings.log_level, settings.log_format)
         prepare_data_dir(settings.data_dir)
         with hold_data_dir(settings.data_dir):
+            require_whole_data(settings.data_dir)
             _start(settings)
     except ConfigError as error:
         _log.error("invalid_configuration", message=str(error))
         sys.exit(EXIT_CONFIG_ERROR)
     except DataDirInUseError as error:
         _log.error("data_folder_in_use", message=str(error))
+        sys.exit(EXIT_DATA_ERROR)
+    except UnfinishedRestoreError as error:
+        _log.error("restore_unfinished", message=str(error))
         sys.exit(EXIT_DATA_ERROR)
 
 

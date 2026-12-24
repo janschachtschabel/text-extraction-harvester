@@ -223,6 +223,21 @@ docker compose exec harvester harvester-admin reset-password NAME
 Der Befehl zeigt das Startpasswort. Melde dich damit an und wähle ein eigenes. Nach vielen
 Fehlversuchen musst du vorher vielleicht bis zu einer Stunde warten oder das Projekt neu starten.
 
+## Geheimer Schlüssel verloren
+
+Die Datei `secret.key` im Volume verschlüsselt die Schlüssel deiner Worker. Ist sie verloren oder
+beschädigt und hast du keine Sicherung, lösche die gespeicherten Schlüssel, damit der Harvester
+wieder startet:
+
+```bash
+cd /docker/text-extraction-harvester
+docker compose stop
+docker compose run --rm harvester harvester-admin forget-worker-keys --yes
+docker compose up -d --wait
+```
+
+Alles andere bleibt. Gib danach den Schlüssel jedes Workers neu ein.
+
 ## Wenn etwas nicht klappt
 
 | Was du siehst | Was hilft |
@@ -231,7 +246,8 @@ Fehlversuchen musst du vorher vielleicht bis zu einer Stunde warten oder das Pro
 | In dieser Datei steht `denied` oder `unauthorized` | Das Image ist nicht öffentlich, siehe [unten](#das-image-muss-öffentlich-sein) |
 | `404 page not found` unter deiner Domain | Steht bei `DOMAIN` genau dieser Name? Stelle nach einer Änderung noch einmal bereit |
 | Der Harvester startet immer wieder neu, und im Log steht `DOMAIN` | `DOMAIN` muss der reine Name sein, zum Beispiel `srv123456.hstgr.cloud`, ohne `https://`, Schrägstrich, Port und Leerzeichen |
-| Der Harvester startet immer wieder neu, und im Log steht `secret.key` | Diese Datei fehlt oder ist beschädigt, und ohne sie sind die gespeicherten Schlüssel nicht lesbar. [Spiele eine Sicherung zurück](#eine-sicherung-zurückspielen) |
+| Der Harvester startet immer wieder neu, und im Log steht `secret.key` | Diese Datei fehlt oder ist beschädigt, und ohne sie sind die gespeicherten Schlüssel nicht lesbar. [Spiele eine Sicherung zurück](#eine-sicherung-zurückspielen) oder [gib die gespeicherten Schlüssel auf](#geheimer-schlüssel-verloren) |
+| Der Harvester startet immer wieder neu, und im Log steht `restore_unfinished` | Das Zurückspielen einer Sicherung wurde unterbrochen. Halte den Harvester an und [spiele die Sicherung](#eine-sicherung-zurückspielen) noch einmal zurück |
 | Der Harvester startet immer wieder neu, und im Log steht `data_folder_in_use` | Ein zweiter Harvester benutzt dieselben Daten. Halte einen der beiden an |
 | Eine Warnung zum Zertifikat | Warte eine Minute. Zeigt der A-Eintrag deiner Domain auf den VPS? |
 | Unter `http://<deine Domain>:8090` kommt nach dem Anmelden wieder die Anmeldeseite | Du warst dort schon einmal über HTTPS angemeldet, und der Browser behält das sichere Cookie. Nimm `https://<deine Domain>` |
