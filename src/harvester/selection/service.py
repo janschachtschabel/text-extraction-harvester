@@ -11,9 +11,9 @@ Of a search order that takes only what fits, new hits are judged without a butto
 selected at once: by an update, which waits for it, or by itself after a search.
 
 A judgement waits until no search for pages of the source is open. Then the model gives a verdict
-on each group of the tree (`groups.cut`). Of groups that it cannot judge some pages are read, and
-mixed ones are judged page by page. Hits of a search order, and the selected pages when misfits are
-wanted, are judged page by page at once.
+on each group of the tree (`groups.cut`), and one with too many folders is divided further. Of
+groups that it cannot judge some pages are read, and mixed ones are judged page by page. Hits of a
+search order, and the selected pages when misfits are wanted, are judged page by page at once.
 
 One task leads each judgement. What it has learned is in `Judgement.progress` before it goes on, so
 after a restart at most the calls that were open are made again. All database work runs in one
@@ -39,7 +39,7 @@ from sqlalchemy.orm import Session
 
 from harvester.accounts.models import User
 from harvester.chat.caps import cap_of
-from harvester.chat.cards import name_card
+from harvester.chat.cards import name_card, name_stop
 from harvester.chat.models import Chat
 from harvester.db import Database
 from harvester.llm.caller import AT_ONCE, Caller, Cap
@@ -55,11 +55,13 @@ from harvester.selection import question
 from harvester.selection.errors import JudgementNotFoundError, JudgementOpenError
 from harvester.selection.groups import (
     EXCERPT,
+    MOST,
     Group,
     NodeCount,
     Sample,
     as_samples,
     cut,
+    divided,
     node_counts,
     page_ids,
     rule_counts,
@@ -85,7 +87,15 @@ type JudgementState = Literal["waiting", "judging", "done", "failed", "cancelled
 # Why one has failed; the texts are those of `ui.proposal_words.ask_error_text`.
 type JudgementReason = AskReason | Literal["internal_error"]
 
+type LeftOut = Literal[
+    "chat_cap",  # that of the chat was reached
+    "cap",
+    "no_answer",
+]
+
 CAP: Final = Cap(usd=Decimal("0.25"), tokens=500_000, calls=40)
+# With those that a crowded group is divided into; each round is one more question.
+MOST_GROUPS: Final = 420
 MOST_VISITS: Final = 30  # pages that one judgement reads
 VISIT_TIME: Final = timedelta(minutes=3)  # for all of them
 _OPEN: Final = ("waiting", "judging")
@@ -128,7 +138,7 @@ class JudgementView:
     step_done: int = 0
     step_total: int = 0
     can_go_on: bool = False  # it is over and has left something out: see ``goes_on`` of `begin`
-    left_out: Literal["cap", "no_answer"] | None = None  # why it has, although it is done
+    left_out: LeftOut | None = None  # why it has, although it is done
     created_at: datetime | None = None
     finished_at: datetime | None = None
 
@@ -349,9 +359,7 @@ class SelectionService:
         used = self._caller.used(judgement_id=row.id)
         proposal = select(Proposal.id).where(Proposal.judgement_id == row.id)
         is_over = row.state not in _OPEN
-        left_out: Literal["cap", "no_answer"] | None = None
-        if is_over and (progress.is_limited or progress.has_gaps):
-            left_out = "cap" if progress.is_limited else "no_answer"
+        left_out = _left_out(progress) if is_over else None
         return JudgementView(
             state=cast(JudgementState, row.state),
             reason=cast(JudgementReason | None, row.reason),
@@ -499,6 +507,9 @@ class SelectionService:
         try:
             if progress.kind == "groups":
                 await self._ask_groups(order)
+                while await self._in_thread(self._split_crowd, order):
+                    await self._store(order)
+                    await self._ask_groups(order)
                 await self._look(order)
             await self._ask_pages(order)
         except AskError as error:
@@ -559,10 +570,7 @@ class SelectionService:
             progress.rules = [OwnRule(*key, rules[key], decided[key]) for key in sorted(rules)]
             if kind == "groups":
                 order.samples = samples(session, order.source_id, progress.groups, among=among)
-                progress.titles = {
-                    number: [one.title[:_MAX_TITLE] for one in some[:_TITLES]]
-                    for number, some in order.samples.items()
-                }
+                progress.titles = {number: _titles(some) for number, some in order.samples.items()}
 
     def _look_up_samples(self, order: _Order) -> None:
         if not order.samples:
@@ -620,8 +628,36 @@ class SelectionService:
         if not waiting:
             return
         await self._in_thread(self._look_up_samples, order)
-        await self._begin_step(order, "groups", len(progress.groups))
+        done = len(progress.groups) - len(waiting)
+        await self._begin_step(order, "groups", len(progress.groups), done)
         await self._put_groups(order, waiting, order.samples)
+
+    def _split_crowd(self, order: _Order) -> bool:
+        """Divide the largest group that holds too many folders and pages for one verdict, so that
+        its parts can be asked about. False: there is none, or no room for more groups."""
+        progress = order.progress
+        crowds = [one for one in progress.groups if progress.notes.get(one.key) == "crowded"]
+        room = MOST_GROUPS - len(progress.groups) + 1
+        if not crowds or room < 2:
+            return False
+        keys = dict.fromkeys((one.key for one in progress.groups), None)
+        with self._database.read() as session:
+            counts = node_counts(session, order.source_id, order.among)
+            rules = _rules(session, order.source_id)
+            for crowd in sorted(crowds, key=lambda one: -one.pages):
+                parts = divided(crowd, progress.groups, counts, rules, keys, min(MOST, room))
+                if len(parts) > 1:
+                    break
+            else:
+                return False
+            others = [one for one in progress.groups if one is not crowd]
+            progress.groups = sorted([*others, *parts], key=lambda one: (-one.pages, one.key))
+            del progress.said[crowd.key], progress.notes[crowd.key]
+            progress.read.discard(crowd.key)
+            order.samples = samples(session, order.source_id, progress.groups, among=order.among)
+        progress.titles.pop(crowd.number, None)
+        progress.titles |= {one.number: _titles(order.samples[one.number]) for one in parts}
+        return True
 
     async def _put_groups(
         self,
@@ -836,17 +872,22 @@ class SelectionService:
         chat_cap = await self._in_thread(self._chat_cap, order)
 
         async def answer(messages: Sequence[ChatMessage]) -> str:
-            done = await self._caller.ask(
-                messages,
-                schema,
-                purpose="selection",
-                max_tokens=_ANSWER_TOKENS[about],
-                chat_id=order.chat_id,
-                judgement_id=order.id,
-                source_id=order.source_id,
-                cap=CAP,
-                chat_cap=chat_cap,
-            )
+            try:
+                done = await self._caller.ask(
+                    messages,
+                    schema,
+                    purpose="selection",
+                    max_tokens=_ANSWER_TOKENS[about],
+                    chat_id=order.chat_id,
+                    judgement_id=order.id,
+                    source_id=order.source_id,
+                    cap=CAP,
+                    chat_cap=chat_cap,
+                )
+            except AskError as error:
+                if error.reason == "cap":
+                    order.progress.at_chat_cap = error.is_of_chat
+                raise
             order.refusals = 0
             return done.text
 
@@ -910,10 +951,17 @@ class SelectionService:
             lines=tuple(lines),
             judged_at=progress.judged_at,
         )
+        left_out, now = _left_out(progress), self._now()
+        # A button has begun it, so nothing in the chat waits for the card.
+        chat_id = order.chat_id if progress.goes_on else None
+        # Nothing was asked: a new card would say what the one before says.
+        is_same = progress.is_limited and not self._caller.used(judgement_id=order.id).calls
         with self._database.write() as session:
             row = self._row(session, order)
             if order.automatic:
                 self._decide(session, order)
+            elif chat_id is not None and is_same:
+                name_stop(session, chat_id, left_out, now)
             elif lines:
                 proposal_id = self._proposals.add(
                     session,
@@ -925,10 +973,9 @@ class SelectionService:
                     chat_id=order.chat_id,
                     judgement_id=order.id,
                 )
-                if progress.goes_on and order.chat_id is not None:
-                    # A button has begun it, so nothing in the chat waits for the card.
-                    name_card(session, order.chat_id, proposal_id, self._now())
-            row.state, row.progress, row.finished_at = "done", stored, self._now()
+                if chat_id is not None:
+                    name_card(session, chat_id, proposal_id, left_out, now)
+            row.state, row.progress, row.finished_at = "done", stored, now
         _log.info(
             "judgement_over",
             **{"judgement_id": order.id, "source_id": order.source_id, "state": "done"},
@@ -993,6 +1040,17 @@ _WITH_NEW_HITS: Final = (
         ),
     )
 )
+
+
+def _left_out(progress: Progress) -> LeftOut | None:
+    """Why something has no verdict."""
+    if progress.is_limited:
+        return "chat_cap" if progress.at_chat_cap else "cap"
+    return "no_answer" if progress.has_gaps else None
+
+
+def _titles(some: Sequence[Sample]) -> list[str]:
+    return [one.title[:_MAX_TITLE] for one in some[:_TITLES]]
 
 
 def _takes_fitting(source: Source) -> bool:

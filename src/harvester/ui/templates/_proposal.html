@@ -14,6 +14,7 @@
   <h2 class="proposal-heading" id="proposal-{{ proposal.id }}-title">{{ card.title }}</h2>
   {% if card.text %}<p>{{ card.text }}</p>{% endif %}
   {% if proposal.state == "accepted" and proposal.link %}<p><a id="proposal-{{ proposal.id }}-result" href="{{ proposal.link }}">{{ t("proposal_result." ~ proposal.kind) }}</a></p>{% endif %}
+  {% if proposal.state == "accepted" and proposal.kind == "reading" and card.source %}<p><a id="proposal-{{ proposal.id }}-texts" href="/sources/{{ card.source.id }}/results">{{ t("source.to_results") }}</a></p>{% endif %}
   {% if proposal.state in ("open", "expired") %}
   <div class="row">
     {% if card.can_refresh %}<form method="post" action="{{ base }}/refresh"{{ live("refresh") }}>{{ back() }}<button id="proposal-{{ proposal.id }}-refresh">{{ t("proposal_card.refresh") }}</button></form>{% endif %}

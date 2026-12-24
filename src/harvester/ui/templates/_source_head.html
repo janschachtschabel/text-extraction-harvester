@@ -42,6 +42,8 @@
       <a class="button{{ ' secondary' if card.found }}" id="source-list" href="{{ base }}/list">{{ t("source.new_list") }}</a>
       {% endif %}
     </div>
+    {% elif tab == "chat" and card.read %}
+    <div class="row source-actions"><a class="button secondary" id="source-results" href="{{ base }}/results">{{ t("source.to_results") }}</a></div>
     {% endif %}
   </div>
   {% if update %}

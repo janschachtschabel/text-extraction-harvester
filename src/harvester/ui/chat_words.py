@@ -5,7 +5,7 @@ A reader sees fewer messages than there are: the steps of an answer are one fold
 result of a tool is only its card.
 """
 
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Final, Literal, cast
@@ -21,6 +21,7 @@ from harvester.llm.caller import ChatState
 from harvester.llm.errors import AskReason
 from harvester.proposals.errors import ProposalNotFoundError
 from harvester.selection.service import JudgementView
+from harvester.sources.errors import SourceNotFoundError
 from harvester.sources.service import SourceCard
 from harvester.ui.change_cards import chats_of
 from harvester.ui.i18n import format_number, translate, translate_count
@@ -36,6 +37,7 @@ from harvester.ui.proposal_words import ask_error_text, title_of
 from harvester.ui.session import language_of
 from harvester.ui.source_page import OPEN_DISCOVERY, discoveries_of, sources_of
 from harvester.ui.templating import error_text, limit_text, usd_text
+from harvester.ui.update_report import figure_texts
 
 SHOWN: Final = 30  # items at once
 _READ: Final = 200  # messages that are looked through for them
@@ -46,6 +48,11 @@ _MOST_TERMS: Final = 80
 SILENT: Final[frozenset[EventCode]] = frozenset(
     {"proposal_accepted", "proposal_declined", "proposal_expired", "again", "cap_raised"}
 )
+# Those with several texts. None of them ends an answer.
+WITH_MORE: Final[frozenset[EventCode]] = frozenset(
+    {"search_over", "judging_stopped", "reading_over"}
+)
+_GO_ON: Final = ("limit", "stopped")  # there the answer goes on, and does not begin again
 _DECIDED: Final = ("proposal_accepted", "proposal_declined", "proposal_expired")
 
 type _Titles = Callable[[int], str]
@@ -60,6 +67,8 @@ class Item:
     text: str = ""
     steps: Sequence[str] = ()  # that led to this answer
     card: ProposalCard | None = None
+    results: str = ""  # the page with what was read
+    name: str = ""  # of its place on the page; a message can have a sentence and a card
 
 
 @dataclass(frozen=True)
@@ -70,6 +79,7 @@ class Now:
     can_stop: bool
     is_over: bool  # the user can have it go on
     asks_cap: bool  # but only with a higher cap
+    was_cut: bool = False  # the answer was good so far, so it only has to go on
     problem: str = ""  # of a judgement that was to go on
     total: int = 0  # 0: nobody knows how much there is
     done: int = 0
@@ -231,16 +241,28 @@ def _items(
             if not one.steps:
                 steps = []
         elif one.role == "event":
-            text = event_text(language, one)
-            if text and one.event != "search_over":
+            text = event_text(language, one, is_admin=user.role == "admin")
+            if text and one.event in WITH_MORE:
+                yield Item(one.id, "event", text, results=_results(request, one))
+            elif text:
                 yield Item(one.id, "event", text, tuple(steps))
                 steps = []
-            elif text:
-                yield Item(one.id, "event", text)
         if one.proposal_id is None or one.id <= above:
             continue
         if (card := _card(request, user, one.proposal_id, next)) is not None:
-            yield Item(one.id, "card", card=card)
+            name = f"{one.id}-card" if one.role == "event" else str(one.id)
+            yield Item(one.id, "card", card=card, name=name)
+
+
+def _results(request: Request, one: MessageView) -> str:
+    source_id = one.values.get("source_id")
+    if one.event != "reading_over" or source_id is None:
+        return ""
+    try:
+        sources_of(request).get(source_id)
+    except SourceNotFoundError:
+        return ""
+    return f"/sources/{source_id}/results"
 
 
 def _card(request: Request, user: UserView, proposal_id: int, next: str) -> ProposalCard | None:
@@ -308,21 +330,68 @@ def _step(language: Language, doing: Doing, titles: _Titles, *, is_over: bool) -
     return f"{text}: {about}"
 
 
-def event_text(language: Language, one: MessageView) -> str:
+def event_text(language: Language, one: MessageView, *, is_admin: bool = False) -> str:
     """Empty: the reader sees it in another way."""
     if one.event is None or one.event in SILENT:
         return ""
     if one.event == "ask_error":
         return ask_error_text(language, cast(AskReason, one.values["reason"]))
-    if one.event != "search_over":
-        return translate(language, f"chat_event.{one.event}")
-    if one.values["state"] == "finished":
-        return translate_count(language, "chat_search.finished", one.values["found"])
-    text = translate(language, f"chat_search.{one.values['state']}")
-    if one.values["state"] == "failed":
-        code = one.values.get("error") or "unknown"
-        text += " " + " ".join(error_text(language, code, part) for part in ("what", "do"))
-    return text
+    match one.event:
+        case "search_over":
+            return _search_text(language, one.values, is_admin=is_admin)
+        case "reading_over":
+            return _reading_text(language, one.values)
+        case "proposal_added" | "judging_stopped" if one.values.get("left_out"):
+            return _judged_text(language, one)
+    return translate(language, f"chat_event.{one.event}")
+
+
+def _failure(language: Language, code: str | None) -> str:
+    return " ".join(error_text(language, code or "unknown", part) for part in ("what", "do"))
+
+
+def _search_text(language: Language, values: Mapping[str, Any], *, is_admin: bool) -> str:
+    state = values["state"]
+    if state != "finished":
+        text = translate(language, f"chat_search.{state}")
+        return f"{text} {_failure(language, values.get('error'))}" if state == "failed" else text
+    parts = [translate_count(language, "chat_search.finished", values["found"])]
+    limits = values.get("limits", ())
+    if "page_limit_reached" in limits:
+        parts.append(translate(language, "search_note.page_limit_reached"))
+    elif limits:
+        who = "admin" if is_admin else "user"
+        parts += [
+            translate(language, "search.more_pages"),
+            translate(language, f"search.more_pages_{who}"),
+        ]
+    return " ".join(parts)
+
+
+def _judged_text(language: Language, one: MessageView) -> str:
+    """The judging that went on has left something out again."""
+    why = one.values["left_out"]
+    has_card = one.event == "proposal_added"
+    parts = ["some" if has_card else "none"]
+    if why == "chat_cap" or not has_card:
+        parts.append("chat_cap" if why == "chat_cap" else "cap")
+    return " ".join(translate(language, f"chat_judged.{part}") for part in parts)
+
+
+def _reading_text(language: Language, values: Mapping[str, Any]) -> str:
+    state = values["state"]
+    if values["what"] == "run":
+        text = translate_count(language, f"chat_read.{state}", values["read"])
+        if not values["failed"]:
+            return text
+        return f"{text} {translate_count(language, 'start.failed', values['failed'])}"
+    if state != "done":
+        text = translate(language, f"chat_update.{state}")
+        return f"{text} {_failure(language, values.get('error'))}" if state == "failed" else text
+    shown = ", ".join(figure_texts(language, values["figures"]).values())
+    return translate(
+        language, "chat_update.done", figures=shown or translate(language, "update.nothing_new")
+    )
 
 
 def _said(language: Language, one: Item) -> str:
@@ -366,6 +435,7 @@ def _now(request: Request, language: Language, chat: ChatView, user: UserView) -
         can_stop=False,
         is_over=chat.ended is not None and not chat.cap_reached,
         asks_cap=chat.cap_reached,
+        was_cut=chat.ended in _GO_ON,
         problem=problem,
     )
 

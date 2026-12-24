@@ -49,6 +49,15 @@ def _beside(form: Form) -> int | None:
     return whole_number(form["beside"])
 
 
+def _back(request: Request, user: UserView, chat_id: int, form: Form) -> Response:
+    """To the page with the chat: beside the pages of a source only as long as it is about this
+    one, which may have been removed."""
+    beside = _beside(form)
+    if chats_of(request).get(chat_id, user.id).source_id != beside:
+        beside = None
+    return see_other(chat_path(chat_id, beside) + _END)
+
+
 # The pages
 
 
@@ -177,9 +186,7 @@ def begin_chat(request: Request, user: CurrentUser, form: SentForm) -> Response:
         return _chats_page(request, user, form["text"], problem)
     if problem is not None and source_id is not None:
         return _source_page(request, user, source_id, None, form["text"], problem)
-    service = chats_of(request)
-    chat_id = service.create(user.id, source_id)
-    service.send(chat_id, user.id, form["text"], form["once"])
+    chat_id = chats_of(request).begin(user.id, source_id, form["text"], form["once"])
     return see_other(chat_path(chat_id, source_id) + _END)
 
 
@@ -198,7 +205,7 @@ def send_message(request: Request, user: CurrentUser, chat_id: RowId, form: Sent
     if for_live_part(request):
         return _news(request, user, chat_id, form, problem=problem, sent=problem is None)
     if problem is None:
-        return see_other(chat_path(chat_id, beside) + _END)
+        return _back(request, user, chat_id, form)
     if beside is not None and beside == source_id:
         return _source_page(request, user, beside, chat_id, form["text"], problem)
     return _chat_page(request, user, chat_id, form["text"], problem)
@@ -234,8 +241,7 @@ def chat_news(request: Request, user: CurrentUser, chat_id: RowId) -> Response:
     query = Form(request.query_params)
     if for_live_part(request):
         return _news(request, user, chat_id, query)
-    chats_of(request).get(chat_id, user.id)
-    return see_other(chat_path(chat_id, _beside(query)) + _END)
+    return _back(request, user, chat_id, query)
 
 
 @router.get("/chats/{chat_id}/older")
@@ -258,7 +264,7 @@ def _past(talk: Talk, before: int | None) -> str:
 def _after(request: Request, user: UserView, chat_id: int, form: Form) -> Response:
     if for_live_part(request):
         return _news(request, user, chat_id, form)
-    return see_other(chat_path(chat_id, _beside(form)) + _END)
+    return _back(request, user, chat_id, form)
 
 
 @router.post("/chats/{chat_id}/stop")

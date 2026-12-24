@@ -2851,6 +2851,10 @@ mark:target {
   margin-top: 12px;
 }
 
+.start-lines {
+  margin-bottom: 0;
+}
+
 .start-lines li + li {
   margin-top: 6px;
 }

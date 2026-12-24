@@ -299,7 +299,10 @@ class Caller:
                     # With those of its judgements.
                     used = _used(session, call.chat_id, None)
                     others = [one for one in self._open if one.chat_id == call.chat_id]
-                    _check(chat_cap, used, others, call)
+                    try:
+                        _check(chat_cap, used, others, call)
+                    except AskError as error:
+                        raise AskError(error.reason, is_of_chat=True) from None
             self._open.append(call)
 
     def _book(self, call: _Call, usage: Usage, price: Decimal | None) -> None:

@@ -18,6 +18,8 @@ Solange es keine gibt, siehst du den Chat nicht; Admins sehen auf der Startseite
 4. Eine Karte zeigt, welche Bereiche der Website dabei sind und welche nicht. Ändere, was nicht stimmt, und
    drücke „Übernehmen“.
 5. Schreib „Nimm WLO Basis und fang an“. Du bekommst eine Karte für die Metadaten und dann eine, die das Lesen startet.
+6. Ist alles gelesen, sagt es der Chat. Drücke „Ergebnisse ansehen“. Dort findest du die Texte und kannst sie als
+   Datei herunterladen.
 
 ## Karten
 
@@ -49,7 +51,7 @@ Schreib, wie du magst. Diese Sätze zeigen, was geht:
 - „Nur die Rezepte, keine Übersichten“
 - „Welche Bereiche hat diese Website?“
 - „Finde unpassende Seiten in der Auswahl“
-- „Erstelle ein Metadatenset für Rezepte mit Kochzeit und Schwierigkeit“
+- „Erstelle ein Metadaten-Set für Rezepte mit Kochzeit und Schwierigkeit“
 - „Lass die KI leere Felder füllen, für höchstens 2 Dollar“
 - „Aktualisiere die Quelle jeden Montag um 3 Uhr“
 - „Warum sind Seiten fehlgeschlagen?“
@@ -66,7 +68,7 @@ Eine Quelle öffnet den Chat, den du zuletzt benutzt hast. „Neuer Chat“ begi
 ## Was der Chat nicht kann
 
 - Er löscht nichts und setzt nichts zurück.
-- Er ändert keine Benutzer, Worker, Vereinbarungen, festen Links und nicht die Verbindung zur KI.
+- Er ändert keine Nutzer, Worker, Vereinbarungen, festen Links und nicht die Verbindung zur KI.
 - Er korrigiert keine einzelnen Werte. Das machst du beim Ergebnis.
 - Er kann keine Wertelisten anlegen, zum Beispiel eine Liste von Fächern.
 
@@ -92,7 +94,8 @@ von allen. Wer die Datei hat, kann sie also lesen.
 
 Unter dem Chat steht, was er bisher gekostet hat. Ein Chat darf 0,50 USD kosten. Danach hält er an und
 fragt: Mit „Weitere 0,50 USD erlauben“ geht es weiter. Einmal alle Seiten zu prüfen, kostet davon höchstens
-0,25 USD, meist unter 0,01 USD.
+0,25 USD, meist unter 0,01 USD. Reicht die Grenze des Chats nicht für alle Seiten, erlaube mehr und drücke
+„Weiter prüfen“.
 
 Fehlen unter „KI“ die Preise des Modells, kennt der Harvester die Kosten nicht. Dann zählt er Tokens, also
 Wortstücke: höchstens 1.000.000 für einen Chat und 500.000 für eine Prüfung.
@@ -104,7 +107,7 @@ Das Füllen der Felder kostet extra und hat eine [eigene Grenze](llm.md#kosten-u
 | Was du siehst | Was du tun kannst |
 |---|---|
 | Es ist noch eine Antwort unterwegs | Warte kurz, oder drücke „Anhalten“ |
-| Das waren schon viele Schritte | Drücke „Noch einmal versuchen“, oder sag genauer, was du willst |
+| Das waren schon viele Schritte | Drücke „Weitermachen“, oder sag genauer, was du willst |
 | Es sind noch nicht alle Seiten geprüft | Drücke „Weiter prüfen“, oder entscheide den Rest selbst |
 | Die Karte gilt nicht mehr | Seitdem hat sich etwas geändert. Bitte um einen neuen Vorschlag |
 | Statt des Feldes steht dort ein Satz | Die KI ist ausgeschaltet oder geht nicht. Deine alten Chats bleiben. Der Satz sagt, wer helfen kann |

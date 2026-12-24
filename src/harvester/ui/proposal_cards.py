@@ -12,7 +12,7 @@ from harvester.llm.caller import Caller
 from harvester.proposals.kinds import Line, LineChoice, Selection
 from harvester.proposals.service import ProposalService, ProposalView
 from harvester.selection.errors import JudgementNotFoundError
-from harvester.selection.service import SelectionService
+from harvester.selection.service import MOST_GROUPS, SelectionService
 from harvester.sources.errors import SourceNotFoundError
 from harvester.sources.service import SourceView
 from harvester.sources.tree import host_name
@@ -34,7 +34,7 @@ type Tick = Literal["true", "false", "mixed"]
 type Part = Literal["unsure", "take", "leave", "misfits", "misfits_unsure", "yours"]
 
 _OPEN: Final = {"unsure": 5, "misfits_unsure": 5, "take": 7, "misfits": 7}  # rows, else folded
-_MOST: Final = 100  # rows of a part. The model judges at most 60 groups; only rules can be more
+_MOST: Final = MOST_GROUPS  # rows of a part. The model judges no more; only rules can be more
 
 
 @dataclass(frozen=True)

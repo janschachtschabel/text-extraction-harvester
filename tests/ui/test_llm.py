@@ -319,7 +319,19 @@ def test_the_other_buttons(anna: TestClient, profiles: ProfileService) -> None:
     assert "only sources that choose it" in card(page, 1)
     assert "Used for Metadata, chat and selection" in card(page, 2)
     assert 'action="/llm/1/chat"' in page
-    assert 'action="/llm/2/chat"' not in page
+    assert "Do not use for chat and selection" in card(page, 2)
+
+    # Who can use it, and what it may cost, before and after the choice.
+    who = "Everybody who can log in"
+    most = "at most 0.50 USD", "at most 0.25 USD"
+    assert all(one in card(page, 2) for one in (who, *most))
+    assert who not in card(page, 1)
+    anna.post("/llm/2/chat", data={"on": "no"})
+    page = anna.get("/llm").text
+    assert who not in card(page, 2)
+    assert "No connection is chosen for chat and selection" in text_of(page)
+    assert all(one in text_of(page) for one in (who, *most))
+    anna.post("/llm/2/chat")
 
     asked = anna.post("/llm/2/remove", data={"sure": ""})
     assert "Remove Two?" in text_of(asked.text)

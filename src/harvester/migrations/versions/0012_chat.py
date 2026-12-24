@@ -10,6 +10,9 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # The first profile was marked for a chat that did not exist yet. An admin chooses it, since
+    # every user can spend money through it.
+    op.execute(sa.text("UPDATE llm_profiles SET for_chat = 0"))
     op.create_table(
         "chats",
         sa.Column("id", sa.Integer(), nullable=False),

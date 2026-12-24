@@ -32,7 +32,7 @@ SENTENCES: Final = (
     ),
     Sentence(
         *("nowhere", "set"),
-        de="Erstelle ein Metadatenset für Rezepte",
+        de="Erstelle ein Metadaten-Set für Rezepte",
         en="Make a metadata set for recipes",
     ),
     Sentence(

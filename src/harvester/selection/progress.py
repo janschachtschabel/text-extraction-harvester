@@ -51,7 +51,8 @@ class Progress:
     texts: dict[int, tuple[str, str]] = field(default_factory=dict)  # of the pages looked at
     whys: list[str] = field(default_factory=list)
     pages: dict[int, tuple[PageCode, int]] = field(default_factory=dict)  # with a place in `whys`
-    is_limited: bool = False  # it has reached the cap before it was through
+    is_limited: bool = False  # it has reached a cap before it was through
+    at_chat_cap: bool = False  # and it was that of its chat
     goes_on: bool = False  # with the verdicts of another one
 
     def keep_pages(self, ids: Iterable[int], said: Iterable[SaidOfPage] | None) -> None:
@@ -66,7 +67,7 @@ class Progress:
     def say(self, group: Group, verdict: Verdict, reason: str) -> None:
         """Keep what the model says about a group. Of one that has more folders than it could be
         told of, a few samples say little: its pages are judged one by one, or, if they are too
-        many, a user has to decide."""
+        many, it is divided further. A user has to decide about what is left of it."""
         self.notes.pop(group.key, None)
         if group.is_crowded and verdict != "unsure":
             verdict = "mixed"
@@ -123,6 +124,7 @@ class Progress:
             "whys": list(self.whys),
             "pages": {str(page_id): list(said) for page_id, said in self.pages.items()},
             **{"is_limited": self.is_limited, "goes_on": self.goes_on},
+            "at_chat_cap": self.at_chat_cap,
             "has_gaps": self.has_gaps,  # for others, who read only this
         }
 
@@ -146,6 +148,7 @@ class Progress:
             pages={int(one): (said[0], said[1]) for one, said in stored["pages"].items()},
             is_limited=stored["is_limited"],
             goes_on=stored["goes_on"],
+            at_chat_cap=stored.get("at_chat_cap", False),
         )
 
 

@@ -21,8 +21,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   you see the result before it counts. A search of the web can take the new hits that fit by itself.
 - While it reads for the fields, the AI can check whether each page fits. What may not fit stays out of the
   results until you decide.
+- When everything is read, the chat says so, with the figures and a link to the results.
 - Only you see your chats. Each one says to which address its texts go and what it has cost, and stops at
   0.50 USD until you allow more.
+- Everybody who can log in may use the chat and "Suggest pages", and so spends through the AI that is
+  connected. The page "AI" says what a chat and a suggestion cost at most; there is no limit over all chats.
+  After an update nothing new costs money by itself: an AI that was connected before is used for the chat only
+  after an admin has pressed "Use for chat and selection", and "Do not use for chat and selection" ends it.
 - A [guide](docs/user-guide/en/chat.md) to the chat, in English and German, with a command that measures how
   well a model of your own does.
 - Updates: "Update" looks for pages again and reads only what is new or may have changed. A report in

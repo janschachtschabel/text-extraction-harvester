@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 from harvester.chat import prompt
 from harvester.chat.dialog import Message
 from harvester.chat.groups import ListedGroups
-from harvester.chat.prompt import explain, line
+from harvester.chat.prompt import MORE_PAGES, explain, line
 from harvester.chat.specs import (
     BY_NAME,
     MAX_SEARCH,
@@ -88,7 +88,7 @@ from harvester.records.models import Record, RecordText
 from harvester.records.service import RecordService
 from harvester.selection.errors import JudgementOpenError
 from harvester.selection.models import Judgement
-from harvester.sources.discovery import DiscoveryService
+from harvester.sources.discovery import PAGE_LIMIT, DiscoveryService
 from harvester.sources.errors import SourceBusyError, SourceInputError, SourceNotFoundError
 from harvester.sources.hits import is_public
 from harvester.sources.models import Page, Source
@@ -116,6 +116,7 @@ _ROOM: Final = 7400  # of `MAX_RESULT` for the lines; the rest is for what we sa
 _MOST_SOURCES: Final = 20
 _MOST_HITS: Final = 10
 _MOST_FIELDS: Final = 50
+SEARCH_LIMITS: Final = ("max_pages_reached", PAGE_LIMIT)  # so there may be more pages
 _MOST_ERRORS: Final = 8
 _PATIENCE: Final = timedelta(seconds=30)  # with a website or a worker that is busy
 _USUAL_CAP: Final = Decimal(5)  # USD, for a source without one, as its page suggests
@@ -434,6 +435,8 @@ class Toolbox:
             text = f"Last search for pages: {search.state}, {search.found} found"
             if search.error_code:
                 text += f". {explain(search.error_code)}"
+            elif any(one in SEARCH_LIMITS for one in search.warnings):
+                text += f". {MORE_PAGES}"
             lines.add(text)
         if update is not None:
             text = f"Last update: {update.state}"

@@ -19,7 +19,13 @@ The prices of the model are under "Prices". Check them at the provider: only wit
 the estimate and the limit right.
 
 The same AI also answers in the [chat](chat.md) and suggests pages. If you have connected several, you choose
-which one does what.
+which one does what. Everybody who can log in may use
+the chat. A chat costs at most 0.50 USD and one check of the pages at most 0.25 USD, but people can allow more in
+their own chat. You set a limit for all chats together at the provider. If you do not want a chat, press "Do not
+use for chat and selection".
+
+If the AI was connected before there was a chat, the chat uses it only after you press "Use for chat and
+selection".
 
 ## Switch it on
 

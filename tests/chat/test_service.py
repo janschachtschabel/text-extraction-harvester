@@ -34,9 +34,11 @@ from harvester.llm.models import LlmUsage
 from harvester.llm.profiles import ProfileData
 from harvester.proposals.errors import ProposalOverError
 from harvester.proposals.kinds import Selection
+from harvester.proposals.models import Proposal
 from harvester.selection.models import Judgement
 from harvester.sources.models import Discovery, Page, Source
 from harvester.ui.proposal_words import ask_error_text
+from harvester.updates.models import Update
 from speed import WAIT
 
 ARTICLES = use("suggest_selection", {"wish": "alle Artikel", "among": "all"})
@@ -741,3 +743,85 @@ def test_nothing_private_in_the_log(stage: Stage) -> None:
         )
     assert "geheimnis" not in str(logs).casefold()
     assert SITE not in str(logs)
+
+
+def test_the_end_of_a_reading_is_told_after_a_restart(stage: Stage) -> None:
+    """Without a call of the model, and to it with the next message."""
+    state = stage.app.state
+    state.sources.decide_node(stage.source_id, "e.example/blog/", "", True)
+    stage.play(
+        *(use("suggest_reading", {"what": "new"}), say("Bitte."), say("Es läuft.")),
+        say("Unter Ergebnisse.", lambda sent: _has(sent, "Wo ist meine Datei?")),
+    )
+
+    async def test() -> None:
+        async with stage.running():
+            await stage.ask()
+            (card,) = stage.cards()
+            await asyncio.to_thread(state.proposals.confirm, card.id, BEN)
+            await stage.until(lambda: stage.messages()[-1].text == "Es läuft.")
+            await stage.idle()
+            assert stage.view().is_reading
+        state.queue.cancel(1)
+        async with stage.running():
+            await stage.until(lambda: "reading_over" in events(stage))
+            await asyncio.sleep(0.05)
+            assert not stage.view().is_reading
+            assert len(stage.script.sent) == 3
+            await stage.ask("Wo ist meine Datei?")
+
+    run(test())
+    stage.script.done()
+    assert events(stage) == ["proposal_accepted", "reading_over"]
+    told = " ".join(stage.script.sent[-1].texts)
+    assert "reading was cancelled" in told
+    assert "Pages read: 0" in told
+    assert '"Ergebnisse" ("Results")' in str(stage.script.sent[-1].messages[0])
+
+
+def test_the_end_of_an_update_is_told(stage: Stage) -> None:
+    update_id = stage.app.state.updates.begin(stage.source_id, BEN)
+    with stage.database.write() as session:
+        card = stage.app.state.proposals.add(
+            *(session, "reading", {"what": "update", "pages": 3, "minutes": 1}),
+            source_id=stage.source_id,
+            by=BEN,
+            chat_id=stage.chat_id,
+        )
+        row = session.get_one(Proposal, card)
+        row.state, row.result = "accepted", {"reads": {"update": update_id}}
+    stage.chats.tell_readings()
+    assert events(stage) == []
+    with stage.database.write() as session:
+        one = session.get_one(Update, update_id)
+        one.state, one.counts, one.finished_at = "done", {"new": 2, "failed": 1}, stage.clock()
+    stage.chats.tell_readings()
+    (told,) = [one for one in stage.messages() if one.event == "reading_over"]
+    assert (told.values["state"], told.values["figures"]["new"]) == ("done", 2)
+    assert told.values["source_id"] == stage.source_id
+
+
+def test_a_search_at_its_limit_is_told_to_the_model(stage: Stage) -> None:
+    with stage.database.write() as session:
+        search = Discovery(
+            **{"source_id": stage.source_id, "state": "finished", "found": 10_000},
+            **{"warnings": ["max_pages_reached"], "created_at": stage.clock()},
+            finished_at=stage.clock(),
+        )
+        session.add(search)
+        session.flush()
+        chat = session.get_one(Chat, stage.chat_id)
+        chat.state, chat.waits_for = "waiting", {"discovery": search.id}
+    stage.play(
+        use("show_source", {}, check=lambda sent: _has(sent, "stopped at a limit")),
+        say("Es gibt mehr.", lambda sent: _has(sent, "10000 found", "stopped at a limit")),
+    )
+
+    async def test() -> None:
+        async with stage.running():
+            await stage.idle()
+
+    run(test())
+    stage.script.done()
+    (over,) = [one for one in stage.messages() if one.event == "search_over"]
+    assert over.values["limits"] == ["max_pages_reached"]

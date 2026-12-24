@@ -19,7 +19,11 @@ Die Preise des Modells stehen unter „Preise“. Prüfe sie beim Anbieter: Nur 
 stimmen die Schätzung und die Grenze.
 
 Dieselbe KI antwortet auch im [Chat](chat.md) und schlägt Seiten vor. Hast du mehrere verbunden, wählst du,
-welche was macht.
+welche was macht. Den Chat dürfen alle benutzen, die sich anmelden können. Ein Chat kostet höchstens 0,50 USD
+und eine Prüfung der Seiten höchstens 0,25 USD, aber jeder kann in seinem Chat mehr erlauben. Eine Grenze für
+alle Chats zusammen setzt du beim Anbieter. Willst du keinen Chat, drücke „Nicht für Chat und Auswahl benutzen“.
+
+War die KI schon vor dem Chat verbunden, benutzt er sie erst, wenn du „Für Chat und Auswahl benutzen“ drückst.
 
 ## Einschalten
 

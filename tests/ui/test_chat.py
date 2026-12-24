@@ -8,7 +8,7 @@ from typing import Any, get_args
 import pytest
 from fastapi import FastAPI
 from fastapi.routing import APIRoute, iter_route_contexts
-from sqlalchemy import update
+from sqlalchemy import select, update
 from starlette.testclient import TestClient
 
 from conftest import Clock
@@ -21,6 +21,8 @@ from harvester.db import Database
 from harvester.llm.caller import Cap
 from harvester.metadata.definition import SetDefinition
 from harvester.proposals.kinds import Kind
+from harvester.queue.models import Task
+from harvester.queue.store import finish_idle_runs
 from harvester.selection import service as selection_service
 from harvester.sources.models import Page
 from harvester.sources.service import SourceDraft
@@ -224,7 +226,8 @@ def test_what_it_does_now_in_words(app: FastAPI, llm: FakeLlm, german: TestClien
     german.post(f"/chats/{chat_id}/stop")
     page = german.get(f"/chats/{chat_id}").text
     assert "Du hast die Antwort angehalten." in page
-    assert "Noch einmal" in page
+    assert "Weitermachen" in page  # it goes on, and does not begin again
+    assert "Noch einmal versuchen" not in page
     german.post(f"/chats/{chat_id}/again")
     assert chats_of(app).get(chat_id, 1).state == "working"
 
@@ -679,7 +682,7 @@ def test_a_judgement_goes_on_from_a_card_of_the_chat(
 def test_every_event_and_every_tool_has_a_text(language: Language) -> None:
     texts = CATALOGUES[language]
     for code in get_args(EventCode.__value__):
-        if code not in {*chat_words.SILENT, "ask_error", "search_over"}:  # these have more words
+        if code not in {*chat_words.SILENT, "ask_error", *chat_words.WITH_MORE}:
             assert f"chat_event.{code}" in texts
     for tool in [*BY_NAME, "other"]:
         assert {f"chat_doing.{tool}", f"chat_did.{tool}"} <= texts.keys()
@@ -698,3 +701,142 @@ def test_the_end_of_a_search_is_told(
     shown = text_of(german.get(f"/chats/{chat_id}").text)
     assert "Die Suche ist fertig: 5 Seiten gefunden." in shown
     assert "Die Suche nach Seiten hat nicht geklappt." in shown
+
+
+def test_a_search_that_has_stopped_at_its_limit(
+    app: FastAPI, database: Database, llm: FakeLlm, german: TestClient, ben: TestClient
+) -> None:
+    source_id = add_website(app, database)
+    over: dict[str, Any] = {"code": "search_over", "state": "finished", "error": None}
+    texts = CATALOGUES["de"]
+    chat_id = new_chat(app, source_id=source_id)
+    limits = ["max_pages_reached", "page_limit_reached"]
+    add_message(app, chat_id, "event", **over, found=10_000, limits=limits[:1])
+    shown = text_of(german.get(f"/chats/{chat_id}").text)
+    assert "10.000 Seiten gefunden." in shown
+    assert f"{texts['search.more_pages']} {texts['search.more_pages_admin']}" in shown
+    add_message(app, chat_id, "event", **over, found=200_000, limits=limits[1:])
+    assert texts["search_note.page_limit_reached"] in text_of(german.get(f"/chats/{chat_id}").text)
+
+    other = new_chat(app, user_id=2, source_id=source_id)
+    add_message(app, other, "event", **over, found=10_000, limits=limits[:1])
+    shown = text_of(ben.get(f"/chats/{other}").text)
+    assert CATALOGUES["en"]["search.more_pages_user"] in shown
+
+
+# The end of the way
+
+
+def test_the_end_of_the_reading_leads_to_the_file(
+    app: FastAPI, database: Database, llm: FakeLlm, german: TestClient
+) -> None:
+    source_id = add_website(app, database)
+    sources_of(app).decide_node(source_id, "school.example/articles/old/", "", True)
+    chat_id = new_chat(app, source_id=source_id)
+    reading = {"what": "new", "pages": 5, "minutes": 1}
+    card = add_card(app, chat_id, "reading", reading, source_id=source_id)
+    last = messages_of(german.get(f"/chats/{chat_id}").text)[-1].removeprefix("message-")
+    assert german.get(f"/chats/{chat_id}").text.count("data-poll") == 0
+    german.post(f"/proposals/{card}/confirm")
+    set_chat(app, chat_id, state="idle")
+    page = german.get(f"/chats/{chat_id}").text
+    results = f'href="/sources/{source_id}/results"'
+    assert results in page  # on the card
+    assert 'hx-trigger="every 5s, refresh"' in page  # it waits for the end, but does not work
+    assert 'id="chat-stop"' not in page
+
+    with database.write() as session:
+        session.execute(update(Task).values(state="done", finished_at=app.state.now()))
+        session.execute(update(Task).where(Task.id == 1).values(state="failed"))
+        finish_idle_runs(session, [1], app.state.now())
+    chats_of(app).tell_readings()
+    chats_of(app).tell_readings()  # only once
+    part = german.get(f"/chats/{chat_id}/new?after={last}", headers=HTMX).text
+    words = "Das Lesen ist fertig: 4 Seiten gelesen. 1 Seite konnte nicht gelesen werden."
+    assert text_of(part).count(words) == 1
+    end = part[part.index("Das Lesen ist fertig") :]
+    assert results in end
+    assert "data-poll" not in part
+    assert chats_of(app).get(chat_id, 1).state == "idle"
+    assert not llm.bodies  # it has cost nothing
+
+
+def test_the_tab_with_the_chat_leads_to_the_results(
+    app: FastAPI, database: Database, llm: FakeLlm, anna: TestClient, clock: Clock
+) -> None:
+    source_id = add_website(app, database)
+    path = f"/sources/{source_id}/chat"
+    assert 'id="source-results"' not in anna.get(path).text
+    with database.write() as session:
+        one = session.scalars(select(Page)).first()
+        assert one
+        one.decision, one.read_state, one.read_at = "selected", "success", clock()
+    page = anna.get(path).text
+    assert re.search(rf'id="source-results" href="/sources/{source_id}/results"', page)
+    assert 'id="source-update"' not in page  # nothing else: this is the tab of the chat
+
+
+# Small things
+
+
+def test_the_card_beside_a_sentence_has_an_id_of_its_own(
+    app: FastAPI, database: Database, llm: FakeLlm, anna: TestClient
+) -> None:
+    source_id = add_website(app, database)
+    chat_id = new_chat(app, source_id=source_id)
+    card = add_card(app, chat_id, "settings", {"format": "text"}, source_id=source_id)
+    add_message(app, chat_id, "event", code="proposal_added", kind="settings", proposal_id=card)
+    ids = re.findall(r'\sid="([^"]+)"', anna.get(f"/chats/{chat_id}").text)
+    assert not [one for one in ids if one.startswith("message-") and ids.count(one) > 1]
+
+
+def test_two_clicks_begin_one_chat(
+    app: FastAPI, llm: FakeLlm, anna: TestClient, ben: TestClient
+) -> None:
+    form = {"text": "Alle Artikel", "once": "abc"}
+    begun = [anna.post("/chats", data=form).headers["location"] for _ in range(2)]
+    assert begun[0] == begun[1]
+    assert chats_of(app).list(1).total == 1
+    assert ben.post("/chats", data=form).headers["location"] != begun[0]
+    assert anna.post("/chats", data=form | {"once": "d"}).headers["location"] != begun[0]
+
+
+def test_without_a_script_a_chat_outlives_its_source(
+    app: FastAPI, database: Database, llm: FakeLlm, anna: TestClient
+) -> None:
+    source_id = add_website(app, database)
+    chat_id = new_chat(app, source_id=source_id)
+    beside = {"beside": str(source_id)}
+    path = f"/chats/{chat_id}/stop"
+    there = f"/sources/{source_id}/chat?chat={chat_id}#chat-end"
+    assert anna.post(path, data=beside).headers["location"] == there
+    sources_of(app).remove(source_id, 1)
+    alone = f"/chats/{chat_id}#chat-end"
+    assert anna.post(path, data=beside).headers["location"] == alone
+    new = f"/chats/{chat_id}/new?beside={source_id}"
+    assert anna.get(new).headers["location"] == alone
+    sent = anna.post(f"/chats/{chat_id}/messages", data=beside | {"text": "Hallo", "once": "z"})
+    assert sent.headers["location"] == alone
+
+
+def test_the_judging_that_goes_on_says_how_far_it_came(
+    app: FastAPI, database: Database, llm: FakeLlm, german: TestClient
+) -> None:
+    source_id = add_website(app, database)
+    chat_id = new_chat(app, source_id=source_id)
+    path, texts = f"/chats/{chat_id}", CATALOGUES["de"]
+    card = add_card(app, chat_id, "settings", {"format": "text"}, source_id=source_id)
+    more: dict[str, Any] = {"code": "proposal_added", "kind": "settings", "proposal_id": card}
+    add_message(app, chat_id, "event", **more, left_out="cap")
+    shown = german.get(path).text
+    assert texts["chat_judged.some"] in text_of(shown)
+    assert "Der Rest ist jetzt auch geprüft" not in shown
+    assert 'id="chat-cap"' not in shown
+    add_message(app, chat_id, "event", code="judging_stopped", left_out="chat_cap", cap="0.50")
+    shown = german.get(path).text
+    assert texts["chat_judged.none"] in text_of(shown)
+    assert texts["chat_judged.chat_cap"] in text_of(shown)
+    assert 'id="chat-cap"' in shown
+    german.post(f"{path}/cap", data={"seen": "0.50"})
+    assert 'id="chat-cap"' not in german.get(path).text
+    assert chats_of(app).get(chat_id, 1).state == "idle"

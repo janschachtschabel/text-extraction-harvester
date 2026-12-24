@@ -18,6 +18,8 @@ As long as there is none, you do not see the chat; admins see "Set up the chat" 
 4. A card shows which parts of the website are taken and which are not. Change what is not right, and
    press "Take over".
 5. Write "Use WLO Basic and begin". You get a card for the metadata and then one that starts the reading.
+6. When everything is read, the chat says so. Press "Show the results". There you find the texts and can
+   download them as a file.
 
 ## Cards
 
@@ -91,7 +93,7 @@ the file can read them.
 
 Below the chat you see what it has cost so far. A chat may cost 0.50 USD. After that it stops and asks:
 "Allow another 0.50 USD" lets it go on. One check of all pages costs at most 0.25 USD of it, mostly less than
-0.01 USD.
+0.01 USD. If the limit of the chat is not enough for all pages, allow more and press "Go on checking".
 
 If the prices of the model are missing under "AI", the harvester does not know the cost. Then it counts
 tokens, that is, pieces of words: at most 1,000,000 for a chat and 500,000 for one check.
@@ -103,7 +105,7 @@ Filling the fields costs extra, and has a [limit of its own](llm.md#cost-and-lim
 | What you see | What you can do |
 |---|---|
 | There is still an answer on its way | Wait a moment, or press "Stop" |
-| These were many steps already | Press "Try again", or say more exactly what you want |
+| These were many steps already | Press "Go on", or say more exactly what you want |
 | Not all pages have been checked yet | Press "Go on checking", or decide the rest yourself |
 | The card does not count any more | Something has changed since. Ask for a new suggestion |
 | Instead of the field there is a sentence | The AI is switched off or does not work. Your old chats stay. The sentence says who can help |

@@ -476,6 +476,15 @@ def test_the_migration_to_the_chat_keeps_the_rules(engine: Engine) -> None:
             ),
             {"t": T},
         )
+        # Chosen for a chat when there was none yet, since it was the first one.
+        connection.execute(
+            text(
+                "INSERT INTO llm_profiles (id, name, name_key, base_url, model, calls_at_once, "
+                "text_tokens, enabled, for_metadata, for_chat, created_at, updated_at) VALUES "
+                "(1, 'One', 'one', 'https://a.example', 'm', 8, 8000, 1, 1, 1, :t, :t)"
+            ),
+            {"t": T},
+        )
         # There were other updates, too.
         connection.execute(text("UPDATE sqlite_sequence SET seq = 8 WHERE name = 'updates'"))
     migrate(engine)
@@ -490,6 +499,8 @@ def test_the_migration_to_the_chat_keeps_the_rules(engine: Engine) -> None:
     assert rows("SELECT wish, check_fit FROM sources") == [(None, None)]
     assert rows("SELECT doubt, title, decision FROM pages") == [(None, None, "open")]
     assert rows("SELECT id, state, judgement_id FROM updates") == [(6, "done", None)]
+    # After an update nobody can spend anything until an admin has chosen it.
+    assert rows("SELECT for_metadata, for_chat FROM llm_profiles") == [(1, 0)]
     assert rows("SELECT seq FROM sqlite_sequence WHERE name = 'updates'") == [(8,)]
     with engine.begin() as connection:
         connection.execute(text(f"{rule}(3, 3, 'a.example/y/', '', NULL)"))

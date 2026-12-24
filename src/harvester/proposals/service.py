@@ -129,6 +129,7 @@ class Outcome:
     words: str  # the text is `proposal_done.<words>`: a `Kind`, or "already"
     # With "selection": selected, left, open and kept, see `Applied`.
     figures: Mapping[str, int] = field(default_factory=dict)
+    reads: Mapping[str, int] = field(default_factory=dict)  # what has begun: "run" or "update"
 
 
 class ProposalService:
@@ -498,6 +499,8 @@ class ProposalService:
                 "link": outcome.link,
                 "figures": dict(outcome.figures),
             }
+            if outcome.reads:  # until its chat has told how it has ended
+                row.result |= {"reads": dict(outcome.reads)}
             view = self._view(row)
         _log.info(
             "proposal_decided",
@@ -559,11 +562,12 @@ class ProposalService:
                 return Outcome(source_id, f"{page}/settings", "settings")
             case Reading():
                 if payload.what == "new":
-                    self._sources.start_run(source_id, by, only_unread=True)
+                    reads = {"run": self._sources.start_run(source_id, by, only_unread=True)}
                     self._on_run()
                 else:
-                    self._updates.begin(source_id, by, read_all=payload.what == "update_all")
-                return Outcome(source_id, f"{page}/runs", "reading")
+                    read_all = payload.what == "update_all"
+                    reads = {"update": self._updates.begin(source_id, by, read_all=read_all)}
+                return Outcome(source_id, f"{page}/runs", "reading", reads=reads)
             case _:
                 assert_never(payload)
 

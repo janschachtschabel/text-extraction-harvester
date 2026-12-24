@@ -205,3 +205,43 @@ def test_the_source_goes_while_its_pages_are_judged(stage: RealStage) -> None:
 
     run(test())
     judge.script.done()
+
+
+def test_the_judging_goes_on_at_the_cap_of_the_chat(
+    stage: RealStage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No card that is the same as before, and the chat says what would help."""
+    monkeypatch.setattr(module, "CAP", Cap(Decimal(1), 10**6, 1))
+    judge = play(
+        stage,
+        use("suggest_selection", ARTICLES),
+        say("Ein Teil fehlt noch."),
+        say("Gern.", lambda sent: _has(sent, "Danke")),
+    )
+
+    async def go_on() -> None:
+        before = stage.selection.latest(stage.source_id)
+        begin = stage.selection.begin
+        one = await asyncio.to_thread(
+            lambda: begin(stage.source_id, BEN, "", chat_id=stage.chat_id, goes_on=before.id)
+        )
+        await stage.until(lambda: stage.selection.get(one).finished_at)
+
+    async def test() -> None:
+        async with stage.running():
+            await stage.ask("Alle Artikel")
+            stage.set_chat(cap=Decimal("0.000001"))
+            await go_on()
+            assert [one.state for one in stage.cards()] == ["open"]
+            assert stage.messages()[-1].event == "judging_stopped"
+            assert stage.view().cap_reached
+            await asyncio.to_thread(stage.chats.raise_cap, stage.chat_id, BEN, Decimal("0.000001"))
+            assert not stage.view().cap_reached
+            await go_on()
+            assert [one.state for one in stage.cards()] == ["replaced", "open"]
+            assert stage.messages()[-1].values.get("left_out") is None
+            await stage.ask("Danke")
+
+    run(test())
+    judge.script.done()
+    assert any("limit of this chat" in text for text in judge.script.sent[-1].texts)

@@ -184,9 +184,13 @@ class NoProfileError(Exception):
 
 class AskError(Exception):
     """There is no answer for the chat or the selection; ``reason`` says why. ``about``: as in
-    `LlmError`, for example "tools"."""
+    `LlmError`, for example "tools". ``is_of_chat``: with "cap", it is that of the chat which a
+    judgement was begun in, and not its own."""
 
-    def __init__(self, reason: AskReason, about: Setting | None = None) -> None:
+    def __init__(
+        self, reason: AskReason, about: Setting | None = None, *, is_of_chat: bool = False
+    ) -> None:
         super().__init__(reason)
         self.reason: AskReason = reason
         self.about: Setting | None = about
+        self.is_of_chat = is_of_chat

@@ -13,6 +13,9 @@ open call again.
 ``state`` of a chat: "working" owes the user an answer, "waiting" does so once something else is
 over that takes its time (``waits_for``), and "idle" waits for the user.
 
+What a card of a chat has had read may take hours, so no answer waits for it. Once it is over, the
+chat gets an event with the figures, and the model reads about it with the next message.
+
 Only its user sees a chat, whatever role others have. What was said in it is never logged.
 """
 
@@ -21,7 +24,7 @@ import contextlib
 from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from decimal import Decimal
 from functools import partial
@@ -29,7 +32,7 @@ from typing import Any, Final, Literal, cast
 from uuid import uuid4
 
 import structlog
-from sqlalchemy import delete, func, select, update
+from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.orm import Session
 
 from harvester.accounts.models import User
@@ -41,6 +44,7 @@ from harvester.chat.groups import ListedGroups, judged_groups
 from harvester.chat.models import Chat, ChatMessage
 from harvester.chat.specs import BY_NAME
 from harvester.chat.tools import (
+    SEARCH_LIMITS,
     Context,
     Numbers,
     Result,
@@ -57,8 +61,10 @@ from harvester.logging import place_of
 from harvester.metadata.service import MetadataService
 from harvester.proposals.errors import ProposalNotFoundError
 from harvester.proposals.kinds import Line, Selection
+from harvester.proposals.models import Proposal
 from harvester.proposals.service import ProposalService, ProposalView
 from harvester.queue.dispatcher import Dispatcher
+from harvester.queue.store import QueueStore
 from harvester.queue.timing import Alarm, Sleep
 from harvester.records.service import RecordService
 from harvester.selection.errors import JudgementNotFoundError
@@ -68,18 +74,23 @@ from harvester.sources.errors import SourceNotFoundError
 from harvester.sources.models import Source
 from harvester.sources.service import SourceService
 from harvester.statistics import Statistics
-from harvester.updates.service import UpdateService
+from harvester.updates.service import OPEN, UpdateNotFoundError, UpdateService
 from harvester.workers.service import WorkerService
 
 type ChatRunState = Literal["idle", "working", "waiting"]
 # What has happened in a chat beside the messages; the texts belong to the pages. The first three
-# come from a decision about a card, see `ProposalView`.
+# come from a decision about a card, see `ProposalView`. Those about judging: "left_out" says why
+# pages are left, and with "chat_cap" "cap" is the one that was reached.
 type EventCode = Literal[
     "proposal_accepted",
     "proposal_declined",
     "proposal_expired",
     "proposal_added",  # a judgement that a user had go on has made it; "proposal_id" is the card
-    "search_over",  # for the pages of a source: "state", "found", "error"
+    "judging_stopped",  # one that a user had go on could ask nothing: the card from before stays
+    "search_over",  # for the pages of a source: "state", "found", "error", "limits"
+    # What a card has had read: "what" (a run or an update), "state", "source_id", "read" and
+    # "failed"; of an update "figures" and "error", too.
+    "reading_over",
     "source_removed",  # while the chat waited for this search
     "stopped",  # by the user
     "limit",  # of calls or tools in one answer
@@ -98,6 +109,7 @@ _MAX_TITLE: Final = 80
 _MAX_ARGUMENTS: Final = 20_000  # characters
 _STARTS: Final = 2  # of the service, that one answer survives
 _LOOK_EVERY: Final = 1.0  # seconds, at what a chat waits for
+_LOOK_AT_READINGS: Final = 5.0
 _TRY_AGAIN: Final = 5.0  # seconds, after an error of the database
 _THREADS: Final = 4
 _REPEATS: Final = 2  # of the same call in one answer; the next one gets nothing new
@@ -107,6 +119,10 @@ _ENDS: Final = frozenset({"stopped", "limit", "ask_error", "interrupted"})
 _GOES_ON: Final = frozenset({"again", "cap_raised"})
 _JUDGING: Final = ("waiting", "judging")
 _SEARCHING: Final = ("waiting", "running")
+_READS: Final = (  # cards whose reading nobody has seen the end of
+    *(Proposal.kind == "reading", Proposal.state == "accepted"),
+    func.json_extract(Proposal.result, "$.reads").is_not(None),
+)
 
 _log = structlog.get_logger(__name__)
 
@@ -139,6 +155,7 @@ class ChatView(ChatLine):
     ended: EventCode | None  # why the last answer has no end; `ChatService.again` goes on with it
     cap: Decimal  # USD, for `raise_cap`
     cap_reached: bool
+    is_reading: bool  # what a card of it has begun, and nothing waits for
     used: Used
 
 
@@ -218,6 +235,8 @@ class ChatService:
         self._selection = selection
         self._sources = sources
         self._discoveries = discoveries
+        self._updates = updates
+        self._queue = QueueStore(database, now)
         self._now = now
         self._sleep = sleep
         self._tools = Toolbox(
@@ -230,6 +249,7 @@ class ChatService:
         self._alarm = Alarm(now, sleep)
         self._loop: asyncio.AbstractEventLoop | None = None
         self._main: asyncio.Task[None] | None = None
+        self._readings: asyncio.Task[None] | None = None
         self._executor: ThreadPoolExecutor | None = None
         self._tasks: dict[int, asyncio.Task[None]] = {}  # one for each chat that answers
 
@@ -241,13 +261,14 @@ class ChatService:
         self._loop = asyncio.get_running_loop()
         self._executor = ThreadPoolExecutor(_THREADS, thread_name_prefix="chat")
         self._main = asyncio.create_task(self._supervise(), name="chats")
+        self._readings = asyncio.create_task(self._watch_readings(), name="chats-readings")
 
     async def stop_all(self) -> None:
         """End at once. Open answers go on after the next start."""
         main, self._main = self._main, None
-        if main is None or self._executor is None:
+        if main is None or self._executor is None or self._readings is None:
             return
-        tasks = [main, *self._tasks.values()]
+        tasks = [main, self._readings, *self._tasks.values()]
         for task in tasks:
             task.cancel()
         await asyncio.wait(tasks)
@@ -258,28 +279,66 @@ class ChatService:
 
     def create(self, user_id: int, source_id: int | None = None) -> int:
         """A new chat, about a source or about none. `SourceNotFoundError`."""
-        now = self._now()
         with self._database.write() as session:
-            source = None if source_id is None else session.get(Source, source_id)
-            if source_id is not None and source is None:
-                raise SourceNotFoundError
-            chat = Chat(
-                user_id=user_id,
-                source_id=source_id,
-                source_name=None if source is None else source.name,
-                title="",
-                state="idle",
-                created_at=now,
-                active_at=now,
-            )
+            chat = self._new(session, user_id, source_id)
             session.add(chat)
         _log.info("chat_created", chat_id=chat.id, source_id=source_id)
         return chat.id
+
+    def begin(self, user_id: int, source_id: int | None, text: str, once: str) -> int:
+        """A new chat with its first message. ``once`` names the form: sent a second time, it is
+        the same chat. `SourceNotFoundError`, `ChatInputError`."""
+        text = _checked(text)
+        with self._database.read() as session:
+            draft = self._new(session, user_id, source_id)
+            more = {"facts": self._facts(session, draft), **_subject(session, draft)}
+        query = (
+            select(Chat.id)
+            .join(ChatMessage, ChatMessage.chat_id == Chat.id)
+            .where(Chat.user_id == user_id, ChatMessage.once == once)
+        )
+        with self._database.write() as session:
+            if once and (known := session.scalar(query.limit(1))) is not None:
+                return known
+            chat = self._new(session, user_id, source_id)
+            session.add(chat)
+            session.flush()
+            self._say(session, chat, text, more, once)
+        _log.info("chat_created", chat_id=chat.id, source_id=source_id)
+        _log.info("chat_asked", chat_id=chat.id, characters=len(text))
+        self._ring()
+        return chat.id
+
+    def _new(self, session: Session, user_id: int, source_id: int | None) -> Chat:
+        now = self._now()
+        source = None if source_id is None else session.get(Source, source_id)
+        if source_id is not None and source is None:
+            raise SourceNotFoundError
+        return Chat(
+            user_id=user_id,
+            source_id=source_id,
+            source_name=None if source is None else source.name,
+            title="",
+            state="idle",
+            created_at=now,
+            active_at=now,
+        )
+
+    def _say(
+        self, session: Session, chat: Chat, text: str, more: Mapping[str, Any], once: str
+    ) -> None:
+        self._add(session, chat, "user", text, more, once=once)
+        chat.title = chat.title or " ".join(text.split())[:_MAX_TITLE]
+        chat.state, chat.tries = "working", 0
 
     def get(self, chat_id: int, user_id: int) -> ChatView:
         with self._database.read() as session:
             chat = _own(session, chat_id, user_id)
             shown, messages = _line(session, chat), _last(session, chat_id)
+            reads = exists().where(Proposal.chat_id == chat_id, *_READS)
+            is_reading = bool(session.scalar(select(reads)))
+        cap = chat.cap or CAP
+        at_cap = any(Decimal(one.more.get("cap", 0)) == cap for one in messages)
         waits, end = chat.waits_for or {}, _ended(messages)
         open_calls = pending(messages) if chat.state != "idle" else []
         return ChatView(
@@ -287,8 +346,9 @@ class ChatService:
             doing=_doing(open_calls[0]) if open_calls else None,
             waits=None if not waits else "judgement" if "judgement" in waits else "discovery",
             ended=None if end is None or chat.state != "idle" else end.more["code"],
-            cap=chat.cap or CAP,
-            cap_reached=end is not None and end.more.get("reason") == "cap",
+            cap=cap,
+            cap_reached=at_cap or (end is not None and end.more.get("reason") == "cap"),
+            is_reading=is_reading,
             used=self._caller.used(chat_id=chat_id),
         )
 
@@ -332,15 +392,10 @@ class ChatService:
             )
             if session.scalar(query) is not None:
                 return
-            if not text:
-                raise ChatInputError("empty")
-            if len(text) > MAX_MESSAGE:
-                raise ChatInputError("too_long")
+            _checked(text)
             if chat.state != "idle":
                 raise ChatBusyError
-            self._add(session, chat, "user", text, more, once=once)
-            chat.title = chat.title or " ".join(text.split())[:_MAX_TITLE]
-            chat.state, chat.tries = "working", 0
+            self._say(session, chat, text, more, once)
         _log.info("chat_asked", chat_id=chat_id, characters=len(text))
         self._ring()
 
@@ -576,6 +631,67 @@ class ChatService:
             query = select(Chat).where(Chat.state == "working", Chat.tries > _STARTS)
             for chat in session.scalars(query).all():
                 self._end(session, chat, "interrupted")
+
+    # What the cards of the chats have read
+
+    async def _watch_readings(self) -> None:
+        while True:
+            try:
+                await self._in_thread(self.tell_readings)
+            except Exception as error:  # such as a lock of the database
+                _log.error("readings_not_told", **place_of(error))
+            await self._sleep(_LOOK_AT_READINGS)
+
+    def tell_readings(self) -> None:
+        """Tell the chats what has been read to its end."""
+        query = select(Proposal).where(Proposal.chat_id.is_not(None), *_READS)
+        with self._database.read() as session:
+            begun = {row.id: (row.result or {})["reads"] for row in session.scalars(query)}
+        for proposal_id, reads in begun.items():
+            what: Literal["run", "update"] = "run" if "run" in reads else "update"
+            end = self._end_of_run(reads["run"]) if what == "run" else self._end_of_update(reads)
+            if end is None:
+                continue
+            with self._database.write() as session:
+                row = session.get(Proposal, proposal_id)
+                chat = None if row is None else session.get(Chat, row.chat_id)
+                result = {} if row is None else dict(row.result or {})
+                if row is None or chat is None or result.pop("reads", None) is None:
+                    continue
+                row.result = result
+                if end and row.source_id is not None:  # else it has gone with its source
+                    more = {"what": what, "source_id": row.source_id, **end}
+                    self._event(session, chat, "reading_over", **more)
+
+    def _end_of_run(self, run_id: int) -> dict[str, Any] | None:
+        """For the event; empty: it is not there any more. None: it is not over."""
+        runs = self._queue.runs(run_id=run_id)
+        if not runs:
+            return {}
+        if runs[0].state in ("active", "paused"):
+            return None
+        counts = runs[0].counts
+        return {
+            "state": "cancelled" if runs[0].state == "cancelled" else "done",
+            "read": counts["done"] + counts["partial"],
+            "failed": counts["failed"],
+        }
+
+    def _end_of_update(self, reads: Mapping[str, int]) -> dict[str, Any] | None:
+        """As `_end_of_run`."""
+        try:
+            view = self._updates.get(reads["update"])
+        except UpdateNotFoundError:
+            return {}
+        if view.state in OPEN:
+            return None
+        read = None if view.run_id is None else self._end_of_run(view.run_id)
+        return {
+            **{"state": view.state, "error": view.error_code},
+            "read": (read or {}).get("read", 0),
+            "failed": view.figures.failed,
+            "figures": asdict(view.figures),
+        }
 
     # One answer
 
@@ -871,7 +987,8 @@ class ChatService:
                 self._add(session, chat, "tool", text, about, call_id=waits["call_id"])
             if search is not None:
                 more = {"state": search.state, "found": search.found, "error": search.error_code}
-                self._event(session, chat, "search_over", **more)
+                limits = [one for one in search.warnings if one in SEARCH_LIMITS]
+                self._event(session, chat, "search_over", **more, limits=limits)
             elif "discovery" in waits:
                 self._event(session, chat, "source_removed")
             chat.state, chat.waits_for = "working", None
@@ -995,6 +1112,16 @@ def _opens(session: Session, chat: Chat, source_id: int | None) -> None:
     source = None if source_id is None else session.get(Source, source_id)
     if source is not None:
         chat.source_id, chat.source_name = source.id, source.name
+
+
+def _checked(text: str) -> str:
+    """`_clean`, or `ChatInputError`."""
+    text = _clean(text)
+    if not text:
+        raise ChatInputError("empty")
+    if len(text) > MAX_MESSAGE:
+        raise ChatInputError("too_long")
+    return text
 
 
 def _clean(text: str) -> str:

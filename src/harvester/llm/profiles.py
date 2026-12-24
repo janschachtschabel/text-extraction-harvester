@@ -377,16 +377,18 @@ class ProfileService:
             _profile(session, profile_id).enabled = enabled
         _log.info("llm_profile_enabled_set", profile_id=profile_id, enabled=enabled)
 
-    def use_for(self, profile_id: int, use: Use) -> None:
-        """Make it the one profile for the metadata or for the chat."""
+    def use_for(self, profile_id: int, use: Use, on: bool = True) -> None:
+        """Make it the one profile for the metadata or for the chat, or with ``on`` False not any
+        more: then there is none."""
         column = f"for_{use}"
         with self._database.write() as session:
             _profile(session, profile_id)
             # One after the other, since there is never more than one.
-            session.execute(update(LlmProfile).values({column: False}))
             chosen = update(LlmProfile).where(LlmProfile.id == profile_id)
-            session.execute(chosen.values({column: True}))
-        _log.info("llm_profile_chosen", profile_id=profile_id, use=use)
+            session.execute((update(LlmProfile) if on else chosen).values({column: False}))
+            if on:
+                session.execute(chosen.values({column: True}))
+        _log.info("llm_profile_chosen", profile_id=profile_id, use=use, on=on)
 
     def record_check(self, profile_id: int, result: CheckResult, used: Profile | None) -> bool:
         """Store what a check found out. ``used``: what it was made with (None: its key could not

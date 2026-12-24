@@ -38,7 +38,8 @@ that the card is there and what happens after the click.
 connections to an AI, an agreement with a website, stable links, or correcting a single value, \
 name the page of the harvester where the user can do it, as the menu calls it in German or in \
 English: the page of the source with its tabs, "Quellen" ("Sources"), "Metadaten" ("Metadata"), \
-or for admins "KI" ("AI"), "Worker" ("Workers") and "Nutzer" ("Users").
+or for admins "KI" ("AI"), "Worker" ("Workers") and "Nutzer" ("Users"). The texts that were read \
+and the file to download are on the tab "Ergebnisse" ("Results") of the source.
 7. Name groups, pages, sources and sets to the tools only by the numbers that a result has shown.
 
 The usual way from a wish to texts:
@@ -117,6 +118,37 @@ _CARDS: Final[Mapping[str, str]] = {
 }
 
 
+MORE_PAGES: Final = (
+    "It stopped at a limit, so the website may have more pages. Tell the user; the page of the "
+    "source says what to do."
+)
+
+
+def _left(more: Mapping[str, Any]) -> str:
+    match more.get("left_out"):
+        case None:
+            return ""
+        case "chat_cap":
+            return (
+                " Some pages are not judged yet, since the limit of this chat for its cost is "
+                "reached. The user can allow more with a button, and then have the judging go on."
+            )
+    return " Some pages are not judged yet. The user can decide about them."
+
+
+def _reading_over(more: Mapping[str, Any]) -> str:
+    what = "update of the source" if more["what"] == "update" else "reading"
+    if more["state"] == "failed":
+        text = f"The {what} has failed. {explain(more.get('error'))}"
+    elif more["state"] == "cancelled":
+        text = f"The {what} was cancelled. What was read stays."
+    else:
+        text = f"The {what} is over."
+    figures = {"read": more["read"], "failed": more["failed"]} | more.get("figures", {})
+    text += " Pages " + ", ".join(f"{one}: {n}" for one, n in figures.items()) + "."
+    return f'{text} The texts and the file to download are on the tab "Ergebnisse" ("Results").'
+
+
 def event_text(more: Mapping[str, Any]) -> str | None:
     """What has happened, for the model; None: nothing that it needs to know."""
     card = f"the card about {_CARDS.get(more.get('kind', ''), 'a change')} ({more.get('kind')})"
@@ -152,13 +184,21 @@ def event_text(more: Mapping[str, Any]) -> str | None:
         case "proposal_added":
             return (
                 "The user had the judging of the pages go on, and sees a new card about the "
-                "selection of pages now. The one before cannot be used any more."
+                f"selection of pages now. The one before cannot be used any more.{_left(more)}"
             )
+        case "judging_stopped":
+            return (
+                "The user wanted the judging of the pages to go on, but nothing was asked. The "
+                f"card from before is still there.{_left(more)}"
+            )
+        case "reading_over":
+            return _reading_over(more)
         case "search_over":
             if more["state"] == "finished":
-                return (
+                text = (
                     f"The search for the pages of the source is over. Pages found: {more['found']}."
                 )
+                return f"{text} {MORE_PAGES}" if more.get("limits") else text
             if more["state"] == "failed":
                 return f"The search for pages has failed. {explain(more.get('error'))}"
             return "The search for pages was cancelled. What it has found stays."

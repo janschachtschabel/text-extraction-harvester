@@ -18,9 +18,9 @@
 {% elif item.kind == "answer" %}
 <div class="message" id="message-{{ item.id }}">{{ folded(item) }}<p>{{ item.text }}</p></div>
 {% elif item.kind == "event" %}
-<div class="message message-event" id="message-{{ item.id }}">{{ folded(item) }}<p>{{ item.text }}</p></div>
+<div class="message message-event" id="message-{{ item.id }}">{{ folded(item) }}<p>{{ item.text }}{% if item.results %} <a id="message-{{ item.id }}-results" href="{{ item.results }}">{{ t("source.to_results") }}</a>{% endif %}</p></div>
 {% else %}
-<div class="message message-card" id="message-{{ item.id }}">
+<div class="message message-card" id="message-{{ item.name }}">
   <div class="live" id="proposal-{{ item.card.view.id }}" tabindex="-1" data-live hx-target="this" hx-swap="innerHTML">
   {% with card = item.card %}{% include "_proposal.html" %}{% endwith %}
   </div>

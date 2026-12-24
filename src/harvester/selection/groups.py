@@ -13,7 +13,7 @@ import json
 import re
 from collections import Counter
 from collections.abc import Collection, Iterable, Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from heapq import heapify, heappop, heappush
 from typing import Any, Final, Literal
 
@@ -214,6 +214,38 @@ def cut(rows: Iterable[NodeCount], rules: Rules, most: int = MOST) -> list[Group
             **({} if origin or node == _ELSEWHERE else _inside(folders[node])),
         )
         for number, (node, origin) in enumerate(order, 1)
+    ]
+
+
+def divided(
+    crowd: Group,
+    groups: Collection[Group],
+    rows: Iterable[NodeCount],
+    rules: Rules,
+    keys: Rules,
+    most: int,
+) -> list[Group]:
+    """The parts of a group, at most ``most``, with new numbers. ``groups``: all that there are,
+    with ``keys`` from them; the pages of the others stay where they are."""
+    inside = [row for row in rows if rule_for(keys, row.node, row.origin) == crowd.key]
+    parts = []
+    for one in cut(inside, rules, most):
+        if crowd.node.startswith(one.node) and crowd.node != one.node and not one.origin:
+            # The pages of a folder further up are not of this group.
+            below = crowd.node[len(one.node) :]
+            names = tuple(name.removeprefix(below) for name in one.names)
+            one = replace(one, node=crowd.node, names=names)
+        parts.append(one)
+    nodes = [(one.node, one.origin) for one in (*groups, *parts)]
+    last = max(one.number for one in groups)
+    return [
+        replace(
+            one,
+            number=last + n,
+            is_rest=not one.origin
+            and any(node.startswith(one.node) and (node, by) != one.key for node, by in nodes),
+        )
+        for n, one in enumerate(parts, 1)
     ]
 
 

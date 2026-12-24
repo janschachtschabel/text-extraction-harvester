@@ -461,23 +461,71 @@ def test_what_is_in_folders_without_a_group_is_looked_at(judges: Judges, llm: Fa
     }
 
 
-@pytest.mark.parametrize("verdict", ["take", "leave", "mixed"])
-def test_too_many_folders_and_pages_wait_for_a_decision(
+def crowd() -> list[FoundPage]:
+    return [
+        page
+        for n in range(100)
+        for page in found(*(f"/{word(n)}/{one}" for one in ("1", "2", "3")))
+    ]
+
+
+@pytest.mark.parametrize("verdict", ["take", "leave"])
+def test_too_many_folders_are_judged_in_more_questions(
     judges: Judges, llm: FakeLlm, monkeypatch: pytest.MonkeyPatch, verdict: str
 ) -> None:
+    """Though there are too many pages to look at each of them."""
     monkeypatch.setattr(progress_module, "MOST_OF_A_CROWD", 100)
-    pages = [page for n in range(100) for page in found(f"/{word(n)}/1", f"/{word(n)}/2",
-                                                        f"/{word(n)}/3")]  # fmt: skip
-    source_id = judges.website(pages)
+    source_id = judges.website(crowd())
     llm.reply = verdicts(**dict.fromkeys(("top", *map(word, range(100))), verdict))
     view = judges.judge(source_id)
     lines = by_node(judges.selection(view.proposal_id))
+    assert lines.keys() == {f"e.example/{word(n)}/" for n in range(100)}
+    assert {(one.verdict, one.note, one.pages) for one in lines.values()} == {(verdict, None, 3)}
+    assert view.calls == 2
+    judges.proposals.confirm(view.proposal_id or 0, ANNA)
+    wanted = "selected" if verdict == "take" else "rejected"
+    assert Counter(judges.decisions(source_id).values()) == {wanted: 300}
+
+
+@pytest.mark.parametrize("verdict", ["take", "leave", "mixed"])
+def test_far_too_many_folders_and_pages_wait_for_a_decision(
+    judges: Judges, llm: FakeLlm, monkeypatch: pytest.MonkeyPatch, verdict: str
+) -> None:
+    monkeypatch.setattr(progress_module, "MOST_OF_A_CROWD", 60)
+    monkeypatch.setattr(module, "MOST_GROUPS", 70)
+    source_id = judges.website(crowd())
+    llm.reply = verdicts(**dict.fromkeys(("top", *map(word, range(100))), verdict))
+    view = judges.judge(source_id)
+    lines = by_node(judges.selection(view.proposal_id))
+    assert len(lines) == 70
     rest = lines["e.example/"]
     assert (rest.verdict, rest.choice, rest.note) == ("unsure", "ask", "crowded")
-    assert (rest.pages, rest.folders, rest.singles) == (123, 41, ())
+    assert (rest.pages, rest.folders, rest.singles) == (93, 31, ())
     assert view.can_go_on is False
     judges.proposals.confirm(view.proposal_id or 0, ANNA)
-    assert Counter(judges.decisions(source_id).values())["open"] == 123
+    assert Counter(judges.decisions(source_id).values())["open"] == 93
+
+
+def test_a_crowd_below_a_folder_with_a_rule_of_its_own(
+    judges: Judges, llm: FakeLlm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every page is in one group still, also after a judgement that goes on."""
+    monkeypatch.setattr(progress_module, "MOST_OF_A_CROWD", 60)
+    source_id = judges.website([*crowd(), *found("/", "/x"), *many("blog", 9)])
+    judges.sources.decide_node(source_id, f"e.example/{word(99)}/", "", False)
+    folders = dict.fromkeys(("top", "blog", *map(word, range(100))), "take")
+    llm.reply = verdicts(**folders)
+    monkeypatch.setattr(module, "CAP", Cap(Decimal("0.25"), 500_000, 1))
+    view = judges.judge(source_id)
+    assert (view.calls, view.can_go_on) == (1, True)
+    monkeypatch.setattr(module, "CAP", Cap(Decimal("0.25"), 500_000, 40))
+    view = judges.judge(source_id, goes_on=view.id)
+    assert view.can_go_on is False
+    lines = judges.selection(view.proposal_id).lines
+    assert sum(one.pages for one in lines) == 311
+    assert {one.verdict for one in lines} == {"take"}
+    judges.proposals.confirm(view.proposal_id or 0, ANNA)
+    assert Counter(judges.decisions(source_id).values()) == {"selected": 311}
 
 
 # In a chat
