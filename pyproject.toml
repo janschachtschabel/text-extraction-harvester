@@ -65,5 +65,8 @@ files = ["src", "tests", "scripts"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-ra --strict-markers --strict-config"
+addopts = "-ra --strict-markers --strict-config -m 'not browser'"
+markers = [
+    "browser: needs a real Chromium (run with `-m browser`)",
+]
 xfail_strict = true

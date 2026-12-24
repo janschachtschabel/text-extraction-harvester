@@ -1,0 +1,10 @@
+{% extends "frame.html" %}
+{% block title %}{{ t(title) }}{% endblock %}
+{% block heading %}{{ t(title) }}{% endblock %}
+{% block width %}column medium{% endblock %}
+{% block content %}
+<section class="card">
+  <p>{{ t(reason) }}</p>
+  <p class="card-action"><a class="button" href="/">{{ t("error.back") }}</a></p>
+</section>
+{% endblock %}

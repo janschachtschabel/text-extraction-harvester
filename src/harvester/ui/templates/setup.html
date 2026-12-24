@@ -1,0 +1,20 @@
+{% extends "frame.html" %}
+{% from "fields.html" import field, form_problem %}
+{% block title %}{{ t("setup.title") }}{% endblock %}
+{% block width %}column narrow{% endblock %}
+{% block heading %}{{ t("setup.title") }}{% endblock %}
+{% block content %}
+<section class="card">
+  <p>{{ t("setup.intro") }}</p>
+  {{ form_problem(problem) }}
+  <form method="post" action="/setup">
+    {{ field("name", t("field.name"), problem, value=name, autocomplete="username", hint=t("hint.name")) }}
+    {{ field("password", t("field.password"), problem, type="password", autocomplete="new-password", hint=t("hint.password", min=min_length)) }}
+    {% if code_required %}
+    {{ field("code", t("setup.code"), problem, type="password", hint=t("setup.code_hint")) }}
+    {% endif %}
+    <button class="wide">{{ t("setup.submit") }}</button>
+  </form>
+</section>
+<p class="aside">{{ t("setup.window", minutes=minutes) }}</p>
+{% endblock %}

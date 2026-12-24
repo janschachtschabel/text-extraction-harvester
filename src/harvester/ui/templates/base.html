@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="{{ lang }}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}{% endblock %} · Harvester</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/static/ui.css">
+<script src="/static/ui.js" defer></script>
+</head>
+<body>
+<a class="skip-link" href="#content">{{ t("page.skip") }}</a>
+{% block body %}{% endblock %}
+</body>
+</html>

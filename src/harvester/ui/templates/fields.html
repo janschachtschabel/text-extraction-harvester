@@ -1,0 +1,23 @@
+{#- A labelled input with its hint, or with the message when the form was refused because of it. -#}
+{% macro field(name, label, problem, type="text", value="", autocomplete="off", hint="") %}
+{% set wrong = problem is not none and problem.field == name %}
+<div class="field">
+  <label for="{{ name }}">{{ label }}</label>
+  <input id="{{ name }}" name="{{ name }}" type="{{ type }}" autocomplete="{{ autocomplete }}" required
+    {%- if type == "text" %} value="{{ value }}" autocapitalize="none" spellcheck="false"{% endif %}
+    {%- if wrong %} aria-invalid="true" autofocus{% endif %}
+    {%- if wrong or hint %} aria-describedby="{{ name ~ ('-problem' if wrong else '-hint') }}"{% endif %}>
+  {% if wrong %}
+  <p class="field-problem" id="{{ name }}-problem">{{ problem.text }}</p>
+  {% elif hint %}
+  <p class="hint" id="{{ name }}-hint">{{ hint }}</p>
+  {% endif %}
+</div>
+{% endmacro %}
+
+{#- What is wrong with the form as a whole. -#}
+{% macro form_problem(problem) %}
+{% if problem is not none and problem.field is none %}
+<p class="notice notice-error" role="alert">{{ problem.text }}</p>
+{% endif %}
+{% endmacro %}

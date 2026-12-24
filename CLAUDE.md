@@ -48,7 +48,9 @@ One container, SQLite in one volume, a user interface in German and English.
 ```bash
 uv sync                      # install dependencies into .venv
 uv run harvester             # run the service; data in ./data
-uv run pytest                # run the tests
+uv run pytest                # run the tests, without those that need a browser
+uv run pytest -m browser     # run these; HARVESTER_CHROMIUM=<path> uses another Chromium than
+                             # Playwright's, HARVESTER_SCREENSHOTS=<dir> keeps pictures
 uv run ruff check .          # lint
 uv run ruff format .         # format
 uv run mypy                  # type-check (strict)

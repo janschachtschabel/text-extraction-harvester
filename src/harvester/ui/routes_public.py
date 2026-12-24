@@ -1,0 +1,133 @@
+"""The pages before the login, the start page and the logout."""
+
+from urllib.parse import quote
+
+from fastapi import APIRouter
+from starlette.exceptions import HTTPException
+from starlette.requests import Request
+from starlette.responses import Response
+
+from harvester.accounts import passwords
+from harvester.accounts.errors import AccountError, SetupClosedError
+from harvester.ui.forms import Form, Problem, SentForm, explain, missing
+from harvester.ui.i18n import known_language, translate
+from harvester.ui.security import local_or_start
+from harvester.ui.session import (
+    SESSION_COOKIE,
+    CurrentUser,
+    accounts_of,
+    client_of,
+    end_session,
+    language_of,
+    remember_language,
+    see_other,
+    settings_of,
+    start_session,
+    visitor,
+)
+from harvester.ui.templating import render
+
+router = APIRouter()
+
+
+@router.get("/")
+def start(request: Request, user: CurrentUser) -> Response:
+    count = len(accounts_of(request).list_users()) if user.role == "admin" else 0
+    return render(request, "start.html", user_count=count)
+
+
+def _setup_page(request: Request, form: Form, problem: Problem | None = None) -> Response:
+    return render(
+        request,
+        "setup.html",
+        name=form["name"].strip(),
+        min_length=passwords.MIN_LENGTH,
+        code_required=settings_of(request).setup_code is not None,
+        minutes=settings_of(request).setup_window_minutes,
+        problem=problem,
+    )
+
+
+@router.get("/setup")
+def setup_page(request: Request) -> Response:
+    if accounts_of(request).setup_state() != "open":
+        return see_other("/login")
+    return _setup_page(request, Form())
+
+
+@router.post("/setup")
+def setup(request: Request, form: SentForm) -> Response:
+    accounts = accounts_of(request)
+    if accounts.setup_state() == "open":
+        problem = missing(request, form, "name", "password")
+        if problem is not None:
+            return _setup_page(request, form, problem)
+    try:
+        token = accounts.complete_setup(form["name"].strip(), form["password"], form["code"])
+    except SetupClosedError:
+        text = translate(language_of(request), "problem.setup_closed")
+        return _login_page(request, Form(), Problem(409, text))
+    except AccountError as error:
+        return _setup_page(request, form, explain(request, error))
+    response = see_other("/")
+    start_session(request, response, token)
+    return response
+
+
+def _login_page(request: Request, form: Form, problem: Problem | None = None) -> Response:
+    target = local_or_start(form["next"])
+    return render(
+        request,
+        "login.html",
+        name=form["name"].strip(),
+        next=target,
+        here="/login" if target == "/" else f"/login?next={quote(target, safe='')}",
+        setup_expired=accounts_of(request).setup_state() == "expired",
+        minutes=settings_of(request).setup_window_minutes,
+        problem=problem,
+    )
+
+
+@router.get("/login")
+def login_page(request: Request) -> Response:
+    if visitor(request) is not None:
+        return see_other("/")
+    if accounts_of(request).setup_state() == "open":
+        return see_other("/setup")
+    return _login_page(request, Form(next=request.query_params.get("next", "")))
+
+
+@router.post("/login")
+def login(request: Request, form: SentForm) -> Response:
+    problem = missing(request, form, "name", "password")
+    if problem is not None:
+        return _login_page(request, form, problem)
+    try:
+        token = accounts_of(request).log_in(
+            form["name"].strip(), form["password"], client_of(request)
+        )
+    except AccountError as error:
+        return _login_page(request, form, explain(request, error))
+    response = see_other(local_or_start(form["next"]))
+    start_session(request, response, token)
+    return response
+
+
+@router.post("/logout")
+def logout(request: Request) -> Response:
+    if token := request.cookies.get(SESSION_COOKIE):
+        accounts_of(request).log_out(token)
+    response = see_other("/login")
+    end_session(request, response)
+    return response
+
+
+@router.post("/language")
+def choose_language(request: Request, form: SentForm) -> Response:
+    """The language of this browser, for the pages before the login."""
+    language = known_language(form["language"])
+    if language is None:
+        raise HTTPException(422)
+    response = see_other(local_or_start(form["next"]))
+    remember_language(request, response, language)
+    return response

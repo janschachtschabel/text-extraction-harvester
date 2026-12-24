@@ -1,0 +1,20 @@
+{% extends "frame.html" %}
+{% block title %}{{ t("nav.start") }}{% endblock %}
+{% block heading %}{{ t("greeting.hello", name=user.name) }}{% endblock %}
+{% block content %}
+<p class="lead">{{ t("start.intro") }}</p>
+<div class="tiles">
+  {% if user.role == "admin" %}
+  <section class="card">
+    <h2>{{ t("start.users_title") }}</h2>
+    <p>{{ tn("start.users", user_count) }}</p>
+    <p class="card-action"><a class="button" href="/users">{{ t("start.users_link") }}</a></p>
+  </section>
+  {% endif %}
+  <section class="card">
+    <h2>{{ t("start.account_title") }}</h2>
+    <p>{{ t("start.account_text") }}</p>
+    <p class="card-action"><a class="button secondary" href="/account">{{ t("start.account_link") }}</a></p>
+  </section>
+</div>
+{% endblock %}

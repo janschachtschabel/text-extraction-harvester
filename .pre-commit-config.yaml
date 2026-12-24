@@ -3,10 +3,14 @@ repos:
     rev: v6.0.0
     hooks:
       - id: check-yaml
+      # The vendored axe-core stays byte for byte as published (a test checks its SHA-256).
       - id: end-of-file-fixer
+        exclude: ^tests/ui/vendor/
       - id: trailing-whitespace
+        exclude: ^tests/ui/vendor/
       - id: check-added-large-files
         args: [--maxkb=500]
+        exclude: ^tests/ui/vendor/axe-core-[0-9.]+\.min\.js$
   - repo: local
     hooks:
       - id: ruff-check

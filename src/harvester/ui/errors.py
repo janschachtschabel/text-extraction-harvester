@@ -1,0 +1,71 @@
+"""Pages for errors, in the visitor's language and without any detail of the cause."""
+
+import sqlite3
+from typing import Final
+
+import structlog
+from fastapi import FastAPI
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
+from starlette.exceptions import HTTPException
+from starlette.requests import Request
+from starlette.responses import Response
+
+from harvester.accounts.errors import BusyError, UserNotFoundError
+from harvester.ui.forms import BUSY_RETRY_SECONDS
+from harvester.ui.session import visitor
+from harvester.ui.templating import render
+
+# The statuses with a text of their own: `error.<status>.title` and `error.<status>.text`.
+_KNOWN: Final = frozenset({403, 404, 405, 413, 422, 500, 503})
+_LOCKED: Final = frozenset({sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED})
+
+_log = structlog.get_logger(__name__)
+
+
+def error_page(request: Request, status: int, reason: str | None = None) -> Response:
+    """The page for ``status``; ``reason`` is the key of a better text than the usual one."""
+    try:
+        visitor(request)
+    except SQLAlchemyError:
+        request.state.visitor = None  # the page needs no user
+    known = status if status in _KNOWN else 500
+    return render(
+        request,
+        "error.html",
+        status_code=status,
+        headers={"retry-after": str(BUSY_RETRY_SECONDS)} if status == 503 else None,
+        title=f"error.{known}.title",
+        reason=reason or f"error.{known}.text",
+    )
+
+
+def _http_error(request: Request, error: Exception) -> Response:
+    assert isinstance(error, HTTPException)  # noqa: S101 - registered for it
+    if error.status_code < 400:  # a redirect of a dependency
+        return Response(status_code=error.status_code, headers=error.headers)
+    response = error_page(request, error.status_code)
+    response.headers.update(error.headers or {})
+    return response
+
+
+def _database_error(request: Request, error: Exception) -> Response:
+    """503 while another writer holds the database for too long, else 500."""
+    code = getattr(getattr(error, "orig", None), "sqlite_errorcode", 0)
+    locked = code & 0xFF in _LOCKED  # the low byte is the primary code
+    _log.error("database_error", locked=locked, exc_info=error)
+    return error_page(request, 503 if locked else 500)
+
+
+def _busy(request: Request, _error: Exception) -> Response:
+    return error_page(request, 503)
+
+
+def _not_found(request: Request, _error: Exception) -> Response:
+    return error_page(request, 404)
+
+
+def add_error_pages(app: FastAPI) -> None:
+    app.add_exception_handler(HTTPException, _http_error)
+    app.add_exception_handler(OperationalError, _database_error)
+    app.add_exception_handler(BusyError, _busy)
+    app.add_exception_handler(UserNotFoundError, _not_found)

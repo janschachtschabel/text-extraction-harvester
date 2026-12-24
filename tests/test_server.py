@@ -2,66 +2,15 @@
 
 import contextlib
 import json
-import os
 import signal
-import socket
 import sqlite3
 import subprocess
-import sys
-import time
-import urllib.error
-import urllib.request
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
 
-HARVESTER = Path(sys.executable).with_name("harvester")
-
-
-def free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
-
-
-def environment(**values: str) -> dict[str, str]:
-    return {
-        **os.environ,
-        "PUBLIC_HOST": "127.0.0.1",
-        "INTERNAL_HOST": "127.0.0.1",
-        "PUBLIC_PORT": str(free_port()),
-        "INTERNAL_PORT": str(free_port()),
-        **values,
-    }
-
-
-def status_of(port: str, path: str) -> int | None:
-    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-    try:
-        with opener.open(f"http://127.0.0.1:{port}{path}", timeout=2) as response:
-            return int(response.status)
-    except urllib.error.HTTPError as error:
-        return error.code
-    except OSError:
-        return None  # not listening
-
-
-def wait_for(port: str, path: str, status: int, seconds: float) -> None:
-    deadline = time.monotonic() + seconds
-    while (seen := status_of(port, path)) != status:
-        assert time.monotonic() < deadline, f"{path} answered {seen}, not {status}"
-        time.sleep(0.05)
-
-
-@contextlib.contextmanager
-def running(env: dict[str, str]) -> Iterator[subprocess.Popen[str]]:
-    process = subprocess.Popen([HARVESTER], env=env, stdout=subprocess.PIPE, text=True)  # noqa: S603
-    try:
-        yield process
-    finally:
-        process.kill()
-        process.communicate()
+from processes import HARVESTER, environment, running, status_of, wait_for
 
 
 def test_start_ready_and_stop(tmp_path: Path) -> None:
@@ -88,7 +37,7 @@ def test_draining_serves_until_a_second_signal(tmp_path: Path) -> None:
         wait_for(env["INTERNAL_PORT"], "/ready", 200, 15)
         process.send_signal(signal.SIGTERM)
         wait_for(env["INTERNAL_PORT"], "/ready", 503, 5)
-        assert status_of(env["PUBLIC_PORT"], "/") == 404  # still served
+        assert status_of(env["PUBLIC_PORT"], "/") == 200  # still served: the setup
 
         process.send_signal(signal.SIGTERM)
         process.communicate(timeout=10)
