@@ -136,6 +136,7 @@ def test_the_branches(ben: TestClient, school: int) -> None:
     assert "old" in names(answer.text)
     assert f'name="loaded" value="{ARTICLES}"' in answer.text
     assert "<html" not in answer.text
+    assert "new" not in text_of(answer.text)  # before the first decision, everything is
     # What is open stays open.
     assert "old" in names(view(ben, school, loaded=[ARTICLES]))
     assert "old" not in names(view(ben, school))
@@ -236,6 +237,8 @@ def test_how_a_search_ended(
     assert texts["search.more_pages"] not in page  # a lower limit alone is no news
     page = news(found=67, warnings=["limits_lowered", "max_pages_reached", "links_truncated"])
     assert texts["search.more_pages"] in page
+    assert texts["search.more_pages_user"] in page
+    assert "SITE_MAX_PAGES" not in page
     assert texts["search_note.links_truncated"] in page
     page = news(state="failed", error_code="bot_protection")
     assert texts["error.bot_protection.what"] in page

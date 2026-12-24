@@ -373,3 +373,37 @@ def test_the_links_of_an_overview_page() -> None:
     ]
     assert collector.outside == 1
     assert (collector.problem, collector.warnings) == (None, ["bot_protection"])
+
+
+def test_a_start_page_that_leads_to_a_page_of_the_website() -> None:
+    """It is one page, though links and the sitemap name it in two ways."""
+    start = f"{HOME}start/"
+    site = FakeSite(
+        {
+            HOME: FakePage("Home", [(f"{HOME}a", "A"), (HOME, "Home")], final_url=start),
+            f"{HOME}a": FakePage("A", [(HOME, "Home"), (start, "Start")]),
+        },
+        sitemaps={SITEMAP: [start, f"{HOME}a"]},
+    )
+    collector = Collector(HOME, "host")
+    pages = found(collector.take(items_of(site)))
+    assert {url: page.origin for url, page in pages.items()} == {
+        start: "sitemap:sitemap.xml",
+        f"{HOME}a": "sitemap:sitemap.xml",
+    }
+    assert collector.found == 2
+
+
+def test_the_posts_of_wordpress_are_no_news() -> None:
+    site = FakeSite(
+        {HOME: FakePage("Home", [(f"{HOME}new/", "New")])},
+        feeds={f"{HOME}feed": [f"{HOME}new/", f"{HOME}other/"]},
+        wordpress={"posts": [f"{HOME}new/", f"{HOME}old/"]},
+    )
+    pages = found(Collector(HOME, "host").take(items_of(site)))
+    assert {url.removeprefix(HOME): page.origin for url, page in pages.items()} == {
+        "": "link",
+        "new/": "wordpress:posts",
+        "old/": "wordpress:posts",
+        "other/": "feed",
+    }

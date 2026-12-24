@@ -29,6 +29,8 @@ On the left you see the parts of the website, on the right the pages in them.
 - Open a part with the small arrow and take out again what does not fit.
 - Press the number behind a part to see its pages on the right. There you can also choose single
   pages or filter by a word.
+- The overview of a part, for example `/courses/`, is a page of the part above it. If you want to
+  read it too, tick it on the right.
 
 A dash instead of a tick means: only some of this part is chosen. The Harvester remembers your
 ticks. When it later finds new pages in a part with a tick, they are included. About pages in
@@ -56,16 +58,20 @@ is. There you can also pause, resume and cancel.
 | Data, one line per page (JSONL) | The same for a very large number of pages |
 | One text file per page (ZIP) | To read the texts, with one file for all the details |
 
-Long texts do not fit into a cell of Excel. Under "More settings" remove the tick at "With the text
-of the pages" if you only need the table. Finished files are deleted after 30 days. The results stay,
-so you can create a new file at any time.
+Long texts do not fit into a cell of Excel. Remove the tick at "With the text of the pages" if you
+only need the table. Finished files are deleted after 30 days. The results stay, so you can create a
+new file at any time.
+
+A table for Excel is safe to open only with the separator that you have chosen under "More settings".
+Only then is it certain that Excel runs nothing from foreign pages as a formula.
 
 ## Read a list
 
 If you already have the addresses, you need no search.
 
 1. Open "Sources", "New source" and then "List or file".
-2. Paste the addresses, one per line, or choose a file: Excel (xlsx), CSV, TXT or JSON.
+2. Paste the addresses, one per line, or rows that you have copied from Excel. Or choose a file:
+   Excel (xlsx), CSV, TXT or JSON.
 3. On the next page check which column holds the addresses, and press "Take these pages".
 4. Go on as above with "Start reading".
 
@@ -77,7 +83,8 @@ file, too. When you have a new version later, press "Upload a new list" at the s
 | What you see | What you can do |
 |---|---|
 | The search did not work | The sentence beside it says why. A list of the addresses often helps |
-| The website may have more pages | Raise the limit in the settings of the source. The worker has one, too; whoever runs it can change that (`SITE_MAX_PAGES`) |
+| The website may only answer at http:// | Press "Search with http://" |
+| The website may have more pages | Add the missing pages as a list, or raise the limit in the settings of the source. The worker has one, too; whoever runs it can change that (`SITE_MAX_PAGES`) |
 | Pages are missing | Enter overview pages in the settings, that is, pages with many links, and search again |
 | Pages were not read | On the right choose "Reading failed" under "Show": every page says why. The button at the top tries them again |
 | Not up to date | The last reading of this page did not work. The earlier text is still there |
@@ -88,6 +95,9 @@ file, too. When you have a new version later, press "Upload a new list" at the s
 Many websites say what programs may read. The Harvester keeps to that. If you have an agreement with
 the owners, an admin can switch on "Full extraction" in the settings of the source under "More
 settings". The admin also writes down who has agreed and when.
+
+From then on only admins can change or delete this source and upload a new list. Everybody else can
+still search, choose pages and start reading.
 
 ## Delete a source
 

@@ -84,6 +84,12 @@ def test_the_list_of_results(
     assert "every 5s" in ben.get(base).text
 
 
+def test_with_the_text_or_without(ben: TestClient, school: int) -> None:
+    """The choice that matters for Excel is not folded away."""
+    page = ben.get(f"/sources/{school}/results").text
+    assert page.index('name="content"') < page.index('id="file-options"')
+
+
 @pytest.mark.parametrize("language", ["en", "de"])
 def test_a_page_with_its_text(
     app: FastAPI, ben: TestClient, database: Database, school: int, language: Language

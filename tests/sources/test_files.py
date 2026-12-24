@@ -14,7 +14,7 @@ from openpyxl import Workbook
 
 from harvester.sources import xlsx as xlsx_module
 from harvester.sources.errors import FileError
-from harvester.sources.files import Table, found_pages, read_table
+from harvester.sources.files import Table, found_pages, read_pasted, read_table
 from harvester.sources.service import FoundPage
 
 A, B = "https://example.org/a", "https://example.org/b"
@@ -457,3 +457,22 @@ def test_found_pages() -> None:
         [2, 4],
     )
     assert found_pages(table, 1, None, [])[0][0] == FoundPage(A, "file", extra={})
+
+
+@pytest.mark.parametrize(
+    ("text", "columns", "addresses"),
+    [
+        (f"{A}\n\n{B}\n", 1, [A, B]),
+        (f"Eins\t{A}\nZwei\t{B}", 2, [A, B]),  # cells from Excel
+        (f"Titel;Adresse\nEins;{A}\nZwei;{B}", 2, [A, B]),
+        (f"Eins;{A}", 2, [A]),
+        (f"{A};x=1\n{B}", 1, [f"{A};x=1", B]),  # an address may have a semicolon
+        (f"{A},b\n{B}", 1, [f"{A},b", B]),
+    ],
+)
+def test_what_is_pasted(text: str, columns: int, addresses: list[str]) -> None:
+    table = read_pasted(text)
+    assert len(table.columns) == columns
+    assert table.url_column is not None
+    pages, _ = found_pages(table, table.url_column, None, [])
+    assert [page.url for page in pages] == addresses

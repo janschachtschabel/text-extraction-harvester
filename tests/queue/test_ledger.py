@@ -148,6 +148,25 @@ def test_what_is_never_tried_again(bench: Bench, result: PageResult) -> None:
     assert (page.state, page.attempts) == ("failed", 1)
 
 
+@pytest.mark.parametrize(
+    ("status", "code"),
+    [
+        (404, "target_http_error"),
+        (429, "target_busy"),
+        (503, "target_busy"),
+        (500, "target_failed"),
+        (None, "target_http_error"),
+    ],
+)
+def test_a_website_in_trouble_is_no_missing_page(
+    bench: Bench, status: int | None, code: str
+) -> None:
+    bench.worker()
+    bench.store.create_run("Run", urls(1), OPTIONS)
+    result = bad("target_http_error", retryable=False, upstream_status=status)
+    assert bench.answer(result).error_code == code
+
+
 # Pauses of websites
 
 

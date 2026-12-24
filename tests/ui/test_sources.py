@@ -1,5 +1,6 @@
 """The list of sources, the way to a new one, its start, its settings and its end."""
 
+import errno
 import re
 import threading
 from collections.abc import Callable
@@ -14,8 +15,10 @@ from conftest import Clock, in_parallel
 from harvester.db import Database
 from harvester.queue.dispatcher import Dispatcher
 from harvester.sources.errors import SourceBusyError
+from harvester.sources.files import read_table
 from harvester.sources.models import Source
-from harvester.sources.service import PageFilter, SourceService
+from harvester.sources.service import PageFilter, SourceDraft, SourceService
+from harvester.ui.uploads import Uploads
 from queue_tools import ready_worker
 from ui.conftest import ORIGIN, browse, error_at, text_of
 from ui.queue_data import queue_of, workers_of
@@ -164,6 +167,7 @@ def test_pasted_addresses(app: FastAPI, ben: TestClient, clock: Clock) -> None:
         ({}, ("a.pdf", b"%PDF"), "file", "This kind of file"),
         ({}, ("a.xlsx", b"no zip"), "file", "cannot be read"),
         ({}, ("a.csv", b""), "file", "no addresses in here"),
+        ({"text": "a.example"}, ("a.xlsx", b""), "text", "either the text or the file"),
         ({"text": "x" * 2001}, ("", b""), "text", "more than 2,000 characters"),
     ],
 )
@@ -215,6 +219,89 @@ def test_a_new_list_replaces_the_old_one(app: FastAPI, ben: TestClient, database
     assert ben.get(f"/sources/{website}/list").status_code == 303
     assert ben.post(f"/sources/{website}/upload", files=FILE).status_code == 303
     assert sources_of(app).card(website).found == 67
+
+
+def test_rows_from_excel_can_be_pasted(app: FastAPI, ben: TestClient) -> None:
+    text = {"text": "Seite 1\thttps://a.example/1\r\nSeite 2\thttps://a.example/2\r\n"}
+    answer = ben.post("/sources/upload", data=text, files={"file": ("", b"")})
+    assert '<option value="1" selected>' in go(ben, answer)
+    form = {"name": "Links", "url_column": "1", "title_column": "0"}
+    assert "2 new pages were added." in text_of(
+        go(ben, ben.post(answer.headers["location"], data=form))
+    )
+    assert [one.title for one in sources_of(app).pages(1, PageFilter()).items] == [
+        "Seite 1",
+        "Seite 2",
+    ]
+
+
+def test_a_text_without_any_address(ben: TestClient) -> None:
+    """Nobody is told to choose another column when there is only one."""
+    text = {"text": "Mathe\nDeutsch"}
+    path = ben.post("/sources/upload", data=text, files={"file": ("", b"")}).headers["location"]
+    answer = ben.post(path, data={"name": "Links", "url_column": "0"})
+    assert answer.status_code == 422
+    assert "There is no address of a website here. Go back" in text_of(answer.text)
+    assert "Choose another" not in text_of(answer.text)
+
+
+def test_only_admins_give_a_contract_source_another_list(
+    app: FastAPI, anna: TestClient, ben: TestClient
+) -> None:
+    source_id = add_list(app, ["https://a.example/1"])
+    base = f"/sources/{source_id}"
+    waiting = ben.post(f"{base}/upload", files=FILE).headers["location"]
+    buttons = ('id="source-list"', f'action="{base}/remove"')
+    assert buttons[0] in ben.get(base).text
+    assert buttons[1] in ben.get(f"{base}/settings").text
+
+    draft = SourceDraft("list", "My list", contract=True, contract_note="Ms Sample")
+    sources_of(app).update(source_id, draft, 1)
+    answers = [
+        ben.get(f"{base}/list"),
+        ben.post(f"{base}/upload", files=FILE),
+        ben.post(waiting, data={"url_column": "1"}),  # it came before the agreement
+        ben.post(f"{base}/remove"),
+        ben.post(f"{base}/remove", data={"sure": "yes"}),
+    ]
+    for answer in answers:
+        assert answer.status_code == 403
+        assert "Only admins can change or delete the source" in text_of(answer.text)
+    assert [one.url for one in sources_of(app).pages(source_id, PageFilter()).items] == [
+        "https://a.example/1"
+    ]
+    assert buttons[0] not in ben.get(base).text
+    assert buttons[1] not in ben.get(f"{base}/settings").text
+    assert 'id="source-start"' in ben.get(base).text
+
+    assert buttons[0] in anna.get(base).text
+    path = anna.post(f"{base}/upload", files=FILE).headers["location"]
+    assert anna.post(path, data={"url_column": "1"}).status_code == 303
+    assert anna.post(f"{base}/remove", data={"sure": "yes"}).status_code == 303
+
+
+def test_a_full_disk(ben: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def full(self: Path, *_: object) -> int:
+        self.write_bytes(b"[")
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(Path, "write_text", full)
+    answer = ben.post("/sources/upload", files=FILE)
+    assert answer.status_code == 507
+    assert "no space left on the server" in error_at(answer.text, "file")
+    assert list((tmp_path / "uploads").iterdir()) == []
+
+
+def test_a_list_leaves_no_thread(tmp_path: Path) -> None:
+    uploads = Uploads(tmp_path)
+    before = threading.active_count()
+    for _ in range(20):
+        token = uploads.keep(1, "a", None, read_table("a.txt", b"https://a.example/1"))
+    until(lambda: threading.active_count() <= before + 3)  # one for each list that waits
+    waiting = uploads.find(1, token)
+    assert waiting
+    uploads.took(waiting, 7)
+    assert (uploads.source_of(1, token), uploads.source_of(2, token)) == (7, None)
 
 
 def multipart(size: int) -> bytes:
@@ -518,3 +605,48 @@ def test_busy_is_an_answer(app: FastAPI, ben: TestClient, monkeypatch: pytest.Mo
     answer = ben.post(path, data={"url_column": "0"})
     assert answer.status_code == 409
     assert ben.get(path).status_code == 200
+
+
+def test_a_page_of_a_source_that_is_gone(ben: TestClient) -> None:
+    """The page is still open somewhere: it goes to the list and does not say that the Harvester
+    does not answer."""
+    for path in ("head?tab=results", "results/live", "tree?node=a.example/"):
+        answer = ben.get(f"/sources/99/{path}", headers=HTMX)
+        assert (answer.status_code, answer.headers["hx-redirect"]) == (204, "/sources"), path
+    for path in ("view", "decide", "files"):
+        data = {"take": "a.example/", "format": "csv"}
+        answer = ben.post(f"/sources/99/{path}", data=data, headers=HTMX)
+        assert (answer.status_code, answer.headers["hx-redirect"]) == (204, "/sources"), path
+
+
+def test_a_website_that_only_answers_without_encryption(
+    app: FastAPI, anna: TestClient, ben: TestClient, database: Database, clock: Clock
+) -> None:
+    source_id = add_website(app, database, [])
+    path = f"/sources/{source_id}"
+
+    def search_failed(code: str) -> str:
+        add_discovery(database, clock, source_id, state="failed", error_code=code)
+        return ben.get(path).text
+
+    assert 'id="search-http"' not in search_failed("bot_protection")
+    page = search_failed("connection_error")
+    assert "The website may only answer at http://" in text_of(page)
+    assert f'action="{path}/discover/http"' in page
+
+    service = sources_of(app)
+    draft = SourceDraft(
+        "website", "School", start_url=SITE, contract=True, contract_note="Ms Sample"
+    )
+    service.update(source_id, draft, 1)
+    assert 'id="search-http"' not in ben.get(path).text
+    assert ben.post(f"{path}/discover/http").status_code == 403
+    assert service.get(source_id).start_url == SITE
+
+    assert 'id="search-http"' in anna.get(path).text
+    assert anna.post(f"{path}/discover/http").headers["location"] == path
+    source = service.get(source_id)
+    assert source.start_url == SITE.replace("https", "http")
+    assert (source.contract, source.contract_note) == (True, "Ms Sample")
+    add_discovery(database, clock, source_id, state="failed", error_code="connection_error")
+    assert 'id="search-http"' not in anna.get(path).text

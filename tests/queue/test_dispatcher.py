@@ -18,7 +18,7 @@ from harvester.queue.models import SitePause, Task
 from harvester.queue.scheduler import Scheduler
 from harvester.secrets import SecretBox
 from harvester.workers.client import PageResult
-from queue_tools import OPTIONS, Harness, Recorder, tasks_of, urls
+from queue_tools import OPTIONS, Harness, Recorder, good, tasks_of, urls
 
 
 @pytest.fixture
@@ -142,6 +142,29 @@ def test_a_restart_takes_everything_up_again(harness: Harness) -> None:
             assert (harness.counts(known), harness.counts(unknown)) == ({"done": 5}, {"done": 4})
             assert Counter(visit.url for visit in fake.visits).total() == 9
             assert len(seen.calls) == len(set(seen.calls)) == 9
+
+    run(test)
+
+
+def test_a_job_that_was_not_deleted_in_time(harness: Harness) -> None:
+    """The process died between the last result and the deletion at the worker."""
+
+    async def test() -> None:
+        with harness.fake() as fake:
+            worker_id = harness.register(fake)
+            fake.hold()
+            run_id = harness.store.create_run("Run", urls(3), OPTIONS)
+            async with harness.running():
+                await harness.until(lambda: harness.dispatcher._ledger.open_jobs(worker_id))
+            ledger = harness.dispatcher._ledger
+            (job,) = ledger.open_jobs(worker_id)
+            ledger.take_over(job.row_id, [(n, good()) for n in range(3)], complete=True)
+            assert harness.finished(run_id)
+            assert len(fake.job_ids) == 1
+
+            async with harness.running():
+                await harness.until(lambda: not fake.job_ids)
+                await harness.until(lambda: not ledger.closed_jobs(worker_id))
 
     run(test)
 

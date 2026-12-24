@@ -797,3 +797,24 @@ def test_the_warning_of_a_full_source(tools: Tools, monkeypatch: pytest.MonkeyPa
             assert discovery_module.PAGE_LIMIT in view.warnings
 
     run(test)
+
+
+def test_a_blocked_link_that_the_sitemap_names(tools: Tools) -> None:
+    """It is in the list in the end, so it does not count as left out."""
+    secret = f"{HOME}secret"
+    site = FakeSite(
+        {HOME: FakePage("Home", [(secret, "Secret"), (f"{HOME}hidden", "Hidden")])},
+        sitemaps={SITEMAP: [secret]},
+        blocked=[secret, f"{HOME}hidden"],
+    )
+
+    async def test() -> None:
+        with one_site(tools, site) as fake:
+            tools.register(fake)
+            source_id = tools.website()
+            async with tools.running():
+                view = await tools.discover(source_id)
+            assert secret in tools.pages(source_id)
+            assert view.blocked == 1
+
+    run(test)

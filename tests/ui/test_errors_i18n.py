@@ -15,13 +15,15 @@ from harvester.sources import errors as source_errors
 from harvester.ui.i18n import CATALOGUES, LANGUAGES
 from harvester.ui.routes_sources import _FIELDS
 from harvester.ui.source_page import Stage
-from harvester.ui.templating import error_text
+from harvester.ui.templating import error_text, license_place
 from harvester.workers.client import PageError
 from harvester.workers.errors import InputProblem, WorkerErrorKind, WorkerProblem
 
 CODES = contract.SPEC["components"]["schemas"]["ErrorCode"]["enum"]
 OWN_CODES = {one.code for one in vars(ledger).values() if isinstance(one, PageError)} | {
-    store.INVALID_URL
+    store.INVALID_URL,
+    "target_busy",
+    "target_failed",
 }
 
 
@@ -61,6 +63,8 @@ def test_every_word_of_the_sources_has_a_text(language: Language) -> None:
     keys |= {f"wait.{one}" for one in get_args(get_args(discovery.DiscoveryWait.__value__)[1])}
     keys |= {f"source_state.{one}" for one in get_args(Stage.__value__)}
     keys |= {f"page_field.{one}" for one in PAGE_FIELDS}
+    places = contract.SPEC["components"]["schemas"]["License"]["properties"]["source"]["enum"]
+    keys |= {f"license_place.{one.replace('-', '_')}" for one in places}
     # These two have a place of their own.
     notes = site._WARNINGS | {discovery.PAGE_LIMIT, "sitemap_unread", "overview_unread"}
     keys |= {f"search_note.{one}" for one in notes - {"max_pages_reached", "limits_lowered"}}
@@ -72,3 +76,5 @@ def test_a_code_of_a_newer_worker() -> None:
     assert error_text("de", "brand_new", "what") == CATALOGUES["de"]["error.unknown.what"]
     assert error_text("en", "back", "what") == CATALOGUES["en"]["error.unknown.what"]
     assert error_text("en", "timeout", "do") == CATALOGUES["en"]["error.timeout.do"]
+    assert license_place("en", "json-ld") == CATALOGUES["en"]["license_place.json_ld"]
+    assert license_place("en", "brand-new") == "brand-new"

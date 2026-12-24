@@ -347,6 +347,24 @@ def test_a_paused_run_keeps_the_source(sources: SourceService, database: Databas
     assert sources.get(paper).removing_at is None
 
 
+def test_only_admins_change_a_source_with_an_agreement(
+    sources: SourceService, database: Database
+) -> None:
+    """With contract mode on, a list decides which websites are read against their wishes."""
+    draft = SourceDraft("list", "Liste", contract=True, contract_note="Frau Muster")
+    paper = sources.create(draft, ANNA)
+    sources.replace_list(paper, found("/a"), ANNA)
+
+    with pytest.raises(AdminNeededError):
+        sources.replace_list(paper, found("/b"), BEN)
+    with pytest.raises(AdminNeededError):
+        sources.remove(paper, BEN)
+    assert list(stored(database, paper)) == ["/a"]
+    assert sources.get(paper).removing_at is None
+
+    assert sources.start_run(paper, BEN, only_unread=False)  # he may read it, though
+
+
 def test_remove(
     sources: SourceService,
     database: Database,
@@ -864,3 +882,56 @@ def test_a_large_source(sources: SourceService, shape: str) -> None:
     for name in ("roots", "tree", "list", "last page", "search", "node", "cards"):
         assert times[name] < 0.5, name
     assert max(times["untick"], times["tick"]) < 2
+
+
+@pytest.mark.parametrize(
+    ("known", "other", "better"),
+    [
+        ("link", "feed", "feed"),
+        ("feed", "link", "feed"),
+        ("feed", "wordpress:posts", "wordpress:posts"),
+        ("overview", "sitemap:a.xml", "sitemap:a.xml"),
+        ("wordpress:posts", "feed", "wordpress:posts"),
+        ("sitemap:a.xml", "wordpress:posts", "sitemap:a.xml"),  # the first of two lists
+    ],
+)
+def test_which_origin_says_more(
+    sources: SourceService, database: Database, site: int, known: str, other: str, better: str
+) -> None:
+    pages = [FoundPage(f"{SITE}/a", one) for one in (known, other)]
+    assert module.better_origin(known, other) == better
+    add(sources, database, site, pages)  # both at once
+    assert stored(database, site)["/a"].origin == better
+    for page in pages:
+        add(sources, database, site, [FoundPage(f"{SITE}/b", page.origin)])
+    assert stored(database, site)["/b"].origin == better
+
+
+@pytest.mark.parametrize(
+    ("start_url", "name"),
+    [
+        ("example.org", "example.org"),
+        ("example.org/sitemap.xml", "example.org/sitemap.xml"),
+        ("example.org/schule/", "example.org/schule"),
+    ],
+)
+def test_sources_of_one_website_have_their_own_names(
+    sources: SourceService, start_url: str, name: str
+) -> None:
+    source_id = sources.create(SourceDraft("website", start_url=start_url), BEN)
+    assert sources.get(source_id).name == name
+
+
+def test_a_page_has_the_title_that_was_read(
+    sources: SourceService, database: Database, site: int, clock: Clock
+) -> None:
+    add(sources, database, site, [FoundPage(f"{SITE}/a", "link", "mehr")])
+    add_record(database, clock, site, stored(database, site)["/a"].id)
+    (page,) = sources.pages(site, PageFilter()).items
+    assert page.title == "mehr"  # the page itself has none
+    with database.write() as session:
+        session.execute(update(Record).values(title="Brüche kürzen"))
+    for text in ("", "kürzen"):
+        (page,) = sources.pages(site, PageFilter(text=text)).items
+        assert page.title == "Brüche kürzen"
+    assert sources.pages(site, PageFilter(text="mehr")).items == []

@@ -29,6 +29,8 @@ Links siehst du die Bereiche der Website, rechts die Seiten darin.
 - Öffne einen Bereich mit dem kleinen Pfeil und nimm darin wieder heraus, was nicht passt.
 - Drücke auf die Zahl hinter einem Bereich, um seine Seiten rechts zu sehen. Dort kannst du auch
   einzelne Seiten wählen oder nach einem Wort filtern.
+- Die Übersicht eines Bereichs, zum Beispiel `/kurse/`, ist eine Seite des Bereichs darüber. Willst du
+  sie mitlesen, setze rechts den Haken bei ihr.
 
 Ein Strich statt eines Hakens heißt: Von diesem Bereich ist nur ein Teil ausgewählt. Der Harvester
 merkt sich deine Haken. Findet er später neue Seiten in einem Bereich mit Haken, sind sie dabei.
@@ -56,16 +58,20 @@ wie weit er ist. Dort kannst du auch anhalten, fortsetzen und abbrechen.
 | Daten, eine Zeile pro Seite (JSONL) | Dasselbe für sehr viele Seiten |
 | Eine Textdatei pro Seite (ZIP) | Zum Lesen der Texte, mit einer Datei für alle Angaben |
 
-Lange Texte passen in Excel nicht in ein Feld. Nimm unter „Weitere Einstellungen“ den Haken bei „Mit
-dem Text der Seiten“ heraus, wenn du nur die Tabelle brauchst. Fertige Dateien werden nach 30 Tagen
-gelöscht. Die Ergebnisse bleiben, du kannst also jederzeit eine neue Datei erstellen.
+Lange Texte passen in Excel nicht in ein Feld. Nimm den Haken bei „Mit dem Text der Seiten“ heraus,
+wenn du nur die Tabelle brauchst. Fertige Dateien werden nach 30 Tagen gelöscht. Die Ergebnisse
+bleiben, du kannst also jederzeit eine neue Datei erstellen.
+
+Öffne eine Tabelle für Excel nur mit dem Trennzeichen, das du unter „Weitere Einstellungen“ gewählt
+hast. Nur damit ist sicher, dass Excel nichts aus fremden Seiten als Formel ausführt.
 
 ## Eine Liste lesen
 
 Hast du die Adressen schon, brauchst du keine Suche.
 
 1. Öffne „Quellen“, „Neue Quelle“ und dann „Liste oder Datei“.
-2. Füge die Adressen ein, eine pro Zeile, oder wähle eine Datei: Excel (xlsx), CSV, TXT oder JSON.
+2. Füge die Adressen ein, eine pro Zeile, oder Zeilen, die du aus Excel kopiert hast. Oder wähle eine
+   Datei: Excel (xlsx), CSV, TXT oder JSON.
 3. Prüfe auf der nächsten Seite, in welcher Spalte die Adressen stehen, und drücke „Seiten
    übernehmen“.
 4. Weiter geht es wie oben mit „Lesen starten“.
@@ -79,7 +85,8 @@ hochladen“.
 | Was du siehst | Was du tun kannst |
 |---|---|
 | Die Suche hat nicht geklappt | Der Satz daneben sagt, warum. Oft hilft eine Liste mit den Adressen |
-| Die Website hat vielleicht noch mehr Seiten | Erhöhe die Obergrenze in den Einstellungen der Quelle. Auch der Worker hat eine; die ändert, wer ihn betreibt (`SITE_MAX_PAGES`) |
+| Vielleicht antwortet die Website nur unter http:// | Drücke „Mit http:// suchen“ |
+| Die Website hat vielleicht noch mehr Seiten | Lege die fehlenden Seiten als Liste an, oder erhöhe die Obergrenze in den Einstellungen der Quelle. Auch der Worker hat eine; die ändert, wer ihn betreibt (`SITE_MAX_PAGES`) |
 | Es fehlen Seiten | Trage in den Einstellungen Übersichtsseiten ein, also Seiten mit vielen Links, und suche noch einmal |
 | Seiten wurden nicht gelesen | Wähle rechts unter „Zeigen“ „Lesen nicht geklappt“: Bei jeder Seite steht der Grund. Der Knopf oben versucht sie noch einmal |
 | Nicht aktuell | Das letzte Lesen dieser Seite hat nicht geklappt. Der frühere Text ist noch da |
@@ -90,6 +97,9 @@ hochladen“.
 Viele Websites legen fest, was Programme lesen dürfen. Daran hält sich der Harvester. Hast du eine
 Vereinbarung mit den Betreibern, kann ein Admin in den Einstellungen der Quelle unter „Weitere
 Einstellungen“ die „Volle Erschließung“ einschalten. Dabei schreibt er auf, wer wann zugestimmt hat.
+
+Danach können nur noch Admins diese Quelle ändern oder löschen und eine neue Liste hochladen. Alle
+anderen können weiter suchen, Seiten auswählen und das Lesen starten.
 
 ## Eine Quelle löschen
 

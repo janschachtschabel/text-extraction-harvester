@@ -176,7 +176,10 @@ def _take_upload(
     """Step 1 with a list: read it and let it wait for the choice of its columns."""
     language = language_of(request)
     text = upload.form["text"].strip()
-    problem = None
+    now = request.app.state.now()
+    day = translate(language, "sources.day", day=f"{now:%d}", month=f"{now:%m}", year=f"{now.year}")
+    name = PurePath(upload.name).stem or translate(language, "sources.list_name", day=day)
+    source_id = None if source is None else source.id
     if text and upload.name:
         problem = Problem(422, translate(language, "source_input.text_and_file"), "text")
     elif not text and not upload.name:
@@ -185,19 +188,15 @@ def _take_upload(
         field = "file" if upload.name else "text"
         try:
             table = read_table(upload.name, upload.content) if upload.name else read_pasted(text)
+            token = uploads_of(request).keep(user.id, name, source_id, table)
         except FileError as error:
             status = _FULL if error.code == "disk_full" else 422
             problem = Problem(status, translate(language, f"file_error.{error.code}"), field)
-    if problem is not None:
-        if source is None:
-            return _new_page(request, upload.form, problem)
-        return _replace_page(request, source, upload.form, problem)
-    now = request.app.state.now()
-    day = translate(language, "sources.day", day=f"{now:%d}", month=f"{now:%m}", year=f"{now.year}")
-    name = PurePath(upload.name).stem or translate(language, "sources.list_name", day=day)
-    source_id = None if source is None else source.id
-    token = uploads_of(request).keep(user.id, name, source_id, table)
-    return see_other(f"/sources/upload/{token}")
+        else:
+            return see_other(f"/sources/upload/{token}")
+    if source is None:
+        return _new_page(request, upload.form, problem)
+    return _replace_page(request, source, upload.form, problem)
 
 
 @router.post("/sources/upload")
