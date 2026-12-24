@@ -6,8 +6,8 @@ and one pull request each; usable versions after 3, 5, 7 and 8.
 | # | Package | Done when | Status |
 |---|---|---|---|
 | 1 | Base: repository, CI, image, Hostinger compose, login, users, app frame | a fresh deploy without variables lets the first visitor create the admin and a second user | done |
-| 2 | Workers and queue: registry, status, distribution, rate limits, retries, queue page | 500 URLs over 3 fake workers finish although one dies; limits per IP group hold | in review |
-| 3 | Sources and results: websites, lists, files, discovery, selection tree, review, records, JSON/CSV/ZIP export | **v0.1:** a site goes from address to a downloaded file by hand | planned |
+| 2 | Workers and queue: registry, status, distribution, rate limits, retries, queue page | 500 URLs over 3 fake workers finish although one dies; limits per IP group hold | done |
+| 3 | Sources and results: websites, lists, files, discovery, selection tree, review, records, JSON/CSV/ZIP export | **v0.1:** a site goes from address to a downloaded file by hand | in progress |
 | 4 | Metadata sets: editor, vocabularies, WLO templates, page data, fixed values, selectors, origins | the WLO Basis set fills what a page declares, with origins, without an LLM | planned |
 | 5 | LLM metadata: profiles, one-call extraction, evidence, cost, previews | **v0.2:** 100 real pages with all WLO Basis fields; time and cost measured | planned |
 | 6 | Updates: incremental runs, schedule, search orders, history, statistics, stable links | a changed test site yields exactly the new, changed and gone pages; a daily search order adds only new hits | planned |
