@@ -868,3 +868,145 @@ def test_the_tree_without_a_script(chromium: Browser, school: tuple[FastAPI, str
         page.goto(f"{origin}/sources/{source_id}/results")
         page.locator(".order button").click()
         expect(page.locator(".files li")).to_have_count(1)
+
+
+# Metadata
+
+
+@pytest.fixture
+def sets(app: FastAPI, clock: Clock) -> Iterator[tuple[FastAPI, str]]:
+    clock.time = utcnow()
+    app.state.accounts.complete_setup("jan", PASSWORD, None)
+    with served(app) as origin:
+        yield app, origin
+
+
+@pytest.mark.parametrize(("width", "language"), [(1440, "de"), (390, "de"), (390, "en")])
+def test_a_set_from_a_template(
+    chromium: Browser, sets: tuple[FastAPI, str], language: Language, width: int
+) -> None:
+    """The usual way: copy, switch off, move, change a field; with an extension and its parts."""
+    app, origin = sets
+    app.state.accounts.set_language(1, language)
+
+    def text(key: str, **params: object) -> str:
+        return translate(language, key, **params)
+
+    with browsing(chromium, language, width) as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/metadata")
+        look(page, "sets")
+        page.goto(f"{origin}/metadata/sets/3?open=event")
+        look(page, "set-template")
+        page.goto(f"{origin}/metadata/sets/3/field?at=event/schema:location")
+        look(page, "field-template")
+        page.goto(f"{origin}/metadata")
+        page.locator("#set-3 button").click()
+        expect(page.locator("h1")).to_have_text(
+            text("sets.copy_name", name=text("set_template.wlo_full.name"))
+        )
+        look(page, "set-copied")
+
+        page.evaluate("window.sameVisit = true")
+        rows = page.locator(".field-list").nth(1).locator("li[id]")
+        subject = page.locator('[id="field---ccm:taxonid"]')
+        tick = subject.get_by_role("checkbox")
+        tick.click()
+        expect(tick).to_have_attribute("aria-checked", "false")
+        expect(tick).to_be_focused()
+        subject.locator(".arrow-down").click()
+        expect(rows.nth(1)).to_have_id("field---ccm:taxonid")
+        expect(subject.locator(".arrow-down")).to_be_focused()
+        assert page.evaluate("window.sameVisit")
+
+        page.locator("a", has_text=re.compile("^(Veranstaltung|Event)$")).click()
+        expect(page.locator('[id="field-event-schema:location"]')).to_be_visible()
+        page.locator("#origins-help summary").click()
+        look(page, "set-extension")
+        page.locator('[id="field-event-schema:location-link"]').click()
+        look(page, "field-parts")
+        page.goto(f"{origin}/metadata/sets/4/field?at=-/cclom:title")
+        expect(page.locator("#vocabulary")).to_be_hidden()
+        page.select_option("#type", "vocabulary")
+        expect(page.locator("#vocabulary")).to_be_visible()
+        look(page, "field-list-missing")
+        page.locator("#save").click()
+        expect(page.locator("#vocabulary-problem")).to_be_visible()
+        look(page, "field-mistake")
+        page.goto(f"{origin}/metadata/sets/4/field?at=-/cclom:title")
+        page.locator("#more summary").click()
+        look(page, "field")
+        page.goto(f"{origin}/metadata/sets/4/settings")
+        look(page, "set-settings")
+        page.locator("#remove").click()
+        look(page, "set-remove")
+        page.goto(f"{origin}/metadata/new")
+        look(page, "set-new")
+        page.goto(f"{origin}/metadata")
+        look(page, "sets-own")
+
+
+@pytest.mark.parametrize("width", [1440, 390])
+def test_a_list_of_values(chromium: Browser, sets: tuple[FastAPI, str], width: int) -> None:
+    app, origin = sets
+    with browsing(chromium, "de", width) as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/metadata/lists")
+        look(page, "lists")
+        page.locator("main a", has_text=re.compile("^Fach$")).click()
+        look(page, "list-template")
+        page.locator("#copy").click()
+        look(page, "list-copied")
+        page.goto(f"{origin}/metadata/lists/new")
+        look(page, "list-new")
+        page.fill("#name", "Schularten")
+        page.fill("#text", "Grundschule\nGymnasium\nMethode, Konzept")
+        page.locator("main button").click()
+        expect(page.locator("tbody tr")).to_have_count(3)
+        page.locator("tbody a").first.click()
+        page.fill("#synonyms", "Primarschule")
+        page.locator("#more summary").click()
+        look(page, "entry")
+        page.locator("#save").click()
+        expect(page.locator("tbody tr").first).to_contain_text("Primarschule")
+        look(page, "list")
+        page.locator("#more-entries").click()
+        look(page, "list-more")
+        page.goto(page.url.replace("/upload", "/settings"))
+        look(page, "list-settings")
+
+
+def test_a_set_without_a_script(chromium: Browser, sets: tuple[FastAPI, str]) -> None:
+    app, origin = sets
+    app.state.accounts.set_language(1, "en")
+    fields = f"{origin}/metadata/sets/4"
+
+    def yes() -> None:
+        page.get_by_role("button", name=re.compile("^(Delete|Remove)")).last.click()
+
+    with browsing(chromium, "en", java_script_enabled=False) as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/metadata")
+        page.locator("#set-3 button").click()
+        subject = page.locator('[id="field---ccm:taxonid"]')
+        subject.get_by_role("checkbox").click()
+        expect(subject.get_by_role("checkbox")).to_have_attribute("aria-checked", "false")
+        subject.locator(".arrow-down").click()
+        page.locator('[id="field---cclom:title-link"]').click()
+        page.fill("#label_en", "Headline")
+        page.locator("#save").click()
+        expect(page.locator('[id="field---cclom:title-link"]')).to_have_text("Headline")
+        page.locator('[id="field---cclom:title-link"]').click()
+        page.locator("#remove").click()
+        yes()
+        expect(page.locator('[id="field---cclom:title"]')).to_have_count(0)
+        page.locator("a", has_text=re.compile("^Event$")).click()
+        page.locator('form[action$="/extension/remove"] button').click()
+        yes()
+        expect(page.locator("a", has_text=re.compile("^Event$"))).to_have_count(0)
+        assert page.url.startswith(fields)
+        page.goto(f"{fields}/settings")
+        page.locator("#remove").click()
+        yes()
+        expect(page.locator("#set-3")).to_be_visible()
+        assert len(app.state.metadata.list_sets()) == 3

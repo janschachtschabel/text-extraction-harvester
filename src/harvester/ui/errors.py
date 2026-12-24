@@ -12,6 +12,13 @@ from starlette.responses import Response
 
 from harvester.accounts.errors import BusyError, UserNotFoundError
 from harvester.exports.service import ExportNotFoundError
+from harvester.metadata.errors import (
+    BuiltinError,
+    SetChangedError,
+    SetNotFoundError,
+    VocabularyChangedError,
+    VocabularyNotFoundError,
+)
 from harvester.queue.store import RunNotFoundError
 from harvester.records.service import RecordNotFoundError
 from harvester.sources.errors import AdminNeededError, SourceNotFoundError
@@ -71,6 +78,10 @@ def _admin_needed(request: Request, _error: Exception) -> Response:
     return error_page(request, 403, "error.contract_admin")
 
 
+def _read_only(request: Request, _error: Exception) -> Response:
+    return error_page(request, 403, "error.builtin")
+
+
 def _not_found(request: Request, _error: Exception) -> Response:
     return error_page(request, 404)
 
@@ -87,9 +98,14 @@ def add_error_pages(app: FastAPI) -> None:
     app.add_exception_handler(OperationalError, _database_error)
     app.add_exception_handler(BusyError, _busy)
     app.add_exception_handler(AdminNeededError, _admin_needed)
+    app.add_exception_handler(BuiltinError, _read_only)
+    # Others have saved again and again at the same time.
+    app.add_exception_handler(SetChangedError, _busy)
+    app.add_exception_handler(VocabularyChangedError, _busy)
     app.add_exception_handler(SourceNotFoundError, _no_source)
     for error in (
         *(UserNotFoundError, WorkerNotFoundError, RunNotFoundError),
         *(RecordNotFoundError, ExportNotFoundError),
+        *(SetNotFoundError, VocabularyNotFoundError),
     ):
         app.add_exception_handler(error, _not_found)

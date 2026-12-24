@@ -14,10 +14,12 @@ from starlette.requests import ClientDisconnect, Request
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from harvester.metadata.service import MAX_FILE
 from harvester.sources.files import MAX_BYTES
 
 MAX_BODY_BYTES: Final = 64 * 1024
 _UPLOADS: Final = re.compile(r"/sources/([0-9]+/)?upload")  # a file, and the form around it
+_METADATA_UPLOADS: Final = re.compile(r"/metadata/(lists/([0-9]+/)?)?upload")
 STATIC_PREFIX: Final = "/static/"
 
 # No Cross-Origin-Opener-Policy: over plain HTTP by IP address browsers ignore it and complain.
@@ -93,6 +95,8 @@ def _limit_of(path: str) -> tuple[int, str]:
     """How large a body may be, and the text for one that is larger."""
     if _UPLOADS.fullmatch(path):
         return MAX_BYTES + MAX_BODY_BYTES, "error.upload_too_large"
+    if _METADATA_UPLOADS.fullmatch(path):
+        return MAX_FILE + MAX_BODY_BYTES, "metadata_file.too_large"
     return MAX_BODY_BYTES, "error.413.text"
 
 

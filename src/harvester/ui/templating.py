@@ -38,6 +38,7 @@ class NavigationItem:
 NAVIGATION: Final = (
     NavigationItem("start", "/"),
     NavigationItem("sources", "/sources"),
+    NavigationItem("metadata", "/metadata"),
     NavigationItem("queue", "/queue"),
     NavigationItem("workers", "/workers", admin_only=True),
     NavigationItem("users", "/users", admin_only=True),

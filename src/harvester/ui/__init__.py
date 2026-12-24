@@ -11,8 +11,10 @@ from harvester.ui import (
     routes_queue,
     routes_results,
     routes_selection,
+    routes_sets,
     routes_sources,
     routes_users,
+    routes_vocabularies,
     routes_workers,
 )
 from harvester.ui.errors import add_error_pages, error_page
@@ -24,6 +26,7 @@ def add_ui(app: FastAPI) -> None:
     for module in (
         *(routes_public, routes_account, routes_users, routes_workers, routes_queue),
         *(routes_sources, routes_selection, routes_results),  # "/sources/new" before an id
+        *(routes_sets, routes_vocabularies),
     ):
         app.include_router(module.router)
     app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"))

@@ -1,0 +1,5 @@
+{#- `_set_fields.html` in its place: its buttons change it without a new page. -#}
+<p class="notice notice-warn" data-stale hidden>{{ t("live.stale") }}</p>
+<div class="live" id="live-fields" tabindex="-1" data-live hx-target="#live-fields" hx-swap="innerHTML" hx-sync="#live-fields:queue all">
+{% include "_set_fields.html" %}
+</div>

@@ -1,0 +1,4 @@
+{#- Entries as text or as a file, for a new list and for an old one. -#}
+{% from "fields.html" import text_area, file_field %}
+{{ text_area("text", t("list_form.text"), problem, value=form["text"], hint=t("list_form.text_hint")) }}
+{{ file_field("file", t("source_new.file"), problem, ".csv,.tsv,.txt,.json,.xlsx", 5000000, t("metadata_file.too_large"), t("list_form.file_hint")) }}

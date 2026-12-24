@@ -1,0 +1,533 @@
+"""The lists of values ("Auswahllisten") that the fields of a metadata set choose from."""
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from typing import Final
+from urllib.parse import urlencode
+
+from fastapi import APIRouter
+from starlette.requests import Request
+from starlette.responses import Response
+
+from harvester.accounts.service import Language
+from harvester.metadata.definition import Label
+from harvester.metadata.errors import (
+    BuiltinError,
+    DefinitionError,
+    InUseError,
+    MetadataFileError,
+    VocabularyChangedError,
+)
+from harvester.metadata.service import VocabularyView, read_entries
+from harvester.metadata.vocabulary import MAX_ENTRIES, Entry, fold
+from harvester.ui.forms import (
+    Form,
+    Problem,
+    RowId,
+    SentForm,
+    SentUpload,
+    Upload,
+    incomplete,
+    whole_number,
+)
+from harvester.ui.i18n import translate
+from harvester.ui.metadata_words import (
+    OtherwiseChangedError,
+    file_problem,
+    in_use,
+    json_file,
+    mark,
+    metadata_of,
+    sentences,
+    some_names,
+)
+from harvester.ui.session import CurrentUser, language_of, see_other
+from harvester.ui.templating import render
+
+router = APIRouter()
+
+_PER_PAGE: Final = 50
+_ATTEMPTS: Final = 5  # when others save at the same time
+_LIST_NOTES: Final = frozenset({"removed"})  # texts `lists.note.<key>`
+_NOTES: Final = frozenset({"copied", "created", "saved", "entry_removed"})
+
+
+def _note(request: Request, known: frozenset[str]) -> str | None:
+    note = request.query_params.get("note")
+    return note if note in known else None
+
+
+@dataclass(frozen=True)
+class ListRow:
+    id: int
+    name: str
+    entries: int
+    builtin: bool
+    used_by: str
+
+
+def _row(language: Language, view: VocabularyView) -> ListRow:
+    vocabulary = view.vocabulary
+    return ListRow(
+        view.id,
+        vocabulary.name.get(language),
+        len(vocabulary.entries),
+        view.builtin,
+        some_names(language, view.used_by),
+    )
+
+
+@router.get("/metadata/lists")
+def lists(request: Request, _user: CurrentUser) -> Response:
+    language = language_of(request)
+    rows = [_row(language, one) for one in metadata_of(request).list_vocabularies()]
+    rows.sort(key=lambda one: one.name.casefold())
+    return render(
+        request,
+        "lists.html",
+        own=[one for one in rows if not one.builtin],
+        builtin=[one for one in rows if one.builtin],
+        note=_note(request, _LIST_NOTES),
+    )
+
+
+# A new one
+
+
+def _entries_in(upload: Upload) -> list[Entry]:
+    """The entries of a file or of pasted lines. A comma separates nothing in the latter, since
+    many names have one."""
+    if upload.name:
+        return read_entries(upload.name, upload.content)
+    text = upload.form["text"]
+    name = "pasted.csv" if "\t" in text or ";" in text else "pasted.txt"
+    return read_entries(name, text.encode("utf-8", "replace"))
+
+
+def _nothing_or_both(request: Request, upload: Upload) -> Problem | None:
+    text = upload.form["text"].strip()
+    if bool(text) == bool(upload.name):
+        key = "text_and_file" if text else "list_empty"
+        return Problem(422, translate(language_of(request), f"metadata_file.{key}"), "text")
+    return None
+
+
+def _new_page(request: Request, form: Form, problem: Problem | None = None) -> Response:
+    return render(
+        request, "list_new.html", form=form, problem=problem, return_to="/metadata/lists/new"
+    )
+
+
+@router.get("/metadata/lists/new")
+def new_list(request: Request, _user: CurrentUser) -> Response:
+    return _new_page(request, Form(closed="yes"))
+
+
+@router.post("/metadata/lists/upload")
+def create_list(request: Request, _user: CurrentUser, upload: SentUpload) -> Response:
+    """A name is needed only for pasted entries: a file has one, and one of ours the settings."""
+    form, service, language = upload.form, metadata_of(request), language_of(request)
+    typed = form["name"].strip()
+    name = Label.model_construct(de=typed) if language == "de" else Label.model_construct(en=typed)
+    if problem := _nothing_or_both(request, upload):
+        return _new_page(request, form, problem)
+    if not name and not upload.name:
+        text = translate(language, "metadata_input.name_missing")
+        return _new_page(request, form, Problem(422, text, "name"))
+    try:
+        if name:
+            closed = form["closed"] != "no"
+            list_id = service.create_vocabulary(name, _entries_in(upload), closed=closed)
+        else:
+            list_id = service.import_vocabulary(upload.name, upload.content)
+    except DefinitionError as error:
+        if error.problems[0].path.startswith("name"):
+            text = translate(language, "metadata_input.name_invalid")
+            return _new_page(request, form, Problem(422, text, "name"))
+        return _new_page(
+            request, form, file_problem(request, error, "file" if upload.name else "text")
+        )
+    except MetadataFileError as error:
+        return _new_page(
+            request, form, file_problem(request, error, "file" if upload.name else "text")
+        )
+    return see_other(f"/metadata/lists/{list_id}?note=created")
+
+
+@router.post("/metadata/lists/{list_id}/copy")
+def copy_list(request: Request, _user: CurrentUser, list_id: RowId) -> Response:
+    service = metadata_of(request)
+    old = service.get_vocabulary(list_id).vocabulary.name
+    name = Label(
+        de=old.de and translate("de", "sets.copy_name", name=old.de[:250]),
+        en=old.en and translate("en", "sets.copy_name", name=old.en[:250]),
+    )
+    new = service.copy_vocabulary(list_id, name)
+    return see_other(f"/metadata/lists/{new}?note=copied")
+
+
+@router.get("/metadata/lists/{list_id}/file")
+def list_file(request: Request, _user: CurrentUser, list_id: RowId) -> Response:
+    service = metadata_of(request)
+    name = service.get_vocabulary(list_id).vocabulary.name.get(language_of(request))
+    return json_file(service.export_vocabulary(list_id), name)
+
+
+# One list
+
+
+def _address(list_id: int, text: str = "", page: int = 1, **more: str) -> str:
+    values = {"text": text, "page": str(page) if page > 1 else ""} | more
+    query = urlencode({name: value for name, value in values.items() if value})
+    return f"/metadata/lists/{list_id}{'?' if query else ''}{query}"
+
+
+@router.get("/metadata/lists/{list_id}")
+def one_list(request: Request, _user: CurrentUser, list_id: RowId) -> Response:
+    view, language = metadata_of(request).get_vocabulary(list_id), language_of(request)
+    text = request.query_params.get("text", "").strip()[:200]
+    wanted = fold(text)
+    found = [
+        one
+        for one in view.vocabulary.entries
+        if any(
+            wanted in fold(word) for word in (one.label.de, one.label.en, one.value, *one.synonyms)
+        )
+    ]
+    pages = max(1, -(-len(found) // _PER_PAGE))
+    page = min(max(1, whole_number(request.query_params.get("page", "")) or 1), pages)
+
+    def entry_address(entry: Entry) -> str:
+        values = {"value": entry.value, "text": text, "page": page}
+        return f"/metadata/lists/{list_id}/entry?{urlencode(values)}"
+
+    news = {
+        name: whole_number(request.query_params.get(name, "")) or 0 for name in ("added", "known")
+    }
+    return render(
+        request,
+        "list.html",
+        view=view,
+        row=_row(language, view),
+        entries=found[(page - 1) * _PER_PAGE : page * _PER_PAGE],
+        found=len(found),
+        text=text,
+        page=page,
+        pages=pages,
+        address=lambda number: _address(list_id, text, number),
+        entry_address=entry_address,
+        note=_note(request, _NOTES),
+        news=news if "added" in request.query_params else None,
+        return_to=_address(list_id, text, page),
+    )
+
+
+def _own_list(request: Request, list_id: int) -> VocabularyView:
+    view = metadata_of(request).get_vocabulary(list_id)
+    if view.builtin:
+        raise BuiltinError
+    return view
+
+
+def _update(
+    request: Request,
+    list_id: int,
+    change: Callable[[VocabularyView], tuple[Label, Sequence[Entry], bool]],
+) -> None:
+    """Save what ``change`` makes of the list as it is now, so that nothing gets lost that
+    somebody else has just saved."""
+    for left in reversed(range(_ATTEMPTS)):
+        view = _own_list(request, list_id)
+        name, entries, closed = change(view)
+        try:
+            metadata_of(request).save_vocabulary(
+                list_id, name, entries, closed=closed, expected_fingerprint=view.fingerprint
+            )
+        except VocabularyChangedError:
+            if not left:
+                raise
+        else:
+            return
+
+
+def _update_entries(
+    request: Request, list_id: int, change: Callable[[Sequence[Entry]], Sequence[Entry]]
+) -> None:
+    def of(view: VocabularyView) -> tuple[Label, Sequence[Entry], bool]:
+        vocabulary = view.vocabulary
+        return vocabulary.name, change(vocabulary.entries), vocabulary.closed
+
+    _update(request, list_id, of)
+
+
+# Its name
+
+
+def _seen(view: VocabularyView) -> str:
+    return mark(view.vocabulary.name.model_dump(), view.vocabulary.closed)
+
+
+def _settings_page(
+    request: Request, view: VocabularyView, form: Form | None, problem: Problem | None = None
+) -> Response:
+    name = view.vocabulary.name
+    closed = "yes" if view.vocabulary.closed else "no"
+    return render(
+        request,
+        "list_settings.html",
+        row=_row(language_of(request), view),
+        form=form or Form(name_de=name.de, name_en=name.en, closed=closed),
+        problem=problem,
+        seen=_seen(view),
+        return_to=f"/metadata/lists/{view.id}/settings",
+    )
+
+
+@router.get("/metadata/lists/{list_id}/settings")
+def list_settings(request: Request, _user: CurrentUser, list_id: RowId) -> Response:
+    return _settings_page(request, _own_list(request, list_id), None)
+
+
+@router.post("/metadata/lists/{list_id}/settings")
+def change_settings(
+    request: Request, _user: CurrentUser, list_id: RowId, form: SentForm
+) -> Response:
+    language = language_of(request)
+
+    def change(view: VocabularyView) -> tuple[Label, Sequence[Entry], bool]:
+        if form["seen"] != _seen(view):
+            raise OtherwiseChangedError
+        name = Label.model_construct(de=form["name_de"].strip(), en=form["name_en"].strip())
+        return name, view.vocabulary.entries, form["closed"] != "no"
+
+    try:
+        _update(request, list_id, change)
+    except OtherwiseChangedError:
+        view = _own_list(request, list_id)
+        rule = "closed" if view.vocabulary.closed else "open"
+        text = translate(
+            language,
+            "lists.changed",
+            name=view.vocabulary.name.get(language),
+            rule=translate(language, f"list_form.{rule}"),
+        )
+        return _settings_page(request, view, form, Problem(409, text))
+    except DefinitionError:
+        filled = form["name_de"].strip() or form["name_en"].strip()
+        key = "name_invalid" if filled else "name_missing"
+        problem = Problem(422, translate(language, f"metadata_input.{key}"), "name_de")
+        return _settings_page(request, _own_list(request, list_id), form, problem)
+    return see_other(f"/metadata/lists/{list_id}?note=saved")
+
+
+@router.post("/metadata/lists/{list_id}/remove")
+def remove_list(request: Request, _user: CurrentUser, list_id: RowId, form: SentForm) -> Response:
+    view, language = _own_list(request, list_id), language_of(request)
+    if form["sure"] != "yes":
+        name = view.vocabulary.name.get(language)
+        return render(
+            request,
+            "confirm.html",
+            question=translate(language, "source.remove_title", name=name),
+            consequence=translate(language, "lists.remove_text"),
+            yes=translate(language, "source.remove_yes"),
+            action=f"/metadata/lists/{list_id}/remove",
+            return_to=f"/metadata/lists/{list_id}/settings",
+        )
+    try:
+        metadata_of(request).remove_vocabulary(list_id)
+    except InUseError as error:
+        return _settings_page(request, view, None, in_use(request, error, "lists.in_use"))
+    return see_other("/metadata/lists?note=removed")
+
+
+# Its entries
+
+
+def _find(entries: Sequence[Entry], value: str) -> int:
+    """`OtherwiseChangedError` if somebody has removed it."""
+    for number, entry in enumerate(entries):
+        if entry.value == value:
+            return number
+    raise OtherwiseChangedError
+
+
+def _entry_page(
+    request: Request,
+    view: VocabularyView,
+    entry: Entry | None,
+    form: Form,
+    problem: Problem | None = None,
+    changed: Entry | None = None,
+) -> Response:
+    """``changed``: the entry as somebody else has saved it in between."""
+    values = {"value": entry.value} if entry else {}
+    place = {"text": form["text"], "page": form["page"]}
+    page = whole_number(form["page"]) or 1
+    base = f"/metadata/lists/{view.id}/entry"
+    return render(
+        request,
+        "entry.html",
+        row=_row(language_of(request), view),
+        entry=entry,
+        form=form,
+        problem=problem,
+        changed=changed,
+        seen=mark(entry.model_dump()) if entry else "",
+        action=f"{base}?{urlencode(values)}" if entry else base,
+        remove_action=f"{base}/remove?{urlencode(values | place)}",
+        back=_address(view.id, form["text"], page),
+        return_to=f"{base}?{urlencode(values | place)}",
+    )
+
+
+def _entry_form(entry: Entry) -> dict[str, str]:
+    return {
+        "label_de": entry.label.de,
+        "label_en": entry.label.en,
+        "value": entry.value,
+        "synonyms": "\n".join(entry.synonyms),
+    }
+
+
+@router.get("/metadata/lists/{list_id}/entry")
+def entry_page(request: Request, _user: CurrentUser, list_id: RowId) -> Response:
+    """Without a ``value`` the form is that of a new one."""
+    view, query = _own_list(request, list_id), request.query_params
+    place = {"text": query.get("text", ""), "page": query.get("page", "")}
+    if "value" not in query:
+        return _entry_page(request, view, None, Form(place))
+    try:
+        entry = view.vocabulary.entries[_find(view.vocabulary.entries, query["value"])]
+    except OtherwiseChangedError:
+        return see_other(_address(list_id, place["text"]))
+    return _entry_page(request, view, entry, Form(place | _entry_form(entry)))
+
+
+def _entry_problem(request: Request, error: DefinitionError, form: Form) -> Problem:
+    """The list was in order before, so all mistakes are those of this entry."""
+    language, first = language_of(request), error.problems[0]
+    if first.path == "entries" or first.code == "too_many":
+        text = translate(language, "metadata_file.too_many", most=MAX_ENTRIES)
+        return Problem(422, text)
+    if first.code == "missing" or not (form["label_de"].strip() or form["label_en"].strip()):
+        return Problem(422, translate(language, "entry_form.label_missing"), "label_de")
+    if first.code == "twice":
+        field = "value" if form["value"].strip() else "label_de"
+        return Problem(422, translate(language, "entry_form.twice"), field)
+    return Problem(422, sentences(language, error.problems))
+
+
+@router.post("/metadata/lists/{list_id}/entry")
+def save_entry(request: Request, _user: CurrentUser, list_id: RowId, form: SentForm) -> Response:
+    language = language_of(request)
+    old_value = request.query_params.get("value")
+    label = {"de": form["label_de"].strip(), "en": form["label_en"].strip()}
+    word = label[language] or label["de"] or label["en"]
+    entry = Entry.model_construct(
+        value=form["value"].strip() or label["de"] or label["en"],
+        label=Label.model_construct(de=label["de"], en=label["en"]),
+        synonyms=tuple(
+            dict.fromkeys(one.strip() for one in form["synonyms"].splitlines() if one.strip())
+        ),
+    )
+
+    def change(entries: Sequence[Entry]) -> Sequence[Entry]:
+        if old_value is None:
+            return (*entries, entry)
+        number = _find(entries, old_value)
+        if form["seen"] != mark(entries[number].model_dump()):
+            raise OtherwiseChangedError
+        return (*entries[:number], entry, *entries[number + 1 :])
+
+    try:
+        _update_entries(request, list_id, change)
+    except (OtherwiseChangedError, DefinitionError) as error:
+        view = _own_list(request, list_id)
+        entries = view.vocabulary.entries
+        old = next((one for one in entries if one.value == old_value), None)
+        if isinstance(error, DefinitionError):
+            return _entry_page(request, view, old, form, _entry_problem(request, error, form))
+        # Without the old one the form becomes that of a new one.
+        text = translate(language, "entry_form.changed" if old else "entry_form.gone")
+        return _entry_page(request, view, old, form, Problem(409, text), old)
+    if old_value is None:  # it stands at the end, perhaps on another page
+        return see_other(_address(list_id, word, note="saved"))
+    page = whole_number(form["page"]) or 1
+    return see_other(_address(list_id, form["text"], page, note="saved"))
+
+
+@router.post("/metadata/lists/{list_id}/entry/remove")
+def remove_entry(request: Request, _user: CurrentUser, list_id: RowId, form: SentForm) -> Response:
+    view, language, query = _own_list(request, list_id), language_of(request), request.query_params
+    value, text = query.get("value", ""), query.get("text", "")
+    page = whole_number(query.get("page", "")) or 1
+    entry = next((one for one in view.vocabulary.entries if one.value == value), None)
+    if entry is not None and form["sure"] != "yes":
+        address = f"/metadata/lists/{list_id}/entry"
+        return render(
+            request,
+            "confirm.html",
+            question=translate(language, "source.remove_title", name=entry.label.get(language)),
+            consequence=translate(language, "entry_form.remove_text"),
+            yes=translate(language, "entry_form.remove"),
+            action=f"{address}/remove?{query}",
+            return_to=f"{address}?{query}",
+        )
+    if entry is not None:
+        _update_entries(
+            request, list_id, lambda entries: [one for one in entries if one.value != value]
+        )
+    return see_other(_address(list_id, text, page, note="entry_removed"))
+
+
+def _more_page(
+    request: Request, view: VocabularyView, form: Form, problem: Problem | None = None
+) -> Response:
+    return render(
+        request,
+        "list_more.html",
+        row=_row(language_of(request), view),
+        form=form,
+        problem=problem,
+        return_to=f"/metadata/lists/{view.id}/upload",
+    )
+
+
+@router.get("/metadata/lists/{list_id}/upload")
+def more_entries(request: Request, _user: CurrentUser, list_id: RowId) -> Response:
+    return _more_page(request, _own_list(request, list_id), Form(how="add"))
+
+
+@router.post("/metadata/lists/{list_id}/upload")
+def upload_entries(
+    request: Request, _user: CurrentUser, list_id: RowId, upload: SentUpload
+) -> Response:
+    """Add the entries of a list, or put them in the place of the old ones."""
+    view, form = _own_list(request, list_id), upload.form
+    if form["how"] not in ("add", "replace"):
+        return _more_page(request, view, Form(form, how="add"), incomplete(request))
+    if problem := _nothing_or_both(request, upload):
+        return _more_page(request, view, form, problem)
+    counts = {"added": 0, "known": 0}
+
+    try:
+        entries = _entries_in(upload)
+
+        def change(old: Sequence[Entry]) -> Sequence[Entry]:
+            if form["how"] == "replace":
+                counts["added"] = len(entries)
+                return entries
+            here, added = {fold(one.value) for one in old}, []
+            for one in entries:
+                if (value := fold(one.value)) not in here:
+                    here.add(value)
+                    added.append(one)
+            counts.update(added=len(added), known=len(entries) - len(added))
+            return (*old, *added)
+
+        _update_entries(request, list_id, change)
+    except (DefinitionError, MetadataFileError) as error:
+        field = "file" if upload.name else "text"
+        return _more_page(request, view, form, file_problem(request, error, field))
+    return see_other(f"/metadata/lists/{list_id}?{urlencode(counts)}")

@@ -1,0 +1,39 @@
+{#- The lists of values: the own ones, then those of the package. -#}
+{% extends "frame.html" %}
+{% from "_metadata_tabs.html" import metadata_tabs %}
+{% block title %}{{ t("metadata.lists") }}{% endblock %}
+{% block heading %}{{ t("nav.metadata") }}{% endblock %}
+{% macro table(rows, title) %}
+<table class="users lists" role="table" aria-labelledby="{{ title }}">
+  <thead role="rowgroup"><tr role="row">
+    <th role="columnheader" scope="col">{{ t("field.name") }}</th>
+    <th role="columnheader" scope="col">{{ t("lists.entries") }}</th>
+    <th role="columnheader" scope="col">{{ t("lists.used_by") }}</th>
+  </tr></thead>
+  <tbody role="rowgroup">
+    {% for row in rows %}
+    <tr role="row">
+      <th role="rowheader" scope="row"><a id="list-{{ row.id }}" href="/metadata/lists/{{ row.id }}">{{ row.name }}</a></th>
+      <td role="cell" data-label="{{ t('lists.entries') }}">{{ tn("lists.found", row.entries) }}</td>
+      <td role="cell" data-label="{{ t('lists.used_by') }}"><span>{{ row.used_by or t("lists.unused") }}</span></td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endmacro %}
+{% block content %}
+<p class="lead">{{ t("lists.intro") }}</p>
+{{ metadata_tabs(t, "lists") }}
+{% if note %}<p class="notice notice-good" role="status">{{ t("lists.note." ~ note) }}</p>{% endif %}
+<p><a class="button" id="new-list" href="/metadata/lists/new">{{ t("lists.new") }}</a></p>
+{% if own %}
+<section class="card">
+  <h2 id="own-title">{{ t("lists.own") }}</h2>
+  {{ table(own, "own-title") }}
+</section>
+{% endif %}
+<section class="card">
+  <h2 id="builtin-title">{{ t("lists.builtin") }}</h2>
+  {{ table(builtin, "builtin-title") }}
+</section>
+{% endblock %}

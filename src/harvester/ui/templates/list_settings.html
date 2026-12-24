@@ -1,0 +1,38 @@
+{#- The name of a list, whether it is a closed one, and its end. -#}
+{% extends "frame.html" %}
+{% from "fields.html" import field, radios, form_problem %}
+{% block title %}{{ row.name }}{% endblock %}
+{% block heading %}{{ row.name }}{% endblock %}
+{% block width %}column medium{% endblock %}
+{% block content %}
+<p class="lead"><a href="/metadata/lists/{{ row.id }}">{{ t("lists.back_to_list") }}</a></p>
+{{ form_problem(problem) }}
+<section class="card">
+  <h2>{{ t("source_tab.settings") }}</h2>
+  <form method="post" action="/metadata/lists/{{ row.id }}/settings">
+    <input type="hidden" name="seen" value="{{ seen }}">
+    <div class="pair">
+      {{ field("name_de", t("field_form.label_de"), problem, value=form["name_de"], required=false) }}
+      {{ field("name_en", t("field_form.label_en"), problem, value=form["name_en"], required=false) }}
+    </div>
+    {{ radios("closed", t("list_form.closed_title"), [
+      ("yes", t("list_form.closed"), t("list_form.closed_hint")),
+      ("no", t("list_form.open"), t("list_form.open_hint")),
+    ], form["closed"]) }}
+    <button>{{ t("worker_form.save") }}</button>
+  </form>
+</section>
+<section class="card" aria-labelledby="remove-title">
+  <h2 id="remove-title">{{ t("lists.remove") }}</h2>
+  {% if row.used_by %}
+  <p>{{ t("lists.in_use", names=row.used_by) }}</p>
+  {% else %}
+  <p>{{ t("lists.remove_text") }}</p>
+  <form method="post" action="/metadata/lists/{{ row.id }}/remove" data-confirm-title="{{ t('source.remove_title', name=row.name) }}" data-confirm-text="{{ t('lists.remove_text') }}" data-confirm-yes="{{ t('source.remove_yes') }}">
+    <input type="hidden" name="sure" value="">
+    <button class="secondary" id="remove">{{ t("lists.remove") }}</button>
+  </form>
+  {% endif %}
+</section>
+{% include "_confirm.html" %}
+{% endblock %}
