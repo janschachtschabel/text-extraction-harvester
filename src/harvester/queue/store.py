@@ -86,7 +86,8 @@ class RunView:
     counts: dict[TaskState, int]  # every state is there
     errors: dict[str, int]  # the failed pages by error code, most frequent first
     waits: WaitReason | None
-    # With the last two reasons: the first pause that ends, its website, and the first attempt.
+    # With the last two reasons: when the first paused website goes on (after its pause and the
+    # wait of its first page), this website, and the first attempt at another.
     paused_until: datetime | None = None
     paused_host: str | None = None
     next_retry_at: datetime | None = None
@@ -422,12 +423,21 @@ class QueueStore:
         due = (Task.not_before.is_(None)) | (Task.not_before <= now)
         if session.scalar(select(Task.id).where(*queued, ~in_pause, due).limit(1)) is not None:
             return _Wait()
-        pause = session.scalar(
-            select(SitePause)
-            .where(SitePause.until > now, exists().where(*queued, Task.host == SitePause.host))
-            .order_by(SitePause.until, SitePause.host)
+        # NULL comes first: a page of the site that waits for nothing else.
+        first_of_site = (
+            select(Task.not_before)
+            .where(*queued, Task.host == SitePause.host)
+            .order_by(Task.not_before)
             .limit(1)
+            .scalar_subquery()
         )
+        goes_on = func.max(SitePause.until, func.coalesce(first_of_site, SitePause.until))
+        pause = session.execute(
+            select(goes_on.label("until"), SitePause.host)
+            .where(SitePause.until > now, exists().where(*queued, Task.host == SitePause.host))
+            .order_by(goes_on, SitePause.host)
+            .limit(1)
+        ).first()
         retry_at = session.scalar(select(func.min(Task.not_before)).where(*queued, ~in_pause))
         if pause is None:
             return _Wait("retry_wait", next_retry_at=retry_at)

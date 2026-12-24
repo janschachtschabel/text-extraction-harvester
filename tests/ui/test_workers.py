@@ -281,6 +281,18 @@ def test_a_kept_key_is_dropped_when_it_is_no_longer_needed(
     assert memory.find(2, other) is not None
 
 
+def test_a_new_kept_key_replaces_the_one_before(
+    app: FastAPI, anna: TestClient, fake: FakeWorker
+) -> None:
+    memory = app.state.kept_keys
+    token = kept(anna.post("/workers", data=entry(fake, "check")).text)
+    for changes in ({"action": "check"}, {"action": "save", "name": ""}):
+        data = entry(fake, "check", key="", kept=token) | changes
+        new = kept(anna.post("/workers", data=data).text)
+        assert list(memory._kept) == [new] != [token]
+        token = new
+
+
 def test_a_check_of_another_address_is_not_recorded(
     anna: TestClient, fake: FakeWorker, workers: WorkerService
 ) -> None:

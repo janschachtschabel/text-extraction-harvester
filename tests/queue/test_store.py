@@ -296,6 +296,30 @@ def test_the_earliest_of_several_reasons_to_wait(
     assert (one.paused_until, one.paused_host) == (soon(4), "b.example")
 
 
+def test_a_page_of_a_paused_site_may_have_to_wait_longer(
+    store: QueueStore, workers: WorkerService, database: Database, clock: Clock
+) -> None:
+    ready_worker(workers)
+    pages = [f"https://{host}.example/{n}" for host in ("a", "b") for n in range(2)]
+    run_id = store.create_run("Run", pages, OPTIONS)
+    now = clock()
+    with database.write() as session:
+        session.add(SitePause(host="a.example", until=now + timedelta(minutes=2), step=1))
+        session.add(SitePause(host="b.example", until=now + timedelta(minutes=5), step=1))
+    first, second, *_ = tasks_of(database)
+    change(database, first.id, not_before=now + timedelta(minutes=4))
+    one = view(store, run_id)
+    assert (one.paused_host, one.paused_until) == ("a.example", now + timedelta(minutes=2))
+
+    change(database, second.id, not_before=now + timedelta(minutes=3))
+    one = view(store, run_id)
+    assert (one.paused_host, one.paused_until) == ("a.example", now + timedelta(minutes=3))
+    change(database, second.id, not_before=now + timedelta(minutes=9))
+    change(database, first.id, not_before=now + timedelta(minutes=8))
+    one = view(store, run_id)
+    assert (one.paused_host, one.paused_until) == ("b.example", now + timedelta(minutes=5))
+
+
 def test_a_worker_that_was_not_checked_yet_may_be_able(
     store: QueueStore, workers: WorkerService
 ) -> None:

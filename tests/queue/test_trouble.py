@@ -174,6 +174,37 @@ def test_a_worker_with_unreadable_jobs_is_tried_with_one_page_after_a_start(
     run(test)
 
 
+@pytest.mark.parametrize("ending", ["gone", "without results"])
+def test_a_trial_that_is_lost_is_not_repeated_at_once(
+    database: Database, secrets: SecretBox, ending: str
+) -> None:
+    harness = Harness(database, secrets, scale=240)
+
+    async def test() -> None:
+        with harness.fake() as fake:
+            worker_id = harness.register(fake)
+            harness.workers.record_check(worker_id, CheckResult(error="unreadable_jobs"))
+            view = fake._view
+
+            def lost(job: Any, request: Any) -> dict[str, Any]:
+                if ending == "gone":
+                    raise _RefusedError(404, "not_found", "No.")
+                answer = view(job, request)
+                for item in answer["data"]["items"]:
+                    item["result"] = None
+                return answer
+
+            fake._view = lost  # type: ignore[method-assign]
+            harness.store.create_run("Run", urls(5), OPTIONS)
+            async with harness.running():
+                await harness.until(lambda: len(fake.batches) == 1)
+                began = harness.time.timestamp()
+                await harness.until(lambda: len(fake.batches) == 2)
+                assert harness.time.timestamp() - began > 290
+
+    run(test)
+
+
 # A worker that allows few requests
 
 

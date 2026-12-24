@@ -333,6 +333,8 @@ class WorkerLoop:
             self._ledger.take_over, job.row_id, results, complete=complete
         )
         job.pages = taken.pages
+        if not results:  # the job is over, and its last pages are lost
+            self._health.job_lost(self._now())
         if results and self._health.job_read():
             await self._succeeded()  # which makes the worker ready again
         if not taken.pages:
@@ -447,6 +449,8 @@ class WorkerLoop:
         self, row_ids: list[int], error: PageError | None, *, delete: bool = True
     ) -> None:
         count = await self._in_thread(self._ledger.give_back, row_ids, error)
+        if error is LOST:
+            self._health.job_lost(self._now())
         for row_id in row_ids:
             self._book.close(row_id, delete=delete)
         self._log.info("worker_pages_back", pages=count, error=error and error.code)

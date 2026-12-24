@@ -82,6 +82,11 @@ class Health:
             self._trial_at = now + TRY_AGAIN
         return self.distrusted
 
+    def job_lost(self, now: datetime) -> None:
+        """A job ended without a result; for a distrusted worker that was its trial."""
+        if self.distrusted:
+            self._trial_at = now + TRY_AGAIN
+
     def job_read(self) -> bool:
         """A job brought a result; returns whether the worker was distrusted before."""
         was_distrusted = self.distrusted

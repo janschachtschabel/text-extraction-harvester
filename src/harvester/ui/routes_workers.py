@@ -301,6 +301,13 @@ async def _submit(
     typed = form["key"].strip()
     key = typed or (kept.key if kept is not None else "")
     result: CheckResult | None = None
+
+    def keep(base_url: str) -> str:
+        """The new token replaces the one that came with the form."""
+        if kept is not None:
+            memory.drop(form["kept"])
+        return memory.keep(admin.id, base_url, key, result)
+
     try:
         base_url = normalize_base_url(form["base_url"])
         if form["action"] == "check":
@@ -308,7 +315,7 @@ async def _submit(
                 result = await _check(service, base_url, key)
             else:
                 result = await _check_stored(service, worker.id, base_url)
-            token = memory.keep(admin.id, base_url, key, result)
+            token = keep(base_url)
             form = Form(form, base_url=base_url)
             return _form_page(request, form, worker, kept=token, key_kept=bool(key), result=result)
         worker_id = await run_in_threadpool(_save, service, form, key, worker)
@@ -320,7 +327,7 @@ async def _submit(
             form,
             worker,
             problem=_explain(request, form, error),
-            kept=memory.keep(admin.id, "", key, None) if key else "",
+            kept=keep("") if key else "",
             key_kept=bool(key),
         )
     if kept is not None:
