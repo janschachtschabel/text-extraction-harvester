@@ -28,6 +28,9 @@ from harvester.sources.service import (
     PageFilter,
     SourceDraft,
     SourceService,
+    decide_hits,
+    note_fit,
+    unjudged_hits,
 )
 from harvester.sources.tree import decide, rule_for
 from sourcing import add_users
@@ -409,3 +412,102 @@ def test_200_000_pages(sources: SourceService, site: int, database: Database, cl
     began = time.perf_counter()
     sources.selection_mark(site)
     assert time.perf_counter() - began < 0.4  # nothing is warm after so many changes
+
+
+# What the language model says
+
+
+def test_a_doubt_lasts_until_a_user_decides(
+    sources: SourceService, site: int, database: Database, clock: Clock
+) -> None:
+    add(sources, site, "/blog/1", "/blog/2", "/blog/3", "/x/1")
+    sources.decide_node(site, "e.example/", "", True)
+    ids = {path: one.id for path, one in pages(database, site).items()}
+    sources.decide_pages(site, [ids["blog/2"]], True)
+
+    def say(**found: str | None) -> None:
+        clock.advance(hours=1)
+        with database.write() as session:
+            said = {ids[path.replace("_", "/")]: why for path, why in found.items()}
+            note_fit(session, site, said, clock())
+
+    mark, before = sources.selection_mark(site), clock()
+    say(blog_1="Ein Termin", blog_2="Ein Termin", blog_3=None, x_1="")
+    now = pages(database, site)
+    # A user has decided about the second one.
+    assert [now[path].doubt for path in ids] == ["Ein Termin", None, None, ""]
+    assert [now[path].moved_at == clock() for path in ids] == [True, False, False, True]
+    assert {one.decision for one in now.values()} == {"selected"}
+    assert sources.selection_mark(site) != mark
+    card = sources.card(site)
+    assert (card.selected, card.doubtful, card.kept_back) == (4, 2, 2)
+    found = sources.pages(site, PageFilter(is_doubtful=True))
+    assert [(one.id, one.doubt) for one in found.items] == [
+        (ids["blog/1"], "Ein Termin"),
+        (ids["x/1"], ""),
+    ]
+    # The same once more is no move, and a page that fits after all comes back.
+    said_at = clock()
+    say(blog_1="Doch ein Termin")
+    assert pages(database, site)["blog/1"].moved_at == said_at > before
+    say(blog_1=None)
+    fitting = pages(database, site)["blog/1"]
+    assert (fitting.doubt, fitting.moved_at) == (None, clock())
+
+    # Every decision of a user ends it, also one that changes nothing else.
+    for decide_it, moves in (
+        (lambda: sources.decide_pages(site, [ids["x/1"]], True), True),
+        (lambda: sources.decide_node(site, "e.example/x/", "", True), True),
+        (lambda: sources.decide_node(site, "e.example/x/", "", False), False),
+        (lambda: sources.decide_filtered(site, PageFilter(is_doubtful=True), True), True),
+        (lambda: apply(sources, site, [Choice("e.example/", "", True)]), True),
+        (lambda: apply(sources, site, [Choice("e.example/", "", False)]), False),
+        (lambda: apply(sources, site, [], {ids["x/1"]: False}), False),
+    ):
+        with database.write() as session:
+            session.execute(
+                update(Page)
+                .where(Page.id == ids["x/1"])
+                .values(doubt="Nein", decision="selected", decided_by="rule", moved_at=before)
+            )
+        clock.advance(hours=1)
+        decide_it()
+        one = pages(database, site)["x/1"]
+        assert one.doubt is None
+        assert one.moved_at == (clock() if moves else before)  # it was kept back already
+
+
+def test_hits_that_a_model_decides_about(
+    sources: SourceService, database: Database, clock: Clock
+) -> None:
+    order = SearchOrder(("a",), take="fitting")
+    source_id = sources.create(SourceDraft("search", search=order), BEN, wish="Artikel")
+    assert sources.get(source_id).wish == "Artikel"
+    sources.update(source_id, SourceDraft("search", search=order), BEN)
+    assert sources.get(source_id).wish == "Artikel"
+    sources.update(source_id, SourceDraft("search", search=order), BEN, wish="")
+    assert sources.get(source_id).wish is None
+
+    found = [FoundPage(f"{SITE}/{path}", "search:a") for path in ("1", "2", "3", "4", "ask/5")]
+    with database.write() as session:
+        sources.add_hits(session, source_id, found, 100)
+        session.add(SelectionRule(source_id=source_id, node="e.example/ask/", take=None))
+    assert {one.decision for one in pages(database, source_id).values()} == {"open"}
+    ids = [one.id for one in pages(database, source_id).values()]
+    sources.decide_pages(source_id, [ids[1]], False)
+    with database.write() as session:
+        assert unjudged_hits(session, source_id) == [ids[0], ids[2], ids[3]]
+        decide_hits(session, source_id, ids[:2], {ids[1]: "Nein", ids[2]: "Nein"}, clock())
+    now = list(pages(database, source_id).values())
+    assert [(one.decision, one.decided_by, one.doubt) for one in now[:4]] == [
+        ("selected", "user", None),
+        ("rejected", "user", None),  # a user was faster
+        ("open", None, "Nein"),
+        ("open", None, None),
+    ]
+    assert now[0].moved_at == clock()
+    assert now[2].moved_at is None  # it was not among those that others get
+    with database.read() as session:
+        assert unjudged_hits(session, source_id) == [ids[3]]
+    card = sources.card(source_id)
+    assert (card.doubtful, card.kept_back) == (1, 0)

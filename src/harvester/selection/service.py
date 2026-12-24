@@ -7,6 +7,9 @@ nothing changes before a user confirms this.
     service.get(judgement_id)                                       # `get`, `cancel`, ...
     await service.stop()            # before the dispatcher is stopped
 
+Of a search order that takes only what fits, new hits are judged without a button, and what fits is
+selected at once: by an update, which waits for it, or by itself after a search.
+
 A judgement waits until no search for pages of the source is open. Then the model gives a verdict
 on each group of the tree (`groups.cut`). Of groups that it cannot judge some pages are read, and
 mixed ones are judged page by page. Hits of a search order, and the selected pages when misfits are
@@ -31,7 +34,7 @@ from math import ceil
 from typing import Final, Literal, cast
 
 import structlog
-from sqlalchemy import exists, select
+from sqlalchemy import exists, func, or_, select
 from sqlalchemy.orm import Session
 
 from harvester.accounts.models import User
@@ -66,7 +69,13 @@ from harvester.selection.reading import CannotReadError, PageReader
 from harvester.sources.errors import SourceBusyError, SourceNotFoundError
 from harvester.sources.models import Discovery, Page, SelectionRule, Source
 from harvester.sources.search import SearchOrder
-from harvester.sources.service import SourceService, selection_mark
+from harvester.sources.service import (
+    SourceService,
+    decide_hits,
+    selection_mark,
+    unjudged_hits,
+)
+from harvester.updates.models import Update
 
 type JudgementState = Literal["waiting", "judging", "done", "failed", "cancelled"]
 # Why one has failed; the texts are those of `ui.proposal_words.ask_error_text`.
@@ -85,6 +94,7 @@ _TITLES: Final = 3  # of a group on the card
 _MAX_TITLE: Final = 100  # signs there
 _LOOK_AGAIN: Final = 1.0  # seconds, while a search for pages is open
 _AFTER_CRASH: Final = 5.0  # seconds
+_LOOK_EVERY: Final = timedelta(seconds=5)  # for the hits of searches that are over
 _CRASHES: Final = 3  # of one judgement
 # About, for the estimate: tokens of a group and of a page in a question, and in its answer.
 _RULES_IN, _GROUP_IN, _PAGE_IN = 700, 130, 50
@@ -136,6 +146,7 @@ class _Order:
     by: int | None
     among: Among
     wish: str
+    automatic: bool
     progress: Progress
     # What its steps have looked up, by the numbers of the groups.
     samples: dict[int, list[Sample]] = field(default_factory=dict)
@@ -193,7 +204,8 @@ class SelectionService:
         await self._in_thread(lambda: None)
         self._executor.shutdown(wait=False, cancel_futures=True)
 
-    def _wake(self) -> None:
+    def wake(self) -> None:
+        """Look at once at what there is to do."""
         if self._loop is not None and self._main is not None:
             with contextlib.suppress(RuntimeError):  # the loop has just been closed
                 self._loop.call_soon_threadsafe(self._alarm.ring)
@@ -221,46 +233,82 @@ class SelectionService:
         `JudgementOpenError` if one of the source is not over, `SourceNotFoundError`, and
         `SourceBusyError` while the source is being removed."""
         with self._database.write() as session:
-            source = session.get(Source, source_id)
-            if source is None:
-                raise SourceNotFoundError
-            if source.removing_at is not None:
-                raise SourceBusyError
-            query = select(Judgement.id).where(
-                Judgement.source_id == source_id, Judgement.state.in_(_OPEN)
-            )
-            if (other := session.scalar(query.limit(1))) is not None:
-                raise JudgementOpenError(other)
-            progress = Progress()
-            if goes_on is not None:
-                before = session.get(Judgement, goes_on)
-                # That of a chat is only for this chat.
-                if before is None or before.source_id != source_id or before.chat_id != chat_id:
-                    raise JudgementNotFoundError
-                progress = Progress.of(before.progress).carried_over()
-                wish, among = before.wish, cast(Among, before.among)
-            row = Judgement(
-                source_id=source_id,
-                chat_id=chat_id,
+            judgement_id = self._add(
+                session,
+                source_id,
+                by,
+                wish,
                 among=among,
-                wish=wish.strip()[:MAX_WISH],
-                state="waiting",
-                progress=progress.as_json(),
-                cap=CAP.usd,
+                chat_id=chat_id,
                 automatic=automatic,
-                created_by=by,
-                created_at=self._now(),
+                goes_on=goes_on,
             )
-            session.add(row)
-            session.flush()
-            judgement_id = row.id
+        self.wake()
+        return judgement_id
+
+    def begin_automatic(self, session: Session, source_id: int, by: int | None) -> int | None:
+        """For a search order that takes what fits: judge the hits of which nothing is said yet,
+        and select those that fit, without a proposal; the others stay open with their reason. In
+        the transaction of the caller, who calls ``wake`` after it. None: there is nothing to
+        judge. `SourceBusyError` while another judgement of the source is open."""
+        source = session.get(Source, source_id)
+        if source is None or not _takes_fitting(source) or not unjudged_hits(session, source_id):
+            return None
+        try:
+            return self._add(session, source_id, by, "", among="open", automatic=True)
+        except JudgementOpenError as error:
+            raise SourceBusyError from error
+
+    def _add(
+        self,
+        session: Session,
+        source_id: int,
+        by: int | None,
+        wish: str,
+        *,
+        among: Among,
+        chat_id: int | None = None,
+        automatic: bool = False,
+        goes_on: int | None = None,
+    ) -> int:
+        source = session.get(Source, source_id)
+        if source is None:
+            raise SourceNotFoundError
+        if source.removing_at is not None:
+            raise SourceBusyError
+        query = select(Judgement.id).where(
+            Judgement.source_id == source_id, Judgement.state.in_(_OPEN)
+        )
+        if (other := session.scalar(query.limit(1))) is not None:
+            raise JudgementOpenError(other)
+        progress = Progress()
+        if goes_on is not None:
+            before = session.get(Judgement, goes_on)
+            # That of a chat is only for this chat.
+            if before is None or before.source_id != source_id or before.chat_id != chat_id:
+                raise JudgementNotFoundError
+            progress = Progress.of(before.progress).carried_over()
+            wish, among = before.wish, cast(Among, before.among)
+        row = Judgement(
+            source_id=source_id,
+            chat_id=chat_id,
+            among=among,
+            wish=wish.strip()[:MAX_WISH],
+            state="waiting",
+            progress=progress.as_json(),
+            cap=CAP.usd,
+            automatic=automatic,
+            created_by=by,
+            created_at=self._now(),
+        )
+        session.add(row)
+        session.flush()
         _log.info(
             "judgement_begun",
-            **{"judgement_id": judgement_id, "source_id": source_id, "chat_id": chat_id},
+            **{"judgement_id": row.id, "source_id": source_id, "chat_id": chat_id},
             **{"among": among, "automatic": automatic, "goes_on": goes_on},
         )
-        self._wake()
-        return judgement_id
+        return row.id
 
     def cancel(self, judgement_id: int) -> None:
         """Without effect on one that is over. What was paid stays paid."""
@@ -272,7 +320,7 @@ class SelectionService:
                 return
             row.state, row.finished_at = "cancelled", self._now()
         _log.info("judgement_over", judgement_id=judgement_id, state="cancelled")
-        self._wake()
+        self.wake()
 
     def get(self, judgement_id: int) -> JudgementView:
         with self._database.read() as session:
@@ -354,6 +402,10 @@ class SelectionService:
     async def _supervise(self) -> None:
         while True:
             try:
+                await self._in_thread(self._begin_for_new_hits)
+            except Exception:  # what is ordered goes on all the same
+                _log.exception("new_hits_not_looked_at")
+            try:
                 orders = await self._in_thread(self._read)
             except Exception:  # such as a lock of the database
                 _log.exception("judgements_not_read")
@@ -365,7 +417,16 @@ class SelectionService:
             for one, order in orders.items():
                 if one not in self._tasks:
                     self._begin_task(order)
-            await self._alarm.wait_until(None)
+            await self._alarm.wait_until(self._now() + _LOOK_EVERY)
+
+    def _begin_for_new_hits(self) -> None:
+        """After searches without an update. Once for each search, also if this fails: the next
+        search brings what is left another time."""
+        with self._database.read() as session:
+            found = session.execute(_WITH_NEW_HITS).all()
+        for source_id, by in found:
+            with contextlib.suppress(SourceBusyError), self._database.write() as session:
+                self.begin_automatic(session, source_id, by)
 
     def _begin_task(self, order: _Order) -> None:
         async def run() -> None:
@@ -388,7 +449,8 @@ class SelectionService:
             return {
                 row.id: _Order(
                     *(row.id, row.source_id, row.chat_id, row.created_by),
-                    *(cast(Among, row.among), row.wish, Progress.of(row.progress)),
+                    *(cast(Among, row.among), row.wish, row.automatic),
+                    Progress.of(row.progress),
                 )
                 for row in rows
             }
@@ -431,7 +493,9 @@ class SelectionService:
                 raise
             progress.is_limited = True
         await self._in_thread(self._look_up_members, order)
-        lines = await self._in_thread(proposed_lines, progress, order.members)
+        lines: list[Line] = []
+        if not order.automatic:
+            lines = await self._in_thread(proposed_lines, progress, order.members)
         await self._in_thread(self._finish, order, lines)
 
     # 1. What there is to judge
@@ -468,6 +532,9 @@ class SelectionService:
             rules = _rules(session, order.source_id)
             if kind == "hits":
                 pages = sum(one.pages for one in counts)
+                if order.automatic:
+                    order.members = {1: unjudged_hits(session, order.source_id)}
+                    pages = len(order.members[1])
                 progress.groups = [Group(1, "", "", pages, True, "none")] if pages else []
                 return
             progress.groups = cut(counts, rules)
@@ -499,6 +566,9 @@ class SelectionService:
         if order.members.keys() >= numbers:
             return
         with self._database.read() as session:
+            if order.automatic:
+                order.members = {1: unjudged_hits(session, order.source_id)}
+                return
             if progress.kind == "hits":
                 query = select(Page.id).where(
                     Page.source_id == order.source_id,
@@ -796,7 +866,9 @@ class SelectionService:
         )
         with self._database.write() as session:
             row = self._row(session, order)
-            if lines:
+            if order.automatic:
+                self._decide(session, order)
+            elif lines:
                 proposal_id = self._proposals.add(
                     session,
                     "selection",
@@ -823,8 +895,56 @@ class SelectionService:
             row = session.get(Judgement, order.id)
             if row is None or row.state not in _OPEN:
                 return
+            if order.automatic:
+                self._decide(session, order)  # what is paid is not lost
             row.state, row.reason, row.finished_at = "failed", reason, self._now()
         _log.warning("judgement_over", judgement_id=order.id, state="failed", reason=reason)
+
+    def _decide(self, session: Session, order: _Order) -> None:
+        """Nothing is rejected: what does not fit, or may not, waits for a user."""
+        progress = order.progress
+        take = [one for one, (verdict, _) in progress.pages.items() if verdict == "take"]
+        doubts = {
+            one: progress.why(one)
+            for one, (verdict, _) in progress.pages.items()
+            if verdict in ("leave", "unsure")
+        }
+        decide_hits(session, order.source_id, take, doubts, self._now())
+
+
+_LAST_SEARCH: Final = (
+    select(func.max(Discovery.id))
+    .where(Discovery.source_id == Source.id)
+    .correlate(Source)
+    .scalar_subquery()
+)
+# Search orders that take what fits, whose last search is over and newer than the last judgement,
+# and who has begun the search.
+_WITH_NEW_HITS: Final = (
+    select(Source.id, func.coalesce(Discovery.created_by, Source.created_by))
+    .join(Discovery, Discovery.id == _LAST_SEARCH)
+    .where(
+        *(Source.kind == "search", Source.search["take"].as_string() == "fitting"),
+        *(Source.removing_at.is_(None), Discovery.finished_at.is_not(None)),
+        # An update judges them itself, and waits for it.
+        ~exists().where(Update.source_id == Source.id, Update.finished_at.is_(None)),
+        ~exists().where(
+            Judgement.source_id == Source.id,
+            or_(
+                Judgement.state.in_(_OPEN),
+                Judgement.automatic & (Judgement.created_at >= Discovery.finished_at),
+            ),
+        ),
+        exists().where(
+            *(Page.source_id == Source.id, Page.gone_at.is_(None), Page.decision == "open"),
+            *(Page.decided_by.is_(None), Page.doubt.is_(None)),
+        ),
+    )
+)
+
+
+def _takes_fitting(source: Source) -> bool:
+    return source.kind == "search" and SearchOrder.of(source.search or {}).take == "fitting"
 
 
 def _kind_of(source: Source, among: Among) -> Kind:

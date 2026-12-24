@@ -35,7 +35,13 @@ from harvester.records.service import store_result
 from harvester.secrets import SecretBox
 from harvester.settings import Settings
 from harvester.sources.errors import SourceNotFoundError
-from harvester.sources.service import FoundPage, SourceDraft, SourceMetadata, SourceService
+from harvester.sources.service import (
+    FoundPage,
+    SourceDraft,
+    SourceMetadata,
+    SourceService,
+    note_fit,
+)
 from processes import environment, running
 from queue_tools import bad, good
 from sourcing import add_users, insert_records
@@ -279,6 +285,27 @@ def test_which_records(sources: SourceService, source_id: int, exports: ExportSe
     assert urls(built(exports, source_id, only="all")) == ["1", "2", "4"]
     assert urls(built(exports, source_id, gone=True)) == ["1", "3", "4"]
     assert urls(built(exports, source_id, only="all", gone=True)) == ["1", "2", "3", "4"]
+
+
+@pytest.mark.parametrize("format", ["json", "jsonl", "csv"])
+def test_a_page_with_a_doubt_waits_for_the_user(
+    database: Database,
+    clock: Clock,
+    sources: SourceService,
+    source_id: int,
+    exports: ExportService,
+    format: Any,
+) -> None:
+    def held(**options: Any) -> list[str]:
+        text = built(exports, source_id, format, **options).read_text("utf-8-sig")
+        return [n for n in "1234" if f"{SITE}{n}" in text]
+
+    with database.write() as session:
+        note_fit(session, source_id, {2: "Ein Termin", 3: ""}, clock())
+    assert held() == ["1", "4"]
+    assert held(only="all") == ["1", "2", "3", "4"]
+    sources.decide_pages(source_id, [2], take=True)
+    assert held() == ["1", "2", "4"]
 
 
 def test_only_what_has_changed(

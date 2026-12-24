@@ -214,6 +214,12 @@ def upgrade() -> None:
     )
     op.add_column("pages", sa.Column("doubt", sa.String(), nullable=True))
     op.create_index(op.f("ix_pages_source_id_moved_at"), "pages", ["source_id", "moved_at"])
+    op.create_index(
+        "ix_pages_doubt",
+        "pages",
+        ["source_id", "decision"],
+        sqlite_where=sa.text("doubt IS NOT NULL"),
+    )
     op.add_column("sources", sa.Column("wish", sa.String(), nullable=True))
     op.add_column(
         "sources", sa.Column("check_fit", sa.Boolean(), server_default="0", nullable=False)
@@ -242,6 +248,7 @@ def downgrade() -> None:
         batch.drop_column("judgement_id")
     op.drop_column("sources", "check_fit")
     op.drop_column("sources", "wish")
+    op.drop_index("ix_pages_doubt", "pages")
     op.drop_index(op.f("ix_pages_source_id_moved_at"), "pages")
     op.drop_column("pages", "doubt")
     op.drop_index(op.f("ix_pages_source_id_origin_decided_by"), "pages")

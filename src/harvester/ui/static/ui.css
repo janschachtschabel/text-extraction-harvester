@@ -1274,6 +1274,174 @@ div.notice {
 }
 
 /* The tree and the list of pages */
+/* What the language model suggests, above the tree. */
+.suggestion {
+  margin-bottom: 24px;
+}
+
+#suggestion-setup {
+  margin: -12px 0 8px;
+}
+
+.suggestion > summary h2 {
+  display: inline;
+}
+
+.suggestion[open] > summary {
+  margin-bottom: 12px;
+}
+
+/* The row of a summary is higher than its text. */
+details.suggestion:not([open]) {
+  padding-block: 12px;
+}
+
+.suggestion > .more:last-child {
+  margin-bottom: -12px;
+}
+
+.suggestion > .more:last-child[open] {
+  margin-bottom: 0;
+}
+
+.suggest-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.suggest-form + .suggest-form {
+  margin-top: 16px;
+}
+
+.suggest-form .field {
+  flex: 1 1 280px;
+  max-width: 560px;
+  margin: 0;
+}
+
+.suggest-form ~ .hint {
+  margin: 12px 0 0;
+}
+
+.suggest-fit,
+.proposal-more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  margin-top: 16px;
+}
+
+.eyebrow {
+  margin: 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.proposal-heading {
+  margin: 0 0 4px;
+  font-size: 20px;
+}
+
+.proposal-part {
+  margin-top: 16px;
+}
+
+.proposal-part h3 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+
+.proposal-line {
+  position: relative;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.proposal-line.has-tick {
+  padding-left: 44px;
+}
+
+.proposal-line > .tick {
+  position: absolute;
+  top: 2px;
+  left: 0;
+}
+
+.proposal-text p {
+  margin: 0;
+}
+
+.proposal-name {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.proposal-name > :last-child {
+  flex: none;
+  font-size: 14px;
+}
+
+.reason {
+  display: block;
+  font-size: 14px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.reason strong {
+  font-weight: 600;
+  color: var(--warn);
+}
+
+.choices-row,
+.doubt-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+/* Three of them in one row of a phone. */
+@media (max-width: 719.98px) {
+  .choices-row {
+    gap: 6px;
+  }
+
+  .choices-row .small {
+    padding-inline: 8px;
+  }
+}
+
+button[aria-pressed="true"] {
+  border-color: var(--accent);
+  color: var(--accent-strong);
+  background: var(--accent-wash);
+}
+
+.proposal-end {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.proposal-end .choice {
+  margin-bottom: 12px;
+}
+
+.proposal-over .row {
+  margin-top: 12px;
+}
+
+form:has(#take-review:checked) .only-fitting,
+form:has(#take-all:checked) .only-fitting {
+  display: none;
+}
+
 .selection {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);

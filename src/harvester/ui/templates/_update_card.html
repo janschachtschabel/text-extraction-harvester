@@ -11,6 +11,7 @@
   {% if view.waits %}<p class="notice">{{ t("update_waits." ~ view.waits) }}</p>{% endif %}
   {% if report.trouble %}<p class="notice notice-error"><strong>{{ report.trouble }}</strong> {{ report.advice }} {{ t("update.nothing_lost") }}</p>{% endif %}
   {% if report.ai %}<p class="notice notice-warn">{{ t("llm_line.paused") }} {{ report.ai }} <a id="{{ name }}-ai" href="/sources/{{ view.source_id }}/runs#ai">{{ t("llm_line.to_job") }}</a></p>{% endif %}
+  {% if report.hits %}<p class="notice notice-warn">{{ t("suggest.hits_left") }} {{ report.hits }}</p>{% endif %}
   {% if report.parts or view.figures.unchanged %}
   <dl class="figures">
     {% for part in report.parts %}

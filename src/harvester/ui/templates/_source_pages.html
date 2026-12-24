@@ -2,8 +2,9 @@
 {% from "_list.html" import both_ends, filter_fold, rows_box %}
 {% from "_pager.html" import pager_bar %}
 {% include "_source_head.html" %}
-{% if searching or run or update %}
-<div hidden data-poll hx-post="/sources/{{ source.id }}/view" hx-trigger="every 5s, refresh" hx-sync="#live-source:drop"></div>
+{% set is_judging = suggestion is not none and suggestion.is_at_work %}
+{% if searching or run or update or is_judging %}
+<div hidden data-poll hx-post="/sources/{{ source.id }}/view" hx-trigger="every {{ 2 if is_judging else 5 }}s, refresh" hx-sync="#live-source:drop"></div>
 {% endif %}
 <form id="decide" method="post" action="/sources/{{ source.id }}/decide" hx-post="/sources/{{ source.id }}/decide">
   <input type="hidden" id="view-path" name="next" value="{{ view.path(page=view.page) }}">
@@ -25,6 +26,11 @@
 {% if undecided %}
 <p class="notice notice-warn">{{ tn("source.undecided", undecided) }} <a id="show-open" href="{{ view.path(node='', origin='', show='news', text='') }}#pages">{{ t("source.show_undecided") }}</a></p>
 {% endif %}
+{% if card.kept_back %}
+<p class="notice notice-warn">{{ tn("doubt.kept_back", card.kept_back) }} <a id="show-doubtful" href="{{ view.path(node='', origin='', show='doubtful', text='') }}#pages">{{ t("source.show_undecided") }}</a></p>
+{% endif %}
+{% if suggestion is not none %}{% include "_judgement.html" %}{% endif %}
+
 <div class="selection">
   <section class="card tree" id="tree" aria-labelledby="tree-title">
     <h2 id="tree-title">{{ t("tree.title") }}</h2>
@@ -103,7 +109,9 @@
         {% set shown_url = address(page.url) %}
         {% set title = title_of(page) %}
         <tr>
-          <td>{% if not page.gone_at %}<button type="submit" form="decide" class="tick" role="checkbox" aria-checked="{{ 'true' if page.decision == 'selected' else 'false' }}" id="page-{{ page.id }}" name="{{ 'leave' if page.decision == 'selected' else 'take' }}" value="{{ page.id }}"><span class="visually-hidden">{{ t("tree.read", name=title) }}</span></button>{% endif %}</td>
+          {% set has_doubt = page.doubt is not none and not page.gone_at %}
+          {% set is_taken = page.decision == "selected" and not has_doubt %}
+          <td>{% if not page.gone_at %}<button type="submit" form="decide" class="tick" role="checkbox" aria-checked="{{ 'true' if is_taken else 'mixed' if page.decision == 'selected' else 'false' }}" id="page-{{ page.id }}" name="{{ 'leave' if is_taken else 'take' }}" value="{{ page.id }}"><span class="visually-hidden">{{ t("tree.read", name=title) }}</span></button>{% endif %}</td>
           <th scope="row">
             {%- if source.search %}
             {% set domain = host_of(page.node) %}
@@ -113,7 +121,13 @@
             {% else %}<span class="page-title">{{ title }}</span>
             {% if shown_url.link %}<a id="page-{{ page.id }}-link" href="{{ shown_url.link }}" target="_blank" rel="noopener noreferrer">{{ both_ends(shown_url.text) }}</a>{% else %}{{ shown_url.text }}{% endif %}
             {% endif %}
-            {% if page.read_state == "failed" and page.error_code %}<span class="page-error">{{ error(page.error_code, "what") }}</span>{% endif %}</th>
+            {% if page.read_state == "failed" and page.error_code %}<span class="page-error">{{ error(page.error_code, "what") }}</span>{% endif %}
+
+            {% if has_doubt %}
+            <span class="reason"><strong>{{ t("pages_shown.doubtful") }}{{ ":" if page.doubt }}</strong> {{ page.doubt }}</span>
+            <span class="row doubt-choice"><button type="submit" form="decide" class="secondary small" id="page-{{ page.id }}-take" name="take" value="{{ page.id }}">{{ t("proposal_choice.take") }}<span class="visually-hidden"> {{ title }}</span></button>
+              <button type="submit" form="decide" class="secondary small" id="page-{{ page.id }}-leave" name="leave" value="{{ page.id }}">{{ t("proposal_choice.leave") }}<span class="visually-hidden"> {{ title }}</span></button></span>
+            {% endif %}</th>
           <td>{% if page.gone_at %}<span class="pill">{{ t("pages_shown.gone") }}</span>{% elif page.read_state %}<span class="pill {{ pills[page.read_state] }}">{{ t("read_state." ~ page.read_state) }}</span>{% elif page.is_news %}<span class="pill pill-warn">{{ t("pages.new") }}</span>{% endif %}</td>
         </tr>
         {% endfor %}

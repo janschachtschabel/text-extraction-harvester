@@ -1,0 +1,14 @@
+{#- The page around `_proposal_pages.html`. -#}
+{% extends "frame.html" %}
+{% block title %}{{ t("proposal_pages.title") }}{% endblock %}
+{% block heading %}{{ t("proposal_pages.title") }}{% endblock %}
+{% block width %}column medium{% endblock %}
+{% block content %}
+<p class="notice notice-warn" data-stale hidden>{{ t("live.stale") }}</p>
+<section class="card" id="pages">
+  <div class="live" id="live-pages" tabindex="-1" data-live hx-target="this" hx-swap="innerHTML">
+  {% include "_proposal_pages.html" %}
+  </div>
+</section>
+<p><a class="button" id="back-to-proposal" href="{{ return_to }}">{{ t("proposal_pages.back") }}</a></p>
+{% endblock %}

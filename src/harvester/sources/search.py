@@ -11,7 +11,7 @@ from harvester.sources.urls import clean_url
 from harvester.workers.client import SEARCH_LANGUAGE
 
 type Period = Literal["any", "day", "week", "month", "year"]
-type Take = Literal["review", "all"]
+type Take = Literal["review", "all", "fitting"]
 
 MAX_TERMS: Final = 20
 MAX_TERM: Final = 200  # signs
@@ -30,7 +30,9 @@ class SearchOrder:
     allowed: Sequence[str] = ()  # domains; empty: all
     blocked: Sequence[str] = ()  # which wins over ``allowed``
     most_new: int = 50  # hits that one search adds
-    take: Take = "review"  # "all": new hits are selected at once
+    # What becomes of new hits. "all": they are selected at once; "fitting": those that the language
+    # model finds to fit, see `selection.service`.
+    take: Take = "review"
 
     @classmethod
     def of(cls, stored: Mapping[str, Any]) -> Self:

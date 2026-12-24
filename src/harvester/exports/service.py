@@ -45,6 +45,7 @@ from harvester.records.models import Record, RecordText
 from harvester.records.service import TITLE, page_fields
 from harvester.sources.errors import SourceNotFoundError
 from harvester.sources.models import Page, Source
+from harvester.sources.service import is_given_out
 
 type ExportFormat = Literal["json", "jsonl", "csv", "zip"]
 type ExportState = Literal["waiting", "running", "ready", "failed"]
@@ -401,7 +402,7 @@ class RecordFiles:
             query = (
                 select(
                     *(Record, TITLE, Page.url, Page.first_seen_at, Page.gone_at),
-                    *(Page.moved_at, Page.decision, Page.extra, content, found.changed_at),
+                    *(Page.moved_at, is_given_out(), Page.extra, content, found.changed_at),
                     *(found.values, found.set_id, found.set_version, Preview.token),
                 )
                 .join_from(Record, Page)
@@ -415,13 +416,13 @@ class RecordFiles:
                 .execution_options(yield_per=20)  # a text can be large
             )
             for row in session.execute(query):
-                record, title, url, first_seen_at, gone_at, moved_at, decision, *rest = row
+                record, title, url, first_seen_at, gone_at, moved_at, is_selected, *rest = row
                 extra, text, changed_at, values, set_id, version, token = rest
                 moments = (record.last_changed_at, changed_at, gone_at, moved_at)
                 changed_at = max(filter(None, moments))
                 if shutil.disk_usage(self._folder).free < _KEEP_FREE:  # a text can be large
                     raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
-                is_left_out = options.only == "selected" and decision != "selected"
+                is_left_out = options.only == "selected" and not is_selected
                 if is_left_out or (gone_at is not None and not options.gone):
                     # Perhaps for its rights, so nothing of the page itself.
                     yield ExportRecord(
@@ -475,7 +476,7 @@ def _is_there(options: ExportOptions) -> ColumnElement[bool]:
     """That a page belongs to a file with everything."""
     wanted: list[ColumnElement[bool]] = [] if options.gone else [Page.gone_at.is_(None)]
     if options.only == "selected":
-        wanted.append(Page.decision == "selected")
+        wanted.append(is_given_out())
     return and_(true(), *wanted)
 
 

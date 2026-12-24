@@ -20,7 +20,7 @@ from urllib.parse import urljoin
 
 from harvester.llm import notice
 from harvester.llm.notice import IMAGE, LINE, PARAGRAPH, Whose
-from harvester.llm.question import Question, sub_fields
+from harvester.llm.question import FIT, Question, sub_fields
 from harvester.metadata.definition import FieldDef
 from harvester.metadata.engine import role_of
 from harvester.metadata.licenses import (
@@ -36,6 +36,7 @@ from harvester.metadata.vocabulary import fold
 
 _QUOTE: Final = range(3, 301)  # characters
 _MAX_SHOWN: Final = 100
+_MAX_REASON: Final = 300
 _MAX_NUMBER: Final = 10**15
 _MAX_PLACES: Final = 50  # of the same quote in a page
 _MAX_LICENSES: Final = 300  # that a page names, the same one counted each time
@@ -241,6 +242,14 @@ class PageText:
 
 
 @dataclass(frozen=True)
+class Fit:
+    """Whether a page is one that the user wants."""
+
+    fits: bool | None  # None: the model cannot tell
+    reason: str = ""  # why not
+
+
+@dataclass(frozen=True)
 class Answer:
     """``fields``: by the keys of the fields, each with ``value`` and ``quote``, as `Facts` has
     them, and with a ``note`` if something was left out; ``value`` may be None then. A field that
@@ -251,6 +260,7 @@ class Answer:
 
     fields: dict[str, dict[str, Any]] = field(default_factory=dict)
     problems: list[str] = field(default_factory=list)
+    fit: Fit | None = None  # None: nobody has asked, or the answer does not say it
 
 
 def read(question: Question, completion_text: str, page: PageText) -> Answer:
@@ -264,7 +274,15 @@ def read(question: Question, completion_text: str, page: PageText) -> Answer:
     for name, one in numbered.items():
         if found := _checked(one, data.get(name), question, page):
             fields[one.key] = found
-    return Answer(fields)
+    return Answer(fields, fit=_fit(data.get(FIT)) if question.has_fit else None)
+
+
+def _fit(raw: object) -> Fit | None:
+    if not isinstance(raw, dict) or not isinstance(fits := raw.get("fits"), bool | None):
+        return None
+    said = raw.get("reason")
+    reason = " ".join(_clean(said).split()) if isinstance(said, str) else ""
+    return Fit(fits, "" if fold(reason) in _NOTHINGS else reason[:_MAX_REASON])
 
 
 def repair_message(problems: list[str], fields: str = "the fields f1, f2, ...") -> dict[str, Any]:

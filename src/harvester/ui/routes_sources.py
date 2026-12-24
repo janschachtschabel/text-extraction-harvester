@@ -12,6 +12,7 @@ from starlette.responses import Response
 
 from harvester.accounts.service import UserView
 from harvester.previews.paths import PreviewMode
+from harvester.proposals.kinds import MAX_WISH
 from harvester.sources.errors import (
     AdminNeededError,
     FileError,
@@ -53,6 +54,7 @@ from harvester.ui.forms import (
 from harvester.ui.i18n import translate
 from harvester.ui.lists import Place, other_rows, pager_of, place_of, sheet_of
 from harvester.ui.llm_words import job_values, offer_of
+from harvester.ui.proposal_cards import caller_of
 from harvester.ui.removals import begin_removal
 from harvester.ui.routes_queue import run_cards, runs_of
 from harvester.ui.routes_selection import pages_page
@@ -233,6 +235,7 @@ def _new_page(
         limits=_LIMITS,
         hit_languages=_LANGUAGES,
         search_missing=able_workers(request, search=True)[1],
+        has_model=caller_of(request).state().ready,
     )
 
 
@@ -279,12 +282,16 @@ def _order_of(form: Form) -> SearchOrder:
     )
 
 
+def _wish_of(form: Form) -> str:
+    return form["wish"].strip()[:MAX_WISH]
+
+
 @router.post("/sources/search")
 def add_search(request: Request, user: CurrentUser, form: SentForm) -> Response:
     """Step 1 with search terms: the search begins at once."""
     try:
         source_id = sources_of(request).create(
-            SourceDraft("search", search=_order_of(form)), user.id
+            SourceDraft("search", search=_order_of(form)), user.id, wish=_wish_of(form)
         )
     except SourceInputError as error:
         return _new_page(request, form, _input_problem(request, error), search_sent=True)
@@ -478,6 +485,7 @@ def _draft_of(source: SourceView) -> SourceDraft:
 def _form_of(source: SourceView) -> Form:
     return Form(
         {} if source.search is None else _search_form(source.search),
+        wish=source.wish or "",
         name=source.name,
         start_url=source.start_url or "",
         overview_urls="\n".join(source.overview_urls),
@@ -668,6 +676,7 @@ def settings_page(
         "limits": _LIMITS,
         "links": links_to_stop(request, values["source"]),
         "hit_languages": _LANGUAGES,
+        "has_model": caller_of(request).state().ready,
         "schedule": schedule,
         "saved": next(
             (one for one in ("1", "schedule") if one == request.query_params.get("saved")), ""
@@ -693,8 +702,10 @@ def change_source(
         return settings_page(request, source_id, problem=incomplete(request))
     if source.kind == "search":
         draft = replace(draft, search=_order_of(form))
+    # Without a language model the form has no field for it.
+    wish = _wish_of(form) if source.kind == "search" and "wish" in form else None
     try:
-        service.update(source_id, draft, user.id)
+        service.update(source_id, draft, user.id, wish=wish)
     except SourceInputError as error:
         return settings_page(request, source_id, form, _input_problem(request, error))
     except SourceBusyError:

@@ -10,7 +10,7 @@ from collections.abc import Collection, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from typing import Any, Final
-from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from fastapi import APIRouter
 from starlette.requests import Request
@@ -21,10 +21,11 @@ from harvester.sources.errors import NodeNotFoundError, SourceBusyError, SourceI
 from harvester.sources.search import covers, domain_of
 from harvester.sources.service import PageFilter, PageView, SourceService
 from harvester.sources.tree import TreeNode, host_name
-from harvester.sources.urls import words_of
 from harvester.ui.forms import Form, Problem, RowId, SentForm, whole_number
 from harvester.ui.i18n import translate
+from harvester.ui.judgements import suggestion_of
 from harvester.ui.lists import Place, keep_rows, other_rows, pager_of, place_of
+from harvester.ui.proposal_words import origin_text, readable, title_of
 from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other
 from harvester.ui.source_page import head_values, source_page, sources_of
 from harvester.ui.templating import render
@@ -49,6 +50,7 @@ _SHOWN: Final[dict[str, PageFilter]] = {
     "partial": PageFilter(read_state="partial"),
     "failed": PageFilter(read_state="failed"),
     "gone": PageFilter(gone=True),
+    "doubtful": PageFilter(is_doubtful=True),  # only where there are any
 }
 
 
@@ -125,17 +127,6 @@ class Branch:
     blocked: bool = False  # a domain of which a search order takes no hits
     more: int = 0  # of a row for others: how many of them the reader can have next
     wide: int = 0  # and how many rows there are then
-
-
-def origin_text(language: Language, origin: str) -> str:
-    """Where pages were found, in words: ``wordpress:posts``, ``sitemap:news.xml``, ``link``."""
-    kind, _, name = origin.partition(":")
-    return translate(language, f"origin.{kind}", name=name)
-
-
-def _readable(key: str) -> str:
-    text = unquote(key).rstrip("/")
-    return text if text.isprintable() else key
 
 
 def _width(text: str) -> int:
@@ -241,7 +232,7 @@ def _values(request: Request, view: View, opened: Opened) -> dict[str, Any]:
         tree = _found_branches(service, view)
     else:
         tree = _branches(service, view, language, None, opened)
-    place = origin_text(language, view.origin) if view.origin else _readable(view.node)
+    place = origin_text(language, view.origin) if view.origin else readable(view.node)
     order = values["source"].search
     return values | {
         "host_of": lambda node: host_name(_host(node)),
@@ -261,13 +252,14 @@ def _values(request: Request, view: View, opened: Opened) -> dict[str, Any]:
             post=f"/sources/{view.source_id}/view",
         ),
         "place": place,
-        "shown": tuple(_SHOWN),
-        "title_of": _title_of,
+        "shown": tuple(
+            one
+            for one in _SHOWN
+            if one != "doubtful" or values["card"].doubtful or view.show == one
+        ),
+        "title_of": title_of,
+        "suggestion": suggestion_of(request, values),
     }
-
-
-def _title_of(page: PageView) -> str:
-    return page.title or words_of(page.url)
 
 
 def pages_page(

@@ -24,6 +24,7 @@ from harvester.queue.dispatcher import Dispatcher
 from harvester.queue.store import QueueStore
 from harvester.records.service import RecordService, store_result
 from harvester.secrets import SecretBox
+from harvester.selection.service import SelectionService
 from harvester.settings import Settings
 from harvester.sources.discovery import DiscoveryService
 from harvester.sources.service import SourceService
@@ -63,8 +64,9 @@ def create_public_app(
     )
     workers = app.state.workers = WorkerService(database, secrets, now)
     queue = app.state.queue = QueueStore(database, now)
-    # The server starts and stops the dispatcher, the discoveries, the updates, the exports, the
-    # stable links, and the runners of the metadata, of the language models and of the previews.
+    # The server starts and stops the dispatcher, the discoveries, the judgements, the updates, the
+    # exports, the stable links, and the runners of the metadata, of the language models and of the
+    # previews.
     # Where they do not run, work only waits.
     dispatcher = app.state.dispatcher = Dispatcher(database, workers, queue, store_result, now=now)
     exports = app.state.exports = ExportService(
@@ -108,11 +110,14 @@ def create_public_app(
         keep_changes=timedelta(days=settings.keep_changes_days) or None,
         on_run=dispatcher.wake,
     )
-    app.state.llm_caller = Caller(database, profiles, now)
+    caller = app.state.llm_caller = Caller(database, profiles, now)
     proposals = app.state.proposals = ProposalService(
         *(database, now, sources, discoveries, metadata, updates), on_run=dispatcher.wake
     )
     proposals.settle_interrupted()
+    updates.judges = app.state.judgements = SelectionService(
+        *(database, sources, dispatcher, caller, proposals, now)
+    )
     app.state.kept_keys = KeptKeys[WorkerCheck](now)
     app.state.kept_llm_keys = KeptKeys[LlmCheck](now)
     app.state.uploads = Uploads(settings.data_dir)

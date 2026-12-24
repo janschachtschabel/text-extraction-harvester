@@ -3,12 +3,31 @@ answered."""
 
 from collections.abc import Mapping
 from typing import Literal
+from urllib.parse import unquote
 
 from harvester.accounts.service import Language
 from harvester.llm.errors import AskReason
 from harvester.proposals.errors import ProposalProblem, ProposalState
 from harvester.proposals.kinds import LineNote
+from harvester.sources.service import PageView
+from harvester.sources.urls import words_of
 from harvester.ui.i18n import format_number, translate, translate_count
+
+
+def origin_text(language: Language, origin: str) -> str:
+    """Where pages were found, in words: ``wordpress:posts``, ``sitemap:news.xml``, ``link``."""
+    kind, _, name = origin.partition(":")
+    return translate(language, f"origin.{kind}", name=name)
+
+
+def readable(key: str) -> str:
+    """A folder of the tree as a person writes it."""
+    text = unquote(key).rstrip("/")
+    return text if text.isprintable() else key
+
+
+def title_of(page: PageView) -> str:
+    return page.title or words_of(page.url)
 
 
 def ask_error_text(language: Language, reason: AskReason | Literal["internal_error"]) -> str:

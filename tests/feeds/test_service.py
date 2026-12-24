@@ -43,7 +43,7 @@ from harvester.records.models import Record, RecordText
 from harvester.records.service import RecordService
 from harvester.sources.errors import AdminNeededError, SourceNotFoundError
 from harvester.sources.models import Page, Source
-from harvester.sources.service import FoundPage, SourceDraft, SourceService
+from harvester.sources.service import FoundPage, SourceDraft, SourceService, note_fit
 from sourcing import add_users, insert_records
 
 SITE: Final = "https://example.org/"
@@ -554,6 +554,17 @@ def test_the_changes_have_every_page_that_comes_or_goes(
     assert look() == ({"4": "gone"}, everything(1, 2, 3))
     upload(1, 2, 3, 4)
     assert look() == ({"4": "changed"}, everything(1, 2, 3, 4))
+
+
+def test_a_doubt_takes_a_page_out_until_a_user_says_take(
+    database: Database, clock: Clock, sources: SourceService, source_id: int, look: Look
+) -> None:
+    rest = dict.fromkeys("134", "unchanged")
+    with database.write() as session:
+        note_fit(session, source_id, {2: "Ein Termin"}, clock())
+    assert look() == ({"2": "deselected"}, rest)
+    sources.decide_pages(source_id, [2], take=True)
+    assert look() == ({"2": "changed"}, rest | {"2": "unchanged"})
 
 
 @pytest.mark.parametrize("format", ["json", "jsonl", "csv"])

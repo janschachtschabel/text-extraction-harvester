@@ -136,7 +136,8 @@ def ticks(page: str) -> dict[str, str]:
 
 def names(page: str) -> list[str]:
     """The rows of the tree, from top to bottom."""
-    return [text_of(one) for one in re.findall(r"<span class=\"node-name\">.*?</span>", page)]
+    found = re.findall(r"<span class=\"node-name\">.*?</span>", page.replace("<wbr>", ""))
+    return [text_of(one) for one in found]
 
 
 def titles(page: str) -> list[str]:

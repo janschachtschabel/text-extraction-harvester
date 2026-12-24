@@ -39,7 +39,7 @@ from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
 from harvester.db import Database, utcnow
-from harvester.llm.answer import read, repair_message
+from harvester.llm.answer import Fit, read, repair_message
 from harvester.llm.client import Completion, LlmClient, Profile, Usage, cost, paid_for
 from harvester.llm.errors import LlmError, LlmInputError, PauseReason, ProfileNotFoundError
 from harvester.llm.jobs import Only, close, drop_unfilled
@@ -55,6 +55,7 @@ from harvester.queue.timing import Alarm, Clock, Sleep
 from harvester.records.models import Record
 from harvester.secrets import SecretUnreadableError
 from harvester.sources.models import Source
+from harvester.sources.service import note_fit
 
 ATTEMPTS: Final = 3  # after errors of the endpoint
 REFUSALS: Final = 3  # of different records in a row, until the job pauses
@@ -172,6 +173,7 @@ class _Call:
     was_refused: bool = False  # before, by the endpoint
     # What the model has answered to it, if nobody could read that.
     repairs: tuple[str, tuple[str, ...]] | None = None
+    wish: str | None = None  # it also asks whether the page fits this
 
     @property
     def messages(self) -> list[dict[str, Any]]:
@@ -252,6 +254,7 @@ class _Checked:
     fields: dict[str, dict[str, Any]] | None = None
     fails: str | None = None
     repairs: tuple[str, tuple[str, ...]] | None = None
+    fit: Fit | None = None
 
 
 @dataclass(frozen=True)
@@ -597,6 +600,7 @@ class LlmRunner:
             source = session.get(Source, job.source_id)
             if source is None:
                 return [], 0, True
+            wish = source.wish if source.check_fit else None
             recipe = self._computing.metadata.recipe(session, source)
             due_ones = (
                 select(LlmTask)
@@ -629,7 +633,7 @@ class LlmRunner:
                 break
             record_id = reading.record_id
             try:
-                step = self._planner.plan(reading, recipe, profile, job.only)
+                step = self._planner.plan(reading, recipe, profile, job.only, wish)
             except Exception:  # it must not hold up the others
                 _log.exception("llm_question_failed", record_id=record_id)
                 settled.append((record_id, "failed", "internal_error"))
@@ -646,6 +650,7 @@ class LlmRunner:
                 _Call(
                     *(job.id, record_id, reading.content_hash, recipe, step, now),
                     *(task.attempts, task.limited, task.error is not None),
+                    wish=wish,
                 )
             )
         if settled:
@@ -1047,7 +1052,18 @@ class LlmRunner:
         session.execute(
             new.on_conflict_do_update(index_elements=["record_id", "stage"], set_=values)
         )
+        if one.fit is not None and one.fit.fits is not None:
+            self._note_fit(session, call, one.fit)
         return True
+
+    def _note_fit(self, session: Session, call: _Call, fit: Fit) -> None:
+        """Unless the user wants other pages by now, or no such look any more."""
+        page_id, source_id = session.execute(
+            select(Record.page_id, Record.source_id).where(Record.id == call.record_id)
+        ).one()
+        source = session.get(Source, source_id)
+        if source is not None and source.check_fit and source.wish == call.wish:
+            note_fit(session, source_id, {page_id: None if fit.fits else fit.reason}, self._now())
 
 
 def _check(result: _Result) -> _Checked:
@@ -1066,7 +1082,7 @@ def _check(result: _Result) -> _Checked:
             return _Checked(result, fails="no_json")
         return _Checked(result, repairs=(completion.text, tuple(answer.problems)))
     fields = {key: one | {"model": completion.model} for key, one in answer.fields.items()}
-    return _Checked(result, fields)
+    return _Checked(result, fields, fit=answer.fit)
 
 
 # Rows

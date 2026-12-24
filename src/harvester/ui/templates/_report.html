@@ -4,6 +4,7 @@
 {%- if report.update.state == "cancelled" %}{{ t("update_state.cancelled") }}{% if report.parts %}, {% endif %}{% endif -%}
 {%- for one in report.parts %}<a href="{{ one.link }}">{{ one.text }}</a>{{ ", " if not loop.last }}{% else %}{% if report.update.state == "done" %}{{ t("update.nothing_new") }}{% endif %}{% endfor %}
 {%- if report.ai %} · {{ t("update.ai_paused") }}{% endif %}
+{%- if report.hits %} · {{ t("suggest.hits_left") }}{% endif %}
 {% endif %}
 {% endmacro %}
 {#- One that is past was missed, and is made up in some minutes. -#}

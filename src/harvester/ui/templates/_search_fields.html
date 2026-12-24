@@ -1,13 +1,18 @@
 {#- What a search order asks for: for a new one and for the settings. Needs ``form``, ``problem``,
-    ``limits`` and ``hit_languages``. -#}
+    ``limits``, ``hit_languages`` and ``has_model``: whether a language model can choose. -#}
 {% from "fields.html" import field, text_area, radios, select %}
 {{ text_area("terms", t("search_order.terms"), problem, value=form["terms"], hint=t("search_order.terms_hint", most=limits.most_terms), rows=4) }}
-<details class="more" id="search-more"{% if problem is not none and problem.field in ("period", "search_language", "most_new", "allowed", "blocked") %} open{% endif %}>
+<details class="more" id="search-more"{% if problem is not none and problem.field in ("wish", "period", "search_language", "most_new", "allowed", "blocked") %} open{% endif %}>
   <summary>{{ t("worker_form.more") }}</summary>
+  {% set with_model = has_model or form["take"] == "fitting" %}
   {{ radios("take", t("search_order.take"), [
     ("review", t("search_order.take.review"), ""),
+  ] + ([("fitting", t("search_order.take.fitting"), t("search_order.take.fitting_hint"))] if with_model else []) + [
     ("all", t("search_order.take.all"), t("search_order.take.all_hint")),
   ], form["take"]) }}
+  {% if with_model %}
+  <div class="only-fitting">{{ field("wish", t("search_order.wish"), problem, value=form["wish"], hint=t("search_order.wish_hint"), required=false) }}</div>
+  {% endif %}
   {% set periods = [] %}
   {% for one in ("day", "week", "month", "year") %}{{ periods.append((one, t("search_period." ~ one))) or "" }}{% endfor %}
   {{ select("period", t("search_order.period"), [("any", t("search_period.any"))] + periods, form["period"], problem, hint=t("search_order.period_hint")) }}

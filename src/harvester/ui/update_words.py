@@ -72,6 +72,8 @@ def _found(request: Request, language: Language, view: UpdateView) -> str:
         return _not_yet(language, view)
     if found.state == "failed":
         return error_text(language, found.error_code or "unknown", "what")
+    if view.is_judging:
+        return translate(language, "update_step.judging")
     if found.state != "finished":
         return translate_count(language, "search.found", found.found)
     new = format_number(language, found.added)

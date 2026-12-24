@@ -52,7 +52,7 @@
     <p class="notice notice-warn">{{ t("source.paused") }} <a id="source-to-runs" href="{{ base }}/runs#run-{{ run.id }}">{{ t("source.to_runs") }}</a></p>
     {% else %}
     <progress aria-label="{{ t('update.now') }}"{% if run and run.total %} max="{{ run.total }}" value="{{ run.total - run.open }}"{% endif %}></progress>
-    <p>{{ t("update_waits." ~ update.waits) if update.waits else t("update_now." ~ update.state) }}{% if update.state == "reading" and run %} {{ t("queue.progress", done=num(run.total - run.open), total=num(run.total)) }}.{% endif %}{% if tab != "runs" %} <a id="source-to-runs" href="{{ base }}/runs">{{ t("update.details") }}</a>{% endif %}</p>
+    <p>{{ t("update_waits." ~ update.waits) if update.waits else t("update_now.judging") if update.is_judging else t("update_now." ~ update.state) }}{% if update.state == "reading" and run %} {{ t("queue.progress", done=num(run.total - run.open), total=num(run.total)) }}.{% endif %}{% if tab != "runs" %} <a id="source-to-runs" href="{{ base }}/runs">{{ t("update.details") }}</a>{% endif %}</p>
     {% endif %}
     <form method="post" action="{{ base }}/update/{{ update.id }}/cancel">{{ came_from() }}<button class="secondary small" id="update-cancel">{{ t("update.cancel") }}</button></form>
   </div>

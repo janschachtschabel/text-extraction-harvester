@@ -2,10 +2,12 @@
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Final
+from typing import Final, cast
 
 from harvester.accounts.service import Language
+from harvester.llm.errors import AskReason
 from harvester.ui.i18n import CATALOGUES, format_number, translate
+from harvester.ui.proposal_words import ask_error_text
 from harvester.ui.templating import error_text
 from harvester.updates.service import OPEN, UpdateView
 
@@ -38,6 +40,7 @@ class Report:
     trouble: str  # what went wrong, if it has failed
     advice: str
     ai: str  # why the language model has not finished
+    hits: str  # why it has not judged all new hits, which are still open
 
     @property
     def is_open(self) -> bool:
@@ -60,7 +63,16 @@ def report_of(language: Language, view: UpdateView) -> Report:
         error_text(language, code, "what") if has_failed else "",
         error_text(language, code, "do") if has_failed else "",
         _ai_text(language, view.ai_note),
+        _hits_text(language, view.hits_note),
     )
+
+
+def _hits_text(language: Language, note: str | None) -> str:
+    if note is None:
+        return ""
+    if note == "cap":  # nobody can raise it, but the next update goes on
+        return translate(language, "suggest.hits_cap")
+    return ask_error_text(language, cast(AskReason, note))
 
 
 def _ai_text(language: Language, note: str | None) -> str:

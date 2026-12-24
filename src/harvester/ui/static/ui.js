@@ -115,10 +115,19 @@ function newlyFinished(root) {
 }
 newlyFinished(document);
 
+// What somebody has typed or ticked and not sent yet ([data-keep]) stays when a live part is
+// loaded again.
+function unsent(part) {
+  return [...part.querySelectorAll("[data-keep]")]
+    .filter((one) => one.value !== one.defaultValue || one.checked !== one.defaultChecked)
+    .map(({ id, value, checked }) => ({ id, value, checked }));
+}
+
 function inUse(part) {
   const selection = getSelection();
   return (
     waiting !== null || // its form is in this part
+    (document.activeElement.matches("input[data-keep]") && part.contains(document.activeElement)) ||
     part.matches(":active") || // a button is being pressed
     [...part.querySelectorAll("input[type=search], .jump input, .raise input")].some(
       (one) => one === document.activeElement || one.value !== one.defaultValue,
@@ -158,6 +167,7 @@ document.addEventListener("htmx:beforeSwap", (event) => {
   const { bottom, height } = part.getBoundingClientRect();
   seen.set(part, {
     open,
+    typed: unsent(part),
     reveal: asking.dataset.reveal, // what a link in it is about
     scrolled: [...part.querySelectorAll("[data-keep-scroll]")].map((one) => [
       one.id,
@@ -179,11 +189,17 @@ document.addEventListener("htmx:afterSwap", (event) => {
   if (event.detail.xhr.status === 286) {
     part.removeAttribute("data-live"); // the first run: from now on its new content is live
   }
-  const { open, reveal, scrolled, focused, next, scroll, above } = seen.get(part);
+  const { open, typed, reveal, scrolled, focused, next, scroll, above } = seen.get(part);
   for (const id of open) {
     const details = document.getElementById(id);
     if (details) {
       details.open = true;
+    }
+  }
+  for (const { id, value, checked } of typed) {
+    const field = document.getElementById(id);
+    if (field) {
+      Object.assign(field, { value, checked });
     }
   }
   // htmx gives the focus back by id, but not to what was folded away until now.

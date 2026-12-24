@@ -59,6 +59,7 @@ from harvester.metadata.models import MetadataSet, RecordMetadata, is_set_of
 from harvester.records.models import Record
 from harvester.sources.errors import AdminNeededError, SourceNotFoundError
 from harvester.sources.models import Page, Source
+from harvester.sources.service import is_given_out
 
 type FeedFormat = Literal["json", "jsonl", "csv"]
 
@@ -467,7 +468,7 @@ def _fingerprint(session: Session, source_id: int, domain: str) -> str | None:
     source = session.get(Source, source_id)
     if source is None:
         return None
-    is_selected = Page.decision == "selected"
+    is_selected = is_given_out()
     is_there = is_selected & Page.gone_at.is_(None)
     found = session.execute(
         select(

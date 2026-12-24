@@ -4,7 +4,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import JSON, CheckConstraint, ForeignKey, Index, String, UniqueConstraint
+from sqlalchemy import JSON, CheckConstraint, ForeignKey, Index, String, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from harvester.db import Base, Usd, UtcDateTime
@@ -93,6 +93,8 @@ class Page(Base):
         # Begins with (source_id, decision); the rest counts the pages without reading the rows.
         Index(None, "source_id", "decision", "gone_at", "read_state"),
         Index(None, "source_id", "moved_at"),  # the last move, for `selection_mark`
+        # Few pages have a doubt, so this finds them without a look at all the others.
+        Index("ix_pages_doubt", "source_id", "decision", sqlite_where=text("doubt IS NOT NULL")),
         # As for the sources.
         {"sqlite_autoincrement": True},
     )
@@ -127,7 +129,8 @@ class Page(Base):
     # When it last joined or left the pages that others get: it was selected or left out, or came
     # back after it was gone. ``gone_at`` says when it went. For whoever asks what has changed.
     moved_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
-    # Why the language model thinks that it does not fit the wish, until a user has decided.
+    # Why the language model thinks that it does not fit the wish, which may be empty, until a user
+    # has decided. A selected page with one is kept back from others.
     doubt: Mapped[str | None] = mapped_column(String)
 
 

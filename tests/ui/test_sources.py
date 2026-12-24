@@ -599,7 +599,7 @@ def test_busy_is_an_answer(app: FastAPI, ben: TestClient, monkeypatch: pytest.Mo
         f"/sources/{source_id}/upload", files={"file": ("a.txt", b"a.example/2")}
     ).headers["location"]
 
-    def busy(*_: object) -> None:
+    def busy(*_: object, **__: object) -> None:
         raise SourceBusyError
 
     monkeypatch.setattr(SourceService, "replace_list", busy)

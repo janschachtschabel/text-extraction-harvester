@@ -25,8 +25,8 @@ def _choice(text: str) -> int | None:
     return number if number in ROW_CHOICES else None
 
 
-def _kept_rows(request: Request) -> int:
-    return _choice(request.cookies.get(_ROWS_COOKIE, "")) or ROW_CHOICES[0]
+def _kept_rows(request: Request, usual: int) -> int:
+    return _choice(request.cookies.get(_ROWS_COOKIE, "")) or usual
 
 
 @dataclass(frozen=True)
@@ -37,18 +37,20 @@ class Place:
     rows: int = ROW_CHOICES[0]
 
 
-def place_of(request: Request, values: Mapping[str, str]) -> Place:
+def place_of(request: Request, values: Mapping[str, str], usual: int = ROW_CHOICES[0]) -> Place:
     """The place that an address or a form names. With another number of rows its first row stays
-    in sight."""
+    in sight. ``usual``: how many rows there are for a reader who has not chosen."""
     page = max(whole_number(values.get("page", "")) or 1, 1)
-    kept = _kept_rows(request)
+    kept = _kept_rows(request, usual)
     rows = _choice(values.get("rows", "")) or kept
     return Place((page - 1) * kept // rows + 1, rows)
 
 
-def keep_rows(request: Request, response: Response, place: Place) -> Response:
+def keep_rows(
+    request: Request, response: Response, place: Place, usual: int = ROW_CHOICES[0]
+) -> Response:
     """Remember the rows if they are others than before."""
-    if place.rows != _kept_rows(request):
+    if place.rows != _kept_rows(request, usual):
         response.set_cookie(
             _ROWS_COOKIE,
             str(place.rows),
@@ -59,12 +61,14 @@ def keep_rows(request: Request, response: Response, place: Place) -> Response:
     return response
 
 
-def other_rows(request: Request, place: Place, address: str) -> Response | None:
+def other_rows(
+    request: Request, place: Place, address: str, usual: int = ROW_CHOICES[0]
+) -> Response | None:
     """The way to ``address`` when this one brings a number of rows, which would mean something
     else the next time."""
     if _choice(request.query_params.get("rows", "")) is None:
         return None
-    return keep_rows(request, see_other(address), place)
+    return keep_rows(request, see_other(address), place, usual)
 
 
 class Found(Protocol):
