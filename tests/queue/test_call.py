@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from datetime import datetime
 
 import pytest
 
@@ -38,8 +39,7 @@ def extract_times(fake: FakeWorker) -> list[float]:
     return [call.at for call in fake.calls if call.path == "/v1/extract"]
 
 
-def busiest_minute(fake: FakeWorker) -> int:
-    times = [call.at for call in fake.calls]
+def busiest_minute(times: list[float]) -> int:
     return max(sum(at <= one < at + 60 for one in times) for at in times)
 
 
@@ -117,9 +117,18 @@ def test_the_time_of_more_than_one_request() -> None:
     ]
 
 
-# Under load the fake sees calls late and close together: its clock runs many times too fast.
-@pytest.mark.xdist_group("measured")
-def test_calls_keep_to_the_budget(harness: Harness) -> None:
+def test_calls_keep_to_the_budget(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
+    # When they are sent, not when they arrive: at 90 times the speed, a delay of 50 ms on the way
+    # is 4.5 seconds.
+    sent: list[float] = []
+    take = RequestBudget.take
+
+    def noted(budget: RequestBudget, now: datetime) -> None:
+        sent.append(now.timestamp())
+        take(budget, now)
+
+    monkeypatch.setattr(RequestBudget, "take", noted)
+
     async def test() -> None:
         with harness.fake(rate_limit_per_minute=20) as fake:
             worker_id = harness.register(fake)
@@ -127,7 +136,8 @@ def test_calls_keep_to_the_budget(harness: Harness) -> None:
                 await harness.until(lambda: harness.state() == "ready")
                 calls = [harness.dispatcher.call(extract, worker_id=worker_id) for _ in range(40)]
                 await asyncio.gather(*calls)
-            assert busiest_minute(fake) <= 20
+            assert busiest_minute(sent) <= 14  # 70 % of 20
+            assert len(sent) >= len(fake.calls)  # no request goes past the budget
             times = extract_times(fake)
             assert times[-1] - times[0] < 240  # nobody else wants the others
 
@@ -160,7 +170,9 @@ def test_calls_and_batches_do_not_starve_each_other(
                 for caller in callers:
                     caller.cancel()
                 await asyncio.gather(*callers, return_exceptions=True)
-            assert busiest_minute(fake) <= rate_limit + 1  # the clock runs fast
+            assert (
+                busiest_minute([call.at for call in fake.calls]) <= rate_limit + 1
+            )  # the clock runs fast
             during = [at for at in extract_times(fake) if began <= at <= ended]
             budget = RequestBudget()
             budget.per_minute = rate_limit
