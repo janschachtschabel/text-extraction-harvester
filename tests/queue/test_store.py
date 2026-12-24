@@ -516,7 +516,7 @@ def test_a_round_is_quick_however_many_wait(
                 row.closed_at = clock()
 
     print(f"rounds of planning: {[round(one * 1000) for one in spent]} ms, pages: {sent}")
-    assert statistics.median(spent) < 0.1
+    assert statistics.median(spent) < 0.25  # a slow runner of GitHub needs 0.1 s; a round that grows with the queue, seconds
     assert min(sent) > 0
     with database.read() as session:
         assert session.query(Task.run_id).where(Task.state == "done").distinct().count() == 50
