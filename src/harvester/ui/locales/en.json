@@ -283,6 +283,7 @@
   "wait.no_worker": "There is no worker that could read the pages.",
   "wait.no_contract_worker": "No worker can do the full extraction that this run needs.",
   "wait.no_browser_worker": "No worker can open pages in a browser, and this run needs that.",
+  "wait.no_search_worker": "No worker can search the web, and this run needs that.",
   "wait.no_ready_worker": "No worker is ready. As soon as one answers again, this goes on by itself.",
   "wait.sites_paused": "The website {host} has asked for a break.",
   "wait.retry_wait": "Some pages did not work and are tried again.",

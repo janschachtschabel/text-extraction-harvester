@@ -30,6 +30,8 @@ MAX_ANSWER_BYTES = 100_000_000
 # for a worker that sends its answer in drops.
 TOTAL_SECONDS: float = 180
 _TIMEOUT: Final = httpx.Timeout(30, connect=5)
+# Nothing arrives while the worker reads a page, which may take a browser and a bot check.
+_READING_TIMEOUT: Final = httpx.Timeout(150, connect=5)
 _MAX_RETRY_AFTER: Final = 3600.0
 _WAIT_IN_TEXT: Final = re.compile(r"\bretry after ([0-9]{1,9}) s\b", re.IGNORECASE)
 # Bytes; a longer answer is parsed in a thread. The parser itself holds Python's lock (about 4 ms
@@ -46,6 +48,7 @@ _KINDS: Final[dict[int, WorkerErrorKind]] = {
 
 type Mode = Literal["fast", "auto", "browser"]
 type Format = Literal["markdown", "text"]
+type Scope = Literal["host", "path"]
 
 
 # What is sent
@@ -115,6 +118,33 @@ class ExtractOptions(BaseModel):
         return body
 
 
+class SiteOptions(BaseModel):
+    """How the pages of a website are found. ``contract``: as in ``ExtractOptions``."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    depth: int
+    max_pages: int
+    scope: Scope = "host"
+    contract: bool = False
+
+    def payload(self, url: str, *, enforce: bool = False) -> dict[str, Any]:
+        """The body of ``POST /v1/site-structure``, which has no unblock mode. ``enforce``: as in
+        ``ExtractOptions.payload``."""
+        body: dict[str, Any] = {
+            "url": url,
+            "depth": self.depth,
+            "max_pages": self.max_pages,
+            "scope": self.scope,
+            "discovery": "sitemap_first",
+            "apis": True,
+            "metadata": False,
+        }
+        if self.contract or enforce:
+            body["compliance"] = "ignore" if self.contract else "enforce"
+        return body
+
+
 # What comes back
 
 
@@ -138,6 +168,8 @@ class WorkerFeatures(_Answer):
 class WorkerLimits(_Answer):
     batch_max_urls: int | None = None
     rate_limit_per_minute: int | None = None  # None: there is no limit
+    site_max_depth: int | None = None
+    site_max_pages: int | None = None
 
 
 class WorkerInfo(_Answer):
@@ -178,6 +210,39 @@ class StructuredValues(_Answer):
     values: dict[str, Any]
 
 
+class SiteLink(_Answer):
+    """A link of a page. The texts of the worker's fixed words are open: a newer one may know
+    more. ``crawl``: what the worker did with it."""
+
+    url: str
+    text: str
+    kind: str  # "internal", "external" or "file"
+    crawl: str
+
+
+class SitemapEntry(_Answer):
+    loc: str
+    lastmod: str | None = None
+    type_guess: str | None = None
+    title: str | None = None
+
+
+class SitemapPart(_Answer):
+    """A sitemap, a feed or a list of the website's API, or a further part of one."""
+
+    source: str | None = None  # "robots", "guess", "feed", "wordpress" or "drupal"
+    entries: tuple[SitemapEntry, ...] = ()
+
+
+class SitePart(_Answer):
+    """What one item of a site structure says about the website."""
+
+    role: str  # "page", "robots", "sitemap" or "sitemap_part"
+    parent: int | None  # the index of the item that found it
+    links: tuple[SiteLink, ...] | None = None
+    sitemap: SitemapPart | None = None
+
+
 class PageData(_Answer):
     """What was read of a page; after a failure as much as was known."""
 
@@ -192,6 +257,7 @@ class PageData(_Answer):
     metadata: dict[str, Any] | None
     links: tuple[dict[str, Any], ...] | None
     structured: StructuredValues | None = None
+    site: SitePart | None = None  # only in the job of a site structure
     warnings: tuple[str, ...]
 
 
@@ -297,6 +363,21 @@ class WorkerClient:
         body = options.payload(urls, enforce=enforce)
         return (await self._call("POST", "/v1/batch", JobAccepted, body=body)).id
 
+    async def site_structure(self, url: str, options: SiteOptions, *, enforce: bool = False) -> str:
+        """Let the worker find the pages of a website, and return the id of the job. Its items
+        grow while it runs."""
+        body = options.payload(url, enforce=enforce)
+        return (await self._call("POST", "/v1/site-structure", JobAccepted, body=body)).id
+
+    async def extract(
+        self, url: str, options: ExtractOptions, *, enforce: bool = False
+    ) -> PageResult:
+        """Read one page at once. ``enforce``: see ``ExtractOptions.payload``."""
+        body = options.payload([url], enforce=enforce)
+        body["url"] = body.pop("urls")[0]
+        # The answer is the result itself, since its status and error count.
+        return await self._send("POST", "/v1/extract", PageResult, body=body, slow=True)
+
     async def job(self, job_id: str, offset: int = 0) -> JobPage:
         return await self._call(
             "GET", f"/v1/jobs/{job_id}", JobPage, params={"offset": offset}, job=True
@@ -322,14 +403,34 @@ class WorkerClient:
         params: dict[str, int] | None = None,
         job: bool = False,
     ) -> T:
-        """Send one request and return the ``data`` of the answer as ``model``. ``job``: the path
-        names a job, so 404 means that it is gone."""
+        """Send one request and return the ``data`` of the answer as ``model``."""
+        envelope: type[_Envelope[T]] = _Envelope[model]  # type: ignore[valid-type]
+        answer = await self._send(method, path, envelope, body=body, params=params, job=job)
+        return answer.data
+
+    async def _send[T: BaseModel](
+        self,
+        method: str,
+        path: str,
+        model: type[T],
+        *,
+        body: dict[str, Any] | None = None,
+        params: dict[str, int] | None = None,
+        job: bool = False,
+        slow: bool = False,
+    ) -> T:
+        """Send one request and return the whole answer as ``model``. ``job``: the path names a
+        job, so 404 means that it is gone. ``slow``: the answer may take long to begin."""
         # `from None` everywhere: the errors of httpx carry the request with its key.
         try:
             async with (
                 asyncio.timeout(TOTAL_SECONDS),
                 self._http.stream(
-                    method, self._base_url + path, json=body, params=params
+                    method,
+                    self._base_url + path,
+                    json=body,
+                    params=params,
+                    timeout=_READING_TIMEOUT if slow else _TIMEOUT,
                 ) as response,
             ):
                 content = await _read(response)
@@ -339,15 +440,12 @@ class WorkerClient:
             raise WorkerError("unreachable") from None
         if not response.is_success:
             raise _refusal(response, content, job=job)
-        parse = _Envelope[model].model_validate_json  # type: ignore[valid-type]
         try:
             if len(content) > _LARGE_ANSWER:
-                answer: _Envelope[T] = await asyncio.to_thread(parse, content)
-            else:
-                answer = parse(content)
+                return await asyncio.to_thread(model.model_validate_json, content)
+            return model.model_validate_json(content)
         except ValidationError:
             raise WorkerError("invalid_answer", status=response.status_code) from None
-        return answer.data
 
 
 async def _read(response: httpx.Response) -> bytes:

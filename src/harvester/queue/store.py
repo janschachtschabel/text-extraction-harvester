@@ -27,6 +27,7 @@ type WaitReason = Literal[
     "no_worker",  # none is registered or switched on
     "no_contract_worker",  # none that is on has an admin key and unblock mode
     "no_browser_worker",  # the pages need a browser, and none that could do the rest has one
+    "no_search_worker",  # none that is on can search the web; only for single calls
     "no_ready_worker",  # all that could do it are limited, faulty or unreachable
     # No page may go out yet, and the first one that may
     "sites_paused",  # waits because its website asked for a pause

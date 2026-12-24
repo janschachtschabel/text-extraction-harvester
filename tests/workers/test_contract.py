@@ -10,9 +10,10 @@ import pytest
 from pydantic import BaseModel
 
 from fakes import contract
+from fakes.site import FakePage, FakeSite
 from fakes.worker import FakeWorker, done, failed
 from harvester.workers import client
-from harvester.workers.client import ExtractOptions, Selector
+from harvester.workers.client import ExtractOptions, Selector, SiteOptions
 from harvester.workers.errors import WorkerError
 
 PAGE = "https://example.org/a"
@@ -69,6 +70,7 @@ def check_type(kind: Any, schemas: list[dict[str, Any]], where: str, *, answer: 
     [
         ("get", "/v1/info", "200", client.WorkerInfo),
         ("post", "/v1/batch", "202", client.JobAccepted),
+        ("post", "/v1/site-structure", "202", client.JobAccepted),
         ("get", "/v1/jobs/{job_id}", "200", client.JobPage),
         ("delete", "/v1/jobs/{job_id}", "200", client.JobDeleted),
     ],
@@ -81,6 +83,13 @@ def test_every_route_and_field_the_client_reads(
     (data,) = resolve(envelope["properties"]["data"])
 
     check_model(model, data, answer=True)
+
+
+def test_an_extraction_is_the_whole_answer() -> None:
+    answer = contract.SPEC["paths"]["/v1/extract"]["post"]["responses"]["200"]
+    (envelope,) = resolve(answer["content"]["application/json"]["schema"])
+
+    check_model(client.PageResult, envelope, answer=True)
 
 
 def test_the_check_finds_a_difference() -> None:
@@ -116,6 +125,38 @@ def test_every_payload(mode: Any, format: Any, contract_mode: bool) -> None:
         body = one.payload([PAGE])
         assert contract.problems("BatchRequest", body) == []
         assert body.get("structured", {}).get("strategy") != "auto"
+
+
+@pytest.mark.parametrize("scope", ["host", "path"])
+@pytest.mark.parametrize(
+    ("contract_mode", "enforce", "compliance"),
+    [(True, True, "ignore"), (False, True, "enforce"), (False, False, None)],
+)
+def test_every_payload_of_a_site_structure(
+    scope: Any, contract_mode: bool, enforce: bool, compliance: str | None
+) -> None:
+    options = SiteOptions(depth=3, max_pages=200, scope=scope, contract=contract_mode)
+    body = options.payload(PAGE, enforce=enforce)
+
+    assert contract.problems("SiteStructureRequest", body) == []
+    assert body.get("compliance") == compliance
+    assert (body["discovery"], body["apis"], body["metadata"]) == ("sitemap_first", True, False)
+
+
+NET = "https://example.net"
+SITE = FakeSite(
+    pages={
+        f"{NET}/": FakePage("Start", [(f"{NET}/a.pdf", "File"), ("https://other.example/", "")]),
+        f"{NET}/bad": FakePage(error="bot_protection"),
+    },
+    listed=[f"{NET}/index.xml", f"{NET}/gone.xml"],
+    indexes={f"{NET}/index.xml": [f"{NET}/one.xml", "https://other.example/two.xml"]},
+    sitemaps={f"{NET}/one.xml": [f"{NET}/1", {"loc": f"{NET}/2", "title": "Two"}, f"{NET}/3"]},
+    feeds={f"{NET}/feed": [f"{NET}/1"]},
+    wordpress={"posts": [f"{NET}/1"]},
+    drupal={"article": [f"{NET}/1"]},
+    part_size=2,
+)
 
 
 def test_the_fake_worker_answers_as_the_service() -> None:
@@ -167,6 +208,22 @@ def test_the_fake_worker_answers_as_the_service() -> None:
             assert paged["data"]["next_offset"] == 2
             await answer("GET", f"{path}?limit=501", "ErrorEnvelope", 422)
 
+            await answer(
+                "POST", "/v1/extract", "Envelope_ExtractResult_", 200, json={"url": PAGE + "3"}
+            )
+            await answer("POST", "/v1/extract", "ErrorEnvelope", 422, json={"urls": [PAGE]})
+            for name, limit in (("depth", 5), ("max_pages", 1000)):
+                too_much = {"url": PAGE, name: limit + 1}
+                await answer("POST", "/v1/site-structure", "ErrorEnvelope", 422, json=too_much)
+            for start in SITE.pages:
+                accepted = await answer(
+                    *("POST", "/v1/site-structure", "Envelope_JobAccepted_", 202),
+                    json={"url": start},
+                )
+                site = await answer("GET", accepted["data"]["status_url"], "Envelope_JobView_", 200)
+                roles = {item["result"]["data"]["site"]["role"] for item in site["data"]["items"]}
+                assert roles == {"page", "robots", "sitemap", "sitemap_part"}
+
             only_failed = {"urls": [PAGE + "1"]}
             accepted = await answer(
                 "POST", "/v1/batch", "Envelope_JobAccepted_", 202, json=only_failed
@@ -189,9 +246,10 @@ def test_the_fake_worker_answers_as_the_service() -> None:
             await answer("POST", "/v1/batch", "ErrorEnvelope", 400, json=body)
 
     with FakeWorker() as worker:
+        worker.sites["example.net"] = SITE
         asyncio.run(run(worker))
         assert len(worker.batches) == 2 + worker.max_open_jobs
-        assert len(worker.page_times("example.org")) == 3 * (1 + worker.max_open_jobs) + 1
+        assert len(worker.page_times("example.org")) == 3 * (1 + worker.max_open_jobs) + 2
 
 
 @pytest.mark.parametrize(

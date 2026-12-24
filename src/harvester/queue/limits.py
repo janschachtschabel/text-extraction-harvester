@@ -16,6 +16,7 @@ _POLL_SHARE: Final = 0.5  # of these; the rest is for batches, deletions and che
 _POLL_SECONDS: Final = 2.0
 _CHECK_SECONDS: Final = 60.0
 _CHECK_SHARE: Final = 0.25  # most of these requests that checks may use
+_CALL_SHARE: Final = 0.25  # what single calls get of them when others want them, too
 
 type SiteGroup = tuple[str, str]  # a website and the IP group that visits it
 
@@ -89,14 +90,16 @@ class RequestBudget:
     def _allowed(self) -> int | None:
         return None if self.per_minute is None else max(1, int(self.per_minute * _SHARE))
 
-    def free_at(self, now: datetime) -> datetime:
-        """When the next request may go out: ``now``, or later."""
+    def free_at(self, now: datetime, count: int = 1) -> datetime:
+        """When ``count`` requests may go out, or as many as are ever allowed: ``now``, or
+        later."""
         while self._taken and self._taken[0] + _MINUTE <= now:
             self._taken.popleft()
         allowed = self._allowed
-        if allowed is None or len(self._taken) < allowed:
+        if allowed is None:
             return now
-        return self._taken[-allowed] + _MINUTE
+        left = max(allowed - count, 0)  # that may still count then
+        return now if len(self._taken) <= left else self._taken[-left - 1] + _MINUTE
 
     def free(self, now: datetime) -> int | None:
         """How many requests may go out now; None: any number."""
@@ -119,6 +122,14 @@ class RequestBudget:
         if allowed is None:
             return _POLL_SECONDS
         return max(_POLL_SECONDS, 60 * jobs / (allowed * _POLL_SHARE))
+
+    def call_seconds(self) -> float:
+        """How often a single call may go before everything else, and how often a caller that
+        waits for something should ask."""
+        allowed = self._allowed
+        return (
+            _POLL_SECONDS if allowed is None else max(_POLL_SECONDS, 60 / (allowed * _CALL_SHARE))
+        )
 
     def check_seconds(self) -> float:
         """How often the worker is asked how it is."""

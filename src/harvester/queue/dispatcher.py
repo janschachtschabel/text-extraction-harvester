@@ -3,6 +3,7 @@
     dispatcher = Dispatcher(database, workers, store, handler)
     dispatcher.start()          # in the running event loop, after the migration
     dispatcher.wake()           # from any thread, after a change
+    await dispatcher.call(lambda client: client.job(job_id))    # one request, in its turn
     await dispatcher.stop()     # before the database is closed
 
 It sleeps until a user or a worker changes something or a time comes that it has worked out. All
@@ -13,7 +14,7 @@ that serve the pages. A crash is logged, and everything starts again from the da
 import asyncio
 import contextlib
 import functools
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable, Collection
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -25,11 +26,13 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from harvester.db import Database, utcnow
 from harvester.queue.ledger import Ledger
+from harvester.queue.limits import RequestBudget
 from harvester.queue.models import Task, WorkerJob
 from harvester.queue.scheduler import Scheduler
-from harvester.queue.store import QueueStore, ResultHandler, ignore_result
+from harvester.queue.store import QueueStore, ResultHandler, WaitReason, ignore_result
 from harvester.queue.timing import Alarm, Clock, Sleep
-from harvester.queue.worker_loop import WorkerLoop
+from harvester.queue.worker_loop import CannotCallError, WorkerLoop
+from harvester.workers.client import WorkerClient
 from harvester.workers.service import WorkerService, WorkerView
 
 AFTER_BATCHES: Final = 2.0  # seconds until the next round, so that small batches grow
@@ -47,6 +50,23 @@ class _Overview:
     workers: list[WorkerView]
     abandoned: dict[int, int]  # jobs without a page in work, and their workers
     orphans: bool  # pages in work whose worker has been removed
+
+
+@dataclass(frozen=True)
+class Needs:
+    """What a worker has to be able to do for a call."""
+
+    contract: bool = False  # contract mode: an admin key and unblock mode
+    browser: bool = False
+    search: bool = False
+
+
+class NoWorkerError(Exception):
+    """No worker can take the call now, and nothing has been sent."""
+
+    def __init__(self, reason: WaitReason) -> None:
+        super().__init__(reason)
+        self.reason: WaitReason = reason
 
 
 class Dispatcher:
@@ -96,6 +116,56 @@ class Dispatcher:
         if self._loop is not None and self._main is not None:
             with contextlib.suppress(RuntimeError):  # the loop has just been closed
                 self._loop.call_soon_threadsafe(self._on_wake)
+
+    async def call[T](
+        self,
+        function: Callable[[WorkerClient], Awaitable[T]],
+        *,
+        needs: Needs = Needs(),
+        worker_id: int | None = None,
+    ) -> T:
+        """Run ``function``, which sends one request, at the worker ``worker_id``, or else at the
+        one that ``pick`` finds. It waits until the budget of the worker has a request; for a
+        named worker also until the end of a pause that it has asked for, which may take an hour.
+        What the call says about the worker counts like every other one. Raises ``NoWorkerError``,
+        or the ``WorkerError`` of the call. Only in the event loop of the dispatcher."""
+        while True:
+            chosen = self.pick(needs).id if worker_id is None else worker_id
+            loop = self._loops.get(chosen)
+            if loop is None:
+                raise NoWorkerError("no_ready_worker")
+            try:
+                return await loop.call(function, patient=worker_id is not None)
+            except CannotCallError:  # nothing is sent yet, so another one may take it
+                if worker_id is not None:
+                    raise NoWorkerError("no_ready_worker") from None
+
+    def pick(self, needs: Needs = Needs(), *, avoid: Collection[int] = ()) -> WorkerView:
+        """The ready worker for a call that has the most free requests, or ``NoWorkerError``."""
+        if not self.healthy:  # what it knows of the workers is not complete
+            raise NoWorkerError("no_ready_worker")
+        # What a worker can do is not known before its first good check.
+        able = [loop for loop in self._loops.values() if loop.view.enabled]
+        steps: list[tuple[WaitReason, Callable[[WorkerView], bool]]] = [
+            ("no_worker", lambda view: True),
+            ("no_contract_worker", lambda view: view.can_unblock or not needs.contract),
+            ("no_browser_worker", lambda view: view.features.browser or not needs.browser),
+            ("no_search_worker", lambda view: view.features.search or not needs.search),
+        ]
+        for reason, fits in steps:
+            able = [loop for loop in able if loop.view.version is None or fits(loop.view)]
+            if not able:
+                raise NoWorkerError(reason)
+        now = self._now()
+        ready = [loop for loop in able if loop.view.id not in avoid and loop.takes_calls(now)]
+        if not ready:
+            raise NoWorkerError("no_ready_worker")
+        return max(ready, key=lambda loop: loop.call_order(now)).view
+
+    def poll_seconds(self, worker_id: int) -> float:
+        """How often to ask this worker for something that one waits for."""
+        loop = self._loops.get(worker_id)
+        return RequestBudget().call_seconds() if loop is None else loop.call_seconds
 
     def _on_wake(self) -> None:
         self._changed_by_user = True

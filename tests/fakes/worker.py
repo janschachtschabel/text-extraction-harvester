@@ -4,8 +4,9 @@
         worker.outcomes["https://example.org/a"] = [failed("timeout", retryable=True), done()]
         client = WorkerClient(worker.url, worker.key)
 
-It serves ``GET /v1/info``, ``POST /v1/batch`` and ``GET`` and ``DELETE /v1/jobs/{id}`` from a
-thread of its own. Every body is checked against the stored API description, as the service does
+It serves ``GET /v1/info``, ``POST /v1/batch``, ``POST /v1/extract``, ``POST /v1/site-structure``
+and ``GET`` and ``DELETE /v1/jobs/{id}`` from a thread of its own.
+Every body is checked against the stored API description, as the service does
 it (422), and the refusals of the service are the same: 401, 403 for a ``compliance`` that the key
 may not choose (``features["compliance_choice"]`` and ``["compliance_default"]``), 400 without
 jobs, 429 with ``Retry-After`` over the rate limit or with more than ``max_open_jobs`` unfinished
@@ -17,7 +18,11 @@ jobs, 404 for an unknown job.
 - ``rate_limit_per_minute`` (None: no limit), ``max_open_jobs``;
 - ``outcomes``: what becomes of an address, one `Outcome` after the other; the last one stays.
   An address without an entry succeeds;
-- ``latency``: seconds until a page is done, by ``clock``. Read when a batch arrives;
+- ``latency``: seconds until a page is done, by ``clock``. Read when a batch arrives. The items
+  of a site structure get done one after the other, and its job shows an item once the one that
+  found it is done;
+- ``sites``: the websites by host, each a `FakeSite`; one without an entry has only its start
+  page. ``site_max_depth`` and ``site_max_pages``: over them the service answers 422;
 - ``page_items``: a page of a job ends after so many items, as in the service when they are large;
 - ``answer``: an `Answer` that replaces every answer of the service (HTML, a 503, a redirect), and
   ``answers``: the same for one route, by method and path: ``("GET", "/v1/jobs/{id}")``;
@@ -28,7 +33,8 @@ finished page is ``queued`` meanwhile; ``die()`` closes the port and all connect
 ``revive()``, which keeps the jobs, as the service does; ``forget_jobs()`` loses them.
 
 **What a test can see:** ``visits`` (every page with its host and the time it was started, by
-``clock``), ``page_times(host)``, ``batches`` (the bodies accepted), ``calls`` (every request).
+``clock``), ``page_times(host)``, ``batches``, ``structures`` and ``extracts`` (the bodies
+accepted), ``calls`` (every request).
 ``wait_for(condition)`` waits until a request made it true; no test needs to sleep.
 """
 
@@ -54,6 +60,7 @@ from starlette.routing import Route
 from starlette.types import Receive, Scope, Send
 
 from fakes import contract
+from fakes.site import FakePage, FakeSite, crawl
 
 _VERSION: Final = contract.SPEC["info"]["version"]
 _WAIT_SECONDS: Final = 10
@@ -149,11 +156,13 @@ class _Page:
     started_at: float
     ready_at: float
     done: bool = False
+    parent: int | None = None  # the item of a site structure that found this one
 
 
 @dataclass
 class _Job:
     id: str
+    kind: str
     body: dict[str, Any]
     created_at: float
     pages: list[_Page]
@@ -224,12 +233,17 @@ class FakeWorker:
         self.max_open_jobs = 5
         self.latency = latency
         self.outcomes: dict[str, list[Outcome]] = {}
+        self.sites: dict[str, FakeSite] = {}
+        self.site_max_depth = 5
+        self.site_max_pages = 1000
         self.page_items: int | None = None
         self.answer: Answer | None = None
         self.answers: dict[tuple[str, str], Answer] = {}
         self.drop_after_accept = False
         self.visits: list[Visit] = []
         self.batches: list[dict[str, Any]] = []
+        self.structures: list[dict[str, Any]] = []
+        self.extracts: list[dict[str, Any]] = []
         self.calls: list[Call] = []
         self._clock = clock
         self._held = False
@@ -352,7 +366,12 @@ class FakeWorker:
     def _route(self, request: Request, raw: bytes) -> tuple[int, dict[str, Any]]:
         method, path = request.method, request.url.path
         job_path = re.fullmatch(r"/v1/jobs/([^/]+)", path)
-        routes: dict[str, set[str]] = {"/v1/info": {"GET"}, "/v1/batch": {"POST"}}
+        routes: dict[str, set[str]] = {
+            "/v1/info": {"GET"},
+            "/v1/batch": {"POST"},
+            "/v1/extract": {"POST"},
+            "/v1/site-structure": {"POST"},
+        }
         allowed = {"GET", "DELETE"} if job_path else routes.get(path)
         if allowed is None:
             raise _RefusedError(404, "not_found", "Not Found")
@@ -362,17 +381,21 @@ class FakeWorker:
         self._count()
         if path == "/v1/info":
             return 200, _success(self._info())
+        if path == "/v1/extract":
+            return 200, self._extract(raw)
         if not self.features["jobs"]:
             raise _RefusedError(400, "invalid_request", "Jobs are disabled on this deployment.")
         if path == "/v1/batch":
             return 202, _success(self._accept(raw))
+        if path == "/v1/site-structure":
+            return 202, _success(self._accept_site(raw))
         assert job_path is not None
         job = self._jobs.get(job_path[1]) if _JOB_ID.fullmatch(job_path[1]) else None
         if job is None:
             raise _RefusedError(404, "not_found", "Job not found.")
         if method == "DELETE":
             del self._jobs[job.id]
-            return 200, _success({"id": job.id, "kind": "batch"})
+            return 200, _success({"id": job.id, "kind": job.kind})
         return 200, self._view(job, request)
 
     def _authenticate(self, request: Request) -> None:
@@ -403,8 +426,8 @@ class FakeWorker:
             | {"unblock": self.features["unblock"] and self.role == "admin"},
             "limits": {
                 "batch_max_urls": 1000,
-                "site_max_depth": 10,
-                "site_max_pages": 5000,
+                "site_max_depth": self.site_max_depth,
+                "site_max_pages": self.site_max_pages,
                 "document_max_bytes": 50_000_000,
                 "media_upload_max_bytes": None,
                 "request_max_body_bytes": 1_000_000,
@@ -413,30 +436,81 @@ class FakeWorker:
             },
         }
 
-    def _accept(self, raw: bytes) -> dict[str, Any]:
+    def _body(self, raw: bytes, schema: str) -> dict[str, Any]:
         try:
             body = json.loads(raw)
         except ValueError:
             body = None
-        details = contract.problems("BatchRequest", body)
+        details = contract.problems(schema, body)
         if details:
             raise _RefusedError(422, "invalid_request", "The request is invalid.", details=details)
+        assert isinstance(body, dict)
         self._check_compliance(body.get("compliance"))
+        return body
+
+    def _extract(self, raw: bytes) -> dict[str, Any]:
+        body = self._body(raw, "ExtractRequest")
+        self.extracts.append(body)
+        url, now = body["url"], self._clock()
+        self.visits.append(Visit(urlsplit(url).hostname or "", url, now))
+        page = _Page(url, self._outcome(url), now, now)
+        return {
+            "status": page.outcome.status,
+            "data": _page_data(page, body),
+            "error": page.outcome.error,
+        }
+
+    def _accept(self, raw: bytes) -> dict[str, Any]:
+        body = self._body(raw, "BatchRequest")
+        now = self._clock()
+        pages = [_Page(url, self._outcome(url), now, now + self.latency) for url in body["urls"]]
+        accepted = self._open("batch", body, pages)
+        self.batches.append(body)
+        self.visits += [Visit(urlsplit(url).hostname or "", url, now) for url in body["urls"]]
+        return accepted
+
+    def _accept_site(self, raw: bytes) -> dict[str, Any]:
+        given = self._body(raw, "SiteStructureRequest")
+        for name, most in (("depth", self.site_max_depth), ("max_pages", self.site_max_pages)):
+            if given.get(name, 0) > most:
+                details = [{"loc": ["body", name], "msg": f"{name} may be at most {most}."}]
+                message = "The request is invalid."
+                raise _RefusedError(422, "invalid_request", message, details=details)
+        fields = contract.SCHEMAS["SiteStructureRequest"]["properties"]
+        body = {name: one["default"] for name, one in fields.items() if "default" in one} | given
+        start = body["url"]
+        alone = FakeSite({start: FakePage("Start")})
+        now = self._clock()
+        pages: list[_Page] = []
+        for item in crawl(self.sites.get(urlsplit(start).hostname or "", alone), body):
+            outcome = done(**item.data) if item.error is None else failed(item.error)
+            ready_at = now + self.latency * (len(pages) + 1)
+            data = outcome.data | item.data
+            pages.append(
+                _Page(
+                    item.url,
+                    Outcome(outcome.status, outcome.error, data),
+                    now,
+                    ready_at,
+                    parent=item.parent,
+                )
+            )
+        accepted = self._open("site", body, pages)
+        self.structures.append(given)
+        return accepted | {"total": 1}
+
+    def _open(self, kind: str, body: dict[str, Any], pages: list[_Page]) -> dict[str, Any]:
         self._finish_pages()
         if sum(job.finished_at is None for job in self._jobs.values()) >= self.max_open_jobs:
             message = f"At most {self.max_open_jobs} batches and site jobs may be unfinished."
             raise _RefusedError(
                 429, "rate_limited", message, retryable=True, retry_after=_OPEN_RETRY_AFTER
             )
-        now = self._clock()
-        pages = [_Page(url, self._outcome(url), now, now + self.latency) for url in body["urls"]]
-        job = _Job(uuid.uuid4().hex, body, now, pages)
+        job = _Job(uuid.uuid4().hex, kind, body, self._clock(), pages)
         self._jobs[job.id] = job
-        self.batches.append(body)
-        self.visits += [Visit(urlsplit(url).hostname or "", url, now) for url in body["urls"]]
         return {
             "id": job.id,
-            "kind": "batch",
+            "kind": kind,
             "state": "queued",
             "total": len(pages),
             "status_url": f"/v1/jobs/{job.id}",
@@ -473,14 +547,15 @@ class FakeWorker:
         self._finish_pages()
         offset = _query_number(request, "offset", 0, least=0)
         limit = _query_number(request, "limit", 100, least=1, most=500)
-        outcomes = Counter(page.outcome.status for page in job.pages if page.done)
-        total, end = len(job.pages), offset + min(limit, self.page_items or limit)
+        pages = [one for one in job.pages if one.parent is None or job.pages[one.parent].done]
+        outcomes = Counter(page.outcome.status for page in pages if page.done)
+        total, end = len(pages), offset + min(limit, self.page_items or limit)
         waits = self._held and not outcomes
         status, error = "success", None
         if job.finished_at is not None:
             if outcomes["failed"] == total:
                 status = "failed"
-                errors = [page.outcome.error or {} for page in job.pages]
+                errors = [page.outcome.error or {} for page in pages]
                 error = {
                     "code": Counter(one["code"] for one in errors).most_common(1)[0][0],
                     "message": f"All {total} items failed.",
@@ -491,7 +566,7 @@ class FakeWorker:
                 status = "partial"
         data = {
             "id": job.id,
-            "kind": "batch",
+            "kind": job.kind,
             "state": "completed" if job.finished_at else "queued" if waits else "running",
             "created_at": _iso(job.created_at),
             "finished_at": None if job.finished_at is None else _iso(job.finished_at),
@@ -503,8 +578,7 @@ class FakeWorker:
                 "failed": outcomes["failed"],
             },
             "items": [
-                _item(index, page, job.body)
-                for index, page in enumerate(job.pages[offset:end], offset)
+                _item(index, page, job.body) for index, page in enumerate(pages[offset:end], offset)
             ],
             "next_offset": end if end < total else None,
         }
