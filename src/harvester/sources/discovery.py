@@ -674,7 +674,7 @@ class DiscoveryService:
             )
             try:
                 answer = await self._dispatcher.call(
-                    partial(self._ask_in_turn, body), worker_id=view.id
+                    partial(self.ask_in_turn, body), worker_id=view.id
                 )
             except NoWorkerError:
                 pass
@@ -698,7 +698,8 @@ class DiscoveryService:
                 avoid = view.id  # which may have other search engines
             await self._sleep(_LOOK_AGAIN)
 
-    async def _ask_in_turn(self, body: dict[str, Any], client: WorkerClient) -> SearchResult:
+    async def ask_in_turn(self, body: dict[str, Any], client: WorkerClient) -> SearchResult:
+        """Send a search that has a rest from the one before it, whoever has asked for that."""
         async with self._search_turn:
             if self._searched_at is not None:
                 wait = self._searched_at + BETWEEN_SEARCHES - self._now()
