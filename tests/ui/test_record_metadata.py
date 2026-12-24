@@ -126,6 +126,22 @@ def test_a_correction(app: FastAPI, ben: TestClient, school: int) -> None:
         assert ben.post(f"/sources/99/results/1/{action}", data={"key": "x"}).status_code == 404
 
 
+def test_what_a_corrected_licence_leaves(ben: TestClient, school: int) -> None:
+    """Nobody has emptied the version, so nobody can take that back."""
+    path = f"/sources/{school}/results/1"
+    before = field(ben.get(path).text, "ccm:commonlicense_cc_version")
+    assert "from the page" in before
+    ben.post(f"{path}/correct", data={"key": "ccm:commonlicense_key", "value": "CC_BY_NC"})
+    page = ben.get(path).text
+    words = field(page, "ccm:commonlicense_cc_version")
+    assert "belongs to the earlier licence." in words
+    assert "by hand" not in words
+    assert "Enter a value" in words
+    assert "Take the correction back" in field(page, "ccm:commonlicense_key")
+    ben.post(f"{path}/reset", data={"key": "ccm:commonlicense_key"})
+    assert field(ben.get(path).text, "ccm:commonlicense_cc_version") == before
+
+
 def test_another_type_of_content(
     app: FastAPI, ben: TestClient, database: Database, school: int, wlo: dict[str, int]
 ) -> None:

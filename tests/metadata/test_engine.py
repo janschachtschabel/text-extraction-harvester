@@ -73,16 +73,38 @@ FOUND = {
 def test_the_first_origin_wins(origin: str) -> None:
     others = [one for one in FOUND if one != origin]
     one = field(page_sources=["title"], origins=["llm", origin, *others])
-    assert computed(one, **EVERYWHERE).values == {"a": FOUND[origin]}
+    known = EVERYWHERE | ({"selected": {}} if origin == "page" else {})
+    assert computed(one, **known).values == {"a": FOUND[origin]}
 
 
 def test_the_next_origin_steps_in() -> None:
     one = field(page_sources=["title"])
     assert computed(one, **EVERYWHERE).values["a"].origin == "import"
     less = EVERYWHERE | {"imported": {"a": {"Titel": " "}}, "fixed": {}}
-    assert computed(one, **less).values["a"].origin == "page"
+    assert computed(one, **less | {"selected": {}}).values["a"].origin == "page"
     assert computed(field(origins=["fixed"]), **less) == Computed({}, {})
     assert computed(field(), **less).values["a"].origin == "selector"  # no page data to use
+
+
+def test_a_selector_of_the_source_goes_before_the_page() -> None:
+    """Whoever writes one wants its value and not that of the page."""
+    by_default = field(page_sources=["title"])
+    less = EVERYWHERE | {"imported": {}, "fixed": {}}
+    assert computed(by_default, **less).values == {"a": FOUND["selector"]}
+    # But not before what the source says itself, nor before what a set puts between.
+    assert computed(by_default, **EVERYWHERE).values["a"].origin == "import"
+    last = field(page_sources=["title"], origins=["page", "fixed", "selector"])
+    assert computed(last, **EVERYWHERE).values["a"].origin == "selector"
+    first = field(page_sources=["title"], origins=["selector", "import", "page"])
+    assert computed(first, **EVERYWHERE).values["a"].origin == "selector"
+    without = field(page_sources=["title"], origins=["page"])
+    assert computed(without, **EVERYWHERE).values["a"].origin == "page"
+    # Where it finds nothing usable, the page counts.
+    nothing = less | {"selected": {"a": None}}
+    assert computed(by_default, **nothing).values["a"].origin == "page"
+    number = field("a", "integer", page_sources=["title"])
+    found = computed(number, page_data={"title": "7"}, selected={"a": "many"})
+    assert (found.values["a"].value, found.values["a"].origin) == (7, "page")
 
 
 def test_the_page_data_have_an_order_too() -> None:
@@ -109,7 +131,7 @@ def test_what_is_not_used_becomes_a_note() -> None:
     unknown = {"page_data": {"lrmi": {"educationalLevel": "Klasse 5"}}}
     assert computed(one, **unknown) == Computed({}, {"l": "Klasse 5"})
     both = computed(one, **unknown, selected={"l": "Sek 9"})
-    assert both == Computed({}, {"l": "Klasse 5 | Sek 9"})
+    assert both == Computed({}, {"l": "Sek 9 | Klasse 5"})
     # Another origin has the value, so nobody misses anything.
     found = computed(one, **unknown, selected={"l": "Primary"})
     assert (found.values["l"].origin, found.notes) == ("selector", {})
@@ -194,6 +216,26 @@ def test_one_text_fills_all_fields_of_a_licence(origin: str) -> None:
     )
     assert licensed(KEY, **given("CC BY-SA 4.0"))[0] == {"key": ("CC_BY_SA", origin)}
     assert licensed(KEY, **given("Copyright")) == ({}, {"key": "Copyright"})
+
+
+def test_a_selector_for_a_part_of_a_licence() -> None:
+    page = {"key": ("CC_BY_SA", "page"), "version": ("4.0", "page")}
+    whole = licensed(page_data=BY_SA, selected={"key": "CC BY 3.0"})
+    assert whole[0] == {"key": ("CC_BY", "selector"), "version": ("3.0", "selector")}
+    other = licensed(page_data=BY_SA, selected={"custom": "Vertrag"})
+    assert other[0] == {"custom": ("Vertrag", "selector")}
+    version = licensed(page_data=BY_SA, selected={"version": "3.0"})
+    assert version == (page | {"version": ("3.0", "selector")}, {})
+    assert licensed(page_data=BY_SA, selected={"version": ""})[0] == page
+    # It says nothing about a licence that the source names itself.
+    fixed = licensed(page_data=BY_SA, fixed={"key": "CC_BY"}, selected={"version": "3.0"})
+    assert fixed[0] == {"key": ("CC_BY", "fixed")}
+
+
+def test_a_selector_for_an_image() -> None:
+    page = {"images": [{"url": "https://i.example/page"}]}
+    values, _ = licensed(IMAGE, IMAGE_ORIGIN, page_data=page, selected={"image": PICTURE})
+    assert values["image"] == (PICTURE, "selector")
 
 
 def test_a_cell_with_another_licence_is_not_overruled_by_the_page() -> None:

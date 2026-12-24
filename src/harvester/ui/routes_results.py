@@ -33,6 +33,7 @@ from harvester.ui.forms import (
     incomplete,
     whole_number,
 )
+from harvester.ui.i18n import translate
 from harvester.ui.metadata_words import metadata_of
 from harvester.ui.record_metadata import shown_metadata, value_texts
 from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other
@@ -378,6 +379,8 @@ def order_file(request: Request, user: CurrentUser, source_id: RowId, form: Sent
         vocabulary="values" if form["vocabulary"] == "values" else "labels",
         language=language_of(request),
         origins=form["origins"] == "on",
+        headings="keys" if form["headings"] == "keys" else "names",
+        origin_word=translate(language_of(request), "files.origin_word"),
     )
     exports_of(request).begin(source_id, format_, options, user.id)
     return see_other(f"/sources/{source_id}/results#files")

@@ -71,7 +71,7 @@ only need the table. Finished files are deleted after 30 days. The results stay,
 new file at any time.
 
 In a table every column has a name of its own. If two would have the same one, the second gets a
-number: with a field called `a__origin`, the origin of the field `a` is in the column `a__origin_2`.
+number: a field called "title", like a column of the Harvester, is in the column "title 2".
 
 While metadata are still being computed the file waits for them, at most 10 minutes. If it takes
 longer, the file is made all the same, and beside it you see how many pages were not finished.

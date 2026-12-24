@@ -35,10 +35,9 @@ from harvester.exports.writers import (
     write_jsonl,
     write_zip,
 )
-from harvester.metadata.definition import SetDefinition
+from harvester.metadata.definition import Label, SetDefinition
 from harvester.metadata.engine import Value
-from harvester.metadata.models import MetadataSet, RecordMetadata
-from harvester.metadata.service import is_set_of
+from harvester.metadata.models import MetadataSet, MetadataSetVersion, RecordMetadata, is_set_of
 from harvester.queue.models import Run
 from harvester.records.models import Record, RecordText
 from harvester.records.service import TITLE, page_fields
@@ -305,6 +304,7 @@ class ExportService:
                 count=len(page_ids),
                 fields=_fields(session, wanted, chosen, source.extension),
                 columns=_columns(session, wanted),
+                names=_names(session, chosen),
             )
             records = self._records(session, page_ids, with_text=options.content)
             _WRITERS[export.format](records, head, target, options)
@@ -383,6 +383,21 @@ def _fields(
     every = (*definition.fields, *(one for more in definition.extensions for one in more.fields))
     known = dict.fromkeys(one.key for one in every if one.key in found | always)
     return [*known, *sorted(found - known.keys())]
+
+
+def _names(session: Session, chosen: MetadataSet) -> dict[str, Label]:
+    """What the fields of the set are called, and those that only older versions had."""
+    older = MetadataSetVersion
+    versions = select(older.definition).where(older.set_id == chosen.id).order_by(older.version)
+    names: dict[str, Label] = {}
+    for one in (*session.scalars(versions), chosen.definition):
+        definition = SetDefinition.model_validate(one)
+        every = (
+            *definition.fields,
+            *(one for more in definition.extensions for one in more.fields),
+        )
+        names |= {field.key: field.label for field in every}
+    return names
 
 
 def _columns(session: Session, wanted: Sequence[ColumnElement[bool]]) -> list[str]:

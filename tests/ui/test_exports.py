@@ -91,10 +91,13 @@ def test_the_choices(ben: TestClient, exports: ExportService, school: int) -> No
         "selected",
     )
     assert (first.options.vocabulary, first.options.origins) == ("labels", False)
-    assert first.options.language == "en"
-    ben.post(path, data={"format": "csv", "vocabulary": "values", "origins": "on"})
+    assert (first.options.language, first.options.origin_word) == ("en", "origin")
+    assert first.options.headings == "names"
+    more = {"vocabulary": "values", "origins": "on", "headings": "keys"}
+    ben.post(path, data={"format": "csv"} | more)
     third = max(exports.list_exports(), key=lambda one: one.id)
     assert (third.options.vocabulary, third.options.origins) == ("values", True)
+    assert third.options.headings == "keys"
     answer = ben.post(path, data={"format": "exe"})
     assert answer.status_code == 422
     assert len(exports.list_exports()) == 3

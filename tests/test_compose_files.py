@@ -46,6 +46,18 @@ def test_the_image_is_the_published_one() -> None:
     assert "env_file" not in service  # it could move DATA_DIR away from the volume
 
 
+def test_the_example_settings_name_no_version_that_is_not_there() -> None:
+    """Whoever enters one gets a deploy that fails, since there is no such image."""
+    example = (ROOT / ".env.example").read_text("utf-8")
+    assert "\nHARVESTER_VERSION=latest\n" in example
+    released = re.findall(
+        r"^## \[(.+)\] - \d{4}-", (ROOT / "CHANGELOG.md").read_text("utf-8"), re.MULTILINE
+    )
+    # Three numbers and no fourth, which would be an address.
+    named = re.findall(r"(?<![\d.])\d+\.\d+\.\d+(?![\d.]*\d)", example)
+    assert set(named) <= set(released)
+
+
 def test_data_is_in_a_named_volume() -> None:
     service = _service(ROOT_FILE)
     assert service["volumes"] == ["data:/data"]

@@ -66,6 +66,7 @@
   <div class="entry-row selector-row" role="group" aria-labelledby="rule-{{ loop.index }}">
     <p class="label" id="rule-{{ loop.index }}">{{ row.label }}</p>
     <input type="hidden" name="selector_field" value="{{ row.key }}">
+    {% if row.beats_page %}<p class="hint">{{ t("selector.beats_page") }}</p>{% endif %}
     <div class="pair">
       <div class="field">
         <label for="{{ css }}">{{ t("selector.css") }}</label>

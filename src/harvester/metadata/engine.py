@@ -91,6 +91,7 @@ def _filled(
     values: dict[str, Value] = {}
     notes: dict[str, str] = {}
     together: dict[str, _Found] = {}
+    fields = [_selector_first(one) if facts.selected.get(one.key) else one for one in fields]
     for sources, members in _groups(fields):
         together |= _compute_group(sources, members, facts, matchers)
     for field in fields:
@@ -133,6 +134,20 @@ def corrected(
 
 
 # One field
+
+
+def _selector_first(field: FieldDef) -> FieldDef:
+    """The field with its selector directly before the page: a user has written it for this
+    source, mostly because the page says something wrong."""
+    return field.model_copy(update={"origins": _before_page(field.origins)})
+
+
+def _before_page(origins: Sequence[Origin]) -> tuple[Origin, ...]:
+    if "page" not in origins or "selector" not in origins[origins.index("page") :]:
+        return tuple(origins)
+    rest: list[Origin] = [one for one in origins if one != "selector"]
+    rest.insert(rest.index("page"), "selector")
+    return tuple(rest)
 
 
 def _compute(field: FieldDef, facts: Facts, matchers: Mapping[str, Matcher]) -> _Found:
@@ -224,7 +239,13 @@ def _compute_group(
     names.sort(key=lambda one: sources.index(role_of(one) or sources[0]))
     chosen: dict[str, tuple[Value | None, list[str]]] | None = None
     left: dict[str, list[str]] = {one.key: [] for one in members}
-    for origin in dict.fromkeys(origin for one in names for origin in one.origins):
+    order: tuple[Origin, ...] = tuple(
+        dict.fromkeys(origin for one in names for origin in one.origins)
+    )
+    if any(facts.selected.get(one.key) for one in names):
+        order = _before_page(order)
+    is_of_page = False
+    for origin in order:
         here = [one for one in members if origin in one.origins]
         said = _said(origin, sources, here, facts, matchers)
         found = {
@@ -233,7 +254,7 @@ def _compute_group(
         }
         is_named = any(found[one.key][0] for one in names if one in here)
         if chosen is None and (is_named or "license" in said or "custom_license" in said):
-            chosen = found
+            chosen, is_of_page = found, origin == "page"
             if said.get("port"):
                 keys = [one.key for one in here if role_of(one) == "license_version"]
                 for key in keys:
@@ -247,6 +268,14 @@ def _compute_group(
                 left[one.key] += _doubts(one, facts)
     result: dict[str, _Found] = {}
     chosen = chosen or {}
+    if is_of_page:
+        # A selector for the version or the origin alone corrects that of the page.
+        for one in members:
+            if one not in names and "selector" in one.origins:
+                found_there = _in_group("selector", one, {}, facts)
+                value, notes = _first(one, "selector", found_there, matchers)
+                if value is not None:
+                    chosen[one.key] = value, notes
     taken = [value.value for value, _ in chosen.values() if value]  # nobody misses these
     for one in members:
         value, notes = chosen.get(one.key, (None, []))

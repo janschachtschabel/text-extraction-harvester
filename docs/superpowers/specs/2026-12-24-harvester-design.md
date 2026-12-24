@@ -224,8 +224,10 @@ required, vocabulary, instruction for the LLM, and the **order of origins** it m
 | `manual` | corrected by a user; an update never overwrites it | none |
 
 The worker's `structured` option is used with the strategies `metadata` and `selectors` only, never
-`auto`, which could call the worker's own LLM. An LLM that proposes selectors is left out: the
-worker returns no original page markup to derive them from.
+`auto`, which could call the worker's own LLM. A selector that a user wrote for a source counts
+directly before `page` for its field, whatever order the set has, since the user asked for it. An
+LLM that proposes selectors is left out: the worker returns no original page markup to derive them
+from.
 
 Every value carries its origin, the detail as far as the worker names it (the licence source, the
 page field; for the LLM the model and set version) and, where asked for, the evidence. The UI shows a badge per value; exports carry it.

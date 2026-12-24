@@ -24,6 +24,7 @@ from harvester.sources.errors import (
     NodeNotFoundError,
     NothingToReadError,
     SourceBusyError,
+    SourceChangedError,
     SourceInputError,
     SourceNotFoundError,
 )
@@ -975,6 +976,36 @@ def test_a_source_says_which_metadata_it_gets(
         with pytest.raises(ExtensionNotFoundError):
             sources.change_metadata(site, wrong, BEN)
     assert sources.get(site) == view
+
+
+def test_two_who_change_the_metadata_of_a_source(
+    sources: SourceService, database: Database, clock: Clock, site: int
+) -> None:
+    metadata = MetadataService(database, clock)
+    field = {"key": "a", "label": {"de": "A"}, "type": "text"}
+    set_id = metadata.create(parse_definition({"fields": [field]}), "S", "", BEN)
+    seen = sources.metadata_mark(site)
+    first = SourceMetadata(set_id, None, {"a": "x"}, {}, {"C": "a", "D": "a"})
+    sources.change_metadata(site, first, ANNA, seen=seen)
+    view = sources.get(site)
+    for other in (
+        SourceMetadata(),
+        replace(first, fixed_values={}),
+        replace(first, selectors={"a": Selector(css="h1")}),
+        replace(first, import_map={"D": "a", "C": "a"}),
+    ):
+        with pytest.raises(SourceChangedError):
+            sources.change_metadata(site, other, BEN, seen=seen)
+        assert sources.get(site) == view
+    sources.change_metadata(site, first, ANNA, seen=seen)  # a double click
+
+    seen = sources.metadata_mark(site)
+    sources.update(site, replace(WEBSITE, name="Other"), BEN)
+    assert sources.metadata_mark(site) == seen
+    metadata.save(set_id, parse_definition({}), "S", "", expected_edits=1)
+    with pytest.raises(SourceChangedError):
+        sources.change_metadata(site, SourceMetadata(set_id), BEN, seen=seen)
+    sources.change_metadata(site, SourceMetadata(set_id), BEN, seen=sources.metadata_mark(site))
 
 
 def test_the_columns_of_a_list(sources: SourceService) -> None:

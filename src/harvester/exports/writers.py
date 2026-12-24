@@ -11,10 +11,11 @@ import shutil
 import unicodedata
 import zipfile
 from collections.abc import Iterable, Iterator, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, BinaryIO, Final, Literal
 
+from harvester.metadata.definition import Label
 from harvester.metadata.engine import Value
 from harvester.records.service import PAGE_FIELDS, PageFields
 
@@ -35,6 +36,9 @@ class ExportOptions:
     vocabulary: Literal["labels", "values"] = "labels"
     language: Literal["de", "en"] = "de"  # of the labels
     origins: bool = True  # with where each value comes from
+    # What a CSV file calls the fields: as people do, in the ``language``, or by their keys.
+    headings: Literal["names", "keys"] = "names"
+    origin_word: str = "Herkunft"  # in the ``language``, for the headings with names
 
 
 @dataclass(frozen=True)
@@ -49,6 +53,7 @@ class ExportHead:
     count: int
     fields: Sequence[str]
     columns: Sequence[str]
+    names: Mapping[str, Label] = field(default_factory=dict)  # of the fields, as far as known
 
 
 @dataclass(frozen=True)
@@ -137,9 +142,17 @@ def write_csv(
     # The fields have names of the users, so these give way: first to ours, then to each other.
     after = [f"page.{name}" for name in PAGE_FIELDS] + [f"import.{one}" for one in head.columns]
     taken = {*fields, *after}
-    names = [_free(key, taken) for key in head.fields]
+    if options.headings == "names":
+        labels = (head.names.get(key, Label()).get(options.language) or key for key in head.fields)
+        names = [_free(" ".join(label.split()), taken, " ") for label in labels]
+        origins = [f"{name} ({options.origin_word})" for name in names]
+        between = " "
+    else:
+        names = [_free(key, taken) for key in head.fields]
+        origins = [f"{name}__origin" for name in names]
+        between = "_"
     if options.origins:
-        origins = [_free(f"{name}__origin", taken) for name in names]
+        origins = [_free(name, taken, between) for name in origins]
         names = [name for pair in zip(names, origins, strict=True) for name in pair]
     table.writerow([_cell(name) for name in fields + names + after])
     for record in records:
@@ -157,11 +170,11 @@ def write_csv(
         table.writerow([_cell(value) for value in values])
 
 
-def _free(name: str, taken: set[str]) -> str:
+def _free(name: str, taken: set[str], between: str = "_") -> str:
     """The name, or with a number if another column has it already."""
     first, number = name, 2
     while name in taken:
-        name, number = f"{first}_{number}", number + 1
+        name, number = f"{first}{between}{number}", number + 1
     taken.add(name)
     return name
 

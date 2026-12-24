@@ -6,6 +6,7 @@ changes all pages it is about in one statement; a page that is found later asks 
 All methods use the database and block, so async code calls them in a thread.
 """
 
+import hashlib
 import json
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
@@ -41,7 +42,7 @@ from harvester.metadata.errors import (
     MetadataInputError,
     SetNotFoundError,
 )
-from harvester.metadata.models import MetadataSet, mark_due
+from harvester.metadata.models import MetadataSet, is_set_of, mark_due
 from harvester.queue.models import Run
 from harvester.queue.store import QueueStore, RunState
 from harvester.records.models import Record
@@ -51,6 +52,7 @@ from harvester.sources.errors import (
     NodeNotFoundError,
     NothingToReadError,
     SourceBusyError,
+    SourceChangedError,
     SourceInputError,
     SourceNotFoundError,
 )
@@ -335,6 +337,20 @@ def _source(session: Session, source_id: int) -> Source:
     return source
 
 
+def _metadata_of(source: Source) -> str:
+    """The metadata settings as a text. The order of the columns counts."""
+    settings = [
+        *(source.metadata_set_id, source.extension, source.fixed_values, source.selectors),
+        list(source.import_map.items()),
+    ]
+    return json.dumps(settings, sort_keys=True)
+
+
+def _metadata_mark(session: Session, source: Source) -> str:
+    version = session.scalar(select(MetadataSet.version).where(is_set_of(source)))
+    return hashlib.sha256(f"{version} {_metadata_of(source)}".encode()).hexdigest()[:16]
+
+
 def _require_admin(session: Session, user_id: int) -> None:
     user = session.get(User, user_id)
     if user is None or user.role != "admin":
@@ -487,10 +503,20 @@ class SourceService:
             source.updated_at = self._now()
         _log.info("source_changed", source_id=source_id, contract=draft.contract)
 
-    def change_metadata(self, source_id: int, metadata: SourceMetadata, by: int) -> None:
+    def metadata_mark(self, source_id: int) -> str:
+        """Another one whenever the metadata of the source or the version of its set are, for
+        ``change_metadata``. Read it before what a form shows."""
+        with self._database.read() as session:
+            return _metadata_mark(session, _source(session, source_id))
+
+    def change_metadata(
+        self, source_id: int, metadata: SourceMetadata, by: int, *, seen: str | None = None
+    ) -> None:
         """What the records say already stays until they are computed again. `SetNotFoundError`,
         `ExtensionNotFoundError`, `MetadataInputError` with too many selectors, and the rights
-        and `SourceBusyError` as in ``update``."""
+        and `SourceBusyError` as in ``update``. `SourceChangedError` if ``seen`` is not the
+        ``metadata_mark`` any more, unless what is there is the same already, as after a double
+        click."""
         if len(metadata.selectors) > MAX_SELECTORS:
             raise MetadataInputError("too_many_selectors")
         with self._database.write() as session:
@@ -506,12 +532,16 @@ class SourceService:
                 known = SetDefinition.model_validate(chosen.definition if chosen else {})
                 if extension not in {one.key for one in known.extensions}:
                     raise ExtensionNotFoundError
+            has_changed = seen is not None and seen != _metadata_mark(session, source)
+            before = _metadata_of(source)
             source.metadata_set_id, source.extension = set_id, extension
             source.fixed_values = dict(metadata.fixed_values)
             source.selectors = {
                 key: selector.model_dump() for key, selector in metadata.selectors.items()
             }
             source.import_map = dict(metadata.import_map)
+            if has_changed and _metadata_of(source) != before:
+                raise SourceChangedError  # which takes all of this back
             flag_modified(source, "import_map")  # another order alone would not be stored
             source.updated_at = self._now()
         _log.info("source_metadata_changed", source_id=source_id, set_id=set_id)

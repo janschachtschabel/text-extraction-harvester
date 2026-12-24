@@ -9,6 +9,7 @@ from starlette.testclient import TestClient
 
 from conftest import Clock
 from harvester.db import Database
+from harvester.metadata.definition import parse_definition
 from harvester.metadata.service import MetadataService
 from harvester.queue.dispatcher import NoWorkerError
 from harvester.sources.service import FoundPage, SourceDraft, SourceMetadata
@@ -175,15 +176,90 @@ def test_a_value_for_all_pages(
     assert sources_of(app).get(old).fixed_values == {"schema:datePublished": "2026-12-24"}
 
 
+def test_two_users_at_the_metadata_of_a_source(
+    app: FastAPI, anna: TestClient, ben: TestClient, old: int, sets: dict[str, int]
+) -> None:
+    """The second one hears of the first, whatever buttons were used in between."""
+    path = f"/sources/{old}/metadata"
+    sources_of(app).change_metadata(old, SourceMetadata(sets["wlo_base"]), 1)
+    page = ben.get(path).text
+    adding = {"new_fixed": "hv:short_title", "action": "add_fixed"}
+    form = form_of(anna.get(path).text) | {"fixed_field": "cm:author", "fixed/cm:author": "Ada"}
+    for _ in range(2):  # clicks
+        assert anna.post(path, data=form | {"action": "save"}).status_code == 303
+    stored = sources_of(app).get(old)
+    assert stored.fixed_values == {"cm:author": ["Ada"]}
+
+    part = ben.post(path, data=form_of(page) | adding, headers=HTMX).text
+    assert 'name="seen"' not in part  # that of the page counts
+    page = ben.post(path, data=form_of(page) | adding).text  # without a script
+    mine = form_of(page) | {"fixed/hv:short_title": "Mine", "action": "save"}
+    answer = ben.post(path, data=mine)
+    assert answer.status_code == 409
+    assert "Somebody has changed the set or the metadata" in text_of(answer.text)
+    assert 'value="Mine"' in answer.text
+    assert sources_of(app).get(old) == stored
+    # Whoever has read this and saves again means it.
+    assert ben.post(path, data=form_of(answer.text) | {"action": "save"}).status_code == 303
+    assert sources_of(app).get(old).fixed_values == {"hv:short_title": "Mine"}
+
+
+def test_a_field_that_is_switched_off_meanwhile(
+    app: FastAPI, ben: TestClient, old: int, sets: dict[str, int]
+) -> None:
+    service: MetadataService = app.state.metadata
+    own = service.copy(sets["wlo_base"], "Own", 1)
+    chosen = SourceMetadata(own, fixed_values={"cm:author": ["Ada"]})
+    sources_of(app).change_metadata(old, chosen, 1)
+    path = f"/sources/{old}/metadata"
+    form = form_of(ben.get(path).text) | {"action": "save"}
+    view = service.get_set(own)
+    fields = tuple(
+        one.model_copy(update={"active": one.key != "cm:author"}) for one in view.definition.fields
+    )
+    definition = view.definition.model_copy(update={"fields": fields})
+    service.save(own, definition, "Own", "", expected_edits=view.edits)
+    assert ben.post(path, data=form).status_code == 409
+    assert sources_of(app).get(old).fixed_values == {"cm:author": ["Ada"]}
+
+
+def test_a_place_goes_before_what_the_page_says(
+    ben: TestClient, app: FastAPI, old: int, sets: dict[str, int]
+) -> None:
+    sources_of(app).change_metadata(old, SourceMetadata(sets["wlo_base"]), 1)
+    path = f"/sources/{old}/metadata"
+    hint = CATALOGUES["en"]["selector.beats_page"]
+    page = ben.get(path).text
+    assert hint not in text_of(page)
+    for key, says in (("cclom:title", True), ("hv:short_title", False)):  # no page has this one
+        data = form_of(page) | {"new_selector": key, "action": "add_selector"}
+        assert (hint in text_of(ben.post(path, data=data).text)) is says
+
+
+def test_more_places_than_a_worker_takes(ben: TestClient, app: FastAPI, old: int) -> None:
+    keys = [f"f{number}" for number in range(51)]
+    fields = [{"key": key, "label": {"de": key}, "type": "text"} for key in keys]
+    many = app.state.metadata.create(parse_definition({"fields": fields}), "Many", "", 1)
+    sources_of(app).change_metadata(old, SourceMetadata(many), 1)
+    app.state.dispatcher = StubDispatcher()
+    path = f"/sources/{old}/metadata"
+    page = ben.get(path).text
+    form = form_of(page) | {"selector_field": keys} | {f"css/{key}": "h1" for key in keys}
+    page = ben.post(path, data=form | {"action": "test", "test_url": URLS[0]}).text
+    assert CATALOGUES["en"]["metadata_input.too_many_selectors"] in text_of(page)
+
+
 def test_a_place_on_the_page(ben: TestClient, app: FastAPI, old: int, sets: dict[str, int]) -> None:
     sources_of(app).change_metadata(old, SourceMetadata(sets["wlo_base"]), 1)
     stub = app.state.dispatcher = StubDispatcher(f1="Mathe LK", f2=["Ada", "Emmy"])
     path = f"/sources/{old}/metadata"
     page = ben.get(path).text
+    seen = form_of(page)["seen"][0]
     for key in ("ccm:taxonid", "cm:author"):
         form = form_of(page) | {"new_selector": key, "action": "add_selector"}
         page = ben.post(path, data=form, headers=HTMX).text
-        page = f'id="metadata-form"<input name="set" value="{sets["wlo_base"]}">{page}</form>'
+        rest = f'<input name="set" value="{sets["wlo_base"]}"><input name="seen" value="{seen}">'
+        page = f'id="metadata-form"{rest}{page}</form>'
     form = form_of(page)
     form |= {"css/ccm:taxonid": ".subject", "css/cm:author": ".by", "all/cm:author": "on"}
 
@@ -250,6 +326,7 @@ def test_only_admins_change_a_source_with_an_agreement(
     assert 'id="metadata-form"' not in page
     assert f'href="/sources/{source_id}/start"' in page
     form = {"set": str(sets["wlo_base"]), "action": "save"}
+    form["seen"] = sources_of(app).metadata_mark(source_id)
     assert ben.post(path, data=form).status_code == 403
     assert anna.post(path, data=form).status_code == 303
 

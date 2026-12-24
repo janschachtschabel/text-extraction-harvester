@@ -73,6 +73,13 @@ class AdminNeededError(SourceError):
         super().__init__("only an admin may do this")
 
 
+class SourceChangedError(SourceError):
+    """Somebody has changed the metadata of the source, or its set, since a form was opened."""
+
+    def __init__(self) -> None:
+        super().__init__("the metadata of the source have changed")
+
+
 class SourceBusyError(SourceError):
     """A run or a discovery of the source is not over, or it is being removed or gets a new list."""
 

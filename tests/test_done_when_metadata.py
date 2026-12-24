@@ -62,8 +62,11 @@ def test_wlo_basic_with_origins(reader: Reader, fake: FakeWorker) -> None:
     source = "/sources/1"
     page = reader.get(f"{source}/metadata")
     wlo = re.search(r'<label for="set-(\d+)">WLO Basic</label>', page)
+    seen = re.search(r'name="seen" value="(\w+)"', page)
     assert wlo
+    assert seen
     form = {
+        "seen": seen[1],
         **{"set": wlo[1], "shown_set": wlo[1], "column": "Fach", "column_field": "ccm:taxonid"},
         **{"fixed_field": "ccm:oeh_publisher_combined"},
         "fixed/ccm:oeh_publisher_combined": "Die Redaktion",
@@ -124,5 +127,5 @@ def test_wlo_basic_with_origins(reader: Reader, fake: FakeWorker) -> None:
     content = reader.file(source, "csv").decode("utf-8-sig")
     table = csv.DictReader(io.StringIO(content, newline=""), delimiter=";")
     row = next(row for row in table if row["url"] == FULL)
-    assert (row["ccm:taxonid"], row["ccm:taxonid__origin"]) == ("Mathematics", "import")
-    assert row["hv:short_title__origin"] == "selector"
+    assert (row["Subject"], row["Subject (origin)"]) == ("Mathematics", "import")
+    assert row["Short title (origin)"] == "selector"

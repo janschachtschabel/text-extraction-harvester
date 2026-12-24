@@ -10,7 +10,8 @@
 # Everything the harvester keeps is in the volume `data`. Exactly one container may use it.
 #
 # Updates: the tag `latest` is the newest build of main, and pull_policy pulls it on every
-# `docker compose up`, a redeploy in a panel included. HARVESTER_VERSION pins a release instead.
+# `docker compose up`, a redeploy in a panel included. HARVESTER_VERSION pins a release instead, once
+# there is one on the releases page of the repository.
 #
 # HTTPS: the labels are for a Traefik on the same server (Docker provider, exposedbydefault=false,
 # as on a Hostinger VPS). Set DOMAIN to the bare host name, without https://; the harvester

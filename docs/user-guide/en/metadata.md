@@ -44,6 +44,10 @@ and then on "Inspect".
 3. Press "Test at this page". You see what is there and what becomes of it.
 4. Save.
 
+What the selector finds counts before what the page says itself. So you can also replace a wrong value
+of the page, such as the title. Where it finds nothing, the value of the page counts. Your list and
+values that are the same for all pages go before the selector.
+
 Pages that have been read already do not have this value yet. Press "Read again" to get it.
 
 ## Where a value comes from
@@ -60,7 +64,8 @@ Open a page under "Results". Every value says its origin:
 | by hand | Somebody has entered or corrected it |
 
 If there are several values, the first one in this order counts. In a set of your own you can change
-the order for every field. What was entered by hand always counts.
+the order for every field. One exception: if you have entered a selector for a field at the source, it
+always goes before what the page says. What was entered by hand always counts.
 
 The Harvester does not guess. If a page has a word that the list does not know, the field stays empty,
 and you read: "Found: 'Mathe LK'. The list does not know this." Nor does it use a licence that may
@@ -104,5 +109,9 @@ ways to write an entry, such as "Maths" for "Mathematics". Then the Harvester kn
 ## Metadata in the files
 
 All files have the metadata. The table has a column for every field and beside it one with the origin,
-called like the field with `__origin` at the end. Under "More settings" you leave the origins out or
-choose identifiers instead of words, for example for another program.
+for example "Subject" and "Subject (origin)". If two fields have the same name, the second one gets a
+number: "Subject 2".
+
+Under "More settings" you leave the origins out. For another program you choose identifiers instead of
+words there, and "Technical names" for the columns: then they are called `ccm:taxonid` and
+`ccm:taxonid__origin`, for example. The JSON files always have the technical names.

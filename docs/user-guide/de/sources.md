@@ -71,7 +71,7 @@ wenn du nur die Tabelle brauchst. Fertige Dateien werden nach 30 Tagen gelöscht
 bleiben, du kannst also jederzeit eine neue Datei erstellen.
 
 In einer Tabelle hat jede Spalte einen eigenen Namen. Hätten zwei denselben, bekommt die zweite eine
-Nummer: Heißt ein Feld `a__origin`, steht die Herkunft des Felds `a` in der Spalte `a__origin_2`.
+Nummer: Heißt ein Feld „title“ wie eine Spalte des Harvesters, steht es in der Spalte „title 2“.
 
 Werden gerade noch Metadaten berechnet, wartet die Datei darauf, höchstens 10 Minuten. Dauert es
 länger, entsteht sie trotzdem, und daneben steht, wie viele Seiten noch nicht fertig waren.

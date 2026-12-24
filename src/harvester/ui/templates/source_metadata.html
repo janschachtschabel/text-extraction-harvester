@@ -12,6 +12,8 @@
 {% else %}
 <form id="metadata-form" method="post" action="/sources/{{ source.id }}/metadata">
   <button name="action" value="save" hidden></button>
+  {#- Not in the live part, which may be newer than the rest of the form. #}
+  <input type="hidden" name="seen" value="{{ seen }}">
   <section class="card" aria-labelledby="set-title">
     <h2 id="set-title">{{ t("source_metadata.title") }}</h2>
     <p class="muted">{{ t("source_metadata.intro") }}</p>

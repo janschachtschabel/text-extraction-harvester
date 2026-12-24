@@ -61,7 +61,14 @@ was faster. Then delete the project together with its data (the volume), deploy 
 2. Press "Add user". You see a start password. It is shown only now, so copy it.
 3. Pass it on. At the first login it is replaced by a password of the user's own.
 
-### 5. Close the port
+### 5. What comes next
+
+To read pages, the harvester needs at least one worker. That is the service
+[text-extraction](https://github.com/janschachtschabel/text-extraction), which opens the pages.
+Connect it under "Workers". How you then get from a website to a finished file is in
+[Harvest websites](sources.md).
+
+### 6. Close the port
 
 This step is optional. Once your domain works, you can close the unencrypted way in: set
 `HARVESTER_PORT` to `127.0.0.1:8090` in the `.env` and deploy again. Then only
@@ -96,7 +103,7 @@ deploy again (on a command line: `docker compose up -d`).
 |---|---|---|
 | `DOMAIN` | empty | Your domain for HTTPS, only the name, without `https://`, slash and port. The harvester does not start with anything else |
 | `HARVESTER_PORT` | `8090` | The port on the server; `127.0.0.1:8090` closes it to the outside |
-| `HARVESTER_VERSION` | `latest` | `latest` for the newest version, or a certain release |
+| `HARVESTER_VERSION` | `latest` | `latest` for the newest version. Or the number of a [release](https://github.com/janschachtschabel/text-extraction-harvester/releases), without the "v"; as long as none is there, there is only `latest` |
 | `SETUP_CODE` | empty | Secret. The code that the first page asks for |
 | `SETUP_WINDOW_MINUTES` | `60` | How many minutes after a start the main admin can be created (1 to 1440) |
 | `SESSION_DAYS` | `14` | How many days a login lasts (1 to 90) |

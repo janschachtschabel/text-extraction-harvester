@@ -21,6 +21,7 @@ from harvester.exports.writers import (
     write_jsonl,
     write_zip,
 )
+from harvester.metadata.definition import Label
 from harvester.metadata.engine import Value
 from harvester.records.service import page_fields
 
@@ -32,6 +33,7 @@ HEAD: Final = ExportHead(
     count=1,
     fields=("t", "l", "o"),
     columns=("Fach", "Stufe"),
+    names={"t": Label(de="Titel", en="Title"), "l": Label(de="Fach", en="Subject")},
 )
 RECORD: Final = ExportRecord(
     url="https://example.org/a",
@@ -179,7 +181,7 @@ def test_csv(separator: str) -> None:
     first, second = rows(content, separator)
     assert list(first) == [
         *JSON_KEYS[:-5],
-        *("t", "t__origin", "l", "l__origin", "o", "o__origin"),
+        *("Titel", "Titel (Herkunft)", "Fach", "Fach (Herkunft)", "o", "o (Herkunft)"),
         *(f"page.{name}" for name in RECORD.page),
         *("import.Fach", "import.Stufe"),
     ]
@@ -193,14 +195,16 @@ def test_csv(separator: str) -> None:
 
 
 def test_the_metadata_in_csv() -> None:
-    (row,) = rows(written(write_csv, [RECORD]))
+    (row,) = rows(written(write_csv, [RECORD], headings="keys"))
     assert (row["metadata_set"], row["t"], row["t__origin"]) == ("Meins v1", "Mine", "manual")
     assert (row["l"], row["l__origin"]) == ("Eins | x", "page")
     assert (row["o"], row["o__origin"]) == ("", "")
     (row,) = rows(written(write_csv, [RECORD], language="en", origins=False))
-    assert row["l"] == "One | x"
-    assert not any(name.endswith("__origin") for name in row)
-    (row,) = rows(written(write_csv, [RECORD], vocabulary="values"))
+    assert row["Subject"] == "One | x"
+    assert not any(name.endswith(")") for name in row)
+    (row,) = rows(written(write_csv, [RECORD], language="en", origin_word="origin"))
+    assert (row["Title"], row["Title (origin)"]) == ("Mine", "manual")
+    (row,) = rows(written(write_csv, [RECORD], headings="keys", vocabulary="values"))
     assert row["l"] == "u:1 | x"
 
 
@@ -219,7 +223,24 @@ def test_the_metadata_in_csv() -> None:
 def test_the_values_in_cells(value: Any, cell: str) -> None:
     record = replace(RECORD, metadata={"t": Value(value, None, "fixed", None)})
     (row,) = rows(written(write_csv, [record]))
-    assert row["t"] == cell
+    assert row["Titel"] == cell
+
+
+def test_fields_of_the_same_name() -> None:
+    keys = ("a", "b", "c", "d", "e")
+    texts = ("Fach", "Fach", "Fach (Herkunft)", "title", "=1\n+1")
+    names = {key: Label(de=text) for key, text in zip(keys, texts, strict=True)}
+    target = io.BytesIO()
+    head = replace(HEAD, fields=keys, names=names)
+    record = replace(RECORD, metadata={key: Value(key, None, "fixed", None) for key in keys})
+    write_csv(iter([record]), head, target, ExportOptions(content=False))
+    text = io.StringIO(target.getvalue().decode("utf-8-sig"), newline="")
+    header, cells = csv.reader(text, delimiter=";")
+    assert len(set(header)) == len(header) == len(cells)
+    row = dict(zip(header, cells, strict=True))
+    assert (row["Fach"], row["Fach 2"], row["title"], row["title 2"]) == ("a", "b", "Brüche", "d")
+    assert (row["Fach 2 (Herkunft)"], row["Fach (Herkunft)"], row["'=1 +1"]) == ("fixed", "c", "e")
+    assert row["Fach (Herkunft) 2"] == "fixed"
 
 
 def test_columns_of_the_same_name() -> None:
@@ -228,7 +249,8 @@ def test_columns_of_the_same_name() -> None:
     metadata = {key: Value(f"value of {key}", None, "fixed", None) for key in keys}
     target = io.BytesIO()
     record = replace(RECORD, metadata=metadata)
-    write_csv(iter([record]), replace(HEAD, fields=keys), target, ExportOptions(content=False))
+    options = ExportOptions(content=False, headings="keys")
+    write_csv(iter([record]), replace(HEAD, fields=keys), target, options)
     text = io.StringIO(target.getvalue().decode("utf-8-sig"), newline="")
     header, cells = csv.reader(text, delimiter=";")
     assert len(set(header)) == len(header) == len(cells)

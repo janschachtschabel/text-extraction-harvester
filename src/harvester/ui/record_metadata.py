@@ -10,7 +10,8 @@ from starlette.requests import Request
 
 from harvester.accounts.service import Language
 from harvester.metadata.definition import FieldDef, SetDefinition
-from harvester.metadata.engine import Value
+from harvester.metadata.engine import Value, role_of
+from harvester.metadata.values import number_text
 from harvester.metadata.vocabulary import Matcher
 from harvester.records.service import FieldView, ManualView, RecordView
 from harvester.ui.i18n import CATALOGUES, translate
@@ -46,6 +47,8 @@ def value_texts(
                     if key in parts
                 )
             )
+        elif isinstance(one, float):
+            texts.append(number_text(one))
         else:
             matcher = matchers.get(field.vocabulary or "")
             entry = matcher.match(str(one)) if matcher else None
@@ -70,6 +73,7 @@ class ShownField:
     before: Sequence[str] = ()  # without the correction
     before_origin: str | None = None
     input: ValueInput | None = None  # while it is being corrected
+    goes_with: str = ""  # hidden by a correction of this: texts `record_meta.goes_with.<what>`
     chooses: bool = False  # the other fields depend on it
 
     @property
@@ -147,6 +151,7 @@ def shown_metadata(
             value_texts(language, field, computed.value if computed else None, matchers),
             computed.origin if computed else None,
             _input(one, lists, language, raw) if field.key == edit else None,
+            _goes_with(one),
             field.key == chooser,
         )
 
@@ -165,6 +170,14 @@ def shown_metadata(
         empty,
         {key: _plain(one) for key, one in metadata.kept.items()},
     )
+
+
+def _goes_with(one: FieldView) -> str:
+    """Empty by itself, since a user has corrected the licence or image that the value was of."""
+    value = one.value
+    if one.manual or value is None or value.origin != "manual" or value.value is not None:
+        return ""
+    return "image" if role_of(one.field) == "image_origin" else "license"
 
 
 def _input(one: FieldView, lists: Any, language: Language, raw: Any) -> ValueInput:

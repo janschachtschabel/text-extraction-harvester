@@ -39,7 +39,10 @@
       <dd>
         {% if one.input %}{{ editor(one) }}
         {% else %}
-        {% if one.origin %}
+        {% if one.goes_with %}
+        <p class="muted">{{ t("record_meta.goes_with." ~ one.goes_with, text=one.before | join(", ") | truncate(120)) }}</p>
+        <div class="whence">{{ edit_link(one, t("record_meta.enter")) }}</div>
+        {% elif one.origin %}
         <div class="value">{{ value(one.texts, one) }}</div>
         <div class="whence"><span class="origin origin-{{ one.origin }}">{{ t("origin_badge." ~ one.origin) }}</span>
           {% if one.at %}<span>{{ one.by or t("record_meta.somebody") }}, {{ when(one.at) }}</span>{% elif one.detail %}<span>{{ one.detail }}</span>{% endif %}

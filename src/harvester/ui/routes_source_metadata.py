@@ -4,6 +4,7 @@
 import asyncio
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
+from functools import partial
 from typing import Any, Final
 
 from anyio import from_thread
@@ -19,11 +20,12 @@ from harvester.metadata.errors import (
     MetadataInputError,
     SetNotFoundError,
 )
-from harvester.metadata.service import DEFAULT_SET, SetView
+from harvester.metadata.models import DEFAULT_SET
+from harvester.metadata.service import SetView
 from harvester.metadata.values import normalize
 from harvester.metadata.vocabulary import Matcher, fold
 from harvester.queue.dispatcher import Dispatcher, Needs, NoWorkerError
-from harvester.sources.errors import AdminNeededError, SourceBusyError
+from harvester.sources.errors import AdminNeededError, SourceBusyError, SourceChangedError
 from harvester.sources.service import (
     Column,
     PageFilter,
@@ -44,7 +46,13 @@ from harvester.ui.source_page import (
 )
 from harvester.ui.templating import error_text, render
 from harvester.ui.value_inputs import ValueInput, checked, input_for, raw_of
-from harvester.workers.client import ExtractOptions, PageResult, Selector, WorkerClient
+from harvester.workers.client import (
+    MAX_SELECTORS,
+    ExtractOptions,
+    PageResult,
+    Selector,
+    WorkerClient,
+)
 from harvester.workers.errors import WorkerError
 
 router = APIRouter()
@@ -214,6 +222,7 @@ class _RuleRow:
     found: Sequence[str] | None  # by the last test; None: there was none
     value: str = ""  # what becomes of it, where that is something else
     left: str = ""  # what does not fit
+    beats_page: bool = False  # the page may say something here, too
 
 
 @dataclass(frozen=True)
@@ -237,7 +246,8 @@ def _rule_rows(
         if key not in fields:
             continue
         one = fields[key]
-        row = _RuleRow(key, one.label.get(language), rule, None)
+        beats_page = "page" in one.origins and bool(one.page_sources)
+        row = _RuleRow(key, one.label.get(language), rule, None, beats_page=beats_page)
         if tested is not None and not tested.problem and rule.css:
             raw = tested.found.get(key)
             found = [str(text) for text in (raw if isinstance(raw, list) else [raw]) if text]
@@ -312,8 +322,12 @@ def _page(
     source_id: int,
     draft: _Draft | None = None,
     problem: Problem | None = None,
+    seen: str = "",
     **more: Any,
 ) -> Response:
+    """``seen``: the mark of the settings that the form began with, while it is still open."""
+    # Before the rest: what somebody saves in between then counts as a change.
+    seen = seen or sources_of(request).metadata_mark(source_id)
     values = head_values(request, source_id, "metadata")
     card: SourceCard = values["card"]
     columns = sources_of(request).columns(source_id) if card.source.kind == "list" else []
@@ -322,6 +336,7 @@ def _page(
     values |= {
         "sets": _set_choices(request, draft.chosen.id),
         "step": _is_new(card),
+        "seen": seen,
         "saved": request.query_params.get("saved") == "1",
         "news": metadata_news(request, source_id),
     }
@@ -348,6 +363,7 @@ def change_metadata(
     if not may_change(card.source, user):
         raise AdminNeededError
     columns = service.columns(source_id) if card.source.kind == "list" else []
+    page = partial(_page, request, source_id, seen=form["seen"])
     draft = _sent(request, form, card, columns)
     if draft is None:
         return _page(request, source_id, problem=incomplete(request))
@@ -355,17 +371,17 @@ def change_metadata(
     if action == "add_fixed":
         if form["new_fixed"] in draft.fields("fixed"):
             draft = replace(draft, fixed=dict(draft.fixed) | {form["new_fixed"]: None})
-        return _page(request, source_id, draft, opened="fixed")
+        return page(draft, opened="fixed")
     if action == "drop_fixed":
         fixed = {key: raw for key, raw in draft.fixed.items() if key != about}
-        return _page(request, source_id, replace(draft, fixed=fixed), opened="fixed")
+        return page(replace(draft, fixed=fixed), opened="fixed")
     if action == "add_selector":
         if form["new_selector"] in draft.fields("selector"):
             draft = replace(draft, rules=dict(draft.rules) | {form["new_selector"]: _Rule()})
-        return _page(request, source_id, draft, opened="selectors")
+        return page(draft, opened="selectors")
     if action == "drop_selector":
         rules = {key: rule for key, rule in draft.rules.items() if key != about}
-        return _page(request, source_id, replace(draft, rules=rules), opened="selectors")
+        return page(replace(draft, rules=rules), opened="selectors")
     if action == "test":
         tested = _test(request, card.source, draft, form["test_url"].strip())
         more: dict[str, Any] = {
@@ -373,15 +389,16 @@ def change_metadata(
             "test_url": form["test_url"].strip(),
             "opened": "selectors",
         }
-        return _page(request, source_id, draft, **more)
+        return page(draft, **more)
     if action == "show" or (form["shown_set"] != form["set"] and not _is_new(card)):
         # Without a script the fields on the page are those of another set.
-        return _page(request, source_id, draft)
-    return _save(request, card, draft, user.id)
+        return page(draft)
+    return _save(request, card, draft, user.id, form["seen"])
 
 
-def _save(request: Request, card: SourceCard, draft: _Draft, by: int) -> Response:
+def _save(request: Request, card: SourceCard, draft: _Draft, by: int, seen: str) -> Response:
     source, language = card.source, language_of(request)
+    page = partial(_page, request, source.id, seen=seen)
     fields = draft.fields("fixed")
     definition = SetDefinition(fields=tuple(fields[key] for key in draft.fixed))
     lists = metadata_of(request).vocabularies_for(definition)
@@ -391,7 +408,7 @@ def _save(request: Request, card: SourceCard, draft: _Draft, by: int) -> Respons
         value, text = checked(language, fields[key], raw, matchers)
         if text:
             problem = Problem(422, text, f"fixed/{key}")
-            return _page(request, source.id, draft, problem, opened="fixed")
+            return page(draft, problem, opened="fixed")
         if value is not None:
             fixed[key] = value
     selectors: dict[str, Selector] = {}
@@ -402,13 +419,13 @@ def _save(request: Request, card: SourceCard, draft: _Draft, by: int) -> Respons
             selectors[key] = rule.selector()
         except ValidationError:
             problem = Problem(422, translate(language, "selector.too_long"), f"css/{key}")
-            return _page(request, source.id, draft, problem, opened="selectors")
+            return page(draft, problem, opened="selectors")
     if selectors and {key: one.model_dump() for key, one in selectors.items()} != source.selectors:
         # One that no worker understands would break the reading of every page.
         tested = _test(request, source, draft, "", seconds=_CHECK_SECONDS)
         if tested.refused:
             problem = Problem(422, tested.problem, "selectors")
-            return _page(request, source.id, draft, problem, opened="selectors")
+            return page(draft, problem, opened="selectors")
     is_default = draft.chosen.builtin_key == DEFAULT_SET
     metadata = SourceMetadata(
         metadata_set_id=None if is_default else draft.chosen.id,
@@ -418,13 +435,17 @@ def _save(request: Request, card: SourceCard, draft: _Draft, by: int) -> Respons
         import_map=draft.columns,
     )
     try:
-        sources_of(request).change_metadata(source.id, metadata, by)
+        sources_of(request).change_metadata(source.id, metadata, by, seen=seen)
     except MetadataInputError as error:
         problem = Problem(422, translate(language, f"metadata_input.{error.problem}"), "selectors")
-        return _page(request, source.id, draft, problem, opened="selectors")
+        return page(draft, problem, opened="selectors")
+    except SourceChangedError:
+        # Shown with a new mark: whoever has read this and saves again means it.
+        problem = Problem(409, translate(language, "source_metadata.changed"))
+        return _page(request, source.id, draft, problem)
     except SourceBusyError:
         problem = Problem(409, translate(language, "problem.source_in_use"))
-        return _page(request, source.id, draft, problem)
+        return page(draft, problem)
     except (SetNotFoundError, ExtensionNotFoundError):  # removed in this moment
         return _page(request, source.id, problem=incomplete(request))
     if _is_new(card):
@@ -452,6 +473,8 @@ def _test(
     names = {f"f{number}": key for number, key in enumerate(draft.rules, 1) if draft.rules[key].css}
     if not names:
         return failed("selector.none")
+    if len(names) > MAX_SELECTORS:
+        return failed("metadata_input.too_many_selectors")
     mode = source.mode if url else "fast"
     try:
         options = ExtractOptions(

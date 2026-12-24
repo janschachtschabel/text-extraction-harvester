@@ -244,10 +244,17 @@ def test_the_metadata(
     assert records[0]["labels"] == {"kind": "a"}
     assert records[0]["origins"]["kind"] == {"origin": "import", "detail": "Fach"}
     assert records[3]["metadata"] == {"old": "O"}
-    with built(exports, source_id, "csv", only="all").open(newline="", encoding="utf-8-sig") as f:
-        header = next(csv.reader(f, delimiter=";"))
+
+    def header_of(**options: Any) -> list[str]:
+        file = built(exports, source_id, "csv", only="all", **options)
+        with file.open(newline="", encoding="utf-8-sig") as f:
+            return next(csv.reader(f, delimiter=";"))
+
+    header = header_of(headings="keys")
     names = [name.removesuffix("__origin") for name in header if name.endswith("__origin")]
     assert names == ["new", "kind", "aa", "old"]  # `bb` is of a type that no page has
+    named = [name for name in header_of(origins=False) if name.startswith("Feld")]
+    assert named == ["Feld", "Feld 2", "Feld 3", "Feld 4"]  # also the one that is gone
 
 
 def test_a_name_without_letters(

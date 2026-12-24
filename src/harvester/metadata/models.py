@@ -1,12 +1,24 @@
 """The tables of the metadata."""
 
 from datetime import datetime
-from typing import Any
+from typing import Any, Final
 
-from sqlalchemy import JSON, CheckConstraint, ForeignKey, Index, Select, String, update
+from sqlalchemy import (
+    JSON,
+    CheckConstraint,
+    ColumnElement,
+    ForeignKey,
+    Index,
+    Select,
+    String,
+    update,
+)
 from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from harvester.db import Base, UtcDateTime
+from harvester.sources.models import Source
+
+DEFAULT_SET: Final = "page_data"  # the template of the sources that have chosen none
 
 
 class VocabularyRow(Base):
@@ -108,3 +120,10 @@ class ManualValue(Base):
     value: Mapped[Any] = mapped_column(JSON)  # None: the field stays empty
     by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     at: Mapped[datetime] = mapped_column(UtcDateTime)
+
+
+def is_set_of(source: Source) -> ColumnElement[bool]:
+    """The condition for the set that a source uses."""
+    if source.metadata_set_id is None:
+        return MetadataSet.builtin_key == DEFAULT_SET
+    return MetadataSet.id == source.metadata_set_id

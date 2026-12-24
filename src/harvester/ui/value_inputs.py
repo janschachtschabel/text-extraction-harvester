@@ -8,7 +8,7 @@ from typing import Any, Final, Literal
 from harvester.accounts.service import Language
 from harvester.metadata.definition import FieldDef
 from harvester.metadata.errors import ValueProblem
-from harvester.metadata.values import normalize
+from harvester.metadata.values import normalize, number_text
 from harvester.metadata.vocabulary import Matcher, Vocabulary
 from harvester.records.service import value_problem
 from harvester.ui.forms import Form, whole_number
@@ -83,9 +83,9 @@ def input_for(
         return ValueInput("menu", name, label, choices=choices, menus=[*texts, "", ""])
     if field.multiple:
         hint = translate(language, "value_input.lines")
-        text = "\n".join(map(str, several))
+        text = "\n".join(map(_plain, several))
         return ValueInput("lines", name, label, text, hint=hint)
-    text = str(several[0]) if several else ""
+    text = _plain(several[0]) if several else ""
     if field.type == "long_text":
         return ValueInput("lines", name, label, text)
     hint = translate(language, "value_input.datetime") if field.type == "datetime" else ""
@@ -95,6 +95,10 @@ def input_for(
         *("line", name, label, text, _HTML_TYPES.get(field.type, "text"), hint),
         choices=[Choice(one, one) for one in words],
     )
+
+
+def _plain(value: Any) -> str:
+    return number_text(value) if isinstance(value, float) else str(value)
 
 
 def raw_of(field: FieldDef, form: Form, name: str) -> Any:

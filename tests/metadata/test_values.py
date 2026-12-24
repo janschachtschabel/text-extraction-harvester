@@ -69,6 +69,10 @@ def one(type_: str, raw: object, *, imported: bool = False, **values: Any) -> No
         ("number", math.inf, None),
         ("number", math.nan, None),
         ("number", 10**400, None),
+        ("number", "0.00001", 1e-05),
+        ("number", "0.30000000000000004", 0.1 + 0.2),
+        ("number", "0.12345678901234567891", None),  # it would be cut
+        ("number", "9" * 400, None),
         ("number", "etwa 5", None),
         ("number", "nan", None),
         ("number", True, None),

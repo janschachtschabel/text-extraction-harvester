@@ -64,7 +64,14 @@ Lösche dann das Projekt samt seinen Daten (dem Volume), stelle es neu bereit un
    es.
 3. Gib es weiter. Bei der ersten Anmeldung wird es durch ein eigenes Passwort ersetzt.
 
-### 5. Den Port schließen
+### 5. Wie es weitergeht
+
+Damit der Harvester Seiten lesen kann, braucht er mindestens einen Worker. Das ist der Dienst
+[text-extraction](https://github.com/janschachtschabel/text-extraction), der die Seiten öffnet.
+Verbinde ihn unter „Worker“. Wie du dann von einer Website zur fertigen Datei kommst, steht in
+[Websites erschließen](sources.md).
+
+### 6. Den Port schließen
 
 Dieser Schritt ist freiwillig. Sobald deine Domain funktioniert, kannst du den unverschlüsselten
 Zugang schließen: Setze `HARVESTER_PORT` in der `.env` auf `127.0.0.1:8090` und stelle noch einmal
@@ -99,7 +106,7 @@ Du kannst alles lassen, wie es ist. Um eine Einstellung zu ändern, trage sie al
 |---|---|---|
 | `DOMAIN` | leer | Deine Domain für HTTPS, nur der Name, ohne `https://`, Schrägstrich und Port. Mit etwas anderem startet der Harvester nicht |
 | `HARVESTER_PORT` | `8090` | Der Port auf dem Server; `127.0.0.1:8090` schließt ihn nach außen |
-| `HARVESTER_VERSION` | `latest` | `latest` für die neueste Version oder ein bestimmtes Release |
+| `HARVESTER_VERSION` | `latest` | `latest` für die neueste Version. Oder die Nummer eines [Release](https://github.com/janschachtschabel/text-extraction-harvester/releases), ohne das „v“; solange dort keines steht, gibt es nur `latest` |
 | `SETUP_CODE` | leer | Geheim. Der Code, nach dem die erste Seite fragt |
 | `SETUP_WINDOW_MINUTES` | `60` | Wie viele Minuten nach einem Start sich der Hauptadmin anlegen lässt (1 bis 1440) |
 | `SESSION_DAYS` | `14` | Wie viele Tage eine Anmeldung gilt (1 bis 90) |

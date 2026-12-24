@@ -43,6 +43,10 @@ Maustaste auf die Angabe und dann auf „Untersuchen“.
 3. Drücke „An dieser Seite testen“. Du siehst, was dort steht und was daraus wird.
 4. Speichere.
 
+Was der Selektor findet, gilt vor dem, was die Seite selbst angibt. So kannst du auch einen falschen
+Wert der Seite ersetzen, etwa den Titel. Findet er auf einer Seite nichts, gilt dort die Angabe der
+Seite. Deine Liste und Werte, die für alle Seiten gleich sind, gehen dem Selektor vor.
+
 Bei schon gelesenen Seiten fehlt die Angabe noch. Drücke „Noch einmal lesen“, um sie zu holen.
 
 ## Woher ein Wert kommt
@@ -59,7 +63,8 @@ Bei schon gelesenen Seiten fehlt die Angabe noch. Drücke „Noch einmal lesen�
 | von Hand | Jemand hat es eingetragen oder korrigiert |
 
 Gibt es mehrere Werte, gilt der erste in dieser Reihenfolge. In einem eigenen Set kannst du die
-Reihenfolge für jedes Feld ändern. Was von Hand eingetragen ist, gilt immer.
+Reihenfolge für jedes Feld ändern. Eine Ausnahme: Hast du bei der Quelle für ein Feld einen Selektor
+eingetragen, geht er immer vor die Angabe der Seite. Was von Hand eingetragen ist, gilt immer.
 
 Der Harvester rät nicht. Steht auf der Seite ein Wort, das die Liste nicht kennt, bleibt das Feld
 leer, und du liest: „Gefunden: ‚Mathe LK‘. Das kennt die Liste nicht.“ Auch eine Lizenz, die
@@ -104,5 +109,9 @@ der Harvester auch diese.
 ## Metadaten in den Dateien
 
 Alle Dateien enthalten die Metadaten. In der Tabelle steht für jedes Feld eine Spalte und daneben
-eine mit der Herkunft; sie heißt wie das Feld mit `__origin` am Ende. Unter „Weitere Einstellungen“
-lässt du die Herkunft weg oder wählst Kennungen statt Wörtern, etwa für ein anderes Programm.
+eine mit der Herkunft, zum Beispiel „Fach“ und „Fach (Herkunft)“. Heißen zwei Felder gleich, bekommt
+das zweite eine Nummer: „Fach 2“.
+
+Unter „Weitere Einstellungen“ lässt du die Herkunft weg. Für ein anderes Programm wählst du dort
+Kennungen statt Wörtern und bei den Spalten „Technische Namen“: Dann heißen sie zum Beispiel
+`ccm:taxonid` und `ccm:taxonid__origin`. Die JSON-Dateien haben immer die technischen Namen.

@@ -7,6 +7,7 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, time
+from decimal import Decimal
 from typing import Any, Final, Self
 
 from harvester.metadata.definition import FieldDef
@@ -23,6 +24,7 @@ _GERMAN_DATE: Final = re.compile(
 )
 _TIME: Final = re.compile(r"(\d{1,2})[:.](\d{2})(?::(\d{2}))?(?: Uhr)?|(\d{1,2}) Uhr")
 _NUMBER: Final = re.compile(r"[+-]?\d{1,15}(\.\d{1,15})?")
+_LONG_NUMBER: Final = re.compile(r"-?\d{1,309}(\.\d{1,340})?")
 _MAX_INTEGER: Final = 2**63 - 1  # as databases and most programs have them
 _THOUSANDS: Final = (  # with their decimal sign, German and English
     (re.compile(r"[+-]?\d{1,3}(\.\d{3})+(,\d+)?"), "."),
@@ -205,10 +207,18 @@ def read_number(text: str) -> float | None:
         if both and (both[2] or text.count(sign) > 1):
             text = text.replace(sign, "")
     text = text.replace(",", ".")
-    if not _NUMBER.fullmatch(text):
+    is_long = not _NUMBER.fullmatch(text)
+    if is_long and not _LONG_NUMBER.fullmatch(text):
         return None
     value = float(text)
-    return int(value) if value.is_integer() else value
+    if is_long and number_text(value) != text:  # it has more digits than we could keep
+        return None
+    return _of_number(value, whole=False)
+
+
+def number_text(value: float) -> str:
+    """As people write it, without an exponent; `read_number` gives the same number back."""
+    return format(Decimal(repr(value)), "f")
 
 
 def _integer(text: str) -> int | None:

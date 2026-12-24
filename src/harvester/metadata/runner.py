@@ -159,8 +159,9 @@ class MetadataRunner:
         """The one after the last one, so that a large source does not hold up the others."""
         query = select(func.min(Record.source_id)).select_from(RecordMetadata).join(Record)
         now = time.monotonic()
-        self._aside = {one: until for one, until in self._aside.items() if until > now}
-        query = query.where(RecordMetadata.state == "due", Record.source_id.not_in(self._aside))
+        # A copy, since `recompute` takes one out in another thread.
+        aside = [one for one, until in self._aside.copy().items() if until > now]
+        query = query.where(RecordMetadata.state == "due", Record.source_id.not_in(aside))
         found = session.scalar(query.where(Record.source_id > self._last_source))
         return found or session.scalar(query)
 

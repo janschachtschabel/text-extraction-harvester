@@ -25,7 +25,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   origin or by the value of a field.
 - A changed set or source changes no result by itself: the results say so and compute again when you
   ask for it.
-- The files have the metadata with their origins, as words or as identifiers. A file waits until the
+- A place on the page that you name for a field counts before what the page says itself.
+- Two who change the metadata of a source at the same time hear of each other before one replaces
+  what the other has saved.
+- The files have the metadata with their origins, as words or as identifiers. The table calls its
+  columns like the fields, or by technical names for other programs. A file waits until the
   metadata are computed, at most 10 minutes, and says so.
 - A [guide](docs/user-guide/en/metadata.md) to the metadata, in English and German.
 

@@ -20,7 +20,7 @@ from weakref import WeakValueDictionary
 import structlog
 from openpyxl.utils import get_column_letter
 from pydantic import Field
-from sqlalchemy import ColumnElement, delete, exists, func, select
+from sqlalchemy import delete, exists, func, select
 from sqlalchemy.orm import Session
 
 from harvester.db import Database
@@ -49,10 +49,12 @@ from harvester.metadata.errors import (
     VocabularyNotFoundError,
 )
 from harvester.metadata.models import (
+    DEFAULT_SET,
     MetadataSet,
     MetadataSetVersion,
     RecordMetadata,
     VocabularyRow,
+    is_set_of,
 )
 from harvester.metadata.vocabulary import (
     MAX_ENTRIES,
@@ -67,7 +69,6 @@ from harvester.sources.files import Table, read_table
 from harvester.sources.models import Source
 
 MAX_FILE: Final = 5_000_000
-DEFAULT_SET: Final = "page_data"  # the template of the sources that have chosen none
 TEMPLATES: Final = (DEFAULT_SET, "wlo_base", "wlo_full")
 PACKAGE_PREFIX: Final = "wlo:"  # of the keys of the package's vocabularies
 # Another number makes all records out of date, for a release that computes in another way.
@@ -586,13 +587,6 @@ def _package() -> tuple[dict[str, tuple[str, dict[str, Any]]], dict[str, Vocabul
 
 
 # Rows
-
-
-def is_set_of(source: Source) -> ColumnElement[bool]:
-    """The condition for the set that a source uses."""
-    if source.metadata_set_id is None:
-        return MetadataSet.builtin_key == DEFAULT_SET
-    return MetadataSet.id == source.metadata_set_id
 
 
 def _set(session: Session, set_id: int) -> MetadataSet:
