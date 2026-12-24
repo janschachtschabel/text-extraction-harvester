@@ -9,7 +9,7 @@ from starlette.responses import Response
 
 from harvester.accounts import passwords
 from harvester.accounts.errors import AccountError, SetupClosedError
-from harvester.ui.forms import Form, Problem, SentForm, explain, missing
+from harvester.ui.forms import Form, Problem, SentForm, explain, missing, not_repeated
 from harvester.ui.i18n import known_language, translate
 from harvester.ui.security import local_or_start
 from harvester.ui.session import (
@@ -59,7 +59,9 @@ def setup_page(request: Request) -> Response:
 def setup(request: Request, form: SentForm) -> Response:
     accounts = accounts_of(request)
     if accounts.setup_state() == "open":
-        problem = missing(request, form, "name", "password")
+        problem = missing(request, form, "name", "password") or not_repeated(
+            request, form, "password"
+        )
         if problem is not None:
             return _setup_page(request, form, problem)
     try:
@@ -108,6 +110,8 @@ def login(request: Request, form: SentForm) -> Response:
         )
     except AccountError as error:
         return _login_page(request, form, explain(request, error))
+    if replaced := request.cookies.get(SESSION_COOKIE):
+        accounts_of(request).log_out(replaced)  # the new cookie takes its place
     response = see_other(local_or_start(form["next"]))
     start_session(request, response, token)
     return response

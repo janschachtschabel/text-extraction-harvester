@@ -50,6 +50,8 @@ def page_path(request: Request) -> str:
     """The page to come back to: the path itself, or for a form the page it belongs to
     (``/users`` for ``/users/3/role``)."""
     path: str = request.scope["path"]
+    if not path.startswith("/"):  # "OPTIONS *", or a request line with a whole URL
+        return "/"
     if request.method != "GET":
         path = "/" + path.split("/")[1]
     return quote(path)

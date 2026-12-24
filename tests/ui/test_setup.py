@@ -8,6 +8,8 @@ from conftest import Clock
 from harvester.accounts.service import AccountService
 from ui.conftest import PASSWORD, MakeApp, browse, error_at, text_of
 
+RIGHT = {"name": "Anna", "password": PASSWORD, "password_repeat": PASSWORD}
+
 
 def test_every_page_leads_to_the_open_setup(visitor: TestClient) -> None:
     for path in ("/", "/login", "/account", "/users"):
@@ -19,7 +21,7 @@ def test_every_page_leads_to_the_open_setup(visitor: TestClient) -> None:
 
 
 def test_the_first_visitor_becomes_admin(visitor: TestClient, accounts: AccountService) -> None:
-    answer = visitor.post("/setup", data={"name": " Anna ", "password": PASSWORD})
+    answer = visitor.post("/setup", data={**RIGHT, "name": " Anna "})
 
     assert (answer.status_code, answer.headers["location"]) == (303, "/")
     assert "Hello Anna" in text_of(visitor.get("/").text)
@@ -31,7 +33,7 @@ def test_the_second_visitor_learns_that_the_setup_is_closed(
 ) -> None:
     late = browse(app)
 
-    answer = late.post("/setup", data={"name": "Eve", "password": PASSWORD})
+    answer = late.post("/setup", data={**RIGHT, "name": "Eve"})
 
     assert answer.status_code == 409
     assert "setup is closed" in text_of(answer.text)
@@ -51,7 +53,7 @@ def test_an_expired_setup_is_explained(
     page = text_of(client.get("/login").text)
     assert "Restart the container" in page
     assert "45 minutes" in page
-    answer = client.post("/setup", data={"name": "Anna", "password": PASSWORD})
+    answer = client.post("/setup", data=RIGHT)
     assert answer.status_code == 409
     assert "Restart the container" in text_of(answer.text)
     assert accounts.list_users() == []
@@ -60,12 +62,26 @@ def test_an_expired_setup_is_explained(
 @pytest.mark.parametrize(
     ("data", "field", "message"),
     [
-        ({"name": "An na", "password": PASSWORD}, "name", "letters"),
-        ({"name": "<script>alert(1)</script>", "password": PASSWORD}, "name", "letters"),
+        ({**RIGHT, "name": "An na"}, "name", "letters"),
+        ({**RIGHT, "name": "<script>alert(1)</script>"}, "name", "letters"),
         ({"password": PASSWORD}, "name", "Enter a name"),
-        ({"name": "Anna", "password": "short"}, "password", "10 to 256"),
+        (
+            {"name": "Anna", "password": "short", "password_repeat": "short"},
+            "password",
+            "10 to 256",
+        ),
+        ({"name": "Anna", "password": PASSWORD}, "password_repeat", "not the same"),
+        (
+            {"name": "Anna", "password": PASSWORD, "password_repeat": PASSWORD + " "},
+            "password_repeat",
+            "not the same",
+        ),
         ({"name": "Anna"}, "password", "Enter a password"),
-        ({"name": "Anna", "password": "x" * 257}, "password", "10 to 256"),
+        (
+            {"name": "Anna", "password": "x" * 257, "password_repeat": "x" * 257},
+            "password",
+            "10 to 256",
+        ),
     ],
 )
 def test_a_mistake_is_shown_at_its_field(
@@ -94,12 +110,12 @@ def test_the_setup_code(make_app: MakeApp) -> None:
     assert 'name="code"' in client.get("/setup").text
 
     for code in ({}, {"code": "guess"}):
-        answer = client.post("/setup", data={"name": "Anna", "password": PASSWORD, **code})
+        answer = client.post("/setup", data={**RIGHT, **code})
         assert answer.status_code == 422
         assert "setup code" in error_at(answer.text, "code")
     for _ in range(9):
-        client.post("/setup", data={"name": "Anna", "password": PASSWORD, "code": "guess"})
-    right = {"name": "Anna", "password": PASSWORD, "code": "open sesame"}
+        client.post("/setup", data={**RIGHT, "code": "guess"})
+    right = {**RIGHT, "code": "open sesame"}
     answer = client.post("/setup", data=right)
     assert answer.status_code == 429
     assert answer.headers["retry-after"] == "900"

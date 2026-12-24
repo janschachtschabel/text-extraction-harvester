@@ -69,6 +69,11 @@ def test_every_key_in_use_exists_and_every_key_is_in_use() -> None:
     assert {key for key in known - keys if not key.startswith(tuple(prefixes))} == set()
 
 
+def test_the_last_admin_is_named_as_such() -> None:
+    assert "last active admin" in translate("en", "problem.last_admin")
+    assert "letzte aktive Admin" in translate("de", "problem.last_admin")
+
+
 def test_translate() -> None:
     assert translate("de", "greeting.hello", name="<Anna> {name}") == "Hallo <Anna> {name}!"
     assert translate("en", "no.such_key") == "no.such_key"

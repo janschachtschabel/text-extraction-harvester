@@ -7,7 +7,7 @@ from starlette.responses import Response
 
 from harvester.accounts import passwords
 from harvester.accounts.errors import AccountError, LoginFailedError
-from harvester.ui.forms import Problem, SentForm, explain, missing
+from harvester.ui.forms import Problem, SentForm, explain, missing, not_repeated
 from harvester.ui.i18n import known_language, translate
 from harvester.ui.security import local_or_start
 from harvester.ui.session import (
@@ -41,7 +41,9 @@ def account(request: Request, _user: CurrentUser) -> Response:
 @router.post("/account/password")
 def change_password(request: Request, user: CurrentUser, form: SentForm) -> Response:
     """A new password ends every session of the user, so this browser gets a new one."""
-    problem = missing(request, form, "current_password", "new_password")
+    problem = missing(request, form, "current_password", "new_password") or not_repeated(
+        request, form, "new_password"
+    )
     if problem is not None:
         return _account_page(request, problem)
     try:

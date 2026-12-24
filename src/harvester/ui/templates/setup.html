@@ -10,6 +10,7 @@
   <form method="post" action="/setup">
     {{ field("name", t("field.name"), problem, value=name, autocomplete="username", hint=t("hint.name")) }}
     {{ field("password", t("field.password"), problem, type="password", autocomplete="new-password", hint=t("hint.password", min=min_length)) }}
+    {{ field("password_repeat", t("field.password_repeat"), problem, type="password", autocomplete="new-password") }}
     {% if code_required %}
     {{ field("code", t("setup.code"), problem, type="password", hint=t("setup.code_hint")) }}
     {% endif %}

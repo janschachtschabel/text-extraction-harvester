@@ -70,6 +70,21 @@ def test_the_cookie_lasts_as_long_as_the_session(make_app: MakeApp, anna: TestCl
     assert f"Max-Age={3 * 86400}" in answer.headers["set-cookie"]
 
 
+def test_a_login_ends_the_session_this_browser_had(
+    app: FastAPI, anna: TestClient, accounts: AccountService
+) -> None:
+    client = browse(app, token=accounts.log_in("Anna", PASSWORD, "here"))
+    old = client.cookies["harvester_session"]
+
+    assert client.post("/login", data={**RIGHT, "password": "wrong"}).status_code == 401
+    assert accounts.user_for(old)
+    assert client.post("/login", data=RIGHT).status_code == 303
+
+    assert accounts.user_for(old) is None
+    assert client.get("/").status_code == 200
+    assert anna.get("/").status_code == 200  # another browser stays logged in
+
+
 def test_a_failed_login_names_no_reason(app: FastAPI, anna: TestClient) -> None:
     client = browse(app)
     texts = set()
@@ -215,6 +230,7 @@ def test_a_new_user_must_choose_a_password_first(app: FastAPI, accounts: Account
     assert client.get("/static/ui.css").status_code == 200
     assert client.post("/account/language", data={"language": "de"}).status_code == 303
 
-    answer = client.post("/account/password", data={"current_password": start, "new_password": NEW})
+    own = {"current_password": start, "new_password": NEW, "password_repeat": NEW}
+    answer = client.post("/account/password", data=own)
     assert answer.headers["location"] == "/"
     assert client.get("/users").status_code == 200

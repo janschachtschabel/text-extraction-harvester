@@ -90,6 +90,26 @@ def _announces_too_much(headers: Headers) -> bool:
     return length.isdecimal() and int(length[:20]) > MAX_BODY_BYTES
 
 
+class HeadMiddleware:
+    """Pure ASGI middleware that answers HEAD as GET without the body, on every page: uptime
+    monitors ask that way, and FastAPI's routes know only the methods they name."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["method"] != "HEAD":
+            await self.app(scope, receive, send)
+            return
+
+        async def send_without_body(message: Message) -> None:
+            if message["type"] == "http.response.body":
+                message = {**message, "body": b""}
+            await send(message)
+
+        await self.app({**scope, "method": "GET"}, receive, send_without_body)
+
+
 type ErrorPage = Callable[[Request, int, str | None], Response]
 
 

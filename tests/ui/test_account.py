@@ -7,7 +7,7 @@ from starlette.testclient import TestClient
 from harvester.accounts.service import AccountService
 from ui.conftest import NEW, PASSWORD, browse, error_at, text_of
 
-RIGHT = {"current_password": PASSWORD, "new_password": NEW}
+RIGHT = {"current_password": PASSWORD, "new_password": NEW, "password_repeat": NEW}
 
 
 def test_a_new_password_ends_the_other_sessions(
@@ -32,9 +32,19 @@ def test_a_new_password_ends_the_other_sessions(
     [
         ({**RIGHT, "current_password": "wrong horse"}, "current_password", "not your current"),
         ({"new_password": NEW}, "current_password", "Enter"),
-        ({**RIGHT, "new_password": "short"}, "new_password", "10 to 256"),
+        (
+            {**RIGHT, "new_password": "short", "password_repeat": "short"},
+            "new_password",
+            "10 to 256",
+        ),
         ({"current_password": PASSWORD}, "new_password", "Enter"),
-        ({**RIGHT, "new_password": PASSWORD}, "new_password", "different"),
+        (
+            {**RIGHT, "new_password": PASSWORD, "password_repeat": PASSWORD},
+            "new_password",
+            "different",
+        ),
+        ({**RIGHT, "password_repeat": PASSWORD}, "password_repeat", "not the same"),
+        ({"current_password": PASSWORD, "new_password": NEW}, "password_repeat", "not the same"),
     ],
 )
 def test_a_mistake_is_shown_at_its_field(

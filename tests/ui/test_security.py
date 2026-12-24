@@ -4,10 +4,13 @@ import asyncio
 import json
 import re
 import sqlite3
-from typing import Any
+from collections.abc import Iterator
+from typing import Any, Final
 
 import pytest
 from fastapi import FastAPI
+from fastapi.dependencies.models import Dependant
+from fastapi.routing import APIRoute, iter_route_contexts
 from sqlalchemy.exc import OperationalError
 from starlette.testclient import TestClient
 
@@ -18,6 +21,7 @@ from harvester.db import Database
 from harvester.logging import configure_logging
 from harvester.settings import Settings
 from harvester.ui.security import is_local_path
+from harvester.ui.session import admin_user, current_user
 from ui.conftest import NEW, PASSWORD, MakeApp, browse, text_of
 
 CSP = (
@@ -132,10 +136,10 @@ LEFT = {"type": "http.disconnect"}
 
 
 def ask(
-    app: FastAPI, path: str, body: dict[str, Any], **headers: str
+    app: FastAPI, path: str, body: dict[str, Any], *, method: str = "POST", **headers: str
 ) -> tuple[list[dict[str, Any]], int]:
-    """POST below the level of a client: the messages of the answer, and how often the app asked
-    for a part of the body; it gets ``body`` each time."""
+    """A request below the level of a client: the messages of the answer, and how often the app
+    asked for a part of the body; it gets ``body`` each time."""
     sent: list[dict[str, Any]] = []
     asked = 0
 
@@ -150,7 +154,7 @@ def ask(
     scope = {
         "type": "http",
         "http_version": "1.1",
-        "method": "POST",
+        "method": method,
         "scheme": "http",
         "path": path,
         "raw_path": path.encode(),
@@ -246,6 +250,65 @@ def test_a_strange_body_is_a_form_error(
 # Pages for errors
 
 
+@pytest.mark.parametrize("method", ["OPTIONS", "GET", "POST"])
+@pytest.mark.parametrize("path", ["*", "", "users"])
+def test_a_path_without_a_slash(app: FastAPI, anna: TestClient, method: str, path: str) -> None:
+    """A server passes ``OPTIONS *`` on as it is."""
+    sent, _ = ask(app, path, {"type": "http.request"}, method=method, **OUR_FORM)
+
+    assert sent[0]["status"] in (404, 405)
+    headers = {name.decode(): value.decode() for name, value in sent[0]["headers"]}
+    assert headers["content-security-policy"] == CSP
+    assert b'name="next" value="/"' in sent[1]["body"]  # the language switch
+
+
+# Who may open what
+
+PUBLIC: Final = {"/setup", "/login", "/logout", "/language", "/static"}
+
+
+def _calls(dependant: Dependant) -> Iterator[object]:
+    for part in dependant.dependencies:
+        yield part.call
+        yield from _calls(part)
+
+
+def test_every_other_route_asks_who_you_are(app: FastAPI) -> None:
+    """A new route without ``CurrentUser`` or ``AdminUser`` fails here."""
+    seen = set()
+    for route in iter_route_contexts(app.routes):
+        seen.add(route.path)
+        if route.path not in PUBLIC:
+            assert isinstance(route.original_route, APIRoute), route.path
+            assert {current_user, admin_user} & set(_calls(route.dependant)), route.path
+    assert seen > PUBLIC
+
+
+# HEAD, as uptime monitors use it
+
+
+def test_head_is_get_without_a_body(app: FastAPI, anna: TestClient) -> None:
+    stranger = browse(app)
+    pages = {
+        str(route.path)
+        for route in iter_route_contexts(app.routes)
+        if "GET" in (route.methods or ())
+    }
+    assert len(pages) >= 5
+    for client in (anna, stranger):
+        for path in sorted(pages | {"/static/ui.css", "/nowhere", "/logout"}):
+            get, head = client.get(path), client.head(path)
+            assert (head.status_code, head.content) == (get.status_code, b""), path
+            assert dict(head.headers) == dict(get.headers), path
+
+
+def test_head_sends_no_body_itself(app: FastAPI, anna: TestClient) -> None:
+    sent, _ = ask(app, "/login", {"type": "http.request"}, method="HEAD", **OUR_FORM)
+
+    assert sent[0]["status"] == 200
+    assert [message["body"] for message in sent[1:]] == [b""]
+
+
 def test_unknown_paths_in_the_language_of_the_visitor(app: FastAPI, anna: TestClient) -> None:
     assert "Diese Seite gibt es nicht" in text_of(browse(app, language="de").get("/x").text)
     assert "This page does not exist" in text_of(browse(app).get("/x").text)
@@ -311,7 +374,7 @@ def test_a_failure_is_logged_with_its_trace(
         (
             "/account/password",
             "change_password",
-            {"current_password": PASSWORD, "new_password": NEW},
+            {"current_password": PASSWORD, "new_password": NEW, "password_repeat": NEW},
         ),
         ("/users", "create_user", {"name": "Ben", "role": "user"}),
         ("/users/1/reset-password", "reset_password", {}),
@@ -367,16 +430,24 @@ def test_no_secret_is_logged(
     app = create_public_app(settings, database)
     client = browse(app)
     tokens: set[str] = set()
+    new = {"name": "Anna", "password": PASSWORD, "password_repeat": PASSWORD}
 
     def post(path: str, status: int, **data: str) -> None:
         assert client.post(path, data=data).status_code == status
         tokens.add(client.cookies.get("harvester_session") or "none")
 
-    post("/setup", 422, name="Anna", password=PASSWORD, code="wrong guess")
-    post("/setup", 303, name="Anna", password=PASSWORD, code="open sesame")
+    post("/setup", 422, name="Anna", password=PASSWORD, password_repeat="my typo")  # noqa: S106
+    post("/setup", 422, **new, code="wrong guess")
+    post("/setup", 303, **new, code="open sesame")
     created = client.post("/users", data={"name": "Ben", "role": "user"}).text
     start = re.search(r"\b\w{4}-\w{4}-\w{4}-\w{4}\b", created)
-    post("/account/password", 303, current_password=PASSWORD, new_password=NEW)
+    post(
+        "/account/password",
+        303,
+        current_password=PASSWORD,
+        new_password=NEW,
+        password_repeat=NEW,
+    )
     post("/logout", 303)
     post("/login", 401, name="Anna", password="my mistake")  # noqa: S106
     post("/login", 303, name="Anna", password=NEW)
@@ -385,7 +456,16 @@ def test_no_secret_is_logged(
     assert start
     assert len(tokens) >= 4
     assert out.count('"request"') >= 7
-    for secret in (PASSWORD, NEW, "open sesame", "wrong guess", "my mistake", start[0], "$argon2"):
+    for secret in (
+        PASSWORD,
+        NEW,
+        "open sesame",
+        "wrong guess",
+        "my mistake",
+        "my typo",
+        start[0],
+        "$argon2",
+    ):
         assert secret not in out
         assert secret.replace(" ", "+") not in out
     assert not any(token in out for token in tokens - {"none"})
@@ -393,8 +473,9 @@ def test_no_secret_is_logged(
 
 def test_the_setup_code_is_never_shown(make_app: MakeApp) -> None:
     client = browse(make_app(setup_code="open sesame"))
+    data = {"name": "Anna", "password": PASSWORD, "password_repeat": PASSWORD, "code": "my guess"}
 
-    answer = client.post("/setup", data={"name": "Anna", "password": PASSWORD, "code": "my guess"})
+    answer = client.post("/setup", data=data)
 
     for secret in ("open sesame", "my guess", PASSWORD):
         assert secret not in answer.text

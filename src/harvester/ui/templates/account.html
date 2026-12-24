@@ -14,6 +14,7 @@
     <input type="text" name="username" value="{{ user.name }}" autocomplete="username" hidden>
     {{ field("current_password", t("account.start_password") if user.must_change_password else t("account.current_password"), problem, type="password", autocomplete="current-password") }}
     {{ field("new_password", t("account.new_password"), problem, type="password", autocomplete="new-password", hint=t("hint.password", min=min_length)) }}
+    {{ field("password_repeat", t("field.password_repeat"), problem, type="password", autocomplete="new-password") }}
     {% if not user.must_change_password %}<p class="hint">{{ t("account.password_effect") }}</p>{% endif %}
     <button>{{ t("account.password_submit") }}</button>
   </form>

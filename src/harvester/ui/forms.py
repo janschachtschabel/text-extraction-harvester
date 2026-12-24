@@ -82,6 +82,15 @@ def missing(request: Request, form: Form, *names: str) -> Problem | None:
     return None
 
 
+def not_repeated(request: Request, form: Form, name: str) -> Problem | None:
+    """A problem at ``password_repeat`` unless it equals the new password in the field ``name``:
+    a typo there would lock the user out."""
+    if form["password_repeat"] == form[name]:
+        return None
+    text = translate(language_of(request), "problem.password_repeat")
+    return Problem(422, text, "password_repeat")
+
+
 def incomplete(request: Request) -> Problem:
     """A form that our own pages do not send."""
     return Problem(422, translate(language_of(request), "error.422.text"))
@@ -99,9 +108,8 @@ _ANSWERS: Final[Mapping[type[AccountError], tuple[int, str | None, str]]] = {
 
 
 def explain(request: Request, error: AccountError, *, rule_field: str = "password") -> Problem:
-    """What to tell the visitor about ``error``; ``rule_field`` is the input of the new password.
-    An error that no form can cause is raised
-    again."""
+    """What to tell the visitor about ``error``; ``rule_field`` is the input of the new
+    password. An error that no form can cause is raised again."""
     language = language_of(request)
     if isinstance(error, TooManyAttemptsError):
         minutes = math.ceil(error.retry_after / 60)

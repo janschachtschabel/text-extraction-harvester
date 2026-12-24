@@ -7,7 +7,7 @@ from starlette.staticfiles import StaticFiles
 
 from harvester.ui import routes_account, routes_public, routes_users
 from harvester.ui.errors import add_error_pages, error_page
-from harvester.ui.security import SecurityMiddleware
+from harvester.ui.security import HeadMiddleware, SecurityMiddleware
 
 
 def add_ui(app: FastAPI) -> None:
@@ -17,3 +17,4 @@ def add_ui(app: FastAPI) -> None:
     app.mount("/static", StaticFiles(directory=Path(__file__).parent / "static"))
     add_error_pages(app)
     app.add_middleware(SecurityMiddleware, error_page=error_page)
+    app.add_middleware(HeadMiddleware)  # around the pages, their errors and the static files
