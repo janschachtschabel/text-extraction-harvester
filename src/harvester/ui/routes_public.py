@@ -10,7 +10,6 @@ from starlette.responses import Response
 
 from harvester.accounts import passwords
 from harvester.accounts.errors import AccountError, SetupClosedError
-from harvester.queue.store import RunState
 from harvester.ui.forms import Form, Problem, SentForm, explain, missing, not_repeated
 from harvester.ui.i18n import known_language, translate
 from harvester.ui.llm_words import open_jobs
@@ -31,11 +30,12 @@ from harvester.ui.session import (
     visitor,
 )
 from harvester.ui.source_page import sources_of
+from harvester.ui.start_page import start_values
 from harvester.ui.templating import render
 
 router = APIRouter()
 
-_RUNNING: Final[tuple[RunState, ...]] = ("active",)
+_DOWN: Final = ("faulty", "unreachable")  # workers that somebody has to look at
 
 
 @router.get("/")
@@ -43,17 +43,16 @@ def start(request: Request, user: CurrentUser) -> Response:
     is_admin = user.role == "admin"
     summary = worker_summary(request)
     sources = {one.source.id: one.source.name for one in sources_of(request).list_sources()}
-    running = queue_of(request).runs(states=_RUNNING, limit=1000)
+    jobs = open_jobs(request, sources)
     return render(
         request,
         "start.html",
         user_count=len(accounts_of(request).list_users()) if is_admin else 0,
         has_worker=bool(summary),
-        workers=summary if is_admin else [],
-        running=len(running),
+        workers_down=sum(count for state, count in summary if state in _DOWN) if is_admin else 0,
+        open_jobs=jobs,
         failed=queue_of(request).failed_pages(),
-        source_count=len(sources),
-        open_jobs=open_jobs(request, sources),
+        **start_values(request, jobs),
     )
 
 

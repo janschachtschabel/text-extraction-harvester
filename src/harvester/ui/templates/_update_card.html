@@ -1,0 +1,28 @@
+{#- One update with its figures and its steps. -#}
+{% macro update_card(one, is_latest=true) %}
+{% set report, view = one.report, one.report.update %}
+{% set name = "update-" ~ view.id %}
+{% set pills = {"done": "pill-good", "failed": "pill-off", "cancelled": ""} %}
+<article class="card" id="{{ name }}" aria-labelledby="{{ name }}-title"{% if view.state == "done" %} data-finished="{{ t('update.finished_news') }}"{% endif %}>
+  <div class="card-head">
+    <h2 id="{{ name }}-title">{{ t("update.title") if is_latest else t("update.title_earlier") }}</h2>
+    <p class="state"><span class="pill {{ pills[view.state] | default('pill-good') }}">{{ t("update_state." ~ view.state) }}</span> {{ at(view.finished_at or view.created_at) }} · {{ t("update_trigger." ~ view.trigger) }}</p>
+  </div>
+  {% if view.waits %}<p class="notice">{{ t("update_waits." ~ view.waits) }}</p>{% endif %}
+  {% if report.trouble %}<p class="notice notice-error"><strong>{{ report.trouble }}</strong> {{ report.advice }} {{ t("update.nothing_lost") }}</p>{% endif %}
+  {% if report.ai %}<p class="notice notice-warn">{{ t("llm_line.paused") }} {{ report.ai }} <a id="{{ name }}-ai" href="/sources/{{ view.source_id }}/runs#ai">{{ t("llm_line.to_job") }}</a></p>{% endif %}
+  {% if report.parts or view.figures.unchanged %}
+  <dl class="figures">
+    {% for part in report.parts %}
+    <div><dt>{{ t("figure_name." ~ part.name) }}</dt><dd><a id="{{ name }}-{{ part.name }}" href="{{ part.link }}" aria-label="{{ part.text }}">{{ num(part.number) }}</a></dd></div>
+    {% endfor %}
+    {% if view.figures.unchanged %}<div><dt>{{ t("figure_name.unchanged") }}</dt><dd>{{ num(view.figures.unchanged) }}</dd></div>{% endif %}
+  </dl>
+  {% elif view.state == "done" %}<p>{{ t("update.nothing_new") }}</p>{% endif %}
+  <dl class="facts">
+    {% for step in one.steps %}
+    <div><dt>{{ t("update_step." ~ step.key) }}</dt><dd>{{ step.text }}{% if step.link %} <a id="{{ name }}-{{ step.key }}" href="{{ step.link }}">{{ t("update.details") }}</a>{% endif %}</dd></div>
+    {% endfor %}
+  </dl>
+</article>
+{% endmacro %}

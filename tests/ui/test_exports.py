@@ -141,3 +141,38 @@ def test_downloads_need_a_login(app: FastAPI, ben: TestClient, school: int) -> N
         answer = browse(app).get(path)
         assert answer.status_code == 303
         assert answer.headers["location"].startswith("/login")
+
+
+def test_only_what_has_changed(
+    app: FastAPI, ben: TestClient, exports: ExportService, school: int, clock: Clock
+) -> None:
+    path, results = f"/sources/{school}/files", f"/sources/{school}/results"
+    order = {"format": "json", "only": "all", "gone": "on"}
+    assert 'value="last"' not in ben.get(results).text  # there is none yet
+    for form, text in (
+        ({"changes": "last"}, "files.no_last"),
+        ({"changes": "day", "since": ""}, "files.no_day"),
+        ({"changes": "day", "since": "soon"}, "files.no_day"),
+    ):
+        answer = ben.post(path, data=order | form)
+        assert answer.status_code == 422
+        assert CATALOGUES["en"][text] in text_of(answer.text)
+    assert exports.list_exports() == []
+
+    day = f"{clock():%Y-%m-%d}"
+    ben.post(path, data=order | {"changes": "day", "since": day})
+    compute(app)
+    exports.start()
+    until(lambda: exports.list_exports()[0].state == "ready")
+    (file,) = exports.list_exports()
+    assert file.options.since == f"{day}T00:00:00+01:00"
+    assert file.options.gone
+    page = ben.get(results).text
+    assert "only changes since" in text_of(page)
+    assert 'value="last"' in page  # the next file goes on where this one ended
+
+    ben.post(path, data=order | {"changes": "last"})
+    last = max(exports.list_exports(), key=lambda one: one.id)
+    assert file.finished_at
+    assert last.options.since
+    assert day < last.options.since <= file.finished_at.isoformat()

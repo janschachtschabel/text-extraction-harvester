@@ -1,7 +1,8 @@
 """What was read of a source: the list, a page with its text, and the files to download."""
 
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime, time
 from typing import Any, Final, Literal, get_args
 from urllib.parse import quote, urlencode
 
@@ -11,6 +12,7 @@ from starlette.responses import FileResponse, Response
 
 from harvester.exports.service import ExportFormat, ExportNotFoundError, ExportService, ExportView
 from harvester.exports.writers import ExportOptions
+from harvester.feeds.service import FeedService, read_since
 from harvester.metadata.definition import ORIGINS, FieldDef, SetDefinition
 from harvester.metadata.engine import Value, ValueOrigin, role_of
 from harvester.metadata.errors import MetadataValueError
@@ -27,28 +29,40 @@ from harvester.records.service import (
 )
 from harvester.sources.service import SourceView
 from harvester.ui.forms import (
+    Form,
     Problem,
     RowId,
     SecondId,
     SentForm,
     incomplete,
+    whole_number,
 )
+from harvester.ui.history import history_of
 from harvester.ui.i18n import translate
 from harvester.ui.lists import Place, other_rows, pager_of, place_of
 from harvester.ui.llm_words import line_values
 from harvester.ui.metadata_words import metadata_of
 from harvester.ui.record_metadata import evidence_in, record_ai, shown_metadata, value_texts
 from harvester.ui.routes_previews import preview_values, previews_of
-from harvester.ui.session import CurrentUser, base_url, for_live_part, language_of, see_other
+from harvester.ui.session import (
+    CurrentUser,
+    base_url,
+    for_live_part,
+    language_of,
+    see_other,
+    settings_of,
+)
 from harvester.ui.source_page import (
     head_values,
     metadata_news,
     records_of,
     source_page,
     sources_of,
+    updates_of,
 )
-from harvester.ui.templating import address_of, render
+from harvester.ui.templating import address_of, day_text, render
 from harvester.ui.value_inputs import problem_text, raw_of
+from harvester.updates.service import UpdateNotFoundError, UpdateView
 
 router = APIRouter()
 
@@ -69,6 +83,11 @@ _ASK_NOTES: Final = frozenset({"answered", "full", "no_profile", "llm_off"})
 
 def exports_of(request: Request) -> ExportService:
     service: ExportService = request.app.state.exports
+    return service
+
+
+def feeds_of(request: Request) -> FeedService:
+    service: FeedService = request.app.state.feeds
     return service
 
 
@@ -106,6 +125,8 @@ class Query:
     columns: Sequence[str] = ()  # the keys of fields
     field: str = ""  # with ``value``, as they were entered: `RecordFilter.field_value`
     value: str = ""
+    update: UpdateView | None = None  # of which only the figures are wanted: `RecordFilter.run_id`
+    since: str = ""  # a day
 
     @property
     def is_filtered(self) -> bool:
@@ -116,7 +137,7 @@ class Query:
         some = self.filter
         values = (
             *(some.text, some.status, some.state, some.missing, some.origin, some.field_value),
-            some.llm,
+            *(some.llm, some.changed_since, some.run_id),
         )
         return sum(value is not None for value in values)
 
@@ -126,6 +147,7 @@ class Query:
             **{"missing": self.filter.missing, "origin": self.filter.origin},
             "ai": self.filter.llm,
             **{"field": self.value and self.field, "value": self.value},
+            **{"since": self.since, "update": self.update and self.update.id},
             "column": self.columns,
             "page": page if page > 1 else None,
         }
@@ -144,6 +166,8 @@ def _query(request: Request, source_id: int, fields: Mapping[str, FieldDef]) -> 
         entry = Matcher(vocabulary).match(value)
         wanted = (field, entry.value if entry else value)
     missing = values.get("missing", "")
+    since = _day_begins(request, values.get("since", ""))
+    update = _update_in(request, source_id, values.get("update", ""))
     return Query(
         source_id,
         RecordFilter(
@@ -154,12 +178,36 @@ def _query(request: Request, source_id: int, fields: Mapping[str, FieldDef]) -> 
             origin=next((one for one in VALUE_ORIGINS if one == values.get("origin")), None),
             field_value=wanted,
             llm=next((one for one in LLM_STATES if one == values.get("ai")), None),
+            changed_since=since,
+            run_id=update.run_id if update else None,
         ),
         place_of(request, values),
         [one for one in dict.fromkeys(columns) if one in fields][:_MOST_COLUMNS],
         field if field in fields and fields[field].vocabulary else "",
         value if wanted else "",
+        update,
+        values["since"] if since else "",
     )
+
+
+def _day_begins(request: Request, text: str) -> datetime | None:
+    """The moment at which the day begins in the time zone of the settings."""
+    try:
+        day = date.fromisoformat(text)
+        return datetime.combine(day, time(), settings_of(request).zone).astimezone(UTC)
+    except (ValueError, OverflowError):  # no day, or at the end of all of them
+        return None
+
+
+def _update_in(request: Request, source_id: int, text: str) -> UpdateView | None:
+    """An update of this source that has read pages."""
+    if (number := whole_number(text)) is None:
+        return None
+    try:
+        view = updates_of(request).get(number)
+    except UpdateNotFoundError:
+        return None
+    return view if view.source_id == source_id and view.run_id is not None else None
 
 
 def _vocabulary_of(request: Request, field: FieldDef) -> Vocabulary:
@@ -252,14 +300,21 @@ def _record_values(
 
 
 def _file_values(request: Request, source_id: int) -> dict[str, Any]:
-    files: list[ExportView] = exports_of(request).list_exports(source_id)
+    service = exports_of(request)
+    files: list[ExportView] = service.list_exports(source_id)
     pending = any(one.state in ("waiting", "running") for one in files)
     return {
         "files": files,
         "pending": pending,
         "computing": pending and records_of(request).counts(source_id).due > 0,
         "source_id": source_id,
+        "last_file": day_text(request, last) if (last := service.last_ready(source_id)) else None,
+        "since": {one.id: _since_text(request, one.options.since) for one in files},
     }
+
+
+def _since_text(request: Request, since: str | None) -> str | None:
+    return day_text(request, datetime.fromisoformat(since)) if since else None
 
 
 def _results_page(request: Request, source_id: int, problem: Problem | None = None) -> Response:
@@ -287,6 +342,7 @@ def _results_page(request: Request, source_id: int, problem: Problem | None = No
         ],
         "values": _choices(request, fields[query.field]) if query.field else [],
         "news": metadata_news(request, source_id),
+        "feed_count": len(feeds_of(request).list(source_id)),
         "return_to": values["query"].path(page=values["records"].page),
     }
     response = source_page(request, "source_results.html", values, problem)
@@ -362,18 +418,24 @@ def _record_page(
         "edit": edit,
         "path": f"/sources/{record.source_id}/results/{record.id}",
     }
+    place = place_of(request, request.query_params)
     if for_live_part(request):
         return render(request, "_record_metadata.html", **values)
     values |= {
         "content": evidence.parts,
         "cut": len(record.content) > _MOST_SHOWN,
+        "history": history_of(request, record, place),
+        "history_open": "page" in request.query_params,
     }
     return render(request, "record.html", problem=problem, **values)
 
 
 @router.get("/sources/{source_id}/results/{record_id}")
 def result(request: Request, _user: CurrentUser, source_id: RowId, record_id: SecondId) -> Response:
-    record = _record(request, source_id, record_id)
+    record, place = _record(request, source_id, record_id), place_of(request, request.query_params)
+    path = f"/sources/{source_id}/results/{record_id}?page={place.page}"
+    if elsewhere := other_rows(request, place, path):
+        return elsewhere
     return _record_page(request, record, request.query_params.get("edit"))
 
 
@@ -423,24 +485,48 @@ def files(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
     return render(request, "_files.html", **_file_values(request, source_id))
 
 
+def options_of(request: Request, form: Form, format: ExportFormat) -> ExportOptions:
+    """What `_file_options.html` asks for."""
+    language = language_of(request)
+    return ExportOptions(
+        content=form["content"] == "on",
+        separator="," if form["separator"] == "," and format == "csv" else ";",
+        only="all" if form["only"] == "all" else "selected",
+        gone=form["gone"] == "on",
+        vocabulary="values" if form["vocabulary"] == "values" else "labels",
+        language=language,
+        origins=form["origins"] == "on",
+        evidence=form["evidence"] == "on",
+        headings="keys" if form["headings"] == "keys" else "names",
+        origin_word=translate(language, "files.origin_word"),
+        evidence_word=translate(language, "files.evidence_word"),
+        base_url=base_url(request),
+    )
+
+
+def _since(request: Request, source_id: int, form: Form) -> str | Problem | None:
+    """The moment from which on changes are wanted, if the form asks for these alone."""
+    language, moment = language_of(request), None
+    if form["changes"] == "last":
+        moment = exports_of(request).last_ready(source_id)
+        if moment is None:  # it was deleted since the page was opened
+            return Problem(422, translate(language, "files.no_last"))
+    elif form["changes"] == "day":
+        moment = read_since(form["since"], settings_of(request).zone)
+        if moment is None:
+            return Problem(422, translate(language, "files.no_day"))
+    return moment.isoformat() if moment else None
+
+
 @router.post("/sources/{source_id}/files")
 def order_file(request: Request, user: CurrentUser, source_id: RowId, form: SentForm) -> Response:
     format_ = next((one for one in FORMATS if one == form["format"]), None)
     if format_ is None:
         return _results_page(request, source_id, incomplete(request))
-    options = ExportOptions(
-        content=form["content"] == "on",
-        separator="," if form["separator"] == "," and format_ == "csv" else ";",
-        only="all" if form["only"] == "all" else "selected",
-        vocabulary="values" if form["vocabulary"] == "values" else "labels",
-        language=language_of(request),
-        origins=form["origins"] == "on",
-        evidence=form["evidence"] == "on",
-        headings="keys" if form["headings"] == "keys" else "names",
-        origin_word=translate(language_of(request), "files.origin_word"),
-        evidence_word=translate(language_of(request), "files.evidence_word"),
-        base_url=base_url(request),
-    )
+    since = _since(request, source_id, form)
+    if isinstance(since, Problem):
+        return _results_page(request, source_id, since)
+    options = replace(options_of(request, form, format_), since=since)
     exports_of(request).begin(source_id, format_, options, user.id)
     return see_other(f"/sources/{source_id}/results#files")
 

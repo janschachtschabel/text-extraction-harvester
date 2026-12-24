@@ -1,4 +1,5 @@
-"""Finds the pages of websites: a site structure at a worker, then the overview pages.
+"""Finds the pages of websites: a site structure at a worker, then the overview pages. And the
+hits of search orders: one question per term and page of results.
 
     service = DiscoveryService(database, sources, dispatcher)
     service.start()                 # in the event loop of the dispatcher, after it
@@ -18,7 +19,7 @@ import asyncio
 import contextlib
 from collections.abc import Awaitable, Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from functools import partial
 from itertools import takewhile
@@ -26,7 +27,7 @@ from typing import Any, Final, Literal, cast
 
 import structlog
 from sqlalchemy import exists, func, select, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from harvester.db import Database, utcnow
 from harvester.queue.dispatcher import Dispatcher, Needs, NoWorkerError
@@ -34,7 +35,9 @@ from harvester.queue.jobs import STALLED
 from harvester.queue.store import WaitReason
 from harvester.queue.timing import Alarm, Clock, Sleep
 from harvester.sources.errors import SourceBusyError, SourceNotFoundError
+from harvester.sources.hits import Hits, range_of
 from harvester.sources.models import Discovery, Page, Source
+from harvester.sources.search import MOST_PAGES, SearchOrder
 from harvester.sources.service import FoundPage, SourceService, prepare
 from harvester.sources.site import Collector, crawl_start
 from harvester.workers.client import (
@@ -43,14 +46,18 @@ from harvester.workers.client import (
     Mode,
     PageResult,
     Scope,
+    SearchData,
+    SearchHit,
+    SearchResult,
     SiteOptions,
     WorkerClient,
+    search_payload,
 )
 from harvester.workers.errors import WorkerError
 from harvester.workers.service import WorkerView
 
 type DiscoveryState = Literal["waiting", "running", "finished", "failed", "cancelled"]
-type DiscoveryStage = Literal["site", "overview"]
+type DiscoveryStage = Literal["site", "overview", "search"]
 # Why a discovery waits. The last one: the workers that could do it are busy with others.
 type DiscoveryWait = WaitReason | Literal["other_discovery"]
 
@@ -59,8 +66,15 @@ LOWERED_PAGES: Final = 1000  # what every worker allows, unless its operator has
 LOWERED_DEPTH: Final = 5
 WORKER_LOST: Final = "worker_lost"
 PAGE_LIMIT: Final = "page_limit_reached"  # the source has as many pages as it may have
-_ATTEMPTS: Final = 2  # to get a job to its end, and to read an overview page
+LIMITS_LOWERED: Final = "limits_lowered"  # to what the worker allows
+FEW_FOUND: Final = "few_pages_found"  # of those that were known
+TERM_FAILED: Final = "term_failed"  # one term of a search order has brought no answer
+ENGINES_FAILED: Final = "engines_failed"  # some hits may be missing
+MORE_HITS: Final = "most_new_reached"
+BETWEEN_SEARCHES: Final = timedelta(seconds=2)  # all orders together: workers ask search engines
+_ATTEMPTS: Final = 2  # to get a job to its end, to read an overview page, and to ask for a term
 _REFUSED_ORDERS: Final = 10  # until no worker is asked any more
+_HITS: Final = 50  # on a page of results, unless the worker allows less
 _LOOK_AGAIN: Final = 5.0  # seconds, after a failure or without a worker
 _CRASHES: Final = 3  # of one discovery in a row
 _SENDING: Final = 2.0  # seconds that the order for a job gets to be answered when it all ends
@@ -85,9 +99,10 @@ class DiscoveryView:
     waits: DiscoveryWait | None  # only while ``state`` is "waiting"
     found: int  # pages of the website, new or not
     added: int  # new ones among them
-    outside: int  # addresses left out because they are not on this website
+    outside: int  # addresses that are not on this website, or do not fit the search order
     blocked: int  # and because of robots.txt or a reservation of rights
     missing: int  # known pages that a finished discovery has not seen
+    is_complete: bool  # so that a page that two of them in a row have not seen is gone
     error_code: str | None
     warnings: Sequence[str]  # codes
     created_by: int | None
@@ -101,6 +116,9 @@ class _Order:
 
     id: int
     source_id: int
+    search: SearchOrder | None  # else it is a website
+    created_at: datetime
+    has_more: bool  # the search before this one left hits behind
     start_url: str
     overview_urls: tuple[str, ...]
     scope: Scope
@@ -154,6 +172,8 @@ class DiscoveryService:
         self._executor: ThreadPoolExecutor | None = None
         self._tasks: dict[int, asyncio.Task[None]] = {}  # of the open discoveries
         self._deletions: dict[int, asyncio.Task[None]] = {}  # of the jobs of the others
+        self._search_turn = asyncio.Lock()
+        self._searched_at: datetime | None = None
         self._workers: dict[int, int] = {}  # which worker a discovery has for itself
 
     # For the server
@@ -185,15 +205,22 @@ class DiscoveryService:
 
     # For the pages; these block
 
-    def begin(self, source_id: int, by: int) -> int:
-        """Look for the pages of a website. Only one discovery of a source at a time."""
+    def begin(
+        self,
+        source_id: int,
+        by: int | None,
+        *,
+        on_begun: Callable[[Session, int], None] | None = None,
+    ) -> int:
+        """Look for the pages of a website or the hits of a search order. Only one discovery of a
+        source at a time. ``on_begun`` gets the id of the discovery in the same transaction."""
         with self._database.write() as session:
             source = session.get(Source, source_id)
             if source is None:
                 raise SourceNotFoundError
             self._sources.refuse_changing(session, source_id)
-            if source.kind != "website":
-                raise ValueError("only a website has pages to discover")
+            if source.kind == "list":
+                raise ValueError("only a website or a search order has pages to discover")
             is_open = exists().where(Discovery.source_id == source_id, Discovery.state.in_(_OPEN))
             if session.scalar(select(is_open)):
                 raise SourceBusyError
@@ -201,6 +228,9 @@ class DiscoveryService:
                 source_id=source_id, state="waiting", created_by=by, created_at=self._now()
             )
             session.add(row)
+            if on_begun is not None:
+                session.flush()
+                on_begun(session, row.id)
         _log.info("discovery_begun", discovery_id=row.id, source_id=source_id)
         self._wake()
         return row.id
@@ -226,6 +256,12 @@ class DiscoveryService:
                 .order_by(Discovery.id.desc())
                 .limit(1)
             )
+            return None if row is None else _view(row)
+
+    def get(self, discovery_id: int) -> DiscoveryView | None:
+        """None: it went with its source."""
+        with self._database.read() as session:
+            row = session.get(Discovery, discovery_id)
             return None if row is None else _view(row)
 
     # All discoveries
@@ -292,8 +328,18 @@ class DiscoveryService:
 
     def _read(self) -> _Work:
         with self._database.read() as session:
+            older = aliased(Discovery)
+            before = (
+                select(older.warnings)
+                .where(older.source_id == Discovery.source_id, older.id < Discovery.id)
+                .where(older.state == "finished")
+                .order_by(older.id.desc())
+                .limit(1)
+                .correlate(Discovery)
+                .scalar_subquery()
+            )
             rows = session.execute(
-                select(Discovery, Source)
+                select(Discovery, Source, before)
                 .join(Source, Source.id == Discovery.source_id)
                 .where(Discovery.state.in_(_OPEN))
                 .order_by(Discovery.id)
@@ -304,7 +350,7 @@ class DiscoveryService:
                 )
             )
             return _Work(
-                [_order(row, source) for row, source in rows],
+                [_order(*row) for row in rows],
                 {row.id: (row.worker_id, row.job_id) for row in leftovers},
             )
 
@@ -358,6 +404,9 @@ class DiscoveryService:
         await self._in_thread(self._end, order, "failed", "internal_error")
 
     async def _discover(self, order: _Order) -> None:
+        if order.search is not None:
+            await self._search(order, order.search)
+            return
         collector = None
         worker_id, job_id, attempt = order.worker_id, order.job_id, order.attempt
         while collector is None:
@@ -472,7 +521,8 @@ class DiscoveryService:
             ),
             worker_id=view.id,
         )
-        await self._in_thread(self._store_job, order, view.id, job_id, attempt, lowered)
+        shallow = not order.is_sitemap and options.depth < order.depth
+        await self._in_thread(self._store_job, order, view.id, job_id, attempt, lowered, shallow)
         return job_id
 
     async def _follow(self, order: _Order, worker_id: int, job_id: str) -> Collector | None:
@@ -580,6 +630,114 @@ class DiscoveryService:
                 if error.kind != "limited":
                     return None
 
+    # A search order
+
+    async def _search(self, order: _Order, search: SearchOrder) -> None:
+        """The first page of results for every term, then the next one for those that still bring
+        something unknown, until there are enough new hits."""
+        hits, terms = Hits(search, self._now()), search.terms
+        for number in range(1, MOST_PAGES + 1):
+            answers: list[tuple[str, Sequence[SearchHit]]] = []
+            failures: list[str] = []
+            warnings: list[str] = []
+            for term in terms:
+                answer = await self._ask(order, search, term, number)
+                if isinstance(answer, str):
+                    failures.append(answer)
+                    warnings.append(TERM_FAILED if number == 1 else ENGINES_FAILED)
+                    continue
+                answers.append((term, answer.results))
+                if answer.sources_failed:
+                    warnings.append(ENGINES_FAILED)
+            if number == 1 and not answers:
+                raise _FailedError(failures[0])
+            pages = hits.take(answers)
+            terms = await self._in_thread(self._store_hits, order, search, hits, pages, warnings)
+            if not terms:
+                break
+        await self._in_thread(self._end, order, "finished", None)
+
+    async def _ask(
+        self, order: _Order, search: SearchOrder, term: str, number: int
+    ) -> SearchData | str:
+        """One page of results for a term, or the code of the error."""
+        avoid: int | None = None
+        attempt = refused = 0
+        while True:
+            view = await self._worker(order, Needs(search=True), avoid=avoid)
+            body = search_payload(
+                term,
+                page=number,
+                language=search.language,
+                time_range=range_of(search.period),
+                most=min(_HITS, _or(view.limits.search_max_results, _HITS)),
+            )
+            try:
+                answer = await self._dispatcher.call(
+                    partial(self._ask_in_turn, body), worker_id=view.id
+                )
+            except NoWorkerError:
+                pass
+            except WorkerError as error:
+                # Of a worker that was not checked yet nobody knew whether it can search.
+                is_known = view.version is not None
+                if is_known and error.kind in ("refused", "forbidden"):
+                    return "forbidden" if error.kind == "forbidden" else "invalid_request"
+                if error.kind != "limited":
+                    refused += 1
+                    if refused >= _REFUSED_ORDERS:
+                        raise _FailedError(WORKER_LOST) from None
+                avoid = view.id
+            else:
+                if answer.data is not None:
+                    return answer.data
+                attempt += 1
+                failure = answer.error
+                if failure is None or not failure.retryable or attempt >= _ATTEMPTS:
+                    return "search_failed" if failure is None else failure.code
+                avoid = view.id  # which may have other search engines
+            await self._sleep(_LOOK_AGAIN)
+
+    async def _ask_in_turn(self, body: dict[str, Any], client: WorkerClient) -> SearchResult:
+        async with self._search_turn:
+            if self._searched_at is not None:
+                wait = self._searched_at + BETWEEN_SEARCHES - self._now()
+                if wait > timedelta():
+                    await self._sleep(wait.total_seconds())
+            self._searched_at = self._now()
+        return await client.search(body)
+
+    def _store_hits(
+        self,
+        order: _Order,
+        search: SearchOrder,
+        hits: Hits,
+        pages: Sequence[FoundPage],
+        warnings: Sequence[str],
+    ) -> Sequence[str]:
+        """Returns the terms worth another page of results: those that have just brought an
+        address that was not known before this search. After one that stopped at its limit there
+        may be new ones behind a page that is known."""
+        with self._database.write() as session:
+            row = self._row(session, order)
+            room = search.most_new - row.added  # it may have begun before a restart
+            result = self._sources.add_hits(session, order.source_id, pages, room)
+            keys = {key for found in hits.first_seen.values() for key in found}
+            known = self._sources.known_keys(session, order.source_id, keys, order.created_at)
+            if order.has_more:
+                known = set()
+            terms = [term for term, found in hits.first_seen.items() if found - known]
+            row.added += result.added
+            is_full = row.added >= search.most_new
+            if result.over_limit or (is_full and terms):
+                warnings = [*warnings, MORE_HITS]
+            row.warnings = _merged(row.warnings, warnings)
+            row.found = max(row.found, hits.found)
+            row.outside = max(row.outside, hits.outside)
+            row.state = "running"
+            row.stage = row.stage | {"name": "search", "waits": None}
+            return [] if is_full else terms
+
     # What is written down
 
     def _row(self, session: Session, order: _Order) -> Discovery:
@@ -602,7 +760,13 @@ class DiscoveryService:
             row.stage = row.stage | {"waits": reason}
 
     def _store_job(
-        self, order: _Order, worker_id: int, job_id: str, attempt: int, lowered: bool
+        self,
+        order: _Order,
+        worker_id: int,
+        job_id: str,
+        attempt: int,
+        lowered: bool,
+        shallow: bool,
     ) -> None:
         with self._database.write() as session:
             row = session.get(Discovery, order.id)
@@ -613,8 +777,10 @@ class DiscoveryService:
             if row.state in _OPEN:
                 row.state = "running"
                 row.stage = {"name": "site", "attempt": attempt, "done": 0, "total": 1}
+                if shallow:
+                    row.stage |= {"shallow": True}
                 if lowered:
-                    row.warnings = _merged(row.warnings, ["limits_lowered"])
+                    row.warnings = _merged(row.warnings, [LIMITS_LOWERED])
 
     async def _keep(
         self,
@@ -646,6 +812,7 @@ class DiscoveryService:
         ready = prepare(pages)
         with self._database.write() as session:
             row = self._row(session, order)
+            ready = replace(ready, since=row.created_at)
             result = self._sources.add_found(session, order.source_id, ready)
             row.added += result.added
             warnings = collector.warnings + ([PAGE_LIMIT] if result.over_limit else [])
@@ -670,7 +837,7 @@ class DiscoveryService:
                 row = self._row(session, order)
             except _OverError:
                 return
-            if state == "finished" and not order.is_sitemap:
+            if state == "finished" and order.search is None and not order.is_sitemap:
                 unseen = (
                     select(func.count())
                     .select_from(Page)
@@ -688,8 +855,30 @@ class DiscoveryService:
                 row.outside, row.blocked = collector.outside, collector.blocked
             row.state, row.error_code, row.finished_at = state, code, self._now()
             row.warnings = [one for one in row.warnings if one != code]
+            if (
+                state == "finished"
+                and order.search is None
+                and not order.is_sitemap
+                and self._sources.finds_few(session, order.source_id, row.created_at)
+            ):
+                row.warnings = _merged(row.warnings, [FEW_FOUND])
+            if _is_complete(row, order):
+                row.stage = row.stage | {"complete": True}
+                self._sources.note_missing(session, order.source_id, row.created_at)
             found = row.found
         _log.info("discovery_over", discovery_id=order.id, state=state, error=code, pages=found)
+
+
+def _is_complete(row: Discovery, order: _Order) -> bool:
+    """Whether a page that it did not find is not there any more. Any other warning than these two
+    may be the reason for that: the first is about new pages alone, and with the second a limit
+    that counts has a warning of its own, or it is ``shallow``. What a search engine does not name
+    says nothing about a page at all."""
+    if order.search is not None:
+        return False
+    if row.state != "finished" or order.is_sitemap or row.blocked or row.stage.get("shallow"):
+        return False
+    return set(row.warnings) <= {PAGE_LIMIT, LIMITS_LOWERED}
 
 
 def _or(limit: int | None, otherwise: int) -> int:
@@ -700,12 +889,15 @@ def _merged(first: Sequence[str], second: Sequence[str]) -> list[str]:
     return list(dict.fromkeys([*first, *second]))
 
 
-def _order(row: Discovery, source: Source) -> _Order:
-    assert source.start_url is not None  # noqa: S101 - every website has one
+def _order(row: Discovery, source: Source, before: Sequence[str] | None) -> _Order:
+    """``before``: the warnings of the last discovery of the source that finished."""
     return _Order(
         id=row.id,
         source_id=source.id,
-        start_url=source.start_url,
+        search=None if source.search is None else SearchOrder.of(source.search),
+        created_at=row.created_at,
+        has_more=MORE_HITS in (before or ()),
+        start_url=source.start_url or "",  # which every website has
         overview_urls=tuple(source.overview_urls),
         scope=cast(Scope, source.scope),
         mode=cast(Mode, source.mode),
@@ -734,6 +926,7 @@ def _view(row: Discovery) -> DiscoveryView:
         outside=row.outside,
         blocked=row.blocked,
         missing=stage.get("missing", 0),
+        is_complete=stage.get("complete", False),
         error_code=row.error_code,
         warnings=row.warnings,
         created_by=row.created_by,

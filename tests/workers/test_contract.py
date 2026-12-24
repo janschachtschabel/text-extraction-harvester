@@ -3,7 +3,7 @@
 import asyncio
 import types
 import typing
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 import httpx
 import pytest
@@ -12,6 +12,7 @@ from pydantic import BaseModel
 from fakes import contract
 from fakes.site import FakePage, FakeSite
 from fakes.worker import PICTURE, FakeWorker, done, failed
+from harvester.sources.search import MAX_TERM, MOST_PAGES
 from harvester.workers import client
 from harvester.workers.client import ExtractOptions, Selector, SiteOptions
 from harvester.workers.errors import WorkerError
@@ -99,6 +100,25 @@ def test_a_screenshot_and_its_picture() -> None:
 
     picture = contract.SPEC["paths"]["/v1/jobs/{job_id}/artifacts/{name}"]["get"]["responses"]
     assert "image/webp" in picture["200"]["content"]
+
+
+def test_a_search_is_the_whole_answer() -> None:
+    answer = contract.SPEC["paths"]["/v1/search"]["post"]["responses"]["200"]
+    (envelope,) = resolve(answer["content"]["application/json"]["schema"])
+    check_model(client.SearchResult, envelope, answer=True)
+    limits = contract.SCHEMAS["InfoLimits"]["properties"]
+    assert "search_max_results" in limits
+
+
+@pytest.mark.parametrize("time_range", [None, *get_args(client.TimeRange.__value__)])
+@pytest.mark.parametrize("language", [None, "de", "de-AT"])
+def test_every_payload_of_a_search(time_range: Any, language: str | None) -> None:
+    longest = "x" * MAX_TERM
+    for most in (None, 1, 50):
+        body = client.search_payload(
+            longest, page=MOST_PAGES, language=language, time_range=time_range, most=most
+        )
+        assert contract.problems("SearchRequest", body) == []
 
 
 @pytest.mark.parametrize("contract_mode", [False, True])
@@ -240,6 +260,20 @@ def test_the_fake_worker_answers_as_the_service() -> None:
                 *("POST", "/v1/screenshot", "Envelope_ScreenshotResult_", 200),
                 json={"url": PAGE + "4"},
             )
+            worker.hits["x"] = [
+                PAGE,
+                {"url": PAGE + "5", "snippet": "S", "published": "2026-12-20"},
+            ]
+            found = await answer(
+                "POST", "/v1/search", "Envelope_SearchResult_", 200, json={"query": "x"}
+            )
+            assert [one["url"] for one in found["data"]["results"]] == [PAGE, PAGE + "5"]
+            worker.engines_down = ["bing"]
+            await answer("POST", "/v1/search", "Envelope_SearchResult_", 200, json={"query": "x"})
+            worker.search_errors["x"] = failed("search_failed", retryable=True).error or {}
+            await answer("POST", "/v1/search", "Envelope_SearchResult_", 200, json={"query": "x"})
+            too_many = {"query": "x", "max_results": 51}
+            await answer("POST", "/v1/search", "ErrorEnvelope", 422, json=too_many)
             gone = "/v1/jobs/0/artifacts/screenshot.webp"
             await answer("GET", gone, "ErrorEnvelope", 404)
             for name, limit in (("depth", 5), ("max_pages", 1000)):

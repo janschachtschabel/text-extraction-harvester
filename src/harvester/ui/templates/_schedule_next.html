@@ -1,0 +1,5 @@
+{#- What the schedule in the form means: when it comes next, and what its AI could cost. -#}
+{% if next_at %}
+<p>{{ t("schedule.next") }} <strong>{{ at(next_at) }}</strong>.</p>
+{% with set_limit = true %}{% include "_schedule_cost.html" %}{% endwith %}
+{% endif %}

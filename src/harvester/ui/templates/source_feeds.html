@@ -1,0 +1,53 @@
+{#- The stable links of a source. Their addresses are not here: nobody can read them again. -#}
+{% from "fields.html" import checkbox, field, select %}
+<section class="card" id="feeds" aria-labelledby="feeds-title">
+  <h2 id="feeds-title">{{ t("feeds.title") }}</h2>
+  <p>{{ t("feeds.text") }}</p>
+  {% if feeds %}
+  <ul class="files" aria-label="{{ t('feeds.title') }}">
+    {% for feed in feeds %}
+    <li>
+      <div class="file-text">
+        <strong>{{ feed.name }}</strong>
+        <span class="aside-line">{{ t("feed_format." ~ feed.format) }} · {% if feed.uses %}{{ tn("feeds.uses", feed.uses) }}, {{ t("feeds.last") }} {{ when(feed.last_used_at) }}{% else %}{{ t("feeds.unused") }}{% endif %}{% if feed.size is not none %} · {{ size(feed.size) }}{% endif %}</span>
+        {% if feed.is_stopped %}<p class="field-problem">{{ t("feeds.stopped") }}</p>{% endif %}
+        {% if feed.error_code %}<p class="field-problem">{{ t("feed_error." ~ feed.error_code) }}</p>{% endif %}
+      </div>
+      {% if may_change %}
+      <div class="row">
+      {% if feed.is_stopped %}
+      <form method="post" action="/sources/{{ source.id }}/feeds/{{ feed.id }}/resume">
+        <button class="small" id="feed-{{ feed.id }}-resume">{{ t("feeds.resume") }}<span class="visually-hidden"> {{ feed.name }}</span></button>
+      </form>
+      {% endif %}
+      <form method="post" action="/sources/{{ source.id }}/feeds/{{ feed.id }}/revoke" data-confirm-title="{{ t('feeds.revoke_title', name=feed.name) }}" data-confirm-text="{{ t('feeds.revoke_text') }}" data-confirm-yes="{{ t('feeds.revoke') }}">
+        <input type="hidden" name="sure" value="">
+        <button class="secondary small" id="feed-{{ feed.id }}-revoke">{{ t("feeds.revoke") }}<span class="visually-hidden"> {{ feed.name }}</span></button>
+      </form>
+      </div>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ul>
+  {% endif %}
+  {% if not may_change %}<p class="notice notice-warn">{{ t("feeds.admins_only") }}</p>
+  {% elif feeds | length >= most %}<p class="notice notice-warn">{{ t("feeds.full", count=most) }}</p>{% endif %}
+</section>
+{% if may_change and feeds | length < most %}
+<section class="card form-card" aria-labelledby="new-feed-title">
+  <h2 id="new-feed-title">{{ t("feeds.new") }}</h2>
+  <form method="post" action="/sources/{{ source.id }}/feeds">
+    <div class="pair">
+      {{ field("name", t("feeds.name"), problem, value=form["name"], hint=t("feeds.name_hint")) }}
+      {{ select("format", t("files.format"), formats, form["format"] or "json", problem) }}
+    </div>
+    <details class="more" id="file-options">
+      <summary>{{ t("worker_form.more") }}</summary>
+      {{ checkbox("content", t("files.content"), true) }}
+      {% include "_file_options.html" %}
+    </details>
+    <button>{{ t("feeds.create") }}</button>
+  </form>
+</section>
+{% endif %}
+<p><a href="/sources/{{ source.id }}/results">{{ t("feeds.to_results") }}</a></p>

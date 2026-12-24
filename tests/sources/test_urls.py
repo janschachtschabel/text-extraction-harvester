@@ -2,7 +2,7 @@ import random
 
 import pytest
 
-from harvester.sources.urls import clean_url, node_of, url_key, words_of
+from harvester.sources.urls import clean_url, node_of, url_key, without_tracking, words_of
 
 
 @pytest.mark.parametrize(
@@ -131,3 +131,17 @@ def test_node_of(url: str, node: str) -> None:
 )
 def test_words_of(url: str, words: str) -> None:
     assert words_of(url) == words
+
+
+@pytest.mark.parametrize(
+    ("url", "clean"),
+    [
+        ("https://a.example/x", "https://a.example/x"),
+        ("https://a.example/x?utm_source=a&UTM_medium=b", "https://a.example/x"),
+        ("https://a.example/x?b=2&gclid=1&a=1#/r", "https://a.example/x?b=2&a=1#/r"),
+        ("https://a.example/x?mc_any=1&fbclid#top", "https://a.example/x#top"),
+        ("no address", "no address"),
+    ],
+)
+def test_without_tracking(url: str, clean: str) -> None:
+    assert without_tracking(url) == clean

@@ -44,7 +44,7 @@ Links siehst du die Bereiche der Website, rechts die Seiten darin.
 
 Ein Strich statt eines Hakens heißt: Von diesem Bereich ist nur ein Teil ausgewählt. Der Harvester
 merkt sich deine Haken. Findet er später neue Seiten in einem Bereich mit Haken, sind sie dabei.
-Zu Seiten in ganz neuen Bereichen fragt er dich: „3 Seiten warten auf deine Entscheidung.“
+Zu Seiten in ganz neuen Bereichen fragt er dich: „Neu, bitte entscheiden“.
 
 ### 3. Metadaten wählen
 
@@ -89,6 +89,63 @@ länger, entsteht sie trotzdem, und daneben steht, wie viele Seiten noch nicht f
 Öffne eine Tabelle für Excel nur mit dem Trennzeichen, das du unter „Weitere Einstellungen“ gewählt
 hast. Nur damit ist sicher, dass Excel nichts aus fremden Seiten als Formel ausführt.
 
+Die Website ändert sich später? Dann drücke „Aktualisieren“, oder lass das den Harvester von selbst
+machen: [Quellen aktuell halten](updates.md).
+
+### Nur was sich geändert hat
+
+Hast du schon eine Datei, brauchst du oft nur das Neue. Öffne „Weitere Einstellungen“ und wähle bei
+„Alle Seiten oder nur Änderungen?“ entweder „Geändert seit der letzten Datei“ oder „Geändert seit einem
+bestimmten Tag“. In der Datei stehen dann die Seiten, die seitdem neu oder geändert sind oder deren
+Metadaten sich geändert haben. Der Tag beginnt um Mitternacht in der Zeitzone des Harvesters
+(`TIME_ZONE`, ohne Einstellung die von Berlin).
+
+Auch in einer Datei mit allen Seiten fehlen die, die es nicht mehr gibt, außer du verlangst sie.
+
+Setze den Haken bei „Mit Seiten, die es nicht mehr gibt“, wenn ein anderes Programm auch diese löschen
+soll. Sie haben in der Datei den Status `gone`. In einer Datei mit Änderungen stehen dann auch die
+Seiten, die du abgewählt hast, mit dem Status `deselected` und ohne ihren Text.
+
+### Feste Links für andere Programme
+
+Eine Suche oder eine andere Website kann sich die Daten selbst holen, immer unter derselben Adresse.
+
+1. Öffne bei der Quelle „Ergebnisse“ und dann „Feste Links“.
+2. Sag, für wen der Link ist, wähle das Format und drücke „Link erstellen“.
+3. Kopiere die Adresse sofort. Du siehst sie nur dieses eine Mal.
+
+Wer die Adresse hat, kann die Daten ohne Anmeldung lesen. Behandle sie darum wie ein Passwort. Ist sie in
+falsche Hände geraten, drücke beim Link „Abschalten“: Ab dann geht die Adresse nicht mehr. Wird eine
+Quelle mit einer Vereinbarung gelesen, erstellen nur Admins ihre Links und schalten sie ab. Links von
+vorher gehen nicht mehr, sobald die Vereinbarung eingetragen ist. Ein Admin schaltet sie unter „Feste
+Links“ wieder ein, wenn der Empfänger die Texte haben darf.
+
+Steht vor dem Harvester ein Server wie Traefik, schreibt er die aufgerufenen Adressen vielleicht in sein
+eigenes Protokoll. Im Protokoll des Harvesters stehen sie nicht.
+
+Für alle, die das Programm schreiben:
+
+- Die Daten erneuern sich von selbst, höchstens alle 10 Minuten. Solange die erste Datei entsteht, ist die
+  Antwort 503 mit `Retry-After`.
+- Nur Änderungen: Hänge `?since=2026-12-01` an die Adresse an, oder einen Zeitpunkt wie
+  `?since=2026-12-01T08:00:00Z`. Nimm für das nächste Mal den Zeitpunkt aus dem Header `Last-Modified`
+  dieser Antwort, nicht deine eigene Uhr.
+- In den Änderungen sagt `status`, was zu tun ist. `gone` (die Seite gibt es nicht mehr) und `deselected`
+  (sie wurde abgewählt): Lösche sie. `new` und `changed`: Speichere sie. Auch eine Seite, die wieder da
+  ist oder wieder ausgewählt wurde, ist `changed`. So stimmen deine Daten, ohne dass du alles neu holst.
+- Ein Tag in `since` beginnt um Mitternacht UTC.
+- Schicke `If-None-Match` oder `If-Modified-Since` mit, dann kommen unveränderte Daten nicht noch einmal
+  (304). Erlaubt sind 60 Abrufe pro Minute und Link.
+
+## Zahlen einer Quelle
+
+Der Tab „Statistik“ einer Quelle zeigt, wie viele Seiten gelesen wurden und warum manche nicht, wie oft
+jedes Feld gefüllt ist und von wem, und was die KI gekostet hat. Dasselbe für alles findest du unter
+„Quellen“, „Statistik aller Quellen“. Bei sehr vielen Seiten dauert das Zählen einen Moment. Solche Zahlen
+bleiben 10 Minuten stehen, und darunter steht, wann gezählt wurde. Die Seiten pro Tag und pro Worker sind
+die der letzten 30 Tage. Löscht dein Harvester die Listen alter Läufe früher (`KEEP_TASKS_DAYS`), steht
+dort, ab welchem Tag er zählt.
+
 ## Vorschaubilder
 
 Viele Seiten nennen selbst ein Bild, das zu ihnen passt. Nennt eine Seite keins, macht ein Worker ein
@@ -119,7 +176,7 @@ heben Browser Bilder auf. Die ZIP-Datei enthält die Bildschirmfotos selbst.
 
 Hast du die Adressen schon, brauchst du keine Suche.
 
-1. Öffne „Quellen“, „Neue Quelle“ und dann „Liste oder Datei“.
+1. Öffne „Quellen“, „Neue Quelle“ und dann „Eine Liste“.
 2. Füge die Adressen ein, eine pro Zeile, oder Zeilen, die du aus Excel kopiert hast. Oder wähle eine
    Datei: Excel (xlsx), CSV, TXT oder JSON.
 3. Prüfe auf der nächsten Seite, in welcher Spalte die Adressen stehen, und drücke „Seiten
@@ -130,6 +187,29 @@ Hast du die Adressen schon, brauchst du keine Suche.
 Alle Seiten der Liste sind gleich ausgewählt. Andere Spalten, zum Beispiel ein Fach, stehen am Ende
 auch in der fertigen Datei. Hast du später eine neue Fassung, drücke bei der Quelle „Neue Liste
 hochladen“.
+
+## Im ganzen Netz suchen
+
+Willst du zu einem Thema Seiten von vielen Websites sammeln, leg eine Suche an. Dafür braucht
+mindestens ein Worker eine Suchmaschine. Fehlt sie, steht das da, wo du die Suche anlegen würdest.
+
+1. Öffne „Quellen“, „Neue Quelle“ und dann „Eine Suche im Netz“.
+2. Schreibe, wonach du suchst, eine Suche pro Zeile, und drücke „Suchen“.
+3. Sieh dir die Treffer an und setze Haken bei denen, die du lesen willst. Weiter geht es wie oben mit
+   „Metadaten wählen“.
+
+Sind Treffer gelesen, drücke später auf „Aktualisieren“, oder richte einen
+[Zeitplan](updates.md) ein: Dann kommen nur Treffer dazu, die du noch nicht hast. Was du abgewählt hast,
+kommt nicht wieder. Eine Suche bringt höchstens 50 neue Treffer.
+
+- Bringt eine Website nur Unpassendes, drücke auf ihren Namen und dann auf „Diese Domain nie“. In den
+  Einstellungen kannst du das zurücknehmen. Die Treffer von vorher bleiben dabei abgewählt.
+- Bringt sie immer wieder Gutes, drücke auf ihren Namen und dann auf „Als eigene Quelle anlegen“. So
+  bekommst du alle ihre Seiten.
+- Unter „Weitere Einstellungen“ legst du fest, wie neu die Treffer sein sollen, in welcher Sprache und
+  wie viele es höchstens sind. Dort lässt du auch alle neuen Treffer gleich auswählen.
+
+Viele Treffer haben kein Datum. Wählst du einen Zeitraum, können darum auch ältere Seiten dabei sein.
 
 ## Wenn etwas nicht klappt
 

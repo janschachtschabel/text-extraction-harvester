@@ -11,8 +11,8 @@ import json
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass, field
-from datetime import datetime
+from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final, Literal, cast
 
@@ -22,13 +22,18 @@ from sqlalchemy import (
     ColumnElement,
     ColumnExpressionArgument,
     Select,
+    and_,
     bindparam,
+    case,
     delete,
     exists,
+    false,
     func,
     insert,
+    not_,
     or_,
     select,
+    true,
     update,
 )
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -37,6 +42,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from harvester.accounts.models import User
 from harvester.db import Database, contains
+from harvester.feeds.models import Feed
 from harvester.llm.errors import ProfileNotFoundError
 from harvester.llm.models import LlmJob, LlmProfile
 from harvester.metadata.definition import SetDefinition
@@ -61,15 +67,18 @@ from harvester.sources.errors import (
     SourceNotFoundError,
 )
 from harvester.sources.models import Discovery, Page, SelectionRule, Source
+from harvester.sources.search import SearchOrder, checked, covers, domain_of
 from harvester.sources.tree import (
     MAX_ROWS,
     Decision,
     TreeNode,
     below,
     children,
+    count_news,
     covered,
     decide,
     find,
+    is_news,
     shown_title,
 )
 from harvester.sources.urls import clean_url, name_of, node_of, url_key
@@ -92,6 +101,7 @@ MAX_PER_MINUTE: Final = 6000
 MAX_AT_ONCE: Final = 200
 MAX_CAP: Final = 100_000  # USD
 PAGE_SIZE: Final = 50
+ASK_AGAIN: Final = timedelta(days=30)  # that updates read a page that has answered 404
 LINK: Final = "link"  # the origin that says the least
 _WEAK_ORIGINS: Final = {LINK: 0, "feed": 1, "overview": 1}  # any other one says more
 _MAX_NAME: Final = 200
@@ -122,6 +132,7 @@ class SourceDraft:
     pages_at_once: int = 8
     preview: PreviewMode = "page_or_screenshot"
     preview_public: bool = True  # screenshots, without a login
+    search: SearchOrder | None = None  # what a search order needs, and nothing else has
 
 
 @dataclass(frozen=True)
@@ -152,9 +163,14 @@ class SourceView:
     import_map: Mapping[str, str]
     preview: PreviewMode
     preview_public: bool
+    search: SearchOrder | None  # only of a search order
     llm_enabled: bool  # the next three: as in `SourceLlm`
     llm_profile_id: int | None
     llm_cap: Decimal | None
+    schedule: Literal["never", "daily", "weekly", "monthly"]  # as in `updates.schedule.Schedule`
+    schedule_at: str | None
+    schedule_day: int | None
+    next_update_at: datetime | None  # None: it has no schedule
 
 
 @dataclass(frozen=True)
@@ -202,7 +218,7 @@ class SourceCard:
     source: SourceView
     found: int
     selected: int
-    open: int  # that wait for a decision
+    news: int  # that wait for a decision: see `is_news`
     unread: int  # selected ones that a run with ``only_unread`` would read
     read: int  # with a result, also in part
     failed: int
@@ -215,7 +231,8 @@ class SourceCard:
 @dataclass(frozen=True)
 class FoundPage:
     """A page as it was found. ``origin`` is ``sitemap:<file name>``, ``wordpress:<post type>``,
-    ``drupal:<type>``, ``feed``, ``link``, ``overview``, ``file`` or ``hand``."""
+    ``drupal:<type>``, ``feed``, ``link``, ``overview``, ``file``, ``hand`` or
+    ``search:<term>``."""
 
     url: str
     origin: str
@@ -223,6 +240,7 @@ class FoundPage:
     type_guess: str | None = None
     lastmod: str | None = None
     extra: Mapping[str, str] | None = None
+    snippet: str | None = None
 
 
 @dataclass(frozen=True)
@@ -254,6 +272,7 @@ class PageFilter:
     read_state: ReadState | Literal["unread"] | None = None
     text: str | None = None  # somewhere in the address or the title
     gone: bool | None = False
+    is_news: bool = False  # only those that wait for a decision
 
 
 @dataclass(frozen=True)
@@ -273,6 +292,8 @@ class PageView:
     read_at: datetime | None
     read_state: ReadState | None
     error_code: str | None
+    snippet: str | None
+    is_news: bool  # it waits for a decision
 
 
 @dataclass(frozen=True)
@@ -297,6 +318,11 @@ def _checked(draft: SourceDraft) -> dict[str, Any]:
         overview = list(dict.fromkeys(url for url in cleaned if url is not None))
         if None in cleaned or len(overview) > MAX_OVERVIEW_URLS:
             raise SourceInputError("overview_urls_invalid")
+    search = None
+    if draft.kind == "search":
+        search = checked(draft.search or SearchOrder(()))
+        # An agreement is with one website, and a search leads to any.
+        draft = replace(draft, name=draft.name.strip() or search.terms[0], contract=False)
     name = draft.name.strip() or (name_of(start_url)[:_MAX_NAME] if start_url else None)
     if not name:
         raise SourceInputError("name_missing")
@@ -336,6 +362,7 @@ def _checked(draft: SourceDraft) -> dict[str, Any]:
         "pages_at_once": draft.pages_at_once,
         "preview": draft.preview,
         "preview_public": draft.preview_public,
+        "search": None if search is None else search.stored(),
     }
 
 
@@ -386,7 +413,8 @@ def _require_admin(session: Session, user_id: int) -> None:
         raise AdminNeededError
 
 
-def _is_running(source_id: ColumnExpressionArgument[int] | int) -> ColumnElement[bool]:
+def is_running(source_id: ColumnExpressionArgument[int] | int) -> ColumnElement[bool]:
+    """Whether a run or a discovery of the source is not over."""
     return or_(
         exists().where(Run.source_id == source_id, Run.state.in_(("active", "paused"))),
         exists().where(
@@ -411,6 +439,9 @@ class PreparedPages:
 
     rows: Sequence[dict[str, Any]]
     left_out: Added
+    # When the discovery began that has found them. What a known page said about its date before
+    # does not count any more then: a website may have stopped to say it.
+    since: datetime | None = None
 
 
 def prepare(pages: Iterable[FoundPage]) -> PreparedPages:
@@ -432,6 +463,7 @@ def prepare(pages: Iterable[FoundPage]) -> PreparedPages:
             "type_guess": _text(page.type_guess),
             "lastmod": _text(page.lastmod),
             "extra": dict(page.extra) if page.extra else None,
+            "snippet": _text(page.snippet),
         }
         before = rows.setdefault(key, row)
         if before is not row:
@@ -464,6 +496,11 @@ def _is_one_of(column: ColumnExpressionArgument[Any], values: Collection[str | i
     return cast(Any, column).in_(select(listed.c.value))
 
 
+# A feed names only the last pages, a search engine what it likes, and what a user has added need
+# not be linked anywhere.
+_CAN_BE_MISSED: Final = and_(
+    Page.origin.not_in(("file", "hand", "feed")), Page.origin.not_like("search:%")
+)
 _REFRESH: Final = (
     update(Page)
     .where(Page.id == bindparam("page_id"))
@@ -473,12 +510,24 @@ _REFRESH: Final = (
         origin=bindparam("new_origin"),
         title=func.coalesce(bindparam("new_title"), Page.title),
         type_guess=func.coalesce(bindparam("new_type_guess"), Page.type_guess),
-        lastmod=func.coalesce(bindparam("new_lastmod"), Page.lastmod),
+        lastmod=bindparam("new_lastmod"),
         extra=func.coalesce(bindparam("new_extra", type_=Page.extra.type), Page.extra),
         decision=bindparam("new_decision"),
         decided_by=bindparam("new_decided_by"),
         last_seen_at=bindparam("seen_at", type_=Page.last_seen_at.type),
-        gone_at=None,
+        missed=0,
+        gone_at=case((bindparam("stays_gone"), Page.gone_at)),
+        gone_by=case((bindparam("stays_gone"), Page.gone_by)),
+        moved_at=case(
+            (
+                or_(
+                    and_(Page.gone_at.is_not(None), not_(bindparam("stays_gone"))),
+                    (Page.decision == "selected") != (bindparam("new_decision") == "selected"),
+                ),
+                bindparam("seen_at", type_=Page.last_seen_at.type),
+            ),
+            else_=Page.moved_at,
+        ),
     )
 )
 
@@ -516,7 +565,9 @@ class SourceService:
         return source.id
 
     def update(self, source_id: int, draft: SourceDraft, by: int) -> None:
-        """Change everything but the kind. The pages and the rules stay. `SourceBusyError` while
+        """Change everything but the kind. The pages and the rules stay. When contract mode is
+        switched on, the stable links stop until an admin switches them on again: until then
+        anybody may have made them. `SourceBusyError` while
         the source is being removed or gets a new list, which may be one that contract mode, set
         in between, reserves for admins."""
         values = _checked(draft)
@@ -527,10 +578,35 @@ class SourceService:
                 raise ValueError("the kind of a source does not change")
             if draft.contract or source.contract:
                 _require_admin(session, by)
+            before = _blocked(source)
+            stopped = 0
+            if draft.contract and not source.contract:
+                stopped = _stop_feeds(session, source_id, self._now())
             for name, value in values.items():
                 setattr(source, name, value)
+            _leave_domains(session, source_id, set(_blocked(source)) - set(before), self._now())
             source.updated_at = self._now()
-        _log.info("source_changed", source_id=source_id, contract=draft.contract)
+        _log.info(
+            "source_changed", source_id=source_id, contract=draft.contract, links_stopped=stopped
+        )
+
+    def block_domain(self, source_id: int, domain: str) -> None:
+        """No hit of this domain any more: the known ones are left out, and new ones do not come
+        in. `SourceInputError` if it is none or there are too many, `SourceBusyError` as in
+        ``update``."""
+        with self._database.write() as session:
+            self.refuse_changing(session, source_id)
+            source = _source(session, source_id)
+            if source.search is None:
+                raise ValueError("only a search order has domains to block")
+            clean = domain_of(domain)
+            if clean is None:
+                raise SourceInputError("blocked_invalid")
+            order = SearchOrder.of(source.search)
+            order = checked(replace(order, blocked=[*order.blocked, clean]))
+            source.search, source.updated_at = order.stored(), self._now()
+            _leave_domains(session, source_id, [clean], self._now())
+        _log.info("source_domain_blocked", source_id=source_id)
 
     def metadata_mark(self, source_id: int) -> str:
         """Another one whenever the metadata of the source or the version of its set are, for
@@ -682,7 +758,7 @@ class SourceService:
                     raise ValueError("only a list can be replaced")
                 if source.contract:
                     _require_admin(session, by)
-                if source_id in changing or session.scalar(select(_is_running(source_id))):
+                if source_id in changing or session.scalar(select(is_running(source_id))):
                     raise SourceBusyError
                 if removing:
                     source.removing_at = source.removing_at or self._now()
@@ -714,10 +790,50 @@ class SourceService:
         ``prepare`` many of them before it. A new page follows the rules, or gets the
         ``decision`` of a user, as does a known one then. What was found last replaces older
         titles and dates, but never with nothing, and the text of a link only that of another
-        link."""
+        link. A page that was gone is there again, but for one that has answered 404: websites
+        have links to such pages for years, so only another reading brings it back."""
         self.refuse_changing(session, source_id)
         ready = pages if isinstance(pages, PreparedPages) else prepare(pages)
-        return ready.left_out + self._store(session, source_id, ready.rows, decision=decision)
+        return ready.left_out + self._store(
+            session, source_id, ready.rows, decision=decision, since=ready.since
+        )
+
+    def add_hits(
+        self, session: Session, source_id: int, pages: Iterable[FoundPage], most: int
+    ) -> Added:
+        """Store at most ``most`` hits of a search order, in the transaction of the caller. Only
+        an address that is not known counts: a known one keeps its decision and its texts. What
+        the user has left out by a domain or a row of the tree does not come in. ``over_limit``
+        counts the new ones that found no place."""
+        self.refuse_changing(session, source_id)
+        ready, rules = prepare(pages), _rules(session, source_id)
+        known = self.known_keys(session, source_id, [row["url_key"] for row in ready.rows])
+        blocked = _blocked(_source(session, source_id))
+        new = [
+            row
+            for row in ready.rows
+            if row["url_key"] not in known
+            and not covers(blocked, _host(row["node"]))
+            and decide(rules, row["node"], row["origin"]) != "rejected"
+        ]
+        most = max(most, 0)
+        result = ready.left_out + self._store(session, source_id, new[:most])
+        return result + Added(known=len(known), over_limit=len(new[most:]))
+
+    def known_keys(
+        self,
+        session: Session,
+        source_id: int,
+        keys: Collection[str],
+        before: datetime | None = None,
+    ) -> set[str]:
+        """Those of the `url_key`s that the source has, or had ``before`` a moment."""
+        query = select(Page.url_key).where(
+            Page.source_id == source_id, _is_one_of(Page.url_key, keys)
+        )
+        if before is not None:
+            query = query.where(Page.first_seen_at < before)
+        return set(session.scalars(query))
 
     def replace_list(self, source_id: int, pages: Iterable[FoundPage], by: int) -> Added:
         """Make ``pages`` the pages of a list; with contract mode only an admin may, or anybody
@@ -746,10 +862,11 @@ class SourceService:
                     update(Page)
                     .where(
                         Page.source_id == source_id,
-                        Page.gone_at.is_(None),
+                        # Also those that have answered 404: nobody asks about them any more.
+                        or_(Page.gone_at.is_(None), Page.gone_by == "answer"),
                         ~_is_one_of(Page.url_key, keys),
                     )
-                    .values(gone_at=self._now()),
+                    .values(gone_at=func.coalesce(Page.gone_at, self._now()), gone_by="list"),
                     execution_options={"synchronize_session": False},
                 )
                 count = select(func.count()).select_from(Page).where(Page.source_id == source_id)
@@ -779,6 +896,7 @@ class SourceService:
         *,
         decision: Decision | None = None,
         whole_list: bool = False,
+        since: datetime | None = None,
     ) -> Added:
         """``whole_list``: the rows are a part of a new list. A known page takes over how its
         address is written now, and the limit is the caller's, since old pages leave later."""
@@ -790,27 +908,37 @@ class SourceService:
             for page in session.execute(
                 select(
                     *(Page.id, Page.url_key, Page.url, Page.node, Page.origin),
-                    *(Page.title, Page.decision, Page.decided_by, Page.gone_at, Page.extra),
+                    *(Page.title, Page.decision, Page.decided_by, Page.gone_at, Page.gone_by),
+                    *(Page.lastmod, Page.last_seen_at, Page.extra),
                 ).where(
                     Page.source_id == source_id,
                     _is_one_of(Page.url_key, [row["url_key"] for row in rows]),
                 )
             )
         }
+
+        def stays_gone(page: Any) -> bool:
+            return page.gone_by == "answer" and decision is None and not whole_list
+
         unknown = [row for row in rows if row["url_key"] not in known]
         added = unknown
         if not whole_list:
             live = select(func.count()).where(Page.source_id == source_id, Page.gone_at.is_(None))
-            returning = sum(page.gone_at is not None for page in known.values())
+            returning = sum(
+                page.gone_at is not None and not stays_gone(page) for page in known.values()
+            )
             added = unknown[: max(MAX_PAGES - (session.scalar(live) or 0) - returning, 0)]
         if source.kind == "list":
             _take_new_hosts(session, source_id, added)
         rules = _rules(session, source_id)
+        takes_all = source.search is not None and SearchOrder.of(source.search).take == "all"
 
         def decided(node: str, origin: str) -> tuple[Decision, str | None]:
             if decision is not None:
                 return decision, "user"
             by_rule = decide(rules, node, origin)
+            if by_rule == "open" and takes_all:
+                return "selected", "user"  # who has said so once for all new hits
             return by_rule, None if by_rule == "open" else "rule"
 
         new, seen, refilled = [], [], []
@@ -832,13 +960,15 @@ class SourceService:
                 choice, by = decided(node, origin)
             if row["extra"] and row["extra"] != page.extra:
                 refilled.append(page.id)
+            is_old = since is not None and page.last_seen_at < since
             title = row["title"] if _is_better_title(row, page.origin, page.title) else None
             seen.append(
                 {"page_id": page.id, "new_url": url, "new_node": node, "new_origin": origin}
                 | {"new_title": title}
-                | {f"new_{name}": row[name] for name in ("type_guess", "lastmod")}
+                | {"new_type_guess": row["type_guess"]}
+                | {"new_lastmod": row["lastmod"] or (None if is_old else page.lastmod)}
                 | {"new_extra": row["extra"], "new_decision": choice, "new_decided_by": by}
-                | {"seen_at": now}
+                | {"seen_at": now, "stays_gone": stays_gone(page)}
             )
         if new:
             session.connection().execute(insert(Page), new)
@@ -877,9 +1007,15 @@ class SourceService:
             total = session.scalar(select(func.count()).select_from(Page).where(*wanted)) or 0
             pages = max((total + size - 1) // size, 1)
             page = min(max(page, 1), pages)
-            columns = {name: getattr(Page, name) for name in PageView.__dataclass_fields__}
+            columns: dict[str, Any] = {
+                name: getattr(Page, name)
+                for name in PageView.__dataclass_fields__
+                if name != "is_news"
+            }
+            columns["title"] = shown_title()
+            columns["is_news"] = func.coalesce(is_news(source_id), false())
             query = (
-                select(*(columns | {"title": shown_title()}).values())
+                select(*columns.values())
                 .where(*wanted)
                 .order_by(Page.node, Page.id)
                 .limit(size)
@@ -903,7 +1039,7 @@ class SourceService:
                 raise NodeNotFoundError
             session.execute(delete(rule).where(rule.source_id == source_id, *rules))
             session.add(rule(source_id=source_id, node=node, origin=origin, take=take))
-            _set_decision(session, pages, take, "rule")
+            _set_decision(session, pages, take, "rule", self._now())
         _log.info("source_node_decided", source_id=source_id, take=take)
 
     def decide_pages(self, source_id: int, page_ids: Collection[int], take: bool) -> None:
@@ -911,13 +1047,47 @@ class SourceService:
         with self._database.write() as session:
             _source(session, source_id)
             pages = (Page.source_id == source_id, _is_one_of(Page.id, page_ids))
-            _set_decision(session, pages, take, "user")
+            _set_decision(session, pages, take, "user", self._now())
 
     def decide_filtered(self, source_id: int, filter: PageFilter, take: bool) -> None:
         """The same for all pages of a filtered list."""
         with self._database.write() as session:
             _source(session, source_id)
-            _set_decision(session, _matching(source_id, filter), take, "user")
+            _set_decision(session, _matching(source_id, filter), take, "user", self._now())
+
+    def finds_few(self, session: Session, source_id: int, since: datetime) -> bool:
+        """Whether a discovery that began at ``since`` has seen fewer than half of the pages that
+        were known: rather the website is in trouble than that so many are gone at once."""
+        seen = func.count(case((Page.last_seen_at >= since, 1)))
+        query = select(func.count(), seen).where(
+            Page.source_id == source_id,
+            Page.gone_at.is_(None),
+            Page.first_seen_at < since,
+            _CAN_BE_MISSED,
+        )
+        known, found = session.execute(query).one()
+        return bool(2 * found < known)
+
+    def note_missing(self, session: Session, source_id: int, since: datetime) -> None:
+        """After a complete discovery that began at ``since``, in the transaction of the caller: a
+        page that two of them in a row did not have is gone."""
+        now = self._now()
+        is_second = Page.missed >= 1
+        session.execute(
+            update(Page)
+            .where(
+                Page.source_id == source_id,
+                Page.gone_at.is_(None),
+                Page.last_seen_at < since,
+                _CAN_BE_MISSED,
+            )
+            .values(
+                missed=Page.missed + 1,
+                gone_at=case((is_second, now)),
+                gone_by=case((is_second, "missing")),
+            ),
+            execution_options={"synchronize_session": False},
+        )
 
     def start_run(self, source_id: int, by: int, *, only_unread: bool) -> int:
         """Read the selected pages that are not gone; with ``only_unread`` those without a
@@ -926,14 +1096,57 @@ class SourceService:
         with self._database.read() as session:
             source = _source(session, source_id)
             self._queue.refuse_second_run(session, source_id)  # `create_run` looks again
-            query = select(Page.url, Page.id).where(
-                Page.source_id == source_id, Page.decision == "selected", Page.gone_at.is_(None)
-            )
+            query = select(Page.url, Page.id).where(*_selected(source_id))
             if only_unread:
                 query = query.where(or_(Page.read_state.is_(None), Page.read_state == "failed"))
             pages = session.execute(query.order_by(Page.id)).all()
         if not pages:
             raise NothingToReadError
+        return self._create_run(source, pages, by)
+
+    def start_update(
+        self,
+        source_id: int,
+        by: int | None,
+        *,
+        since: datetime | None,
+        is_complete: bool,
+        read_all: bool,
+        on_created: Callable[[Session, int, int], None],
+    ) -> int | None:
+        """Read what an update has to read (`_wanted`); ``since``: when its discovery began, and
+        ``is_complete`` as in `DiscoveryView`.
+        ``on_created`` gets the id of the run, and the number of selected pages that are left out,
+        in the transaction that stores the run. Without a page to read there is no run, and this
+        returns that number. `SourceBusyError` as for ``start_run``."""
+        with self._database.read() as session:
+            source = _source(session, source_id)
+            self._queue.refuse_second_run(session, source_id)
+            query = select(Page.url, Page.id, Page.gone_at.is_(None))
+            wanted = _wanted(source, since, is_complete, self._now(), read_all=read_all)
+            found = session.execute(query.where(*wanted).order_by(Page.id)).all()
+            live = select(func.count()).select_from(Page).where(*_selected(source_id))
+            left_out = (session.scalar(live) or 0) - sum(is_live for *_, is_live in found)
+        if not found:
+            return left_out
+        pages = [(url, page_id) for url, page_id, _ in found]
+        self._create_run(
+            source, pages, by, lambda session, run_id: on_created(session, run_id, left_out)
+        )
+        return None
+
+    @property
+    def queue(self) -> QueueStore:
+        return self._queue
+
+    def _create_run(
+        self,
+        source: Source,
+        pages: Sequence[Any],
+        by: int | None,
+        on_created: Callable[[Session, int], None] | None = None,
+    ) -> int:
+        """``pages``: address and id."""
         return self._queue.create_run(
             source.name,
             [url for url, _ in pages],
@@ -942,13 +1155,16 @@ class SourceService:
             pages_per_minute=source.pages_per_minute,
             pages_at_once=source.pages_at_once,
             created_by=by,
-            source_id=source_id,
+            source_id=source.id,
             page_ids=[page_id for _, page_id in pages],
+            on_created=on_created,
         )
 
 
 def _view(source: Source) -> SourceView:
-    return SourceView(**{name: getattr(source, name) for name in SourceView.__dataclass_fields__})
+    values = {name: getattr(source, name) for name in SourceView.__dataclass_fields__}
+    order = None if source.search is None else SearchOrder.of(source.search)
+    return SourceView(**values | {"search": order})
 
 
 def _cards(session: Session, sources: Sequence[Source]) -> list[SourceCard]:
@@ -965,9 +1181,10 @@ def _cards(session: Session, sources: Sequence[Source]) -> list[SourceCard]:
         if decision == "selected" and read_state in (None, "failed"):
             names.append("unread")
         counts[source_id].update(dict.fromkeys(names, count))
+    news = count_news(session, ids)
     newest = select(func.max(Run.id)).where(Run.source_id.in_(ids)).group_by(Run.source_id)
     runs = {run.source_id: run for run in session.scalars(select(Run).where(Run.id.in_(newest)))}
-    running = set(session.scalars(select(Source.id).where(_is_running(Source.id))))
+    running = set(session.scalars(select(Source.id).where(is_running(Source.id))))
     # Of those whose records are still being collected nobody has to do anything.
     waits = (LlmJob.state == "paused", LlmJob.reason != "filling")
     ai_paused = set(
@@ -996,7 +1213,7 @@ def _cards(session: Session, sources: Sequence[Source]) -> list[SourceCard]:
             source=_view(source),
             found=counts[source.id]["found"],
             selected=counts[source.id]["selected"],
-            open=counts[source.id]["open"],
+            news=news.get(source.id, 0),
             unread=counts[source.id]["unread"],
             read=counts[source.id]["read"],
             failed=counts[source.id]["failed"],
@@ -1017,6 +1234,33 @@ def _rules(session: Session, source_id: int) -> dict[tuple[str, str], bool]:
     return {(node, origin): take for node, origin, take in session.execute(query)}
 
 
+def _host(node: str) -> str:
+    return node[: node.index("/")]
+
+
+def _blocked(source: Source) -> Sequence[str]:
+    return () if source.search is None else SearchOrder.of(source.search).blocked
+
+
+def _stop_feeds(session: Session, source_id: int, now: datetime) -> int:
+    works = (Feed.source_id == source_id, Feed.revoked_at.is_(None), Feed.stopped_at.is_(None))
+    stopped = update(Feed).where(*works).values(stopped_at=now, as_of=None, fingerprint=None)
+    return len(session.scalars(stopped.returning(Feed.id)).all())
+
+
+def _leave_domains(
+    session: Session, source_id: int, domains: Collection[str], now: datetime
+) -> None:
+    """Leave all pages of these domains out, as a decision of the user: when the domains are
+    allowed again, nothing of it holds back new ones."""
+    if not domains:
+        return
+    nodes = session.scalars(select(Page.node).where(Page.source_id == source_id).distinct())
+    left = [node for node in nodes if covers(domains, _host(node))]
+    pages = [Page.source_id == source_id, _is_one_of(Page.node, left)]
+    _set_decision(session, pages, False, "user", now)
+
+
 def _take_new_hosts(session: Session, source_id: int, rows: Iterable[dict[str, Any]]) -> None:
     """A list is there to be read: a host that has no rule yet gets one."""
     hosts = {row["node"][: row["node"].index("/") + 1] for row in rows}
@@ -1025,6 +1269,41 @@ def _take_new_hosts(session: Session, source_id: int, rows: Iterable[dict[str, A
             sqlite_insert(SelectionRule).on_conflict_do_nothing(),
             [{"source_id": source_id, "node": h, "origin": "", "take": True} for h in hosts],
         )
+
+
+def _selected(source_id: int) -> list[ColumnElement[bool]]:
+    return [Page.source_id == source_id, Page.decision == "selected", Page.gone_at.is_(None)]
+
+
+def _wanted(
+    source: Source, since: datetime | None, is_complete: bool, now: datetime, *, read_all: bool
+) -> list[ColumnElement[bool]]:
+    """The pages that an update reads: all of which nobody knows that they are as they were.
+
+    A page that a discovery did not have, though that proves nothing, has no date that counts, so
+    it is asked itself. One that has answered 404 is asked again for some time, as long as the
+    website or the list still names it."""
+    may_be_same: ColumnElement[bool] = and_(
+        Page.read_state.in_(("success", "partial")),
+        Page.lastmod.is_not(None),
+        Page.lastmod == Page.read_lastmod,
+    )
+    if source.kind == "search":  # its date is that of the publication, which never changes
+        may_be_same = false()
+    is_named: ColumnElement[bool] = true()
+    if since is not None and source.kind == "website":
+        is_named = Page.last_seen_at >= since
+        may_be_same = and_(may_be_same, or_(is_named, _CAN_BE_MISSED) if is_complete else is_named)
+    comes_back = and_(Page.gone_by == "answer", is_named)
+    live: ColumnElement[bool] = Page.gone_at.is_(None)
+    if not read_all:
+        live = and_(live, not_(func.coalesce(may_be_same, false())))
+        comes_back = and_(comes_back, Page.gone_at > now - ASK_AGAIN)
+    return [
+        Page.source_id == source.id,
+        Page.decision == "selected",
+        or_(live, comes_back),
+    ]
 
 
 def _matching(source_id: int, filter: PageFilter) -> list[ColumnElement[bool]]:
@@ -1043,6 +1322,8 @@ def _matching(source_id: int, filter: PageFilter) -> list[ColumnElement[bool]]:
         wanted.append(or_(contains(Page.url, filter.text), contains(shown_title(), filter.text)))
     if filter.gone is not None:
         wanted.append(Page.gone_at.is_not(None) if filter.gone else Page.gone_at.is_(None))
+    if filter.is_news:
+        wanted.append(is_news(source_id))
     return wanted
 
 
@@ -1051,10 +1332,14 @@ def _set_decision(
     pages: Iterable[ColumnElement[bool]],
     take: bool,
     by: Literal["rule", "user"],
+    now: datetime,
 ) -> None:
     decision = "selected" if take else "rejected"
+    moves = (Page.decision == "selected") != take
     changes = or_(Page.decision != decision, Page.decided_by.is_distinct_from(by))
     session.execute(
-        update(Page).where(*pages, changes).values(decision=decision, decided_by=by),
+        update(Page)
+        .where(*pages, changes)
+        .values(decision=decision, decided_by=by, moved_at=case((moves, now), else_=Page.moved_at)),
         execution_options={"synchronize_session": False},
     )

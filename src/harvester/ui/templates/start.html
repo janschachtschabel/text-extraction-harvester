@@ -1,9 +1,20 @@
+{#- In the order in which somebody asks: what needs me, what is running, what has changed, what
+    comes next. Each part is short, whatever the number of sources. -#}
 {% extends "frame.html" %}
 {% from "_llm_open.html" import llm_working %}
+{% from "_report.html" import next_time, report_text %}
+{% macro lines(part, more_link="") %}
+<ul class="plain-list start-lines">
+  {% for one in part.lines %}<li><a href="{{ one.link }}">{{ one.name }}</a>: {{ one.text }}</li>{% endfor %}
+</ul>
+{{ more(part, more_link) }}
+{% endmacro %}
+{% macro more(part, link="") %}
+{% if part.more %}<p class="muted">{% if link %}<a href="{{ link }}">{{ tn("start.more", part.more) }}</a>{% else %}{{ tn("start.more", part.more) }}{% endif %}</p>{% endif %}
+{% endmacro %}
 {% block title %}{{ t("nav.start") }}{% endblock %}
 {% block heading %}{{ t("greeting.hello", name=user.name) }}{% endblock %}
 {% block content %}
-<p class="lead">{{ t("start.intro") }}</p>
 {% if not has_worker %}
 <section class="card first-step" aria-labelledby="first-step-title">
   <h2 id="first-step-title">{{ t("start.first_title") if user.role == "admin" else t("start.wait_title") }}</h2>
@@ -13,42 +24,56 @@
   {% endif %}
 </section>
 {% endif %}
-{% if open_jobs.paused %}
-<section class="card" id="attention" aria-labelledby="attention-title">
-  <h2 id="attention-title">{{ t("start.attention") }}</h2>
-  <ul class="plain-list">
-    {% for name, one in open_jobs.paused %}
-    <li><a href="/sources/{{ one.job.source_id }}/runs#ai">{{ name }}</a>: {{ t("llm_line.paused") }} {{ one.reason }}</li>
-    {% endfor %}
-  </ul>
-  {% if open_jobs.more_paused %}<p class="muted">{{ tn("sets.more_names", open_jobs.more_paused) }}</p>{% endif %}
-</section>
+{% if source_count %}
+<p class="row"><a class="button{{ '' if has_worker else ' secondary' }}" href="/sources/new">{{ t("sources.new") }}</a> <a href="/sources">{{ tn("start.sources", source_count) }}</a></p>
 {% endif %}
-<div class="tiles">
+{% set is_running = running.lines or open_jobs.working %}
+<div class="tiles{{ ' in-order' if source_count }}">
+  {% if source_count or workers_down %}
+  <section class="card" id="needs" aria-labelledby="needs-title">
+    <h2 id="needs-title">{{ t("start.attention") }}</h2>
+    {% if workers_down %}<p><a href="/workers">{{ tn("start.workers_down", workers_down) }}</a></p>{% endif %}
+    {% if needs.lines %}{{ lines(needs, "/sources?state=needs") }}
+    {% elif not workers_down %}<p>{{ t("start.needs_nothing") }}</p>{% endif %}
+  </section>
+  {% endif %}
+  {% if source_count or is_running %}
+  <section class="card" id="running" aria-labelledby="running-title">
+    <h2 id="running-title">{{ t("start.running") }}</h2>
+    {% if running.lines %}{{ lines(running, "/queue") }}{% endif %}
+    {{ llm_working(t, tn, open_jobs) }}
+    {% if not is_running %}<p>{{ t("start.runs_none") }}</p>{% endif %}
+    {% if failed %}<p class="muted"><a href="/queue?state=failed">{{ tn("start.failed", failed) }}</a></p>{% endif %}
+  </section>
+  {% endif %}
+  {% if was_updated %}
+  <section class="card" id="changed" aria-labelledby="changed-title">
+    <h2 id="changed-title">{{ t("start.changed") }}</h2>
+    {% if changed.lines %}
+    <ul class="plain-list start-lines">
+      {% for one in changed.lines %}<li><span class="muted">{{ at(one.update.finished_at, first=true) }}</span> <a href="/sources/{{ one.update.source_id }}/runs">{{ one.update.source_name }}</a>: {{ report_text(t, one) }}</li>{% endfor %}
+    </ul>
+    {{ more(changed) }}
+    {% else %}<p>{{ t("start.nothing_changed") }}</p>{% endif %}
+  </section>
+  {% endif %}
+  {% if planned.lines or was_read %}
+  <section class="card" id="next" aria-labelledby="next-title">
+    <h2 id="next-title">{{ t("start.next") }}</h2>
+    {% if planned.lines %}
+    <ul class="plain-list start-lines">
+      {% for one in planned.lines %}<li><span class="muted">{{ at(one.at, first=true) if one.at > now else t("time.ahead.now") | capitalize }}</span> <a href="{{ one.link }}">{{ one.name }}</a> ({{ t("schedule." ~ one.every) | lower }})</li>{% endfor %}
+    </ul>
+    {{ more(planned) }}
+    {% else %}<p>{{ t("start.no_schedule") }}</p>{% endif %}
+  </section>
+  {% endif %}
+  {% if not source_count %}
   <section class="card">
     <h2>{{ t("nav.sources") }}</h2>
     <p>{{ t("start.sources_text") }}</p>
-    {% if source_count %}<p><a href="/sources">{{ tn("start.sources", source_count) }}</a></p>{% endif %}
     <p class="card-action"><a class="button{{ '' if has_worker else ' secondary' }}" href="/sources/new">{{ t("sources.new") }}</a></p>
   </section>
-  <section class="card">
-    <h2>{{ t("nav.queue") }}</h2>
-    <p>{{ tn("start.runs", running) if running else t("start.runs_none") }}</p>
-    {{ llm_working(t, tn, open_jobs) }}
-    {% if failed %}<p><a href="/queue?state=failed">{{ tn("start.failed", failed) }}</a></p>{% endif %}
-    <p class="card-action"><a class="button secondary" href="/queue">{{ t("start.queue_link") }}</a></p>
-  </section>
-  {% if workers %}
-  <section class="card">
-    <h2>{{ t("nav.workers") }}</h2>
-    <ul class="plain-list">
-      {% for state, count in workers %}
-      <li>{{ num(count) }} {{ t("start.worker_state." ~ state) }}</li>
-      {% endfor %}
-    </ul>
-    <p class="card-action"><a class="button secondary" href="/workers">{{ t("start.workers_link") }}</a></p>
-  </section>
-  {% endif %}
   {% if user.role == "admin" %}
   <section class="card">
     <h2>{{ t("start.users_title") }}</h2>
@@ -61,5 +86,6 @@
     <p>{{ t("start.account_text") }}</p>
     <p class="card-action"><a class="button secondary" href="/account">{{ t("start.account_link") }}</a></p>
   </section>
+  {% endif %}
 </div>
 {% endblock %}

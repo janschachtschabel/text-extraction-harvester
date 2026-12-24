@@ -407,3 +407,30 @@ def test_the_posts_of_wordpress_are_no_news() -> None:
         "old/": "wordpress:posts",
         "other/": "feed",
     }
+
+
+@pytest.mark.parametrize(
+    ("page", "warnings"),
+    [
+        (FakePage(error="target_http_error", status=503), ["page_unread"]),
+        (FakePage(error="timeout"), ["page_unread"]),
+        (FakePage(error="bot_protection", status=404), ["page_unread"]),
+        (FakePage(error="target_http_error", status=404), []),
+        (FakePage(error="target_http_error", status=410), []),
+    ],
+)
+def test_a_page_that_fails_may_hide_others(page: FakePage, warnings: list[str]) -> None:
+    home = FakePage("Home", [(f"{HOME}news", "News")])
+    collector = Collector(HOME, "host")
+    for item in items_of(FakeSite({HOME: home, f"{HOME}news": page})):
+        collector.take([item])
+    assert (collector.problem, collector.warnings) == (None, warnings)
+
+
+def test_an_item_that_was_lost_may_hide_others() -> None:
+    home = FakePage("Home", [(f"{HOME}news", "News")])
+    items = items_of(FakeSite({HOME: home, f"{HOME}news": FakePage("News")}))
+    items[-1] = items[-1].model_copy(update={"result": None})
+    collector = Collector(HOME, "host")
+    collector.take(items)
+    assert collector.warnings == ["page_unread"]

@@ -17,8 +17,10 @@ from harvester.sources.service import SourceCard, SourceService, SourceView
 from harvester.ui.forms import Problem
 from harvester.ui.i18n import CATALOGUES
 from harvester.ui.routes_workers import queue_of, workers_of
-from harvester.ui.session import see_other
+from harvester.ui.session import language_of, see_other
 from harvester.ui.templating import render
+from harvester.ui.update_report import report_of
+from harvester.updates.service import OPEN, UpdateService
 from harvester.workers.client import MAX_BATCH_URLS
 from harvester.workers.service import WorkerView
 
@@ -34,8 +36,10 @@ type Stage = Literal[
     "ready",  # ticked pages wait to be read for the first time
     "read",
 ]
-type Tab = Literal["pages", "metadata", "results", "runs", "settings"]
-TABS: Final[tuple[Tab, ...]] = ("pages", "metadata", "results", "runs", "settings")
+type Tab = Literal["pages", "metadata", "results", "runs", "statistics", "settings"]
+TABS: Final[tuple[Tab, ...]] = (
+    *("pages", "metadata", "results", "runs", "statistics", "settings"),
+)
 OPEN_DISCOVERY: Final = ("waiting", "running")
 
 
@@ -51,6 +55,11 @@ def discoveries_of(request: Request) -> DiscoveryService:
 
 def records_of(request: Request) -> RecordService:
     service: RecordService = request.app.state.records
+    return service
+
+
+def updates_of(request: Request) -> UpdateService:
+    service: UpdateService = request.app.state.updates
     return service
 
 
@@ -75,6 +84,13 @@ def may_change(source: SourceView, user: UserView) -> bool:
     return user.role == "admin" or not source.contract
 
 
+def links_to_stop(request: Request, source: SourceView) -> int:
+    """The stable links that contract mode would stop."""
+    if source.contract:
+        return 0
+    return sum(not one.is_stopped for one in request.app.state.feeds.list(source.id))
+
+
 def is_being_removed(request: Request, source: SourceView) -> bool:
     """Whether a removal is at work, and not one that was broken off."""
     return source.removing_at is not None and source.id in queue_of(request).changing_sources
@@ -92,6 +108,11 @@ def stage_of(request: Request, card: SourceCard) -> Stage:
     if not card.selected:
         return "choose"
     return "ready" if card.unread > card.failed else "read"
+
+
+def undecided_of(card: SourceCard) -> int:
+    """The new pages that no rule covers, so that somebody has to decide."""
+    return 0 if card.source.removing_at is not None else card.news
 
 
 @dataclass(frozen=True)
@@ -124,7 +145,7 @@ def _search_news(view: DiscoveryView | None, source: SourceView) -> SearchNews |
         [one for one in view.warnings if one == "page_limit_reached"]
         + [one for one in warnings if f"search_note.{one}" in known],
         [one for one in warnings if f"search_note.{one}" not in known],
-        advice if advice in known else None,
+        advice if advice in known and source.kind == "website" else None,
         is_https and view.error_code in _UNREACHED,
     )
 
@@ -136,6 +157,9 @@ def head_values(request: Request, source_id: int, tab: Tab) -> dict[str, Any]:
     runs: list[RunView] = []
     if stage in ("reading", "paused"):
         runs = queue_of(request).runs(source_id=source_id, limit=1)
+    # A source has at most one that is open, and that is the newest.
+    updates = updates_of(request).list(source_id, limit=2)
+    over = next((one for one in updates if one.state not in OPEN), None)
     return {
         "card": card,
         "source": card.source,
@@ -144,6 +168,9 @@ def head_values(request: Request, source_id: int, tab: Tab) -> dict[str, Any]:
         "searching": search is not None and search.view.state in OPEN_DISCOVERY,
         "run": runs[0] if runs else None,
         "fresh": max(card.unread - card.failed, 0),  # to be read for the first time
+        "undecided": undecided_of(card),
+        "update": updates[0] if updates and updates[0].state in OPEN else None,
+        "last_update": report_of(language_of(request), over) if over else None,
         "tab": tab,
         "tabs": TABS,
     }
@@ -159,9 +186,9 @@ def source_page(
 
 
 def able_workers(
-    request: Request, *, browser: bool, contract: bool
+    request: Request, *, browser: bool = False, contract: bool = False, search: bool = False
 ) -> tuple[list[WorkerView], WaitReason | None]:
-    """The workers that can read such pages, or why there is none."""
+    """The workers that can read such pages or can search the web, or why there is none."""
     able = [one for one in workers_of(request).list_workers() if one.enabled]
     missing: WaitReason | None = None if able else "no_worker"
     if contract and able:
@@ -170,6 +197,9 @@ def able_workers(
     if browser and able:
         able = [one for one in able if one.version is None or one.features.browser]
         missing = None if able else "no_browser_worker"
+    if search and able:
+        able = [one for one in able if one.version is None or one.features.search]
+        missing = None if able else "no_search_worker"
     return able, missing
 
 

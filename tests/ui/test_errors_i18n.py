@@ -11,12 +11,13 @@ from harvester.metadata import definition
 from harvester.metadata import errors as metadata_errors
 from harvester.queue import ledger, store
 from harvester.queue.store import TASK_STATES, RunState, WaitReason
-from harvester.records.service import PAGE_FIELDS
+from harvester.records.service import PAGE_FIELDS, SAME_TEXT
 from harvester.sources import discovery, site
 from harvester.sources import errors as source_errors
+from harvester.sources.search import Period
 from harvester.ui.i18n import CATALOGUES, LANGUAGES
 from harvester.ui.routes_results import VALUE_ORIGINS
-from harvester.ui.routes_sources import _FIELDS
+from harvester.ui.routes_sources import _FIELDS, _LANGUAGES
 from harvester.ui.source_page import Stage
 from harvester.ui.templating import error_text, license_place
 from harvester.workers.client import PageError
@@ -27,6 +28,7 @@ OWN_CODES = {one.code for one in vars(ledger).values() if isinstance(one, PageEr
     store.INVALID_URL,
     "target_busy",
     "target_failed",
+    SAME_TEXT,
 }
 
 
@@ -65,11 +67,15 @@ def test_every_word_of_the_sources_has_a_text(language: Language) -> None:
     keys |= {f"export_error.{one}" for one in get_args(ExportProblem.__value__)}
     keys |= {f"wait.{one}" for one in get_args(get_args(discovery.DiscoveryWait.__value__)[1])}
     keys |= {f"source_state.{one}" for one in get_args(Stage.__value__)}
+    keys |= {f"search_period.{one}" for one in get_args(Period.__value__)}
+    keys |= {f"search_language.{one}" for one in _LANGUAGES}
     keys |= {f"page_field.{one}" for one in PAGE_FIELDS}
     places = contract.SPEC["components"]["schemas"]["License"]["properties"]["source"]["enum"]
     keys |= {f"license_place.{one.replace('-', '_')}" for one in places}
     # These two have a place of their own.
     notes = site._WARNINGS | {discovery.PAGE_LIMIT, "sitemap_unread", "overview_unread"}
+    notes |= {site.PAGE_UNREAD, discovery.FEW_FOUND}
+    notes |= {discovery.TERM_FAILED, discovery.ENGINES_FAILED, discovery.MORE_HITS}
     keys |= {f"search_note.{one}" for one in notes - {"max_pages_reached", "limits_lowered"}}
     assert keys - texts.keys() == set()
     assert set(get_args(source_errors.InputProblem.__value__)) == _FIELDS.keys()

@@ -99,6 +99,11 @@ def _usable(
     return None, usable
 
 
+def profile_for(request: Request, profile_id: int | None) -> ProfileView | None:
+    """The profile that a source with this choice would use."""
+    return _usable(request, profile_id)[0]
+
+
 def offer_for(request: Request, source_id: int, draft: Draft, pages: int) -> Offer:
     """For ``pages`` that are new, with settings that may not be saved yet."""
     definition = metadata_of(request).get_set(draft.set_id).definition

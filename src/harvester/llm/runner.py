@@ -33,7 +33,7 @@ from functools import partial
 from typing import Any, Final, cast
 
 import structlog
-from sqlalchemy import exists, or_, select, update
+from sqlalchemy import exists, func, or_, select, update
 from sqlalchemy.dialects.sqlite import insert
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
@@ -676,7 +676,7 @@ class LlmRunner:
         for (state, error), record_ids in groups.items():
             _finish(session, job_id, record_ids, state, error)
         if due:
-            mark_due(session, select(Record.id).where(Record.id.in_(due)))
+            _mark_due(session, job_id, due)
 
     # Beginning calls
 
@@ -960,9 +960,12 @@ class LlmRunner:
     def _settle(self, results: Sequence[_Result]) -> list[_Checked]:
         checked = [_check(one) for one in results]
         with self._database.write() as session:
-            due = [found for one in checked for found in self._store(session, one)]
-            if due:
-                mark_due(session, select(Record.id).where(Record.id.in_(due)))
+            due: dict[int, list[int]] = {}
+            for one in checked:
+                due.setdefault(one.result.job_id, []).extend(self._store(session, one))
+            for job_id, record_ids in due.items():
+                if record_ids:
+                    _mark_due(session, job_id, record_ids)
         return checked
 
     def _store(self, session: Session, one: _Checked) -> Iterator[int]:
@@ -1037,6 +1040,7 @@ class LlmRunner:
             "at": self._now(),
         }
         new = insert(LlmAnswer).values(record_id=call.record_id, stage=call.ask.stage, **values)
+        values["first_at"] = func.coalesce(LlmAnswer.first_at, LlmAnswer.at)
         session.execute(
             new.on_conflict_do_update(index_elements=["record_id", "stage"], set_=values)
         )
@@ -1104,6 +1108,13 @@ def _may_ask_more(call: _Call) -> bool:
     if call.ask.stage == "extension" or call.recipe.extension is not None:
         return False
     return bool(call.recipe.tools.definition.extensions)
+
+
+def _mark_due(session: Session, job_id: int, record_ids: Sequence[int]) -> None:
+    """What the model says about a page that a run has read anew belongs to that reading; an answer
+    to a job that a user has begun says nothing about the page."""
+    run_id = session.scalar(select(LlmJob.run_id).where(LlmJob.id == job_id))
+    mark_due(session, select(Record.id).where(Record.id.in_(record_ids)), run_id=run_id)
 
 
 def _pause(session: Session, job_id: int, reason: PauseReason, cap: Decimal | None = None) -> None:

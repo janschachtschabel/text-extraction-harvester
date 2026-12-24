@@ -75,6 +75,8 @@ class LlmAnswer(Base):
     tokens_output: Mapped[int]
     cost: Mapped[Decimal | None] = mapped_column(Usd)  # None: there were no prices
     at: Mapped[datetime] = mapped_column(UtcDateTime)
+    # When there was an answer for the first time. None: as ``at``.
+    first_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
 
 
 class LlmJob(Base):

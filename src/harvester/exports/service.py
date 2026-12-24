@@ -21,7 +21,7 @@ from typing import Any, BinaryIO, Final, Literal
 
 import structlog
 from sqlalchemy import ColumnElement, and_, delete, exists, func, literal, or_, select, true, update
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, aliased
 
 from harvester.db import Database
 from harvester.exports.models import Export
@@ -54,6 +54,9 @@ TIDY_EVERY: Final = 3600.0  # seconds
 LONGEST_WAIT: Final = timedelta(minutes=10)  # for metadata that are being computed
 LOOK_AGAIN: Final = 1.0  # seconds, while an order waits for them
 TRY_AGAIN: Final = 60.0  # seconds after an error outside of an export, such as a locked database
+# What was read just before a file was made may have been stored only after it: a writer waits up
+# to 15 s for its turn. So a file promises to be complete only up to so long before.
+SETTLED: Final = timedelta(minutes=2)
 _KEEP_FREE: Final = 100_000_000  # bytes on the disk, for the database
 _CHUNK: Final = 200  # records in one query; between two of these it looks for a stop
 _WRITERS: Final = {
@@ -73,8 +76,12 @@ class ExportNotFoundError(Exception):
         super().__init__("no such export")
 
 
-class _StoppedError(Exception):
-    """The service stops while an export is in work."""
+class StoppedError(Exception):
+    """The service stops while a file is in work."""
+
+
+def is_disk_full(error: Exception) -> bool:
+    return isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT)
 
 
 @dataclass(frozen=True)
@@ -104,11 +111,11 @@ class ExportService:
     ) -> None:
         self._database = database
         self._folder = data_dir / "exports"
-        self._previews = data_dir / "previews"
         self._now = now
         self._keep = keep
         self._wake = Event()
         self._stopping = Event()
+        self._files = RecordFiles(database, data_dir, self._stopping)
         self._some_wait = False
         # A daemon, so that it never holds up the end of the process.
         self._thread = Thread(target=self._work, name="exports", daemon=True)
@@ -163,6 +170,16 @@ class ExportService:
             query = query.where(Export.source_id == source_id)
         with self._database.read() as session:
             return [_view(export, name) for export, name in session.execute(query)]
+
+    def last_ready(self, source_id: int) -> datetime | None:
+        """A moment shortly before the newest file that is there was ordered: what has changed since
+        then may be missing in it."""
+        query = select(func.max(Export.created_at)).where(
+            Export.source_id == source_id, Export.state == "ready"
+        )
+        with self._database.read() as session:
+            last = session.scalar(query)
+        return None if last is None else last - SETTLED
 
     def file(self, export_id: int) -> tuple[Path, str]:
         """The file, and the name under which the user gets it."""
@@ -257,17 +274,21 @@ class ExportService:
         part, path = self._folder / f"{export.id}.part", self._path(export)
         try:
             with part.open("wb") as target:
-                values = self._write(export, target)
+                written = self._files.write(
+                    *(export.source_id, export.format, ExportOptions(**export.options)),
+                    *(target, self._now()),
+                )
                 target.flush()
                 os.fsync(target.fileno())
             part.rename(path)
+            values: dict[str, Any] = asdict(written)
             values |= {"state": "ready", "size": path.stat().st_size}
-        except _StoppedError:
+        except StoppedError:
             part.unlink()
             return
         except Exception as error:
             part.unlink(missing_ok=True)  # first, since the database may need the space
-            full = isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT)
+            full = is_disk_full(error)
             code: ExportProblem = "disk_full" if full else "internal_error"
             _log.error("export_failed", export_id=export.id, code=code, exc_info=not full)
             values = {"state": "failed", "error_code": code}
@@ -284,20 +305,56 @@ class ExportService:
         elif values["state"] == "ready":
             _log.info("export_ready", export_id=export.id, rows=values["rows"], size=values["size"])
 
-    def _write(self, export: Export, target: BinaryIO) -> dict[str, Any]:
-        """Write the file from one state of the database, whatever is stored meanwhile."""
-        options, now = ExportOptions(**export.options), self._now()
-        wanted = [Page.source_id == export.source_id]
-        if options.only == "selected":
-            wanted += [Page.decision == "selected", Page.gone_at.is_(None)]
+
+@dataclass(frozen=True)
+class Written:
+    """What has become of a file."""
+
+    rows: int
+    outdated: int
+    file_name: str  # for the user
+
+
+type OnRecord = Callable[[ExportRecord | None], object]
+
+
+class RecordFiles:
+    """Writes the records of a source in one of the formats. ``stopping`` ends a file in work with
+    `StoppedError`."""
+
+    def __init__(self, database: Database, data_dir: Path, stopping: Event) -> None:
+        self._database = database
+        self._folder = data_dir
+        self._stopping = stopping
+
+    def write(
+        self,
+        source_id: int,
+        format: str,
+        options: ExportOptions,
+        target: BinaryIO,
+        now: datetime,
+        on_record: OnRecord | None = None,
+        removed: tuple[BinaryIO, OnRecord] | None = None,
+    ) -> Written:
+        """Write the file from one state of the database, whatever is stored meanwhile.
+        ``on_record`` hears of each record before it is written, and of None after the last.
+        ``removed``: a second file, like the first one, with all other pages that were read."""
+        since = datetime.fromisoformat(options.since) if options.since else None
+        is_there = _is_there(options)
+        everything = [Page.source_id == source_id]
+        wanted = [*everything, is_there]
+        if since is not None:
+            # Who wants to know what is gone wants to know what was left out, too.
+            wanted = [*everything, _changed_since(since)] + ([] if options.gone else [is_there])
         with self._database.read() as session:
-            source = session.get(Source, export.source_id)
+            source = session.get(Source, source_id)
             if source is None:
                 raise SourceNotFoundError
             query = select(Page.id).join(Record).where(*wanted).order_by(Page.id)
             page_ids = session.scalars(query).all()
             due = select(func.count()).select_from(RecordMetadata).join(Record).join(Page)
-            outdated = session.scalar(due.where(*wanted, RecordMetadata.state == "due"))
+            outdated = session.scalar(due.where(*wanted, RecordMetadata.state == "due")) or 0
             chosen = session.scalars(select(MetadataSet).where(is_set_of(source))).one()
             head = ExportHead(
                 source=source.name,
@@ -309,14 +366,29 @@ class ExportService:
                 columns=_columns(session, wanted),
                 names=_names(session, chosen),
                 quoted=_quoted(session, wanted) if options.evidence else (),
+                since=since,
             )
-            records = self._records(session, page_ids, options)
-            _WRITERS[export.format](records, head, target, options)
-        name = f"{slug(source.name) or 'export'}-{now:%Y-%m-%d}.{export.format}"
-        return {"rows": len(page_ids), "outdated": outdated, "file_name": name}
+            records = self._records(session, page_ids, options, since)
+            if on_record is not None:
+                records = _told(records, on_record)
+            _WRITERS[format](records, head, target, options)
+            if removed is not None:
+                others = select(Page.id).join(Record).where(*everything, ~is_there)
+                other_ids = session.scalars(others.order_by(Page.id)).all()
+                records = _told(self._records(session, other_ids, options, since), removed[1])
+                _WRITERS[format](records, head, removed[0], options)
+        days = f"{now:%Y-%m-%d}"
+        if since:  # as the day that the user has named
+            days = f"since-{since:%Y-%m-%d}-to-{now.astimezone(since.tzinfo):%Y-%m-%d}"
+        name = f"{slug(source.name) or 'export'}-{days}.{format}"
+        return Written(len(page_ids), outdated, name)
 
     def _records(
-        self, session: Session, page_ids: Sequence[int], options: ExportOptions
+        self,
+        session: Session,
+        page_ids: Sequence[int],
+        options: ExportOptions,
+        since: datetime | None,
     ) -> Iterator[ExportRecord]:
         content = RecordText.content if options.content else literal("")
         found = RecordMetadata
@@ -325,10 +397,11 @@ class ExportService:
         }
         for start in range(0, len(page_ids), _CHUNK):
             if self._stopping.is_set():
-                raise _StoppedError
+                raise StoppedError
             query = (
                 select(
-                    *(Record, TITLE, Page.url, Page.first_seen_at, Page.extra, content),
+                    *(Record, TITLE, Page.url, Page.first_seen_at, Page.gone_at),
+                    *(Page.moved_at, Page.decision, Page.extra, content, found.changed_at),
                     *(found.values, found.set_id, found.set_version, Preview.token),
                 )
                 .join_from(Record, Page)
@@ -342,14 +415,41 @@ class ExportService:
                 .execution_options(yield_per=20)  # a text can be large
             )
             for row in session.execute(query):
-                record, title, url, first_seen_at, extra, text, values, set_id, version, token = row
+                record, title, url, first_seen_at, gone_at, moved_at, decision, *rest = row
+                extra, text, changed_at, values, set_id, version, token = rest
+                moments = (record.last_changed_at, changed_at, gone_at, moved_at)
+                changed_at = max(filter(None, moments))
                 if shutil.disk_usage(self._folder).free < _KEEP_FREE:  # a text can be large
                     raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+                is_left_out = options.only == "selected" and decision != "selected"
+                if is_left_out or (gone_at is not None and not options.gone):
+                    # Perhaps for its rights, so nothing of the page itself.
+                    yield ExportRecord(
+                        url=url,
+                        final_url=None,
+                        title=None,
+                        language=None,
+                        content="",
+                        word_count=0,
+                        metadata_set=None,
+                        metadata={},
+                        imported={},
+                        status="deselected" if gone_at is None else "gone",
+                        state=record.state,
+                        first_seen=_day(first_seen_at),
+                        last_checked=_day(record.last_checked_at),
+                        last_changed=_day(record.last_changed_at),
+                        content_format=record.format,
+                        page=page_fields({}),
+                        first_read_at=record.first_read_at,
+                        changed_at=changed_at,
+                    )
+                    continue
                 yield ExportRecord(
                     url=url,
                     final_url=record.final_url,
                     title=title,
-                    status=record.status,
+                    status=_status(record, gone_at, since),
                     state=record.state,
                     first_seen=_day(first_seen_at),
                     last_checked=_day(record.last_checked_at),
@@ -365,8 +465,46 @@ class ExportService:
                     },
                     page=page_fields(record.page_data),
                     imported=extra or {},
-                    preview=file_of(self._previews, token) if token else None,
+                    preview=file_of(self._folder / "previews", token) if token else None,
+                    first_read_at=record.first_read_at,
+                    changed_at=changed_at,
                 )
+
+
+def _is_there(options: ExportOptions) -> ColumnElement[bool]:
+    """That a page belongs to a file with everything."""
+    wanted: list[ColumnElement[bool]] = [] if options.gone else [Page.gone_at.is_(None)]
+    if options.only == "selected":
+        wanted.append(Page.decision == "selected")
+    return and_(true(), *wanted)
+
+
+def _told(records: Iterator[ExportRecord], on_record: OnRecord) -> Iterator[ExportRecord]:
+    for record in records:
+        on_record(record)
+        yield record
+    on_record(None)
+
+
+def _changed_since(since: datetime) -> ColumnElement[bool]:
+    """That the page is new, was changed, went, came back, was left out or selected again, or that
+    its metadata were changed."""
+    computed = aliased(RecordMetadata)  # the query may have the table itself, too
+    return or_(
+        Record.last_changed_at >= since,
+        Page.gone_at >= since,
+        Page.moved_at >= since,
+        exists().where(computed.record_id == Record.id, computed.changed_at >= since),
+    )
+
+
+def _status(record: Record, gone_at: datetime | None, since: datetime | None) -> str:
+    """As the last reading found it, or in a file with changes: what has happened since then."""
+    if gone_at is not None:
+        return "gone"
+    if since is None:
+        return record.status
+    return "new" if record.first_read_at >= since else "changed"
 
 
 def _with_address(value: Value, base_url: str) -> Value:

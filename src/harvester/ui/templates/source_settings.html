@@ -1,9 +1,38 @@
 {#- What can be changed about a source, and its end. -#}
-{% from "fields.html" import field, text_area, radios %}
+{% from "fields.html" import field, text_area, radios, select %}
 {% if saved %}<p class="notice notice-good" role="status">{{ t("saved.title") }}</p>{% endif %}
 {% if source.contract and user.role != "admin" %}
 <p class="notice notice-warn">{{ t("source_settings.contract") }}</p>
 {% else %}
+<section class="card settings-card" id="schedule" aria-labelledby="schedule-title">
+  <h2 id="schedule-title">{{ t("schedule.title") }}</h2>
+  <p>{{ t("schedule.text_list") if source.kind == "list" else t("schedule.text") }}</p>
+  <form id="schedule-form" method="post" action="/sources/{{ source.id }}/schedule">
+    {{ radios("every", t("schedule.every"), [
+      ("never", t("schedule.never"), ""),
+      ("daily", t("schedule.daily"), ""),
+      ("weekly", t("schedule.weekly"), ""),
+      ("monthly", t("schedule.monthly"), ""),
+    ], schedule["every"]) }}
+    <div class="row schedule-when">
+      {% set days = namespace(week=[], month=[]) %}
+      {% for one in range(7) %}{% set days.week = days.week + [(one | string, t("weekday." ~ one))] %}{% endfor %}
+      {% for one in range(1, 32) %}{% set days.month = days.month + [(one | string, t("schedule.day_of_month", day=one))] %}{% endfor %}
+      {{ select("weekday", t("schedule.weekday"), days.week, schedule["weekday"], problem, group="only-weekly") }}
+      {{ select("monthday", t("schedule.monthday"), days.month, schedule["monthday"], problem, hint=t("schedule.monthday_hint"), group="only-monthly") }}
+      {% set wrong = problem is not none and problem.field == "at" %}
+      <div class="field only-timed">
+        <label for="at">{{ t("schedule.at") }}</label>
+        <input id="at" name="at" type="time" value="{{ schedule['at'] }}"{% if wrong %} aria-invalid="true" autofocus{% endif %} aria-describedby="at-{{ 'problem' if wrong else 'hint' }}">
+        {% if wrong %}<p class="field-problem" id="at-problem">{{ problem.text }}</p>{% else %}<p class="hint" id="at-hint">{{ t("schedule.zone", zone=zone) }}</p>{% endif %}
+      </div>
+    </div>
+    <div class="live" id="live-schedule" hx-get="/sources/{{ source.id }}/schedule" hx-trigger="change from:#schedule-form" hx-include="#schedule-form" hx-swap="innerHTML">
+    {% include "_schedule_next.html" %}
+    </div>
+    <button id="schedule-save">{{ t("schedule.save") }}</button>
+  </form>
+</section>
 <section class="card settings-card">
   <form method="post" action="/sources/{{ source.id }}/settings">
     <h2>{{ t("source_settings.source") }}</h2>
@@ -19,6 +48,10 @@
       ("host", t("source_settings.scope.host"), ""),
       ("path", t("source_settings.scope.path"), t("source_settings.scope.path_hint")),
     ], form["scope"]) }}
+    {% elif source.kind == "search" %}
+    <h2>{{ t("sources.is_search") }}</h2>
+    <p class="muted">{{ t("source_settings.search_hint") }}</p>
+    {% include "_search_fields.html" %}
     {% endif %}
     <h2>{{ t("source_settings.reading") }}</h2>
     {% include "_reading_fields.html" %}

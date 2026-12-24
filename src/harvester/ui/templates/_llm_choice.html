@@ -23,6 +23,11 @@
       {% if wrong_cap %}<p class="field-problem" id="llm_cap-problem">{{ wrong.text }}</p>
       {% else %}<p class="hint" id="llm_cap-hint">{{ t("llm_choice.cap_hint") }} {{ t("llm_choice.cap_empty") }}</p>{% endif %}
     </div>
+    {% if source.schedule != "never" %}
+    <div class="live" id="live-cost" hx-get="/sources/{{ source.id }}/metadata/cost" hx-trigger="change from:#llm, change from:#llm_cap" hx-include="#llm, #llm_cap, [name=llm_profile]" hx-target="this" hx-swap="innerHTML" hx-sync="this:replace">
+    {% include "_schedule_cost.html" %}
+    </div>
+    {% endif %}
     {% if offer.profiles | length > 1 or not offer.profile and offer.profiles or llm.profile_id %}
     <details class="more" id="llm-more"{% if not offer.profile %} open{% endif %}>
       <summary>{{ t("worker_form.more") }}</summary>

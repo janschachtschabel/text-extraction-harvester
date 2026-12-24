@@ -22,6 +22,7 @@ _UPLOADS: Final = re.compile(r"/sources/([0-9]+/)?upload")  # a file, and the fo
 _METADATA_UPLOADS: Final = re.compile(r"/metadata/(lists/([0-9]+/)?)?upload")
 STATIC_PREFIX: Final = "/static/"
 PREVIEWS_PREFIX: Final = "/previews/"
+FEEDS_PREFIX: Final = "/feeds/"
 
 # No Cross-Origin-Opener-Policy: over plain HTTP by IP address browsers ignore it and complain.
 _HEADERS: Final = {
@@ -111,6 +112,9 @@ def _announces_more_than(limit: int, headers: Headers) -> bool:
     return length.isdecimal() and int(length[:20]) > limit
 
 
+HEAD_ONLY: Final = "harvester.head_only"  # in the scope of a request that was HEAD
+
+
 class HeadMiddleware:
     """Pure ASGI middleware that answers HEAD as GET without the body, on every page: uptime
     monitors ask that way, and FastAPI's routes know only the methods they name."""
@@ -128,7 +132,8 @@ class HeadMiddleware:
                 message = {**message, "body": b""}
             await send(message)
 
-        await self.app({**scope, "method": "GET"}, receive, send_without_body)
+        # For routes whose body is a lot of work, which nobody would see.
+        await self.app({**scope, "method": "GET", HEAD_ONLY: True}, receive, send_without_body)
 
 
 type ErrorPage = Callable[[Request, int, str | None], Response]
@@ -153,6 +158,7 @@ class SecurityMiddleware:
             return
         static = scope["path"].startswith(STATIC_PREFIX)
         preview = scope["path"].startswith(PREVIEWS_PREFIX)
+        feed = scope["path"].startswith(FEEDS_PREFIX)
         started = False
 
         async def send_with_headers(message: Message) -> None:
@@ -161,8 +167,10 @@ class SecurityMiddleware:
                 started = True
                 headers = MutableHeaders(scope=message)
                 headers.update(_HEADERS)
+                if feed:  # also with what the server itself says, such as 416
+                    headers["x-robots-tag"] = "noindex"
                 is_file = message["status"] in (200, 206, 304)
-                if preview and is_file:  # its route has said how long it may be kept
+                if (preview or feed) and is_file:  # its route has said how long it may be kept
                     if headers.get("cache-control", "").startswith("public"):
                         # Other pages may show it, such as those made of an export.
                         headers["cross-origin-resource-policy"] = "cross-origin"

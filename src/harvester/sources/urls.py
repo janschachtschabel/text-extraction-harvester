@@ -86,6 +86,19 @@ def _is_tracking(parameter: str) -> bool:
     return name.startswith("utm_") or name in _TRACKING
 
 
+def without_tracking(url: str) -> str:
+    """The address without the parameters that only say where a visitor comes from. It may be any
+    text."""
+    head, mark, rest = url.partition("?")
+    if not mark:
+        return url
+    query, hash_, fragment = rest.partition("#")
+    kept = "&".join(
+        one for one in query.split("&") if not _is_tracking(one) and not one.startswith("mc_")
+    )
+    return f"{head}{'?' if kept else ''}{kept}{hash_}{fragment}"
+
+
 def url_key(url: str) -> str:
     """What two addresses of the same page have in common. ``url`` has been cleaned."""
     parts = urlsplit(url)

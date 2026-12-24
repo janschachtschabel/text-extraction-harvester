@@ -1,0 +1,28 @@
+{#- The only page that ever shows the address of a stable link. -#}
+{% extends "frame.html" %}
+{% set headline = t("feeds.created_title", name=name) %}
+{% block title %}{{ headline }}{% endblock %}
+{% block heading %}{{ headline }}{% endblock %}
+{% block width %}column medium{% endblock %}
+{% block language %}{# Another page would lose the address. #}{% endblock %}
+{% block content %}
+<section class="card">
+  <p class="label" id="feed-address-label">{{ t("feeds.address") }}</p>
+  <div class="secret long-secret">
+    <code id="feed-address" aria-labelledby="feed-address-label" role="group">{{ address }}</code>
+    <button class="secondary" type="button" data-copy="feed-address" data-copied="{{ t('handover.copied') }}" data-failed="{{ t('handover.copy_failed') }}" hidden>{{ t("handover.copy") }}</button>
+  </div>
+  <p class="visually-hidden" role="status" id="copy-status"></p>
+  <p class="notice notice-warn">{{ t("feeds.once") }}</p>
+  <p>{{ t("feeds.secret") }}{% if not is_encrypted %} {{ t("feeds.plain_http") }}{% endif %}</p>
+  <details class="more">
+    <summary>{{ t("feeds.for_programmers") }}</summary>
+    <ul>
+      <li>{{ t("feeds.program_since") }} <code class="code">?since=2026-12-01</code></li>
+      <li>{{ t("feeds.program_next") }} <code class="code">Last-Modified</code></li>
+      <li>{{ t("feeds.program_often") }}</li>
+    </ul>
+  </details>
+  <p class="card-action"><a class="button secondary" href="/sources/{{ source_id }}/feeds">{{ t("feeds.back") }}</a></p>
+</section>
+{% endblock %}

@@ -17,6 +17,13 @@ type InputProblem = Literal[
     "pages_per_minute_range",
     "pages_at_once_range",
     "llm_cap_invalid",
+    "terms_missing",
+    "terms_invalid",
+    "search_language_invalid",
+    "search_choice_invalid",
+    "allowed_invalid",
+    "blocked_invalid",
+    "most_new_range",
 ]
 
 type FileProblem = Literal[

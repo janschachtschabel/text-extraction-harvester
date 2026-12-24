@@ -14,6 +14,7 @@ from harvester.ui.i18n import (
     LANGUAGES,
     format_number,
     negotiate,
+    read_catalogue,
     translate,
     translate_count,
 )
@@ -35,6 +36,13 @@ def test_both_catalogues_have_the_same_keys_and_placeholders() -> None:
         for text in (english, german):
             assert text.strip() == text != "", key
             assert "<" not in text, key
+
+
+def test_a_key_that_is_there_twice_is_refused() -> None:
+    """JSON would take the last one, and nobody would notice that the first one is dead."""
+    assert read_catalogue('{"a.b": "x", "a.c": "x"}') == {"a.b": "x", "a.c": "x"}
+    with pytest.raises(ValueError, match=r"a\.b"):
+        read_catalogue('{"a.b": "x", "a.c": "x", "a.b": "y"}')
 
 
 def test_the_files_are_sorted_alike_so_a_translator_can_compare_them() -> None:

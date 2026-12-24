@@ -5,8 +5,8 @@
         client = WorkerClient(worker.url, worker.key)
 
 It serves ``GET /v1/info``, ``POST /v1/batch``, ``POST /v1/extract``, ``POST /v1/screenshot``,
-``POST /v1/site-structure``, ``GET`` and ``DELETE /v1/jobs/{id}`` and the pictures of the
-screenshots, ``GET /v1/jobs/{id}/artifacts/{name}``, from a thread of its own.
+``POST /v1/site-structure``, ``POST /v1/search``, ``GET`` and ``DELETE /v1/jobs/{id}`` and the
+pictures of the screenshots, ``GET /v1/jobs/{id}/artifacts/{name}``, from a thread of its own.
 Every body is checked against the stored API description, as the service does
 it (422), and the refusals of the service are the same: 401, 403 for a ``compliance`` that the key
 may not choose (``features["compliance_choice"]`` and ``["compliance_default"]``), 400 without
@@ -29,6 +29,10 @@ jobs, 404 for an unknown job.
   go on. Only for one that finds nothing: the service adds what an item finds at the end;
 - ``shot_outcomes``: as ``outcomes``, for screenshots; ``pictures``: the bytes of the picture by
   address, `PICTURE` without an entry; ``shot_seconds``: real seconds that a screenshot takes;
+- ``hits``: what a search finds, by its terms, best first; each an address or a dict with ``url``
+  and more fields of a hit. ``search_page``: so many of them are on a page of the results.
+  ``search_errors``: searches that fail, by their terms; ``engines_down``: search engines that do
+  not answer, though others do;
 - ``page_items``: a page of a job ends after so many items, as in the service when they are large;
 - ``answer``: an `Answer` that replaces every answer of the service (HTML, a 503, a redirect), and
   ``answers``: the same for one route, by method and path: ``("GET", "/v1/jobs/{id}")`` or
@@ -40,9 +44,9 @@ finished page is ``queued`` meanwhile; ``die()`` closes the port and all connect
 ``revive()``, which keeps the jobs, as the service does; ``forget_jobs()`` loses them.
 
 **What a test can see:** ``visits`` (every page with its host and the time it was started, by
-``clock``), ``page_times(host)``, ``batches``, ``structures``, ``extracts`` and ``screenshots``
-(the bodies accepted), ``shots`` (the visits for screenshots, which are in ``visits``, too) and
-``most_shots`` (at once), ``calls`` (every request).
+``clock``), ``page_times(host)``, ``batches``, ``structures``, ``extracts``, ``screenshots`` and
+``searches`` (the bodies accepted), ``shots`` (the visits for screenshots, which are in ``visits``,
+too) and ``most_shots`` (at once), ``calls`` (every request).
 ``wait_for(condition)`` waits until a request made it true; no test needs to sleep.
 """
 
@@ -250,6 +254,11 @@ class FakeWorker:
         self.site_max_depth = 5
         self.site_max_pages = 1000
         self.page_items: int | None = None
+        self.hits: dict[str, list[str | dict[str, Any]]] = {}
+        self.search_page = 10
+        self.search_max_results = 50
+        self.search_errors: dict[str, dict[str, Any]] = {}
+        self.engines_down: list[str] = []
         self.delays: dict[str, float] = {}
         self.answer: Answer | None = None
         self.answers: dict[tuple[str, str], Answer] = {}
@@ -259,6 +268,7 @@ class FakeWorker:
         self.structures: list[dict[str, Any]] = []
         self.extracts: list[dict[str, Any]] = []
         self.screenshots: list[dict[str, Any]] = []
+        self.searches: list[dict[str, Any]] = []
         self.shots: list[Visit] = []
         self.shot_outcomes: dict[str, list[Outcome]] = {}
         self.shot_seconds = 0.0
@@ -404,6 +414,7 @@ class FakeWorker:
             "/v1/extract": {"POST"},
             "/v1/screenshot": {"POST"},
             "/v1/site-structure": {"POST"},
+            "/v1/search": {"POST"},
         }
         allowed = {"GET", "DELETE"} if job_path else routes.get(path)
         if allowed is None:
@@ -418,6 +429,8 @@ class FakeWorker:
             return 200, self._extract(raw)
         if path == "/v1/screenshot":
             return 200, self._screenshot(raw)
+        if path == "/v1/search":
+            return 200, self._search(raw)
         if not self.features["jobs"]:
             raise _RefusedError(400, "invalid_request", "Jobs are disabled on this deployment.")
         if path == "/v1/batch":
@@ -467,7 +480,7 @@ class FakeWorker:
                 "media_upload_max_bytes": None,
                 "request_max_body_bytes": 1_000_000,
                 "rate_limit_per_minute": self.rate_limit_per_minute,
-                "search_max_results": 50,
+                "search_max_results": self.search_max_results,
             },
         }
 
@@ -533,6 +546,33 @@ class FakeWorker:
         }
         data = result | {key: one for key, one in outcome.data.items() if key in result}
         return {"status": outcome.status, "data": data, "error": outcome.error}
+
+    def _search(self, raw: bytes) -> dict[str, Any]:
+        if not self.features["search"]:
+            raise _RefusedError(400, "invalid_request", "Web search is not enabled.")
+        body = self._body(raw, "SearchRequest")
+        if (most := body.get("max_results", 10)) > self.search_max_results:
+            raise _RefusedError(422, "invalid_request", "The request is invalid.")
+        self.searches.append(body)
+        if error := self.search_errors.get(body["query"]):
+            return {"status": "failed", "data": None, "error": error}
+        first = (body.get("page", 1) - 1) * self.search_page
+        found = self.hits.get(body["query"], [])[first : first + self.search_page][:most]
+        hits = [{"url": one} if isinstance(one, str) else one for one in found]
+        data = {
+            "query": body["query"],
+            "results": [
+                {"title": f"About {one['url']}", "snippet": None, "sources": ["wikipedia"]}
+                | {"published": None, "score": 1.0}
+                | one
+                for one in hits
+            ],
+            "suggestions": [],
+            "sources_failed": [{"source": one, "reason": "timeout"} for one in self.engines_down],
+            "cache": "miss",
+        }
+        status = "partial" if self.engines_down else "success"
+        return {"status": status, "data": data, "error": None}
 
     def _picture(self, request: Request) -> Response:
         self._authenticate(request)

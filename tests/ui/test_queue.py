@@ -107,7 +107,7 @@ def test_a_break_of_a_website(
         session.add(SitePause(host="example.org", until=until, step=1))
     page = ben.get("/queue").text
     assert "example.org has asked for a break. It goes on in 5 minutes ." in run_card(page, 1)
-    assert 'title="2026-12-24, 10:35 UTC">in 5 minutes</time>' in page
+    assert 'title="2026-12-24, 11:35 (Europe/Berlin)">in 5 minutes</time>' in page
 
 
 def test_a_wait_for_the_next_attempt(
@@ -368,13 +368,13 @@ def test_a_lost_role_reloads_the_page(ben: TestClient) -> None:
 
 def test_the_start_page(full: None, anna: TestClient, ben: TestClient) -> None:
     page = text_of(anna.get("/").text)
-    assert "2 ready" in page
-    assert "1 not reachable" in page
-    assert "2 runs are going on" in page
+    assert "1 worker is not working right now." in page
+    assert "Lernportal Mathematik : 21 of 35 pages finished" in page
+    assert "Partnerverlag : 0 of 7 pages finished" in page
     assert "9 pages could not be read" in page
     page = text_of(ben.get("/").text)
-    assert "ready" not in page
-    assert "2 runs are going on" in page
+    assert "worker" not in page
+    assert "Lernportal Mathematik : 21 of 35 pages finished" in page
 
 
 def test_the_first_step(anna: TestClient, ben: TestClient, accounts: AccountService) -> None:
@@ -386,7 +386,7 @@ def test_the_first_step(anna: TestClient, ben: TestClient, accounts: AccountServ
 def test_times_carry_the_exact_moment(full: None, ben: TestClient, clock: Clock) -> None:
     page = ben.get("/queue?run=3").text
     assert re.search(
-        r'<time datetime="2026-12-24T10:28:00\+00:00" title="2026-12-24, 10:28 UTC">'
+        r'<time datetime="2026-12-24T10:28:00\+00:00" title="2026-12-24, 11:28 \(Europe/Berlin\)">'
         "2 minutes ago</time>",
         page,
     )

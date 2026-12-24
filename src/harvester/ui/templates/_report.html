@@ -1,0 +1,10 @@
+{#- A report in a line: its figures, each of which leads to its pages, or what went wrong. -#}
+{% macro report_text(t, report) %}
+{% if report.trouble %}{{ t("update_state.failed") }} {{ report.trouble }}{% else %}
+{%- if report.update.state == "cancelled" %}{{ t("update_state.cancelled") }}{% if report.parts %}, {% endif %}{% endif -%}
+{%- for one in report.parts %}<a href="{{ one.link }}">{{ one.text }}</a>{{ ", " if not loop.last }}{% else %}{% if report.update.state == "done" %}{{ t("update.nothing_new") }}{% endif %}{% endfor %}
+{%- if report.ai %} · {{ t("update.ai_paused") }}{% endif %}
+{% endif %}
+{% endmacro %}
+{#- One that is past was missed, and is made up in some minutes. -#}
+{% macro next_time(t, at, moment, now) %}{{ at(moment) if moment > now else t("time.ahead.now") }}{% endmacro %}

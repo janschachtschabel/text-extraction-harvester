@@ -19,7 +19,7 @@
     {% set name = "source-" ~ source.id %}
     <tr role="row" id="{{ name }}">
       <th role="rowheader" scope="row"><span class="one-line">{% if source.removing_at %}{{ source.name }}{% else %}<a id="{{ name }}-link" href="/sources/{{ source.id }}">{{ source.name }}</a>{% endif %}</span>
-        <span class="aside-line one-line on-desktop">{% if source.start_url %}{{ address(source.start_url).text }}{% else %}{{ t("sources.is_list") }}{% endif %}</span></th>
+        <span class="aside-line one-line on-desktop">{% if source.start_url %}{{ address(source.start_url).text }}{% elif source.search %}{{ t("sources.is_search") }}: {{ source.search.terms | join(", ") }}{% else %}{{ t("sources.is_list") }}{% endif %}</span></th>
       <td role="cell">{{ state_pill(t, one.stage, one.card.ai_paused and not source.removing_at) }}</td>
       <td role="cell" class="source-pages">
         {% if one.stage == "removal_broken" %}
@@ -34,6 +34,8 @@
         <span class="muted">{{ t("sources.removing") }}</span>
         {% else %}
         <span class="source-counts">{{ t("source.count.found", count=num(one.card.found)) }} · {{ t("source.count.selected", count=num(one.card.selected)) }} · {{ t("source.count.read", count=num(one.card.read)) }}{% if one.card.failed %} · <span class="count-failed">{{ t("source.count.failed", count=num(one.card.failed)) }}</span>{% endif %}</span>
+        {% if one.undecided %}<span class="aside-line"><a id="{{ name }}-open" href="/sources/{{ source.id }}?show=news#pages">{{ tn("start_needs.undecided", one.undecided) }}</a></span>{% endif %}
+        {% if one.update_failed %}<span class="aside-line"><a id="{{ name }}-failed" href="/sources/{{ source.id }}/runs">{{ t("start_needs.update_failed") }}</a></span>{% endif %}
         {% endif %}
       </td>
       <td role="cell" class="on-desktop muted">{{ when(one.card.active_at) }}</td>

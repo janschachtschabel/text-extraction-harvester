@@ -12,6 +12,7 @@ from starlette.responses import Response
 
 from harvester.accounts.errors import BusyError, UserNotFoundError
 from harvester.exports.service import ExportNotFoundError
+from harvester.feeds.service import FeedNotFoundError
 from harvester.llm.errors import JobNotFoundError, ProfileNotFoundError
 from harvester.metadata.errors import (
     BuiltinError,
@@ -27,6 +28,7 @@ from harvester.ui.forms import BUSY_RETRY_SECONDS
 from harvester.ui.i18n import CATALOGUES
 from harvester.ui.session import for_live_part, visitor
 from harvester.ui.templating import render
+from harvester.updates.service import UpdateNotFoundError
 from harvester.workers.errors import WorkerNotFoundError
 
 # The statuses with a text of their own: `error.<status>.title` and `error.<status>.text`.
@@ -107,6 +109,7 @@ def add_error_pages(app: FastAPI) -> None:
     for error in (
         *(UserNotFoundError, WorkerNotFoundError, RunNotFoundError),
         *(RecordNotFoundError, ExportNotFoundError, ProfileNotFoundError),
-        *(SetNotFoundError, VocabularyNotFoundError, JobNotFoundError),
+        *(SetNotFoundError, VocabularyNotFoundError, JobNotFoundError, FeedNotFoundError),
+        UpdateNotFoundError,
     ):
         app.add_exception_handler(error, _not_found)

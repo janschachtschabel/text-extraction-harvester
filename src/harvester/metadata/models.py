@@ -11,6 +11,7 @@ from sqlalchemy import (
     Index,
     Select,
     String,
+    case,
     update,
 )
 from sqlalchemy.orm import Mapped, Session, mapped_column
@@ -95,15 +96,30 @@ class RecordMetadata(Base):
     # With ``due``: it is computed with the version that it has and not with the newest one, after
     # a correction that brings other fields.
     keeps_version: Mapped[bool] = mapped_column(default=False, server_default="0")
+    # With ``due``: the run that has read the page anew. What differs then goes into the history.
+    # No foreign key: only a note.
+    cause_run_id: Mapped[int | None]
+    # When a computation last gave other values than before, for whoever asks what has changed.
+    # None: not since version 0.3.
+    changed_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
 
 
-def mark_due(session: Session, record_ids: Select[int]) -> None:
-    """Have the metadata of these records computed again."""
+def mark_due(session: Session, record_ids: Select[int], *, run_id: int | None = None) -> None:
+    """Have the metadata of these records computed again. ``run_id``: the run that has read them,
+    if the page is the cause, or what a language model has said about it. None: another cause,
+    such as a new set, which says nothing about the page."""
     row = RecordMetadata
+    # A cause that waits is not forgotten over another one.
+    waiting = case((row.state == "due", row.cause_run_id), else_=None)
     session.execute(
         update(row)
         .where(row.record_id.in_(record_ids))
-        .values(state="due", revision=row.revision + 1, keeps_version=False),
+        .values(
+            state="due",
+            revision=row.revision + 1,
+            keeps_version=False,
+            cause_run_id=waiting if run_id is None else run_id,
+        ),
         execution_options={"synchronize_session": False},
     )
 

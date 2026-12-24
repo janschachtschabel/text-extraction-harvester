@@ -109,6 +109,9 @@ deploy again (on a command line: `docker compose up -d`).
 | `SETUP_WINDOW_MINUTES` | `60` | How many minutes after a start the main admin can be created (1 to 1440) |
 | `SESSION_DAYS` | `14` | How many days a login lasts (1 to 90) |
 | `EXPORT_DAYS` | `30` | How many days a file built for a download stays on the server (1 to 365) |
+| `KEEP_TASKS_DAYS` | `90` | How many days the list of the pages of a finished run stays (0 to 3650, 0 for ever). Its figures and your results stay in any case. Below 30 the statistics per day and per worker go back only that far |
+| `KEEP_CHANGES_DAYS` | `365` | How many days the history of the results stays: what an update has changed (0 to 3650, 0 for ever) |
+| `TIME_ZONE` | `Europe/Berlin` | The time zone of the times at which sources are updated, and of the days of "Changed since a certain day", such as `Europe/Vienna` |
 | `UI_DEFAULT_LANGUAGE` | `de` | `de` or `en`, for browsers that ask for neither |
 | `LOG_LEVEL` | `INFO` | How much the log says: `DEBUG`, `INFO`, `WARNING`, `ERROR` or `CRITICAL` |
 | `LOG_FORMAT` | `json` | `json` or `text` |
@@ -148,7 +151,8 @@ Docker Manager with the [current one](../../../docker-compose.yml).
 
 ## Backup
 
-All data is in one Docker volume. Deleting the project with its volume deletes the data. A backup is
+All data is in one Docker volume. Every stable link of a source has a file of its own there, as large as
+a download of all its pages, and for a minute after each renewal a second one. A source can have 10. Deleting the project with its volume deletes the data. A backup is
 one file with everything in it, except for the files built for downloads and the screenshots of the
 pages: you can create both again at any time. The commands below run in the folder of the project. At
 Hostinger, open the web console of the VPS and go there first:

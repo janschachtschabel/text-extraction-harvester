@@ -1,6 +1,7 @@
 """The Jinja templates and what each of them can use.
 
 Every template gets ``t`` and ``tn`` (texts), ``when`` (a moment), ``num``, ``size`` (of a file),
+``at`` (a moment as a day and a time of the clock: "today 6:00"),
 ``usd`` (an amount of money), ``about`` (an estimated one),
 ``error`` (what a page failed with), ``warning`` (of a worker), ``address`` (a foreign address as it
 can be shown), ``is_picture`` (whether a text is the address of a screenshot here), ``lang``,
@@ -11,12 +12,13 @@ can be shown), ``is_picture`` (whether a text is the address of a screenshot her
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from functools import partial
 from pathlib import Path
 from typing import Any, Final, Literal
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from markupsafe import Markup
@@ -27,7 +29,7 @@ from harvester.accounts.service import Language, UserView
 from harvester.previews.paths import is_path
 from harvester.ui.forms import Problem
 from harvester.ui.i18n import CATALOGUES, LANGUAGES, format_number, translate, translate_count
-from harvester.ui.session import language_of, page_path, visitor
+from harvester.ui.session import language_of, page_path, settings_of, visitor
 
 
 @dataclass(frozen=True)
@@ -84,10 +86,10 @@ def time_words(language: Language, relation: Relation, seconds: float) -> str:
 
 
 def moment_element(
-    language: Language, now: datetime, moment: datetime, *, since: bool = False
+    language: Language, zone: ZoneInfo, now: datetime, moment: datetime, *, since: bool = False
 ) -> Markup:
-    """``moment`` in words, with the exact time behind it. That is in UTC, since the server does
-    not know the reader's time zone; `ui.js` does."""
+    """``moment`` in words, with the exact time behind it. That is in the time zone of the
+    settings, since the server does not know that of the reader; `ui.js` does."""
     seconds = (now - moment).total_seconds()
     if since:
         words = time_words(language, "since", seconds)
@@ -95,16 +97,55 @@ def moment_element(
         words = time_words(language, "ahead", -seconds)
     else:
         words = time_words(language, "ago", seconds)
+    return _time_element(language, zone, moment, words)
+
+
+def _time_element(language: Language, zone: ZoneInfo, moment: datetime, words: str) -> Markup:
+    there = moment.astimezone(zone)
     exact = translate(
         language,
         "time.exact",
-        day=f"{moment:%d}",
-        month=f"{moment:%m}",
-        year=moment.year,
-        time=f"{moment:%H:%M}",
+        day=f"{there:%d}",
+        month=f"{there:%m}",
+        year=there.year,
+        time=f"{there:%H:%M}",
+        zone=zone.key,
     )
     element = Markup('<time datetime="{}" title="{}">{}</time>')
     return element.format(moment.isoformat(timespec="seconds"), exact, words)
+
+
+_NEAR_DAYS: Final = {-1: "yesterday", 0: "today", 1: "tomorrow"}
+
+
+def day_time(language: Language, zone: ZoneInfo, now: datetime, moment: datetime) -> str:
+    """A moment on the clocks of the settings, as in "today 6:00"."""
+    there = moment.astimezone(zone)
+    time = f"{there.hour}:{there.minute:02}"
+    near = _NEAR_DAYS.get((there.date() - now.astimezone(zone).date()).days)
+    if near is not None:
+        return translate(language, f"time.near.{near}", time=time)
+    day, month = f"{there:%d}", f"{there:%m}"
+    return translate(language, "time.far", day=day, month=month, year=there.year, time=time)
+
+
+def clock_element(
+    language: Language, zone: ZoneInfo, now: datetime, moment: datetime, *, first: bool = False
+) -> Markup:
+    """`day_time`; ``first``: it begins a sentence."""
+    words = day_time(language, zone, now, moment)
+    return _time_element(language, zone, moment, words.capitalize() if first else words)
+
+
+def day_text(request: Request, moment: date) -> str:
+    """A day. That of a moment is in UTC, as the days in the files are."""
+    return translate(
+        language_of(request),
+        "time.day",
+        day=f"{moment:%d}",
+        month=f"{moment:%m}",
+        year=moment.year,
+    )
 
 
 def error_text(language: Language, code: str, part: Literal["what", "do"]) -> str:
@@ -211,10 +252,12 @@ def render(
     language = language_of(request)
     user = visitor(request)
     now: datetime = request.app.state.now()
+    zone = settings_of(request).zone
     values = {
         "t": partial(translate, language),
         "tn": partial(translate_count, language),
-        "when": partial(moment_element, language, now),
+        "when": partial(moment_element, language, zone, now),
+        "at": partial(clock_element, language, zone, now),
         "num": partial(format_number, language),
         "error": partial(error_text, language),
         "address": address_of,
@@ -225,6 +268,7 @@ def render(
         "is_picture": is_path,
         "warning": partial(warning_text, language),
         "license_place": partial(license_place, language),
+        "now": now,
         "lang": language,
         "languages": LANGUAGES,
         "user": user,

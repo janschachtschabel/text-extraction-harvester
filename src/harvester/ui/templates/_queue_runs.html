@@ -3,7 +3,7 @@
 {% macro run_card(run) %}
 {% set name = "run-" ~ run.id %}
 {% set named %}<span class="visually-hidden"> {{ run.title }}</span>{% endset %}
-{% set retryable = run.counts["failed"] - run.errors.get(final_error, 0) %}
+{% set retryable = 0 if run.is_cleaned_up else run.counts["failed"] - run.errors.get(final_error, 0) %}
 {% set waits = run.state == "active" and run.counts["queued"] and not run.counts["sent"] %}
 {% set goes_on = {"sites_paused": run.paused_until, "retry_wait": run.next_retry_at}.get(run.waits) %}
 <article class="card run" id="{{ name }}" aria-labelledby="{{ name }}-title"{% if run.state == "finished" %} data-finished="{{ t('queue.finished_news', title=run.title) }}"{% endif %}>

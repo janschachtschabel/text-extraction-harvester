@@ -3,6 +3,7 @@ import threading
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 
 import pytest
 import sqlalchemy as sa
@@ -423,3 +424,33 @@ def test_the_migration_to_previews_finds_the_images(
         command.downgrade(config, "0006")
         columns = inspect(connection).get_columns("records")
         assert "own_image" not in {one["name"] for one in columns}
+
+
+def test_the_migration_to_updates_gives_no_source_a_schedule(engine: Engine) -> None:
+    config = Config()
+    config.set_main_option("script_location", "harvester:migrations")
+    gone = {"id": 9, "url": "https://a.example/x", "url_key": "a.example/x", "gone_at": T}
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0007")
+        for name, values in ROWS_OF_0004.items():
+            connection.execute(insert(_table(name)).values(values))
+        connection.execute(insert(_table("pages")).values(ROWS_OF_0004["pages"] | gone))
+    migrate(engine)
+    with engine.begin() as connection:
+        query = "SELECT schedule, schedule_at, next_update_at, schedule_by FROM sources"
+        assert [*connection.execute(text(query))] == [("never", None, None, None)]
+        # Until now only a new list has made a page go.
+        query = "SELECT id, missed, read_lastmod, gone_by FROM pages ORDER BY id"
+        assert [*connection.execute(text(query))] == [(4, 0, None, None), (9, 0, None, "list")]
+        assert connection.scalar(text("SELECT count(*) FROM updates")) == 0
+    with engine.connect() as connection:
+        # As `migrate` does it: a table that is built again would take the others along.
+        driver: Any = connection.connection.driver_connection
+        driver.execute("PRAGMA foreign_keys=OFF")
+        config.attributes["connection"] = connection
+        with connection.begin():
+            command.downgrade(config, "0007")
+        assert "gone_by" not in {one["name"] for one in inspect(connection).get_columns("pages")}
+        assert connection.scalar(text("SELECT count(*) FROM pages")) == 2
+        assert connection.scalar(text("SELECT count(*) FROM records")) == 1

@@ -199,9 +199,9 @@ def test_the_cards(sources: SourceService, database: Database, site: int, clock:
 
     first, second = sources.list_sources()
     assert (first.source.name, second.source.name) == ("a list", "example.org")
-    assert (first.found, first.selected, first.open, first.read, first.failed) == (5, 4, 0, 2, 1)
+    assert (first.found, first.selected, first.news, first.read, first.failed) == (5, 4, 0, 2, 1)
     assert first.unread == 2  # "/3" and "/5"
-    assert (second.found, second.open, second.last_run, second.running) == (1, 1, None, False)
+    assert (second.found, second.news, second.last_run, second.running) == (1, 0, None, False)
 
     run_id = sources.start_run(paper, BEN, only_unread=True)
     card = sources.card(paper)
@@ -540,6 +540,27 @@ def test_an_upload_that_breaks_off(
     assert sources.replace_list(paper, new, BEN) == Added(added=2, known=2)
     gone = [path for path, page in stored(database, paper).items() if page.gone_at is not None]
     assert gone == ["/a"]
+
+
+def test_who_has_made_a_page_go_decides_what_brings_it_back(
+    sources: SourceService, database: Database, clock: Clock
+) -> None:
+    paper = sources.create(SourceDraft("list", "Liste"), BEN)
+    sources.replace_list(paper, found("/a", "/b", "/c"), BEN)
+    pages = stored(database, paper)
+    change_page(database, pages["/a"].id, gone_at=clock(), gone_by="answer")
+    change_page(database, pages["/b"].id, gone_at=clock(), gone_by="missing", missed=2)
+
+    add(sources, database, paper, found("/a", "/b"))
+    pages = stored(database, paper)
+    assert pages["/a"].gone_by == "answer"  # websites name pages for long that are gone
+    assert (pages["/b"].gone_at, pages["/b"].gone_by, pages["/b"].missed) == (None, None, 0)
+
+    # A new list is the word of a user, on both sides.
+    sources.replace_list(paper, found("/a"), BEN)
+    pages = stored(database, paper)
+    assert (pages["/a"].gone_at, pages["/a"].gone_by) == (None, None)
+    assert {pages["/b"].gone_by, pages["/c"].gone_by} == {"list"}
 
 
 def test_the_text_of_a_link_replaces_no_good_title(

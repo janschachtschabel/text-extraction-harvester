@@ -391,7 +391,7 @@ def test_pause_go_on_and_stop(app: FastAPI, ben: TestClient, school: int, fake: 
     assert "AI fills empty fields Paused" in words
     assert "Somebody has paused it." in words
     start = text_of(ben.get("/").text)
-    assert "Needs attention My list : The AI is paused. Somebody has paused it." in start
+    assert "Needs you My list : The AI is paused. Somebody has paused it." in start
     assert "The AI is paused." in text_of(ben.get(f"{base}/results").text)
     ben.post(f"{base}/ai/{job_id}/resume")
     assert jobs_of(app).get(job_id).state == "active"

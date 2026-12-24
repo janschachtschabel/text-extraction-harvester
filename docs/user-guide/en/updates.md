@@ -1,0 +1,87 @@
+# Keep sources up to date
+
+Deutsch: [Quellen aktuell halten](../de/updates.md)
+
+Websites change. An update catches up with what has happened since the last time, and tells you exactly
+what is new, changed or gone. It works at the press of a button or by itself, on a schedule.
+
+## Update now
+
+Open the source and press "Update". The button is there as soon as something has been read. The Harvester
+then does all this, one after the other:
+
+1. It looks for the pages of the website again. For a search of the web it looks for new hits; for a list
+   this step is left out.
+2. It reads the pages that are new or may have changed. If the website itself says that a page has stayed
+   the same, it does not open it.
+3. It fills empty fields with AI, if that is switched on for the source. For unchanged pages this costs
+   nothing.
+
+You need not wait. A source can have only one update at a time, and you can cancel it. What has been read
+by then stays.
+
+## Update by itself
+
+1. Press "Set up a schedule" at the top of the source.
+2. Choose "Daily", "Weekly" or "Monthly", with the day and the time.
+3. Below that you see when it will be next. Press "Save the schedule".
+
+"Never" switches the schedule off again. Every source begins with "Never".
+
+If AI fills the fields of the source, you also see there what it costs at most in a month. The limit that
+you have set at the metadata counts for each update by itself. The metadata page says the
+same. If the prices of the model are missing, no limit works, and both places say so.
+
+If the server was off at the agreed time, the Harvester makes up for the update as soon as it runs again,
+but only once. If a source has an agreement, only admins change its schedule.
+
+## What has changed?
+
+At the top of the source the last result is in one line, for example "Today 6:00: 3 new, 2 changed,
+1 gone". Press a number to see exactly these pages. Under "Runs" you also find the earlier updates.
+
+| What you see | What it means |
+|---|---|
+| new | The page was read for the first time |
+| changed | The text or the details of the page are different from before |
+| gone | The page no longer exists, or the search has not found it twice in a row. Its result is kept |
+| not read | Reading did not work. The earlier text is still there |
+| to decide | New pages that none of your ticks covers. You say whether they are read |
+
+Every page has a "History" of what has changed and when, with the value before and after. Under "Results",
+"More filters" finds everything that has changed since a certain day. No update overwrites values that you have corrected
+yourself.
+
+## New pages that you decide about
+
+If the Harvester finds new pages in a part with a tick, it reads them at once. If a new page fits none of
+your ticks, it asks you: "New, please decide". You see this at the source and on the start page.
+
+1. Press "Show".
+2. Tick what you want. "Choose all" and "Choose none" count for the whole list.
+3. Press "Start reading", or wait for the next update.
+
+The Harvester does not ask again about what you leave out. Pages that were there at the first search and
+got no tick do not count as new.
+
+## The start page
+
+The start page answers four questions: What needs you? What is running? What has changed? What comes next?
+Each part shows five lines at most, even with very many sources.
+
+## Less often needed
+
+Under "More options" at the source:
+
+- "Read everything again" opens every page, even if the website says that nothing has changed. This helps
+  if what it says is wrong.
+- "Only look for new pages" does not read anything yet. First you see what has been added.
+
+## When something does not work
+
+| What you see | What you can do |
+|---|---|
+| The last update did not work | The sentence beside it says why. Your results are still there. Press "Update", or wait for the next time |
+| The update is waiting | Others are running already, or the source is being read. It begins by itself |
+| The AI is paused | The link beside it leads to the reason, mostly the limit of the cost |
+| A page counts as changed but looks the same | Look under "History". Often it is a date or a number in the text |

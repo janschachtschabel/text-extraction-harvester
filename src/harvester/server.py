@@ -7,12 +7,12 @@ the secret key before a port opens. ``/ready``
 1. ``/ready`` turns 503 at once, while both servers keep serving for ``SHUTDOWN_DRAIN_SECONDS``
    (a second signal ends this wait early);
 2. the public server stops accepting connections and gives requests in flight
-   ``GRACEFUL_SHUTDOWN_SECONDS`` to finish; at the same time the discoveries and the
-   previews stop (some 2 s at most) and then the dispatcher of the queue (at most 8 s), and the
-   jobs at the workers are taken up again at the next start. The open calls to language models
-   are broken off (some 4 s at most) and made again at the next start. An export in work is
-   broken off and begins again at the next start, and metadata that wait to be computed go on
-   waiting;
+   ``GRACEFUL_SHUTDOWN_SECONDS`` to finish; at the same time the updates, the
+   discoveries and the previews stop (some 2 s at most) and then the dispatcher of the queue (at
+   most 8 s), and the jobs at the workers are taken up again at the next start. The open calls to
+   language models are broken off (some 4 s at most) and made again at the next start. An export
+   in work is broken off and begins again at the next start, as does the file of a stable link, and
+   metadata that wait to be computed go on waiting;
 3. the internal server stops, so ``/health`` and ``/metrics`` answer until the end.
 
 The compose files give this 30 s (``stop_grace_period``) before Docker kills the container; a
@@ -41,6 +41,7 @@ from harvester.db import (
     prepare_data_dir,
 )
 from harvester.exports.service import ExportService
+from harvester.feeds.service import FeedService
 from harvester.internal import Readiness, create_internal_app
 from harvester.llm import profiles as llm_profiles
 from harvester.llm.runner import LlmRunner
@@ -51,6 +52,7 @@ from harvester.queue.dispatcher import Dispatcher
 from harvester.secrets import SecretBox, SecretKeyError
 from harvester.settings import ConfigError, Settings, load_settings
 from harvester.sources.discovery import DiscoveryService
+from harvester.updates.service import UpdateService
 from harvester.workers import service as workers
 
 EXIT_DATA_ERROR = 1
@@ -107,6 +109,7 @@ async def _serve(
     readiness: Readiness,
     dispatcher: Dispatcher,
     discoveries: DiscoveryService,
+    updates: UpdateService,
     previews: PreviewRunner,
     models: LlmRunner,
     *,
@@ -117,6 +120,7 @@ async def _serve(
 
     async def stop_work() -> None:
         async def stop_queue() -> None:
+            await updates.stop()  # it would begin new work
             await asyncio.gather(discoveries.stop(), previews.stop())  # they need the dispatcher
             await dispatcher.stop()
 
@@ -135,6 +139,7 @@ async def _serve(
         loop.add_signal_handler(sig, on_signal)
     dispatcher.start()
     discoveries.start()
+    updates.start()
     previews.start()
     models.start()
     public_task = asyncio.create_task(public.serve())
@@ -170,6 +175,7 @@ async def _run(settings: Settings, database: Database, secrets: SecretBox) -> No
     app = create_public_app(settings, database, secrets)
     dispatcher: Dispatcher = app.state.dispatcher
     exports: ExportService = app.state.exports
+    feeds: FeedService = app.state.feeds
     metadata: MetadataRunner = app.state.metadata_runner
     readiness = Readiness(lambda: dispatcher.healthy)
     public = _server(app, settings.public_host, settings.public_port, readiness)
@@ -181,6 +187,7 @@ async def _run(settings: Settings, database: Database, secrets: SecretBox) -> No
         settings.internal_port,
     )
     exports.start()
+    feeds.start()
     metadata.start()
     try:
         await _serve(
@@ -189,6 +196,7 @@ async def _run(settings: Settings, database: Database, secrets: SecretBox) -> No
             readiness,
             dispatcher,
             app.state.discoveries,
+            app.state.updates,
             app.state.preview_runner,
             app.state.llm_runner,
             drain_seconds=settings.shutdown_drain_seconds,
@@ -196,6 +204,7 @@ async def _run(settings: Settings, database: Database, secrets: SecretBox) -> No
     finally:
         metadata.stop()  # nothing else runs any more, so these may block
         exports.stop()
+        feeds.stop()
 
 
 def main() -> None:

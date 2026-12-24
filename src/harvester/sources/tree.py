@@ -4,19 +4,21 @@ A node is a text that ends in ``/`` (`urls.node_of`), so all that lies below it 
 the index on ``(source_id, node)``.
 """
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from os.path import commonpath
 from typing import Any, Final, Literal
 from urllib.parse import unquote
 
 import httpx
-from sqlalchemy import ColumnElement, Row, and_, func, select
+from sqlalchemy import ColumnElement, Row, Subquery, and_, func, null, or_, select, union_all
 from sqlalchemy.orm import InstrumentedAttribute, Session
 
+from harvester.queue.models import Run
 from harvester.records.models import Record
 from harvester.sources.models import Page
 from harvester.sources.urls import words_of
+from harvester.updates.models import Update
 
 type NodeState = Literal["all", "some", "none"]
 type Decision = Literal["open", "selected", "rejected"]
@@ -37,7 +39,7 @@ class TreeNode:
     total: int
     selected: int
     rejected: int
-    open: int
+    news: int  # open ones that wait for a decision: see `is_news`
     gone: int
     samples: list[str]  # titles, else words of the address
     has_children: bool
@@ -77,13 +79,59 @@ def decide(rules: Mapping[tuple[str, str], bool], node: str, origin: str) -> Dec
     return "open" if take is None else "selected" if take else "rejected"
 
 
-def _counts() -> list[ColumnElement[Any]]:
+def is_news(source_id: int) -> ColumnElement[bool]:
+    """A page that waits for a decision: no rule covers it, and it was found by the first update
+    or the first reading of the source, or after them. What was there before and was not ticked
+    was left out on purpose."""
+    began = _began([source_id])
+    return _is_news(
+        select(began.c.ran).scalar_subquery(), select(began.c.updated).scalar_subquery()
+    )
+
+
+def count_news(session: Session, source_ids: Sequence[int]) -> dict[int, int]:
+    """How many pages `is_news` finds in each source that has some."""
+    began = _began(source_ids)
+    query = (
+        select(Page.source_id, func.count())
+        .join(began, began.c.source_id == Page.source_id)
+        .where(_is_news(began.c.ran, began.c.updated))
+        .group_by(Page.source_id)
+    )
+    return {source_id: count for source_id, count in session.execute(query)}
+
+
+def _began(source_ids: Sequence[int]) -> Subquery:
+    """When the first run and the first update of each source began. An update that still waits
+    has found nothing."""
+    moments = union_all(
+        select(Run.source_id, Run.created_at.label("ran"), null().label("updated")).where(
+            Run.source_id.in_(source_ids)
+        ),
+        select(Update.source_id, null(), Update.started_at).where(Update.source_id.in_(source_ids)),
+    ).subquery()
+    one = moments.c
+    return (
+        select(
+            one.source_id, func.min(one.ran).label("ran"), func.min(one.updated).label("updated")
+        )
+        .group_by(one.source_id)
+        .subquery()
+    )
+
+
+def _is_news(ran: ColumnElement[Any], updated: ColumnElement[Any]) -> ColumnElement[bool]:
+    is_late = or_(Page.first_seen_at > ran, Page.first_seen_at >= updated)
+    return and_(Page.decision == "open", Page.gone_at.is_(None), is_late)
+
+
+def _counts(source_id: int) -> list[ColumnElement[Any]]:
     live = Page.gone_at.is_(None)
     return [
         func.count().filter(live).label("total"),
         func.count().filter(live, Page.decision == "selected").label("selected"),
         func.count().filter(live, Page.decision == "rejected").label("rejected"),
-        func.count().filter(live, Page.decision == "open").label("open"),
+        func.count().filter(is_news(source_id)).label("news"),
         func.count(Page.gone_at).label("gone"),
     ]
 
@@ -122,14 +170,14 @@ def find(session: Session, source_id: int, name: str, most: int) -> list[TreeNod
     matches: dict[str, bool] = {}
     counts: dict[str, list[int]] = {}
     ends: dict[str, tuple[str, str]] = {}  # the first and the last node in it
-    query = select(Page.node, *_counts()).where(Page.source_id == source_id)
+    query = select(Page.node, *_counts(source_id)).where(Page.source_id == source_id)
     for node, *numbers in session.execute(query.group_by(Page.node).order_by(Page.node)):
         start = 0
         while start < len(node):
             end = node.index("/", start)
             part = node[start:end]
             if part not in matches:
-                matches[part] = wanted in _host_name(_readable(part)).casefold()
+                matches[part] = wanted in host_name(_readable(part)).casefold()
             if matches[part]:
                 key = node[: end + 1]
                 if key in counts:
@@ -151,16 +199,16 @@ def find(session: Session, source_id: int, name: str, most: int) -> list[TreeNod
 
 def _found(key: str, numbers: list[int]) -> TreeNode:
     host, _, path = key.partition("/")
-    total, selected, rejected, open_, gone = numbers
+    total, selected, rejected, news, gone = numbers
     return TreeNode(
         key=key,
         origin="",
-        label=f"{_host_name(host)}/{_readable(path)}",
+        label=f"{host_name(host)}/{_readable(path)}",
         depth=key.count("/") - 1,
         total=total,
         selected=selected,
         rejected=rejected,
-        open=open_,
+        news=news,
         gone=gone,
         samples=[],
         has_children=False,
@@ -172,7 +220,7 @@ def _folders(session: Session, source_id: int, node: str) -> list[TreeNode]:
     end = start + func.instr(func.substr(Page.node, start + 1), "/")
     folder = func.substr(Page.node, 1, end)
     query = select(
-        func.min(Page.node).label("first"), func.max(Page.node).label("last"), *_counts()
+        func.min(Page.node).label("first"), func.max(Page.node).label("last"), *_counts(source_id)
     )
     query = query.where(Page.source_id == source_id).group_by(folder)
     if node:
@@ -184,14 +232,14 @@ def _folders(session: Session, source_id: int, node: str) -> list[TreeNode]:
         key = commonpath([row.first, row.last]) + "/"
         if not node:
             key = key[: key.index("/") + 1]  # a host is always a row
-        label = _readable(key[start:]) if node else _host_name(key)
+        label = _readable(key[start:]) if node else host_name(key)
         rows.append(_row(row, key, "", label, has_children=row.last != key))
     return rows
 
 
 def _origins(session: Session, source_id: int, node: str) -> list[TreeNode]:
     query = (
-        select(Page.origin, *_counts())
+        select(Page.origin, *_counts(source_id))
         .where(Page.source_id == source_id, Page.node == node)
         .group_by(Page.origin)
     )
@@ -230,7 +278,7 @@ def _row(row: Row[Any], key: str, origin: str, label: str, *, has_children: bool
         total=row.total,
         selected=row.selected,
         rejected=row.rejected,
-        open=row.open,
+        news=row.news,
         gone=row.gone,
         samples=[],
         has_children=has_children,
@@ -247,7 +295,7 @@ def _rest(node: str, rows: Iterable[TreeNode]) -> TreeNode:
         total=sum(row.total for row in rows),
         selected=sum(row.selected for row in rows),
         rejected=sum(row.rejected for row in rows),
-        open=sum(row.open for row in rows),
+        news=sum(row.news for row in rows),
         gone=sum(row.gone for row in rows),
         samples=[],
         has_children=False,
@@ -260,7 +308,7 @@ def _readable(path: str) -> str:
     return text if text.isprintable() else path
 
 
-def _host_name(key: str) -> str:
+def host_name(key: str) -> str:
     """The host as people write it, without punycode."""
     host, _, port = key.rstrip("/").partition(":")
     if "xn--" not in host:

@@ -10,6 +10,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Updates: "Update" looks for pages again and reads only what is new or may have changed. A report in
+  one line says what is new, changed and gone, and every figure leads to its pages. A schedule does
+  this by itself, daily, weekly or monthly, and says what the AI costs at most in a month.
+- "New, please decide" for new pages that none of your ticks covers, at the source and on the start
+  page. Pages that were there from the beginning and got no tick do not ask any more.
+- The start page says what needs you, what is running, what has changed and what comes next.
+- The history of a page with the values before and after, and "Changed since" for the results.
+- A [guide](docs/user-guide/en/updates.md) to updates, in English and German.
+- A search of the web is a third kind of source: write what you are looking for, and a worker with a
+  search engine brings pages from anywhere. Searching again adds only what is new, never what you
+  have left out, and at most as many hits as you allow. "Never this domain" keeps a website out, and
+  one that brings good hits becomes a source of its own.
+- Stable links: another program fetches the newest data of a source at an address that is shown only
+  once, without logging in, and with `?since=` only what has changed, with every page that has come,
+  gone or been left out. The data renew themselves, and a link can be switched off at any time. When
+  an agreement is entered for a source, its links stop until an admin switches them on again.
+- A website that shows the same text at every address, such as "We will be back soon", replaces at
+  most three texts in an update. The other pages keep theirs and are read again by the next one.
+- Files with only what has changed since the last file or a certain day, and with the pages that no
+  longer exist. The JSON files say when a page was first read and last changed.
+- Statistics for a source and for all of them: pages by state, pages read per day, reasons of errors,
+  how often every field is filled and by whom, cost per month, and pages by worker.
 - Admins connect language models on the page "AI": any endpoint with an interface like OpenAI's. A
   test shows whether the key, the model and the form of the answers work, and the page shows the cost
   of the month.
@@ -56,6 +78,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- A file with all pages leaves out the pages that no longer exist. Tick "With pages that no longer
+  exist" to have them, as before.
+- The first update after the upgrade reads every selected page once, since no date of an earlier
+  reading is stored. Pages that have stayed the same cost no AI.
 - The column with the titles of an uploaded list is now kept as a column, too, so that it can go into
   a field.
 

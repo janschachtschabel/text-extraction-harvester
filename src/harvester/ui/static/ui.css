@@ -404,6 +404,11 @@ button.danger:hover {
   gap: 8px;
 }
 
+.row > a:not(.button) {
+  align-self: center;
+  padding: 8px;
+}
+
 /* The start password */
 .secret {
   display: flex;
@@ -420,6 +425,11 @@ button.danger:hover {
   background: var(--neutral-wash);
   font: 600 20px/1.4 var(--font-code);
   user-select: all;
+}
+
+.long-secret code {
+  font-size: 16px;
+  overflow-wrap: anywhere;
 }
 
 /* The users */
@@ -934,11 +944,13 @@ button.link {
    know the pseudo-element folds it everywhere. */
 @supports selector(::details-content) {
   @media (min-width: 720px) {
-    .filter-fold > summary {
+    .filter-fold > summary,
+    .older-changes > summary {
       display: none;
     }
 
-    .filter-fold::details-content {
+    .filter-fold::details-content,
+    .older-changes::details-content {
       content-visibility: visible;
     }
   }
@@ -952,6 +964,7 @@ button.link {
     overflow-y: auto;
   }
 
+  #live-updates .list-rows,
   #live-tasks .list-rows {
     max-height: max(240px, 100vh - 500px); /* the runs stand above it */
   }
@@ -1475,6 +1488,60 @@ div.notice {
   white-space: nowrap;
 }
 
+.page-table th .one-line a {
+  display: inline;
+}
+
+.page-table th .hit-title {
+  font-size: inherit;
+  white-space: normal;
+}
+
+.snippet {
+  display: -webkit-box;
+  overflow: hidden;
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
+/* 25 hits are long enough on a phone; the title leads to the page. */
+@media (max-width: 719.98px) {
+  .snippet {
+    display: none;
+  }
+}
+
+.with-text {
+  text-decoration: none;
+}
+
+.with-text h2 {
+  text-decoration: underline;
+}
+
+.with-text + * {
+  margin-top: 16px;
+}
+
+.summary-text {
+  display: block;
+  font-weight: 400;
+  color: var(--ink);
+}
+
+.domain-actions {
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.domain-actions p {
+  margin: 0;
+}
+
 .page-error {
   display: block;
   font-size: 13px;
@@ -1843,6 +1910,65 @@ div.notice {
   display: none;
 }
 
+/* The statistics */
+.charts {
+  columns: 2;
+  column-gap: 24px;
+}
+
+.charts > .card {
+  break-inside: avoid;
+}
+
+.charts > .card + .card {
+  margin-top: 0;
+}
+
+.charts + p {
+  margin-top: 24px;
+}
+
+.chart {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: 15px;
+}
+
+.chart th,
+.chart td {
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+}
+
+.chart th {
+  width: 55%;
+  padding-right: 12px;
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+
+.chart .aside-line {
+  margin-top: 0;
+}
+
+.chart progress {
+  margin: 7px 0 0;
+}
+
+.chart .number {
+  width: 6rem;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* As above: without :has() the day is there all the time. */
+.order:has(#changes option:checked:not([value="day"])) .only-day {
+  display: none;
+}
+
 .list-filter {
   max-width: 480px;
 }
@@ -2188,6 +2314,139 @@ mark:target {
   white-space: normal;
 }
 
+
+/* Updates: their line in the head, their reports, the schedule and the history */
+.update-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 24px;
+  margin-top: 12px;
+  font-size: 15px;
+}
+
+.update-line p {
+  margin: 0;
+}
+
+.source-head .more {
+  margin: 4px 0 0;
+}
+
+.source-head .more:not([open]) > summary {
+  margin: 0;
+}
+
+.source-head .plain-list li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+
+.source-head .hint {
+  margin: 0;
+}
+
+.updates {
+  table-layout: fixed;
+}
+
+.updates th:first-child {
+  width: 12rem;
+}
+
+.source-head .plain-list li + li {
+  margin-top: 8px;
+}
+
+#schedule-save {
+  margin-top: 12px;
+}
+
+.start-lines li + li {
+  margin-top: 6px;
+}
+
+.start-lines li {
+  overflow-wrap: anywhere;
+}
+
+.start-lines + p {
+  margin-top: 8px;
+}
+
+.schedule-when {
+  gap: 0 24px;
+}
+
+.schedule-when .field {
+  flex: 0 1 200px;
+}
+
+/* Read from left to right, two in a row. */
+@media (min-width: 720px) {
+  .in-order {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  #schedule-form .choice {
+    display: inline-grid;
+    margin-right: 28px;
+  }
+
+  .changes-box {
+    max-height: 420px;
+    margin: 0 -8px;
+    padding: 0 8px;
+    overflow-y: auto;
+  }
+}
+
+/* As with a kind of field: without :has() everything is there all the time. */
+#schedule-form:has(#every-never:checked) .schedule-when,
+#schedule-form:has([name="every"]:checked:not(#every-weekly)) .only-weekly,
+#schedule-form:has([name="every"]:checked:not(#every-monthly)) .only-monthly {
+  display: none;
+}
+
+.changes {
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+
+.changes:has(+ .older-changes) {
+  margin-bottom: 0;
+}
+
+.older-changes {
+  margin-bottom: 0;
+}
+
+.change {
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.change p,
+.change dl,
+.change dd {
+  margin: 0;
+}
+
+.change dt {
+  display: inline;
+  color: var(--muted);
+}
+
+.change dt::after {
+  content: ":";
+}
+
+.change dd {
+  display: inline;
+  overflow-wrap: anywhere;
+}
 @media (max-width: 959.98px) {
   .selection,
   .record {
@@ -2559,6 +2818,12 @@ mark:target {
   .actions form,
   .actions button {
     width: 100%;
+  }
+}
+
+@media (max-width: 959.98px) {
+  .charts {
+    columns: 1;
   }
 }
 

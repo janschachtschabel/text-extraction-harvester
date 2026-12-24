@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, CheckConstraint, ForeignKey, String
+from sqlalchemy import JSON, CheckConstraint, ForeignKey, Index, String
 from sqlalchemy.orm import Mapped, mapped_column
 
 from harvester.db import Base, UtcDateTime
@@ -16,6 +16,7 @@ class Record(Base):
     __table_args__ = (
         CheckConstraint("status IN ('new', 'changed', 'unchanged')", name="status"),
         CheckConstraint("state IN ('success', 'partial')", name="state"),
+        Index(None, "run_id", "text_hash", "replaced_hash"),
         # The id of a removed row is never used again, so nothing reaches another record by it.
         {"sqlite_autoincrement": True},
     )
@@ -34,6 +35,10 @@ class Record(Base):
     content_type: Mapped[str | None] = mapped_column(String)
     mode_used: Mapped[str | None] = mapped_column(String)
     content_hash: Mapped[str] = mapped_column(String)
+    # Of the text alone. ``replaced_hash``: of the one that the last reading has replaced; None: it
+    # has left the text as it was, or there was none. Both None: read before version 0.3.
+    text_hash: Mapped[str | None] = mapped_column(String)
+    replaced_hash: Mapped[str | None] = mapped_column(String)
     warnings: Mapped[list[str]] = mapped_column(JSON, default=list)
     page_data: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
     # Whether that names an image that the metadata can use; without one it needs a screenshot.

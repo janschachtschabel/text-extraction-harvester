@@ -81,7 +81,7 @@ zurücknehmen“ gilt wieder der frühere Wert.
 
 ## Seiten nach Metadaten finden
 
-Unter „Ergebnisse“ hilft dir „Nach Metadaten filtern“: Welchen Seiten fehlt das Fach? Wo wurde etwas
+Unter „Ergebnisse“ hilft dir „Weitere Filter“: Welchen Seiten fehlt das Fach? Wo wurde etwas
 von Hand eingetragen? Welche Seiten gehören zu Mathematik? Unter „Spalten wählen“ nimmst du bis zu
 vier Felder in die Liste auf.
 

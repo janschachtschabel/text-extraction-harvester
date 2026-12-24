@@ -43,7 +43,7 @@ On the left you see the parts of the website, on the right the pages in them.
 
 A dash instead of a tick means: only some of this part is chosen. The Harvester remembers your
 ticks. When it later finds new pages in a part with a tick, they are included. About pages in
-entirely new parts it asks you: "3 pages are waiting for your decision."
+entirely new parts it asks you: "New, please decide".
 
 ### 3. Choose the metadata
 
@@ -88,6 +88,62 @@ longer, the file is made all the same, and beside it you see how many pages were
 A table for Excel is safe to open only with the separator that you have chosen under "More settings".
 Only then is it certain that Excel runs nothing from foreign pages as a formula.
 
+Will the website change later? Then press "Update", or let the Harvester do it by itself:
+[Keep sources up to date](updates.md).
+
+### Only what has changed
+
+If you already have a file, you often need only the news. Open "More settings" and choose, under "All
+pages or only changes?", either "Changed since the last file" or "Changed since a certain day". The
+file then has the pages that are new or changed since then, or whose metadata have changed. The day
+begins at midnight in the time zone of the harvester (`TIME_ZONE`, that of Berlin if it is not set).
+
+A file with all pages leaves out those that no longer exist, too, unless you ask for them.
+
+Tick "With pages that no longer exist" if another program is to delete those as well. They have the
+status `gone` in the file. A file with changes then also has the pages that you have left out, with
+the status `deselected` and without their text.
+
+### Stable links for other programs
+
+A search or another website can fetch the data by itself, always at the same address.
+
+1. Open "Results" at the source and then "Stable links".
+2. Say who the link is for, choose the format and press "Create the link".
+3. Copy the address at once. It is shown only this one time.
+
+Everybody who has the address can read the data without logging in. So treat it like a password. If it
+has got into the wrong hands, press "Switch off" beside the link: from then on the address does not
+work any more. If a source is read by agreement, only admins create and switch off its links. Links from
+before stop as soon as the agreement is entered. An admin switches them on again under "Stable links" if
+the receiver may have the texts.
+
+If a server such as Traefik stands in front of the harvester, it may write the addresses that are
+called into its own log. The log of the harvester does not have them.
+
+For those who write the program:
+
+- The data are renewed by themselves, every 10 minutes at most. While the first file is being made, the
+  answer is 503 with `Retry-After`.
+- Only changes: put `?since=2026-12-01` at the end of the address, or a moment such as
+  `?since=2026-12-01T08:00:00Z`. For the next time take the moment from the header `Last-Modified` of
+  this answer, not your own clock.
+- In the changes, `status` says what to do. `gone` (the page no longer exists) and `deselected` (it was
+  left out): delete it. `new` and `changed`: store it. A page that is back or was chosen again is
+  `changed`, too. So your data stay right without fetching everything again.
+- A day in `since` begins at midnight UTC.
+- Send `If-None-Match` or `If-Modified-Since`, and unchanged data are not sent again (304). 60 requests
+  a minute are allowed for each link.
+
+## Numbers of a source
+
+The tab "Statistics" of a source shows how many pages were read and why some were not, how often every
+field is filled and by whom, and what the AI has cost. You find the same for everything under "Sources",
+"Statistics of all sources". With very many pages counting takes a moment. Such numbers are kept for 10
+minutes, and below them you see when they were counted. The pages per day and per worker are those of the
+last 30 days. If your harvester removes the lists of old runs sooner (`KEEP_TASKS_DAYS`), it says from
+which day on it counts.
+
 ## Preview images
 
 Many pages name an image that goes with them. If a page names none, a worker takes a screenshot of it.
@@ -118,7 +174,7 @@ the screenshots themselves.
 
 If you already have the addresses, you need no search.
 
-1. Open "Sources", "New source" and then "List or file".
+1. Open "Sources", "New source" and then "A list".
 2. Paste the addresses, one per line, or rows that you have copied from Excel. Or choose a file:
    Excel (xlsx), CSV, TXT or JSON.
 3. On the next page check which column holds the addresses, and press "Take these pages".
@@ -127,6 +183,27 @@ If you already have the addresses, you need no search.
 
 All pages of the list are chosen at once. Other columns, for example a subject, are in the finished
 file, too. When you have a new version later, press "Upload a new list" at the source.
+
+## Search the whole web
+
+To collect pages on a topic from many websites, make a search. At least one worker needs a search
+engine for it. If none has one, it says so where you would make the search.
+
+1. Open "Sources", "New source" and then "A search of the web".
+2. Write what you are looking for, one search per line, and press "Search".
+3. Look at the hits and tick those you want to read. Go on as above with "Choose the metadata".
+
+Once hits have been read, press "Update" later, or set up a [schedule](updates.md): only hits that you do
+not have yet are added. What you have left out does not come back. One search brings at most 50 new hits.
+
+- If a website brings nothing that fits, press its name and then "Never this domain". You can take
+  that back in the settings. The hits from before stay left out.
+- If it keeps bringing good hits, press its name and then "Make it a source of its own". That way you
+  get all of its pages.
+- Under "More settings" you say how new the hits should be, in which language, and how many there are
+  at most. There you can also have all new hits chosen at once.
+
+Many hits have no date. So when you choose a period, older pages may be among them, too.
 
 ## When something does not work
 
