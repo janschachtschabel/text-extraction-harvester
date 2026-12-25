@@ -7,6 +7,7 @@ done, 1 failed, 2 wrong arguments or settings.
 """
 
 import argparse
+import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -16,9 +17,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from harvester.accounts.errors import AccountError
 from harvester.accounts.service import recover_access
 from harvester.backup import (
+    BACKUPS,
+    NewerBackupError,
     NotABackupError,
     UnfinishedRestoreError,
     file_stamp,
+    replaced_files,
     require_whole_data,
     restore_backup,
     write_backup,
@@ -48,7 +52,7 @@ def _reset_password(database_path: Path, name: str) -> str:
 def _backup(data_dir: Path, output: Path | None) -> Path:
     """Write a backup to ``output`` or, without it, to a new file in ``DATA_DIR/backups``."""
     if output is None:
-        folder = data_dir / "backups"
+        folder = data_dir / BACKUPS
         folder.mkdir(mode=0o700, exist_ok=True)
         output = folder / f"harvester-{file_stamp(utcnow())}.tar.gz"
     write_backup(data_dir, output)
@@ -64,9 +68,19 @@ def _restore(data_dir: Path, file: Path) -> None:
             kept = restore_backup(data_dir, source, utcnow())
     print("The backup is restored. Start the harvester again.")
     if kept:
-        print("The replaced files are kept; delete them when all is well:")
+        print("The replaced files are kept; delete them when all is well, with")
+        print("harvester-admin delete-replaced --yes")
         for path in kept:
             print(f"  {path}")
+
+
+def _delete_replaced(data_dir: Path) -> None:
+    files = replaced_files(data_dir)
+    for path in files:
+        path.unlink()
+        print(f"deleted: {path}")
+    if not files:
+        print("There is nothing to delete.")
 
 
 def _forget_worker_keys(data_dir: Path, database_path: Path) -> None:
@@ -126,6 +140,15 @@ def _parser() -> argparse.ArgumentParser:
     restore.add_argument(
         "file", type=Path, metavar="FILE", help="a file written by backup; - reads standard input"
     )
+    delete = commands.add_parser(
+        "delete-replaced",
+        help="delete the files that restore has set aside",
+        description=(
+            "Delete the files that every restore so far has set aside (*.before-restore-*). "
+            "Look first whether all is well: they are the data from before."
+        ),
+    )
+    delete.add_argument("--yes", action="store_true", help="confirm that the files are deleted")
     forget = commands.add_parser(
         "forget-worker-keys",
         help="delete the stored keys of all workers and language models and create a new secret "
@@ -148,6 +171,7 @@ def _fail(message: str, code: int = 1) -> int:
 def main(argv: list[str] | None = None) -> int:
     """Run one command and return the exit code."""
     arguments = _parser().parse_args(argv)
+    os.umask(0o077)  # what it writes is for nobody else on the server
     try:
         settings = load_settings()
     except ConfigError as error:
@@ -162,12 +186,17 @@ def main(argv: list[str] | None = None) -> int:
             return _fail(f"there is no database {path}; check DATA_DIR")
     if arguments.command == "forget-worker-keys" and not arguments.yes:
         return _fail("this deletes the keys of all workers and models; confirm it with --yes", 2)
+    if arguments.command == "delete-replaced" and not arguments.yes:
+        names = ", ".join(path.name for path in replaced_files(settings.data_dir)) or "nothing"
+        return _fail(f"this deletes {names}; confirm it with --yes", 2)
     try:
         match arguments.command:
             case "reset-password":
                 print(_reset_password(path, arguments.name))
             case "backup":
                 print(_backup(settings.data_dir, arguments.output))
+            case "delete-replaced":
+                _delete_replaced(settings.data_dir)
             case "forget-worker-keys":
                 _forget_worker_keys(settings.data_dir, path)
             case "restore":
@@ -178,6 +207,11 @@ def main(argv: list[str] | None = None) -> int:
         return _fail(str(error), 2)
     except NotABackupError:
         return _fail(f"{arguments.file} is not a backup of the harvester, or it is damaged")
+    except NewerBackupError:
+        return _fail(
+            f"{arguments.file} is from a newer version of the harvester. Install that version "
+            "first; nothing was changed"
+        )
     except OSError as error:
         where = "" if error.filename is None else f"{error.filename}: "
         return _fail(f"{where}{error.strerror}")

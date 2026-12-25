@@ -1,15 +1,23 @@
 """The management of users, for admins only."""
 
+from functools import partial
 from typing import Final
+from urllib.parse import urlencode
 
 from fastapi import APIRouter
 from starlette.requests import Request
 from starlette.responses import Response
 
-from harvester.accounts.errors import AccountError, LastAdminError
+from harvester.accounts.errors import (
+    AccountError,
+    LastAdminError,
+    StillActiveError,
+    UserNotFoundError,
+)
 from harvester.accounts.service import Role, UserView
 from harvester.ui.forms import Form, Problem, RowId, SentForm, explain, incomplete, missing
 from harvester.ui.i18n import translate
+from harvester.ui.lists import ROW_CHOICES, other_rows, pager_of, place_of, sheet_of
 from harvester.ui.session import AdminUser, accounts_of, language_of, see_other
 from harvester.ui.templating import render
 
@@ -17,18 +25,37 @@ router = APIRouter()
 
 _ROLES: Final[dict[str, Role]] = {"admin": "admin", "user": "user"}
 _ACTIVE: Final = {"true": True, "false": False}
+_MAX_TEXT: Final = 200  # of a search
 _SAVED: Final = "/users?saved=1"
 
 
+def _path(text: str, page: int) -> str:
+    values = {"text": text, "page": page if page > 1 else None}
+    query = urlencode({name: value for name, value in values.items() if value})
+    return f"/users?{query}" if query else "/users"
+
+
 def _users_page(request: Request, form: Form, problem: Problem | None = None) -> Response:
+    values = request.query_params
+    text, place = values.get("text", "").strip()[:_MAX_TEXT], place_of(request, values)
+    if elsewhere := other_rows(request, place, _path(text, place.page)):
+        return elsewhere
+    everybody = accounts_of(request).list_users()
+    found = [one for one in everybody if text.casefold() in one.name.casefold()]
+    sheet = sheet_of(found, place)
     return render(
         request,
         "users.html",
         problem=problem,
-        users=accounts_of(request).list_users(),
+        users=sheet,
+        text=text,
+        has_filter=bool(text) or len(everybody) > ROW_CHOICES[0],
+        is_alone=len(everybody) == 1,
+        pager=pager_of(sheet, place.rows, partial(_path, text), card="list"),
         name=form["name"].strip(),
         role=form["role"],
         saved=problem is None and "saved" in request.query_params,
+        removed=problem is None and "removed" in request.query_params,
     )
 
 
@@ -98,3 +125,28 @@ def set_active(request: Request, admin: AdminUser, user_id: RowId, form: SentFor
         return _users_page(request, Form(), explain(request, error))
     # A deactivation has ended the sessions, also the own one.
     return see_other("/login" if user_id == admin.id and not active else _SAVED)
+
+
+@router.post("/users/{user_id}/remove")
+def remove_user(request: Request, admin: AdminUser, user_id: RowId, form: SentForm) -> Response:
+    accounts, language = accounts_of(request), language_of(request)
+    user = next((one for one in accounts.list_users() if one.id == user_id), None)
+    if user is None:
+        raise UserNotFoundError
+    if user.active:
+        return _users_page(request, Form(), explain(request, StillActiveError()))
+    if form["sure"] != "yes":
+        return render(
+            request,
+            "confirm.html",
+            question=translate(language, "users.remove_title", name=user.name),
+            consequence=translate(language, "users.remove_text", name=user.name),
+            yes=translate(language, "users.remove_yes"),
+            action=f"/users/{user_id}/remove",
+            return_to="/users",
+        )
+    try:
+        accounts.remove_user(user_id, admin.id)
+    except AccountError as error:
+        return _users_page(request, Form(), explain(request, error))
+    return see_other("/users?removed=1")

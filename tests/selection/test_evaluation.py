@@ -114,7 +114,7 @@ def test_the_sentences_of_the_chat(
 
 _FIELD: Final = {
     **{"label_de": "Titel", "label_en": "Title", "type": "text", "several": False},
-    **{"required": True, "instruction": None, "vocabulary": None},
+    **{"required": True, "instruction": None, "vocabulary": None, "page_source": None},
 }
 _NO_SETTINGS: Final = dict.fromkeys(
     ("name", "format", "mode", "preview", "languages", "pages_per_minute", "every", "at", "day")
@@ -131,5 +131,5 @@ _TOOLS: Final[dict[str, tuple[str, dict[str, Any]]]] = {
         {"set": None, "extension": None, "with_ai": True, "cap": 2},
     ),
     "settings": ("suggest_settings", _NO_SETTINGS | {"pages_per_minute": 20}),
-    "reading": ("suggest_reading", {"what": "new"}),
+    "reading": ("suggest_reading", {"what": "new", "file": None}),
 }

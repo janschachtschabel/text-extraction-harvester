@@ -39,3 +39,15 @@ class LoginSession(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
     created_at: Mapped[datetime] = mapped_column(UtcDateTime)
     expires_at: Mapped[datetime] = mapped_column(UtcDateTime)
+
+
+class KnownClient(Base):
+    """An address from which a user has logged in lately, as `client_of` names it."""
+
+    __tablename__ = "known_clients"
+
+    user_id: Mapped[int] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    client: Mapped[str] = mapped_column(String, primary_key=True)
+    last_login_at: Mapped[datetime] = mapped_column(UtcDateTime)

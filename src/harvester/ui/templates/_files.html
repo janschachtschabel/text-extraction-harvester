@@ -9,7 +9,8 @@
     <div class="file-text">
       {% if file.state == "ready" %}
       <strong>{{ file.file_name }}</strong>
-      <span class="aside-line">{{ tn("queue.found", file.rows) }} · {{ size(file.size) }} · {{ when(file.finished_at) }}{% if since[file.id] %} · {{ t("files.changed_since", day=since[file.id]) }}{% endif %}{% if not file.options.content %} · {{ t("files.without_text") }}{% endif %} · {{ t("files.expires") }} {{ when(file.expires_at) }}</span>
+      <span class="aside-line">{{ tn("queue.found", file.rows) }} · {{ size(file.size) }} · {{ when(file.finished_at) }}{% if since[file.id] %} · {{ t("files.changed_since", day=since[file.id]) }}{% endif %}{% if not file.options.content %} · {{ t("files.without_text") }}{% endif %} · {{ t("files.expires") }} {{ when(file.expires_at, up=true) }}</span>
+      {% if file.was_reading %}<p class="field-problem">{{ t("files.was_reading") }}</p>{% endif %}
       {% if file.outdated %}<p class="field-problem">{{ tn("files.outdated", file.outdated) }}</p>{% endif %}
       {% elif file.state == "failed" %}
       <strong>{{ t("file_format." ~ file.format) }}</strong>

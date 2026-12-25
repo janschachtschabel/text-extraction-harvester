@@ -37,6 +37,7 @@ from harvester.workers.errors import InputProblem, WorkerErrorKind, WorkerProble
 CODES = contract.SPEC["components"]["schemas"]["ErrorCode"]["enum"]
 OWN_CODES = {one.code for one in vars(ledger).values() if isinstance(one, PageError)} | {
     store.INVALID_URL,
+    store.PAGE_GONE,
     "target_busy",
     "target_failed",
     SAME_TEXT,

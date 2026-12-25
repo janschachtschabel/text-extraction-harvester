@@ -18,7 +18,9 @@
 </section>
 <section class="card" aria-labelledby="remove-title">
   <h2 id="remove-title">{{ t("sets.remove") }}</h2>
-  {% if used_by %}
+  {% if view.is_default and user.role != "admin" %}
+  <p>{{ t("sets.remove_admin") }}</p>
+  {% elif used_by %}
   <p>{{ t("sets.in_use", names=used_by) }}</p>
   {% else %}
   <p>{{ remove_text }}</p>

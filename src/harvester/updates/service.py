@@ -44,6 +44,7 @@ from sqlalchemy import (
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.orm import Session
 
+from harvester import disk
 from harvester.accounts.models import User
 from harvester.db import Database
 from harvester.llm.errors import JobNotFoundError, PauseReason
@@ -57,6 +58,7 @@ from harvester.sources.discovery import DiscoveryService
 from harvester.sources.errors import AdminNeededError, SourceBusyError, SourceNotFoundError
 from harvester.sources.models import Discovery, Source
 from harvester.sources.service import SourceService, is_running
+from harvester.updates.cleaning import clean_some
 from harvester.updates.models import Change, Update
 from harvester.updates.report import Figures, figures
 from harvester.updates.schedule import Every, Schedule, next_after
@@ -177,6 +179,7 @@ class UpdateService:
         keep_tasks: timedelta | None = timedelta(days=90),
         keep_changes: timedelta | None = timedelta(days=365),
         on_run: Callable[[], object] = lambda: None,
+        has_room: disk.HasRoom = lambda: True,
     ) -> None:
         """``keep_tasks`` and ``keep_changes``: None is for ever. ``on_run`` has the dispatcher
         look at a new run at once."""
@@ -190,6 +193,7 @@ class UpdateService:
         self._keep_tasks = keep_tasks
         self._keep_changes = keep_changes
         self._on_run = on_run
+        self._has_room = has_room
         self.judges: Judges | None = None  # without it all new hits wait for a user
         self._alarm = Alarm(now, sleep)
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -394,7 +398,10 @@ class UpdateService:
             await self._alarm.wait_until(until)
 
     async def _round(self) -> datetime:
-        """Begin what is due and move on what can; returns when to look again."""
+        """Begin what is due and move on what can; returns when to look again. While the disk is
+        full, all of it waits."""
+        if not await self._in_thread(self._has_room):
+            return self._now() + _TRY_AGAIN
         while await self._in_thread(self._begin_due):
             await self._sleep(_PAUSE)
         for update_id in await self._in_thread(self._ready):
@@ -696,10 +703,13 @@ class UpdateService:
             await self._sleep(_CLEAN_EVERY)
 
     def _clean_some(self) -> bool:
-        """The tasks of old runs, whose figures stay, and old changes. False: nothing is left.
-        Discoveries and updates are single rows, which stay."""
+        """The tasks of old runs, whose figures stay, old changes, and what `cleaning` names.
+        False: nothing is left. Updates are single rows, which stay."""
         now = self._now()
-        if self._keep_tasks is not None and self._sources.queue.drop_tasks(now - self._keep_tasks):
+        ended_before = None if self._keep_tasks is None else now - self._keep_tasks
+        if ended_before is not None and self._sources.queue.drop_tasks(ended_before):
+            return True
+        if clean_some(self._database, now, ended_before):
             return True
         if self._keep_changes is None:
             return False

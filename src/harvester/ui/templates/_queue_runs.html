@@ -1,10 +1,11 @@
 {#- The live part of queue.html with the runs. Every control has an id, by which the focus and the
     open details survive. ``data-finished`` is what ui.js announces when it is new. -#}
+{% from "_report.html" import time_left %}
 {% macro run_card(run) %}
 {% set name = "run-" ~ run.id %}
 {% set named %}<span class="visually-hidden"> {{ run.title }}</span>{% endset %}
-{% set retryable = 0 if run.is_cleaned_up else run.counts["failed"] - run.errors.get(final_error, 0) %}
-{% set waits = run.state == "active" and run.counts["queued"] and not run.counts["sent"] %}
+{% set retryable = run.retryable %}
+{% set waits = run.waits is not none %}
 {% set goes_on = {"sites_paused": run.paused_until, "retry_wait": run.next_retry_at}.get(run.waits) %}
 <article class="card run" id="{{ name }}" aria-labelledby="{{ name }}-title"{% if run.state == "finished" %} data-finished="{{ t('queue.finished_news', title=run.title) }}"{% endif %}>
   <div class="card-head">
@@ -17,7 +18,7 @@
     </p>
   </div>
   <progress aria-labelledby="{{ name }}-title" max="{{ run.total }}" value="{{ run.total - run.open }}"></progress>
-  <p class="progress-text"><strong>{{ t("queue.progress", done=num(run.total - run.open), total=num(run.total)) }}</strong></p>
+  <p class="progress-text"><strong>{{ t("queue.progress", done=num(run.total - run.open), total=num(run.total)) }}</strong>{{ time_left(tn, run) }}</p>
   <ul class="counts">
     {% for state in states if run.counts[state] %}
     <li class="count-{{ state }}">{{ t("queue.count." ~ state, count=num(run.counts[state])) }}</li>
@@ -26,12 +27,14 @@
   {% if run.state == "paused" %}
   <p class="notice notice-warn">{{ t("queue.paused") }}{% if run.counts["sent"] %} {{ t("queue.paused_rest") }}{% endif %}</p>
   {% elif waits %}
-  <p class="notice notice-warn">{{ t("wait." ~ (run.waits or "soon"), host=run.paused_host) }}
+  <p class="notice notice-warn">{{ t("wait." ~ run.waits, host=run.paused_host) }}
     {% if goes_on %}{{ t("queue.goes_on") }} {{ when(goes_on) }}.{% endif %}
     {% if run.waits in ("no_worker", "no_contract_worker", "no_browser_worker", "no_ready_worker") %}
     {% if user.role == "admin" %}<a id="{{ name }}-workers" href="/workers">{{ t("queue.to_workers") }}</a>{% else %}{{ t("queue.tell_admin") }}{% endif %}
     {% endif %}
   </p>
+  {% elif run.open == run.total and not run.counts["sent"] and run.state == "active" %}
+  <p class="muted">{{ t("wait.soon") }}</p>
   {% endif %}
   {% if run.errors %}
   <details id="{{ name }}-errors">
@@ -42,7 +45,7 @@
         <p><strong>{{ error(code, "what") }}</strong> {{ error(code, "do") }}</p>
         <div class="row">
           <a class="button secondary small" id="{{ name }}-{{ code }}-show" href="/queue?run={{ run.id }}&amp;state=failed&amp;error={{ code | urlencode }}#pages">{{ tn("queue.show_pages", count) }}</a>
-          {% if code != final_error and run.state != "cancelled" %}
+          {% if code not in final_errors and run.state != "cancelled" %}
           <form method="post" action="/queue/runs/{{ run.id }}/retry">
             <input type="hidden" name="next" value="{{ return_to }}">
             <input type="hidden" name="error" value="{{ code }}">
@@ -80,11 +83,23 @@
   {% endif %}
 </article>
 {% endmacro %}
-{% for run in open_runs + ended_runs %}
+{% for run in open_runs %}
 {{ run_card(run) }}
-{% else %}
-<section class="card"><p>{{ t("queue.empty") }}</p></section>
 {% endfor %}
+{% if more_runs %}
+<details class="older" id="more-runs">
+  <summary id="more-runs-summary">{{ tn("queue.more_open", more_runs | length) }}</summary>
+  {% for run in more_runs %}
+  {{ run_card(run) }}
+  {% endfor %}
+</details>
+{% endif %}
+{% for run in ended_runs %}
+{{ run_card(run) }}
+{% endfor %}
+{% if not (open_runs or ended_runs or older_runs) %}
+<section class="card"><p>{{ t("queue.empty") }}</p></section>
+{% endif %}
 {% if older_runs %}
 <details class="older" id="older-runs">
   <summary id="older-runs-summary">{{ tn("queue.older", older_runs | length) }}</summary>

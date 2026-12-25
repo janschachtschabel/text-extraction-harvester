@@ -295,6 +295,8 @@ def raise_cap(request: Request, user: CurrentUser, chat_id: RowId, form: SentFor
         seen = Decimal(form["seen"])
     except InvalidOperation:
         seen = Decimal(0)
+    if not seen.is_finite():  # NaN compares with nothing
+        seen = Decimal(0)
     service.raise_cap(chat_id, user.id, seen)
     return _after(request, user, chat_id, form)
 

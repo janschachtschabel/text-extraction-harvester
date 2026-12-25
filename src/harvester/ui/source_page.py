@@ -129,10 +129,14 @@ _UNREACHED: Final = frozenset({"connection_error", "timeout"})
 _LIMITS: Final = frozenset({"max_pages_reached", "page_limit_reached"})
 
 
+def may_have_http(source: SourceView, error: str | None) -> bool:
+    """Whether the website may answer at http://, since nothing was reached at https://."""
+    return (source.start_url or "").startswith("https://") and error in _UNREACHED
+
+
 def _search_news(view: DiscoveryView | None, source: SourceView) -> SearchNews | None:
     if view is None:
         return None
-    is_https = (source.start_url or "").startswith("https://")
     known = CATALOGUES["en"]
     # That a worker allows less than was asked for matters only when it was not enough.
     warnings = [one for one in view.warnings if one != "limits_lowered" and one not in _LIMITS]
@@ -144,7 +148,7 @@ def _search_news(view: DiscoveryView | None, source: SourceView) -> SearchNews |
         + [one for one in warnings if f"search_note.{one}" in known],
         [one for one in warnings if f"search_note.{one}" not in known],
         advice if advice in known and source.kind == "website" else None,
-        is_https and view.error_code in _UNREACHED,
+        may_have_http(source, view.error_code),
     )
 
 
@@ -172,6 +176,7 @@ def head_values(request: Request, source_id: int, tab: Tab) -> dict[str, Any]:
         "run": runs[0] if runs else None,
         "fresh": max(card.unread - card.failed, 0),  # to be read for the first time
         "undecided": undecided_of(card),
+        "has_file": request.app.state.exports.last_ready(source_id) is not None,
         "update": updates[0] if updates and updates[0].state in OPEN else None,
         "last_update": report_of(language_of(request), over) if over else None,
         "tab": tab,

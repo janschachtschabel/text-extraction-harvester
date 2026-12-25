@@ -6,7 +6,7 @@ import io
 import json
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import datetime, time
 from itertools import islice
@@ -24,6 +24,9 @@ MAX_BYTES: Final = 20_000_000
 MAX_ROWS: Final = 100_000
 MAX_COLUMNS: Final = 50
 MAX_CELL: Final = 2000
+# Lists and objects in a JSON file. They take 30 times the memory that they take in the file.
+MAX_NESTED: Final = 500_000
+_MAX_LINE: Final = 1_000_000  # characters; a line with 50 full cells has 100,000
 _SEPARATORS: Final = ",;\t|"
 _SEPARATOR_LINE: Final = re.compile(r"sep=([^\"\r\n])\r?\n", re.IGNORECASE)
 _SAMPLE: Final = 200  # rows that show which column has what
@@ -182,8 +185,23 @@ def _text(content: bytes) -> str:
     return text
 
 
-def _csv(content: bytes) -> Table:
+def _lines(text: str) -> Iterator[str]:
+    """One by one: a list of all of them would take many times the memory of the text."""
+    return iter(io.StringIO(text, newline=""))
+
+
+def _text_of_table(content: bytes) -> str:
+    """Without a line that would become a row of a million cells."""
     text = _text(content)
+    longest = next((line for line in _lines(text) if len(line) > _MAX_LINE), None)
+    if longest is not None:
+        cuts = max(map(longest.count, _SEPARATORS))
+        raise FileError("too_many_columns" if cuts >= MAX_COLUMNS else "cell_too_long")
+    return text
+
+
+def _csv(content: bytes) -> Table:
+    text = _text_of_table(content)
     named = _SEPARATOR_LINE.match(text)
     if named:  # for Excel, which does not show this line
         text = text[named.end() :]
@@ -206,6 +224,8 @@ def _separator(text: str) -> str:
         width, count = widths.most_common(1)[0] if widths else (0, 0)
         if width < 2 or _cuts_addresses(lines, separator):
             return 0, False, 0
+        if width > MAX_COLUMNS:  # refused later; to look into a million of them takes minutes
+            return count / widths.total(), False, width
         rows = [row for row in rows if len(row) == width]
         return count / widths.total(), _url_column(rows, [""] * width) is not None, width
 
@@ -230,15 +250,24 @@ def _cuts_addresses(lines: Sequence[str], separator: str) -> bool:
 
 
 def _tsv(content: bytes) -> Table:
-    return _table(csv.reader(io.StringIO(_text(content), newline=""), delimiter="\t"))
+    return _table(csv.reader(_lines(_text_of_table(content)), delimiter="\t"))
 
 
 def _txt(content: bytes) -> Table:
-    return _table(([line] for line in _text(content).splitlines()), ["url"])
+    # `splitlines` knows more ends of a line than files have.
+    lines = (one for line in _lines(_text(content)) for one in line.splitlines())
+    return _table(([line] for line in lines), ["url"])
+
+
+def _json_text(content: bytes) -> str:
+    text = _text(content)
+    if text.count("{") + text.count("[") > MAX_NESTED:
+        raise FileError("too_nested")
+    return text
 
 
 def _json(content: bytes) -> Table:
-    data = json.loads(_text(content))
+    data = json.loads(_json_text(content))
     if isinstance(data, dict):
         lists = [one for one in data.values() if _is_list_of_entries(one)]
         if len(lists) != 1:
@@ -260,7 +289,7 @@ def _is_list_of_entries(value: object) -> bool:
 def _jsonl(content: bytes) -> Table:
     # Not `splitlines`, which also cuts at characters that JSON allows within a text.
     entries: list[Any] = []
-    for line in io.StringIO(_text(content), newline="\n"):
+    for line in io.StringIO(_json_text(content), newline="\n"):
         if line.strip():
             entries.append(json.loads(line))
             if len(entries) > MAX_ROWS:

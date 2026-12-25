@@ -46,9 +46,12 @@ from harvester.chat.specs import (
     SuggestSource,
 )
 from harvester.db import Database
+from harvester.exports.service import ExportFormat
+from harvester.llm.answer import is_image_license
 from harvester.llm.errors import NoProfileError
 from harvester.llm.estimate import Estimator
 from harvester.metadata.definition import FieldDef, Instruction, Label, SetDefinition, make_key
+from harvester.metadata.engine import LICENSE_PARTS, role_of
 from harvester.metadata.errors import (
     DefinitionError,
     ExtensionNotFoundError,
@@ -790,20 +793,24 @@ class Toolbox:
 
     def _suggest_reading(self, arguments: SuggestReading, context: Context) -> Result:
         source_id = self._subject(context)
-        reading, costs, is_readable = self._reading(source_id, arguments.what)
+        reading, costs, is_readable = self._reading(source_id, arguments.what, arguments.file)
         text = f"The user sees a card now that begins it: {reading_text(reading)}, {costs}."
+        if reading.file is not None:
+            text += f" When the reading is over, a button makes the {reading.file} file."
         if not is_readable:
             text += " But no worker can read these pages. An admin can add one."
         return Result(text, card=Card("reading", reading, source_id))
 
-    def reading(self, source_id: int, what: ReadingKind) -> Reading | None:
-        """What a card about reading would say now; None: there could be no such card."""
+    def reading(self, source_id: int, before: Reading) -> Reading | None:
+        """What this card about reading would say now; None: there could be no such card."""
         try:
-            return self._reading(source_id, what)[0]
+            return self._reading(source_id, before.what, before.file)[0]
         except (RefusalError, SourceNotFoundError):
             return None
 
-    def _reading(self, source_id: int, what: ReadingKind) -> tuple[Reading, str, bool]:
+    def _reading(
+        self, source_id: int, what: ReadingKind, file: ExportFormat | None
+    ) -> tuple[Reading, str, bool]:
         """With the cost in words, and whether a worker can read the pages."""
         card = self._sources.card(source_id)
         source = card.source
@@ -834,7 +841,8 @@ class Toolbox:
                 costs = "unknown cost of the AI" if cost is None else f"about {cost:.2f} USD"
             except NoProfileError:
                 costs = "no AI is ready for the metadata"
-        return Reading(what=what, pages=pages, minutes=minutes, cost=cost), costs, bool(workers)
+        reading = Reading(what=what, pages=pages, minutes=minutes, cost=cost, file=file)
+        return reading, costs, bool(workers)
 
 
 def reading_text(reading: Reading) -> str:
@@ -968,8 +976,9 @@ def _described(view: SetView, number: int, language: Literal["de", "en"], room: 
 
 
 def _field(key: str, wanted: DraftField, language: Literal["de", "en"]) -> FieldDef:
+    """What the page says of itself goes before an answer of the AI, as in all sets."""
     instruction = {language: wanted.instruction or ""}
-    return FieldDef(
+    field = FieldDef(
         key=key,
         label=Label(de=wanted.label_de, en=wanted.label_en),
         type=wanted.type,
@@ -977,7 +986,11 @@ def _field(key: str, wanted: DraftField, language: Literal["de", "en"]) -> Field
         required=wanted.required,
         vocabulary=wanted.vocabulary or None,
         instruction=Instruction(**instruction),
+        page_sources=(wanted.page_source,) if wanted.page_source else (),
     )
+    if role_of(field) in LICENSE_PARTS and is_image_license(field):
+        return field.model_copy(update={"page_sources": ()})  # the page declares only its own
+    return field
 
 
 def _usd(amount: float) -> Decimal:

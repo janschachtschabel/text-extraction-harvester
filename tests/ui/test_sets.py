@@ -12,13 +12,13 @@ from fastapi import FastAPI
 from starlette.testclient import TestClient
 
 from harvester.db import Database
-from harvester.metadata.definition import parse_definition
+from harvester.metadata.definition import SetDefinition, parse_definition
 from harvester.metadata.errors import SetChangedError
 from harvester.metadata.service import TEMPLATES, MetadataService, SetView
 from harvester.sources.models import Source
 from harvester.ui.i18n import CATALOGUES
 from speed import cost_of
-from ui.conftest import error_at, text_of
+from ui.conftest import error_at, sheet_of, text_of
 from ui.source_data import HTMX, add_list
 from ui.test_sources import KIND, german, go, multipart
 
@@ -116,6 +116,17 @@ def test_the_templates_and_what_they_are_good_for(app: FastAPI, ben: TestClient)
     assert "Nur Seitendaten Übernimmt nur, was eine Seite selbst angibt" in words
 
 
+def test_many_own_sets(app: FastAPI, ben: TestClient) -> None:
+    for number in range(30):
+        service_of(app).create(SetDefinition(), f"Set {number:02}", "", 1)
+    page = ben.get("/metadata").text
+    assert len(re.findall(r"Set \d\d</a>", page)) == 25
+    assert sheet_of(page) == (1, 2)
+    assert "Page data only" in text_of(page)  # the templates are on every page
+    page = ben.get("/metadata?page=2").text
+    assert len(re.findall(r"Set \d\d</a>", page)) == 5
+
+
 def test_the_names_of_the_templates_are_those_of_the_database(app: FastAPI) -> None:
     """So the pages can translate a name that they get without its key."""
     for view in service_of(app).list_sets():
@@ -189,6 +200,8 @@ def test_a_set_goes_to_a_file_and_back(app: FastAPI, ben: TestClient) -> None:
 
 
 def test_foreign_files(app: FastAPI, ben: TestClient) -> None:
+    compare = " Vergleiche deine Datei mit einer, die du hier gespeichert hast."
+
     def send(content: bytes) -> str:
         answer = german(app, ben).post("/metadata/upload", files={"file": ("a.json", content)})
         assert answer.status_code == 422
@@ -201,19 +214,20 @@ def test_foreign_files(app: FastAPI, ben: TestClient) -> None:
     assert "nicht lesen" in send(b"\x00")
     assert "Art von Datei" in send(b'{"a": 1}')
     assert send(with_fields(text("a"), text("a", type="magic"))) == (
-        "Feld 2, Art des Werts: Das ist nicht gültig."
+        "Feld 2, Art des Werts: Hier wird etwas anderes erwartet." + compare
     )
     unknown = text("b", type="vocabulary", vocabulary="none")
     assert send(with_fields(text("a"), unknown)) == (
-        "Feld 2, Auswahlliste: Das ist hier nicht bekannt."
+        "Feld 2, Auswahlliste: Das gibt es hier nicht. Prüfe die Schreibweise." + compare
     )
     extension = {"key": "e", "label": LABEL, "by_llm": False, "fields": [text("a")]}
     assert send(with_fields(text("a"), extensions=[extension])) == (
-        "Erweiterung 1, Feld 1, Name in der Datei: Das gibt es schon einmal."
+        "Erweiterung 1, Feld 1, Name in der Datei: Das gibt es schon einmal." + compare
     )
     assert "noch mehr Fehler" in send(with_fields(*[text("a", type="x")] * 9))
     assert send(with_fields(text("a", **{"<b>": 1}))) == (
-        "Feld 1, <b>: Das ist hier nicht bekannt."  # as text: the helper has unescaped it
+        # As text: the helper has unescaped it.
+        "Feld 1, <b>: Das gibt es hier nicht. Prüfe die Schreibweise." + compare
     )
     assert len(service_of(app).list_sets()) == 3
     answer = ben.post("/metadata/upload", data={"x": ""}, files={"file": ("", b"")})
@@ -693,3 +707,18 @@ def test_the_removal_of_the_default_says_what_takes_its_place(
     answer = anna.post(path, data=form_in(answer.text, "/remove"))
     assert answer.headers["location"] == "/metadata?note=removed"
     assert service_of(app).get_set(None).is_default
+
+
+def test_only_admins_delete_the_default(app: FastAPI, anna: TestClient, ben: TestClient) -> None:
+    """Else anybody could change what all new sources get."""
+    mine = add_set(app, text("a"))
+    path = f"/metadata/sets/{mine}/remove"
+    before = form_in(ben.get(f"/metadata/sets/{mine}/settings").text, "/remove")
+    service_of(app).make_default(mine)
+    page = ben.get(f"/metadata/sets/{mine}/settings").text
+    assert "New sources get this set. Only admins can delete it." in text_of(page)
+    assert "/remove" not in page
+    for form in (before, before | YES, before | YES | {"default": "yes"}):
+        assert ben.post(path, data=form).status_code == 403
+    assert service_of(app).get_set(mine).is_default
+    assert "/remove" in anna.get(f"/metadata/sets/{mine}/settings").text

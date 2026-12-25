@@ -102,8 +102,8 @@ Sets gehören allen: Wer angemeldet ist, kann sie benutzen und ändern.
 Auf der Seite „Metadaten“ haben Admins zwei Knöpfe mehr:
 
 - **Als Standard für neue Quellen:** Jede neue Quelle bekommt dieses Set. Quellen, die es schon gibt, behalten
-  ihres. Die KI bleibt ausgeschaltet, das kostet also nichts. Wird das Standard-Set gelöscht, tritt „Nur
-  Seitendaten“ an seine Stelle.
+  ihres. Die KI bleibt ausgeschaltet, das kostet also nichts. Nur Admins können das Standard-Set löschen;
+  dann tritt „Nur Seitendaten“ an seine Stelle.
 - **Ausblenden:** Niemand kann diese Vorlage mehr für eine Quelle wählen, auch nicht im Chat. Quellen, die sie
   benutzen, behalten sie. „Wieder einblenden“ holt sie zurück. Der Standard lässt sich nicht ausblenden.
 
@@ -122,11 +122,11 @@ der Harvester auch diese.
 
 ## Metadaten in den Dateien
 
-Alle Dateien enthalten die Metadaten. In der Tabelle steht für jedes Feld eine Spalte und daneben
-eine mit der Herkunft, zum Beispiel „Fach“ und „Fach (Herkunft)“. Heißen zwei Felder gleich, bekommt
-das zweite eine Nummer: „Fach 2“.
+Alle Dateien enthalten die Metadaten. In der Tabelle steht für jedes Feld eine Spalte. Heißen zwei Felder
+gleich, bekommt das zweite eine Nummer: „Fach 2“.
 
-Unter „Weitere Einstellungen“ lässt du die Herkunft weg, oder du nimmst die Belege der KI dazu. Für
-ein anderes Programm wählst du dort Kennungen statt Wörtern und bei den Spalten „Technische Namen“:
-Dann heißen sie wie im Set, bei der Vorlage „WLO Basis“ zum Beispiel `ccm:taxonid` und `ccm:taxonid__origin`. Die JSON-Dateien haben immer
-die technischen Namen.
+Unter „Weitere Einstellungen“ nimmst du zu jedem Wert eine Spalte mit der Herkunft dazu, etwa „Fach (Herkunft)“,
+oder die Belege der KI. Für ein anderes Programm wählst du dort Kennungen statt Wörtern und bei den Spalten
+„Technische Namen“: Dann heißen sie wie im Set, bei der Vorlage „WLO Basis“ zum Beispiel `ccm:taxonid` und
+`ccm:taxonid__origin`, und auch alles, was die Seiten selbst angeben, ist dabei. Die JSON-Dateien haben immer
+die technischen Namen. Ein fester Link liefert immer die volle Tabelle.

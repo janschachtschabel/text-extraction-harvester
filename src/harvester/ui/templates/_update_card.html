@@ -22,7 +22,10 @@
   {% elif view.state == "done" %}<p>{{ t("update.nothing_new") }}</p>{% endif %}
   <dl class="facts">
     {% for step in one.steps %}
-    <div><dt>{{ t("update_step." ~ step.key) }}</dt><dd>{{ step.text }}{% if step.link %} <a id="{{ name }}-{{ step.key }}" href="{{ step.link }}">{{ t("update.details") }}</a>{% endif %}</dd></div>
+    <div><dt>{{ t("update_step." ~ step.key) }}</dt><dd>{{ step.text }}{% if step.link %} <a id="{{ name }}-{{ step.key }}" href="{{ step.link }}">{{ t("update.details") }}</a>{% endif %}
+      {%- if step.nothing_read and is_latest %}
+      <form method="post" action="/sources/{{ view.source_id }}/update"><input type="hidden" name="next" value="/sources/{{ view.source_id }}/runs"><button class="link" id="{{ name }}-read-all" name="read_all" value="on">{{ t("update.read_all") }}</button></form>
+      {% endif %}</dd></div>
     {% endfor %}
   </dl>
 </article>

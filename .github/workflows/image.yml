@@ -1,9 +1,11 @@
 name: image
 
 # Builds ghcr.io/janschachtschabel/text-extraction-harvester and checks it as a new server would
-# run it. A pull request stops there, on amd64. main and release tags check both platforms, each on
-# a machine of its own kind, and only then push: main as `latest` and `sha-<short>`, a tag vX.Y.Z
-# as `X.Y.Z` and `X.Y`. Only the jobs that push may write packages.
+# run it, and as the next version of the one that is published. A pull request stops there, on
+# amd64. main and release tags check both platforms, each on a machine of its own kind, and run every
+# check of the workflow `ci`. Only when all of it is green they push: main as `latest` and
+# `sha-<short>`, a tag vX.Y.Z as `X.Y.Z` and `X.Y`. Only the jobs that push may write packages.
+# In the end a clean machine installs what main has published, as the guide says.
 on:
   push:
     branches: [main]
@@ -21,6 +23,28 @@ env:
   IMAGE: ghcr.io/${{ github.repository }}
 
 jobs:
+  # A pull request runs `ci` by itself.
+  checks:
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/ci.yml
+
+  # Always there for a push, as a job that is skipped would skip those that need it.
+  tag:
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check that the tag fits the version, the changelog and main
+        if: github.ref_type == 'tag'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: python3 scripts/check_release.py "$TAG"
+
   image:
     name: image (${{ matrix.arch }})
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
@@ -45,10 +69,13 @@ jobs:
           load: true
           push: false
           tags: ${{ env.CHECK_TAG }}
+          build-args: HARVESTER_COMMIT=${{ github.sha }}
           cache-from: type=gha,scope=${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
 
       - name: Check the image
+        env:
+          COMMIT: ${{ github.sha }}
         run: tests/image/check_image.sh "$CHECK_TAG"
 
       # The settings of the compose file: tests/test_compose_files.py keeps both files alike.
@@ -58,6 +85,51 @@ jobs:
           tests/image/http_flow.sh first http://127.0.0.1:8090 "$(mktemp -d)"
           docker compose -f docker-compose.build.yml down --volumes
 
+      # On main this is still the version before: `latest` moves only after this job. When `latest`
+      # is broken, this is only a warning, since the repair could not be published otherwise.
+      - name: Update from the published latest
+        if: github.ref_type != 'tag'
+        run: |
+          docker pull --quiet "$IMAGE:latest"
+          code=0
+          tests/image/upgrade_flow.sh "$IMAGE:latest" "$CHECK_TAG" || code=$?
+          if ((code == 3)); then
+            echo "::warning::latest itself fails, or a form has changed: the update from it was not tried"
+            exit
+          fi
+          exit "$code"
+
+      # From 1.0.0 on: the versions before are marked as pre-releases.
+      - name: Update from the newest release
+        if: github.ref_type != 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag="$(gh release list --exclude-drafts --exclude-pre-releases \
+            --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')"
+          if [[ -z "$tag" ]]; then
+            echo "no release yet"
+            exit
+          fi
+          docker pull --quiet "$IMAGE:${tag#v}"
+          code=0
+          tests/image/upgrade_flow.sh "$IMAGE:${tag#v}" "$CHECK_TAG" || code=$?
+          if ((code == 3)); then
+            echo "::warning::$tag itself fails, or a form has changed: the update from it was not tried"
+            exit
+          fi
+          exit "$code"
+
+      # Backup, migration and the way back, with the image of package 6, whose database is at 0011.
+      # It never changes. When a form changes so that it no longer fits, name a newer image here
+      # whose database is older than that of this checkout.
+      - name: Update that changes the database, and back
+        run: |
+          old="$IMAGE:sha-49815c9"
+          docker pull --quiet "$old"
+          tests/image/upgrade_flow.sh "$old" "$CHECK_TAG" changed
+
       - name: Image size
         run: |
           size="$(docker image inspect -f '{{.Size}}' "$CHECK_TAG")"
@@ -66,7 +138,7 @@ jobs:
   # Each platform without a tag; the build comes from the cache of the check.
   push:
     name: push (${{ matrix.arch }})
-    needs: image
+    needs: [checks, tag, image]
     if: github.event_name != 'pull_request'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
@@ -106,6 +178,7 @@ jobs:
         with:
           context: .
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: HARVESTER_COMMIT=${{ github.sha }}
           outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
           cache-from: type=gha,scope=${{ matrix.arch }}
 
@@ -157,3 +230,17 @@ jobs:
           while read -r tag; do tags+=(--tag "$tag"); done <<< "$TAGS"
           docker buildx imagetools create "${tags[@]}" "$IMAGE@$AMD64" "$IMAGE@$ARM64"
           docker buildx imagetools inspect "$(head -n 1 <<< "$TAGS")"
+
+  # What anybody gets who follows the guide now, without a login at the registry.
+  clean-machine:
+    needs: publish
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install it with the commands of the guide, then behind Traefik
+        run: tests/image/clean_machine.sh

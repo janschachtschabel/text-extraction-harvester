@@ -10,6 +10,10 @@
     </a>
     {% set entries = navigation() %}
     {% if entries %}
+    {# On a phone it folds away what follows it. #}
+    <details class="menu">
+      <summary>{{ t("page.menu") }}</summary>
+    </details>
     <nav class="navigation" aria-label="{{ t('page.navigation') }}">
       {% for item in entries %}
       <a href="{{ item.path }}"{% if here == item.path %} aria-current="page"{% elif here.startswith(item.path ~ "/") %} aria-current="true"{% endif %}>{{ t("nav." ~ item.key) }}</a>
@@ -33,8 +37,11 @@
     {% endif %}
   </div>
 </header>
-<main id="content" class="{% block width %}column{% endblock %}" tabindex="-1">
+<main id="main" class="{% block width %}column{% endblock %}" tabindex="-1">
   <h1>{% block heading %}{% endblock %}</h1>
   {% block content %}{% endblock %}
 </main>
+{% if user %}
+<footer class="footer"><a href="{{ guide() }}" target="_blank" rel="noopener noreferrer">{{ t("page.guide") }}</a> · Harvester {{ version }}</footer>
+{% endif %}
 {% endblock %}

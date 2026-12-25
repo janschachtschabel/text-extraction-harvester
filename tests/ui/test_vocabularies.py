@@ -297,7 +297,7 @@ def test_the_settings_and_the_end(app: FastAPI, ben: TestClient) -> None:
     answer = ben.post(f"{base}/remove", data={"sure": "yes"})
     assert answer.status_code == 409
     assert "while a set uses it: Kunst" in text_of(answer.text)
-    service_of(app).remove(set_id)
+    service_of(app).remove(set_id, 1)
     assert "Delete Töne?" in text_of(ben.post(f"{base}/remove").text)
     page = go(ben, ben.post(f"{base}/remove", data={"sure": "yes"}))
     assert "The list is deleted." in text_of(page)

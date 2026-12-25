@@ -1,9 +1,16 @@
 {#- What a test has shown, on the card and above the form. Imported macros do not see the values of
     the page, so they get ``t`` and ``num``. -#}
 {% macro good_words(t, num, check) %}
-{{ t("llm.connected", seconds=num([check.seconds, 0.1] | max, 1)) }} {{ t("llm_mode." ~ check.mode) }}
+{{ t("llm.connected", seconds=num([check.seconds, 0.1] | max, 1)) }}
 {%- if not check.sends_effort %} {{ t("llm.no_effort") }}{% endif %}
-{%- if check.tools %} {{ t("llm.tools_native") if check.tools == "native" else t("llm.tools_steps") }}{% endif %}
+{% endmacro %}
+
+{#- What only somebody who knows about models wants to know. -#}
+{% macro check_details(t, check, id) %}
+<details class="more" id="{{ id }}">
+  <summary id="{{ id }}-summary">{{ t("update.details") }}</summary>
+  <p>{{ t("llm_mode." ~ check.mode) }}{% if check.tools %} {{ t("llm.tools_native") if check.tools == "native" else t("llm.tools_steps") }}{% endif %}</p>
+</details>
 {% endmacro %}
 
 {% macro problem_words(t, problem) %}

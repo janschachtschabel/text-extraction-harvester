@@ -19,6 +19,7 @@ from starlette.responses import Response
 from structlog.testing import capture_logs
 
 from fakes.llm import FakeLlm, Reply, failure
+from full_disk import DiskOfDatabase
 from harvester.db import Database
 from harvester.llm import plan
 from harvester.llm import runner as module
@@ -841,6 +842,48 @@ def test_a_locked_database_loses_no_answer(
     setting.work()
     assert broken == [0]
     assert (setting.counts(), len(llm.bodies)) == ((12, 0, 0, 0), 12)
+
+
+def test_nothing_is_asked_while_the_disk_is_full(setting: LlmSetting, llm: FakeLlm) -> None:
+    order(setting, setting.add(12))
+    setting.has_room = lambda: False
+
+    async def test() -> None:
+        async with setting.running():
+            await setting.time.sleep(300)
+            assert llm.bodies == []
+            assert setting.counts() == (0, 0, 0, 12)
+            setting.has_room = lambda: True
+            await setting.until(lambda: setting.job().state == "done")
+
+    asyncio.run(asyncio.wait_for(test(), WHOLE))
+    assert (setting.counts(), len(llm.bodies)) == ((12, 0, 0, 0), 12)
+
+
+def test_a_disk_that_becomes_full_loses_no_answer(
+    database: Database, secrets: SecretBox, llm: FakeLlm
+) -> None:
+    """What was on its way is paid. It waits here, and nothing more is asked."""
+    # One call a second: the clock stands still during a call, and what is stored needs it.
+    setting = LlmSetting(database, secrets, llm, SimulatedTime(), requests_per_minute=60)
+    order(setting, setting.add(60))
+    disk = DiskOfDatabase(database)
+    llm.reply = answered(f1="Kurz " * 5_000)
+
+    async def test() -> None:
+        async with setting.running():
+            await setting.until(lambda: llm.bodies)
+            disk.full = True
+            await setting.time.sleep(300)
+            asked = len(llm.bodies)
+            assert asked < 60
+            await setting.time.sleep(300)
+            assert len(llm.bodies) == asked
+            disk.full = False
+            await setting.until(lambda: setting.job().state == "done")
+
+    asyncio.run(asyncio.wait_for(test(), WHOLE))
+    assert (setting.counts(), len(llm.bodies)) == ((60, 0, 0, 0), 60)
 
 
 def test_a_record_that_breaks_the_question(

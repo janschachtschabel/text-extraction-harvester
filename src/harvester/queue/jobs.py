@@ -35,6 +35,7 @@ class Job:
     ended: bool = False  # already at the first part of the present poll
     read_at: datetime | None = None  # the end of the last good poll
     last_look: bool = False  # it is polled once more before it is given up
+    not_kept: bool = False  # it had a result that could not be stored, since the disk was full
     failures: int = 0  # polls in a row
     failing_since: datetime | None = None
     failed_at: datetime | None = None

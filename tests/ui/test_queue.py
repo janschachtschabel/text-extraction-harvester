@@ -20,6 +20,7 @@ from harvester.workers.service import CheckResult
 from queue_tools import OPTIONS, ready_worker, urls
 from ui.conftest import browse, set_cookie, sheet_of, text_of
 from ui.queue_data import LONG_URL, fill, queue_of, set_task, workers_of
+from ui.source_data import add_list
 
 HTMX = {"hx-request": "true"}
 
@@ -231,6 +232,102 @@ def test_filters_in_the_address(full: None, anna: TestClient) -> None:
     assert re.search(r'<option value="3" selected', page)
     assert 'value="a&#34;b"' in page
     assert "No page fits" in text_of(page)
+
+
+def test_the_pages_of_a_source(app: FastAPI, ben: TestClient, queue: QueueStore) -> None:
+    first, second = (add_list(app, urls(1), name=name) for name in ("Recipes", "<b>Maps</b>"))
+    queue.create_run("Recipes 1", urls(3), OPTIONS, source_id=first)
+    queue.create_run("Maps 1", urls(2, "maps.example"), OPTIONS, source_id=second)
+    for number in range(21):  # so many that the first run is none of the last ones
+        queue.cancel(queue.create_run(f"Other {number}", urls(1), OPTIONS))
+    queue.cancel(1)
+    page = ben.get(f"/queue?source={first}").text
+    assert len(rows(page)) == 3
+    assert f'<option value="{first}" selected>Recipes</option>' in page
+    assert "&lt;b&gt;Maps&lt;/b&gt;" in page
+    choice = page.partition('id="filter-run"')[2].partition("</select>")[0]
+    assert "Recipes 1" in choice  # only the runs of this source
+    assert "Maps 1" not in choice
+    assert f'hx-get="/queue/tasks?source={first}"' in page
+    assert page.index('id="filter-source"') < page.index('id="filter-run"')
+    assert len(rows(ben.get(f"/queue?source={second}&state=queued").text)) == 2
+    assert rows(ben.get("/queue?source=x").text) == rows(ben.get("/queue").text)
+
+
+def test_only_what_belongs_to_the_chosen_source(
+    app: FastAPI, ben: TestClient, queue: QueueStore
+) -> None:
+    first, second, unread = (add_list(app, urls(1), name=name) for name in ("One", "Two", "Three"))
+    queue.create_run("Of the first", urls(1), OPTIONS, source_id=first)
+    queue.create_run("Of the second", urls(1), OPTIONS, source_id=second)
+    path = f"/queue?source={first}"
+    for text in (ben.get(path).text, ben.get(f"/queue/runs?source={first}", headers=HTMX).text):
+        assert 'id="run-1"' in text
+        assert 'id="run-2"' not in text
+    page = ben.get("/queue").text
+    choice = page.partition('id="filter-source"')[2].partition("</select>")[0]
+    assert "Two" in choice
+    assert "Three" not in choice  # nothing of it was ever here
+    # Unless it was asked for, by a link of an old bookmark.
+    assert f'<option value="{unread}" selected>Three' in ben.get(f"/queue?source={unread}").text
+
+    # Another source changes the runs to choose from at once.
+    assert 'hx-get="/queue/choices"' in page
+    part = ben.get(f"/queue/choices?source={second}&run=1", headers=HTMX).text
+    assert "Of the second" in part
+    assert "Of the first" not in part
+    assert "selected" not in part
+    assert ben.get(f"/queue/choices?source={first}").headers["location"] == path
+
+
+@pytest.mark.parametrize(("count", "folded"), [(6, 0), (7, 2), (40, 35)])
+def test_many_runs_do_not_fill_the_page(
+    ben: TestClient, queue: QueueStore, count: int, folded: int
+) -> None:
+    for number in range(4):
+        queue.cancel(queue.create_run(f"Over {number}", urls(1), OPTIONS))
+    ids = [queue.create_run(f"Run {n}", urls(1), OPTIONS) for n in range(count)]
+    queue.pause(ids[-1])
+    page = ben.get("/queue").text
+    runs = page[page.index('class="card run"') : page.index('id="pages"')]
+    shown, _, rest = runs.partition('<details class="older" id="more-runs"')
+    if folded:
+        assert shown.count('class="card run"') == count - folded
+        assert f"{folded} more runs that are not over" in text_of(rest)
+        assert rest.partition('id="older-runs"')[0].count('class="card run"') == folded
+    else:
+        assert rest == ""
+    # What waits for somebody is never the one that is folded away.
+    assert shown.index(f'id="run-{ids[-1]}"') < shown.index('id="run-', 5 + runs.index("run-"))
+
+
+def test_a_run_says_that_it_works(
+    app: FastAPI, ben: TestClient, queue: QueueStore, database: Database, clock: Clock
+) -> None:
+    """A run that just began is no trouble, and one that goes on says for how long."""
+    ready_worker(workers_of(app))
+    run_id = queue.create_run("R", urls(130), OPTIONS)
+    page = ben.get("/queue").text
+    card = run_card(page, run_id)
+    assert "R Running" in card
+    assert "Waiting" not in card
+    assert "notice-warn" not in page[page.index('id="run-1"') : page.index('id="pages"')]
+    begun = clock()
+    clock.advance(minutes=1)
+    for task_id in range(1, 11):
+        set_task(database, task_id, state="done", sent_at=begun, finished_at=clock())
+    text = run_card(ben.get("/queue").text, run_id)
+    assert "10 of 130 pages finished , about 12 more minutes" in text  # the space is a tag
+
+
+def test_a_page_that_is_gone_offers_no_retry(
+    ben: TestClient, queue: QueueStore, database: Database, clock: Clock
+) -> None:
+    run_id = queue.create_run("R", urls(1), OPTIONS)
+    set_task(database, 1, state="failed", error_code="page_gone", finished_at=clock())
+    page = ben.get("/queue").text
+    assert CATALOGUES["en"]["error.page_gone.what"] in run_card(page, run_id)
+    assert f"/queue/runs/{run_id}/retry" not in page.partition('id="pages"')[0]
 
 
 def test_an_old_run_can_be_chosen(ben: TestClient, queue: QueueStore) -> None:

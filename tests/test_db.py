@@ -1,5 +1,6 @@
 import json
 import threading
+import time
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
@@ -13,17 +14,22 @@ from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from sqlalchemy import Column, Engine, String, TableClause, insert, inspect, select, text
-from sqlalchemy.exc import IntegrityError, StatementError
+from sqlalchemy.exc import IntegrityError, OperationalError, StatementError
 
+from conftest import in_parallel
+from harvester import db as db_module
+from harvester import disk
 from harvester.accounts.models import LoginSession, User
 from harvester.db import (
     Base,
     Database,
     create_db_engine,
+    is_locked,
     migrate,
     prepare_data_dir,
 )
 from harvester.settings import ConfigError
+from speed import WAIT
 
 NOW = datetime(2026, 12, 24, 10, 30, tzinfo=UTC)
 
@@ -44,7 +50,7 @@ def test_every_connection_gets_the_pragmas(engine: Engine) -> None:
             assert connection.scalar(text("PRAGMA journal_mode")) == "wal"
             assert connection.scalar(text("PRAGMA foreign_keys")) == 1
             assert connection.scalar(text("PRAGMA busy_timeout")) == 15_000
-            assert connection.scalar(text("PRAGMA cache_size")) == -32_000  # KiB
+            assert connection.scalar(text("PRAGMA cache_size")) == -8_000  # KiB
             assert connection.scalar(text("PRAGMA synchronous")) == 1  # NORMAL
 
 
@@ -100,6 +106,65 @@ def test_parallel_writers_lose_no_update(engine: Engine) -> None:
     assert errors == []
     with database.read() as session:
         assert session.scalar(text("SELECT value FROM counter")) == 100
+
+
+def test_writers_take_turns_and_leave_the_connections_to_the_readers(database: Database) -> None:
+    """A list in portions without a pause kept a login waiting until it gave up after 15 s, and 35
+    writers that waited had all 15 connections, so that no page came any more."""
+    order: list[str] = []
+    began, held = threading.Event(), threading.Event()
+
+    def in_portions() -> None:
+        for number in range(3):
+            with database.write():
+                order.append("portion")
+                if not number:
+                    began.set()
+                    held.wait(WAIT)
+
+    def one(name: str) -> None:
+        with database.write():
+            order.append(name)
+
+    def waiting(count: int) -> None:
+        end = time.monotonic() + WAIT
+        while len(database._turns._waiting) < count:
+            assert time.monotonic() < end
+            time.sleep(0.001)
+
+    threads = [threading.Thread(target=in_portions)]
+    threads[0].start()
+    assert began.wait(WAIT)
+    for number in range(35):
+        threads.append(threading.Thread(target=one, args=(f"{number}",)))
+        threads[-1].start()
+        waiting(number + 1)
+
+    def read() -> object:
+        with database.read() as session:
+            return session.scalar(text("SELECT 1"))
+
+    assert in_parallel([read] * 5) == [1] * 5
+    held.set()
+    for thread in threads:
+        thread.join()
+    assert order == ["portion", *map(str, range(35)), "portion", "portion"]
+
+
+def test_a_writer_that_waits_in_vain(database: Database, monkeypatch: pytest.MonkeyPatch) -> None:
+    assert db_module.WRITE_WAIT_SECONDS >= 60  # longer than any writer on a slow server
+    monkeypatch.setattr(db_module, "WRITE_WAIT_SECONDS", 0.01)
+
+    def write() -> None:
+        with database.write():
+            pass
+
+    with database.write():
+        (error,) = in_parallel([write])
+        assert isinstance(error, OperationalError)
+        assert is_locked(error)
+        assert not disk.is_full_error(error)
+    write()  # its place in the row is free again
 
 
 def test_an_error_in_write_leaves_no_row(database: Database) -> None:

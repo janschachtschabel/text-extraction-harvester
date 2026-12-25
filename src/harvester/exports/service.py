@@ -9,9 +9,7 @@ After a crash the next start therefore finds rows to begin again and files that 
 The other methods use the database and block, so async code calls them in a thread.
 """
 
-import errno
 import os
-import shutil
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
@@ -23,6 +21,7 @@ import structlog
 from sqlalchemy import ColumnElement, and_, delete, exists, func, literal, or_, select, true, update
 from sqlalchemy.orm import Session, aliased
 
+from harvester import disk
 from harvester.db import Database
 from harvester.exports.models import Export
 from harvester.exports.writers import (
@@ -56,9 +55,8 @@ LONGEST_WAIT: Final = timedelta(minutes=10)  # for metadata that are being compu
 LOOK_AGAIN: Final = 1.0  # seconds, while an order waits for them
 TRY_AGAIN: Final = 60.0  # seconds after an error outside of an export, such as a locked database
 # What was read just before a file was made may have been stored only after it: a writer waits up
-# to 15 s for its turn. So a file promises to be complete only up to so long before.
+# to a minute for its turn. So a file promises to be complete only up to so long before.
 SETTLED: Final = timedelta(minutes=2)
-_KEEP_FREE: Final = 100_000_000  # bytes on the disk, for the database
 _CHUNK: Final = 200  # records in one query; between two of these it looks for a stop
 _WRITERS: Final = {
     "json": write_json,
@@ -81,10 +79,6 @@ class StoppedError(Exception):
     """The service stops while a file is in work."""
 
 
-def is_disk_full(error: Exception) -> bool:
-    return isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT)
-
-
 @dataclass(frozen=True)
 class ExportView:
     id: int
@@ -97,6 +91,7 @@ class ExportView:
     size: int | None  # bytes
     rows: int | None
     outdated: int | None  # of the rows, those whose metadata were not computed in time
+    was_reading: bool  # the source was still being read when the file was made
     error_code: ExportProblem | None
     created_by: int | None
     created_at: datetime
@@ -166,11 +161,11 @@ class ExportService:
 
     def list_exports(self, source_id: int | None = None) -> list[ExportView]:
         """The newest first."""
-        query = select(Export, Source.name).join(Source).order_by(Export.id.desc())
+        query = select(Export, Source.name, _WAS_READING).join(Source).order_by(Export.id.desc())
         if source_id is not None:
             query = query.where(Export.source_id == source_id)
         with self._database.read() as session:
-            return [_view(export, name) for export, name in session.execute(query)]
+            return [_view(*row) for row in session.execute(query)]
 
     def last_ready(self, source_id: int) -> datetime | None:
         """A moment shortly before the newest file that is there was ordered: what has changed since
@@ -200,12 +195,16 @@ class ExportService:
 
     def remove(self, export_id: int) -> None:
         """Delete an export and its file, in any state."""
-        with self._database.write() as session:
+        with self._database.read() as session:
             export = session.get(Export, export_id)
-            if export is None:
-                raise ExportNotFoundError
-            session.delete(export)
+        if export is None:
+            raise ExportNotFoundError
+        # First, since a full disk may have no room for the change of the row. A row without its
+        # file goes with the next look.
         self._path(export).unlink(missing_ok=True)
+        with self._database.write() as session:
+            session.execute(delete(Export).where(Export.id == export_id))
+        self._path(export).unlink(missing_ok=True)  # it may have become ready meanwhile
         _log.info("export_removed", export_id=export_id)
 
     def wake(self) -> None:
@@ -237,6 +236,9 @@ class ExportService:
         """Make rows and files agree. Nothing is in work meanwhile, since the same thread builds
         the files."""
         self._folder.mkdir(mode=0o700, exist_ok=True)
+        with self._database.read() as session:
+            for old in session.scalars(select(Export).where(Export.expires_at <= self._now())):
+                self._path(old).unlink(missing_ok=True)  # first, as in `remove`
         with self._database.write() as session:
             session.execute(delete(Export).where(Export.expires_at <= self._now()))
             ready = session.scalars(select(Export).where(Export.state == "ready")).all()
@@ -289,7 +291,7 @@ class ExportService:
             return
         except Exception as error:
             part.unlink(missing_ok=True)  # first, since the database may need the space
-            full = is_disk_full(error)
+            full = disk.is_full_error(error)
             code: ExportProblem = "disk_full" if full else "internal_error"
             _log.error("export_failed", export_id=export.id, code=code, exc_info=not full)
             values = {"state": "failed", "error_code": code}
@@ -366,6 +368,7 @@ class RecordFiles:
                 fields=_fields(session, wanted, chosen, source.extension),
                 columns=_columns(session, wanted),
                 names=_names(session, chosen),
+                has_title=_has_title(chosen, source.extension),
                 quoted=_quoted(session, wanted) if options.evidence else (),
                 since=since,
             )
@@ -420,8 +423,8 @@ class RecordFiles:
                 extra, text, changed_at, values, set_id, version, token = rest
                 moments = (record.last_changed_at, changed_at, gone_at, moved_at)
                 changed_at = max(filter(None, moments))
-                if shutil.disk_usage(self._folder).free < _KEEP_FREE:  # a text can be large
-                    raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+                if disk.is_full(self._folder):  # a text can be large
+                    raise disk.full_error()
                 is_left_out = options.only == "selected" and not is_selected
                 if is_left_out or (gone_at is not None and not options.gone):
                     # Perhaps for its rights, so nothing of the page itself.
@@ -519,13 +522,21 @@ def _with_address(value: Value, base_url: str) -> Value:
     return replace(value, value=whole(value.value))
 
 
-def _view(export: Export, source_name: str) -> ExportView:
+# A run is over once its last page is stored, so none of its pages is missing in a later file.
+_WAS_READING: Final = exists().where(
+    *(Run.source_id == Export.source_id, Run.created_at < Export.finished_at),
+    or_(Run.finished_at.is_(None), Run.finished_at > Export.finished_at),
+)
+
+
+def _view(export: Export, source_name: str, was_reading: bool) -> ExportView:
     values = {
         name: getattr(export, name)
         for name in ExportView.__dataclass_fields__
-        if name not in ("source_name", "options")
+        if name not in ("source_name", "options", "was_reading")
     }
-    return ExportView(**values, source_name=source_name, options=ExportOptions(**export.options))
+    options = ExportOptions(**export.options)
+    return ExportView(**values, source_name=source_name, was_reading=was_reading, options=options)
 
 
 def _fields(
@@ -544,6 +555,11 @@ def _fields(
     every = (*definition.fields, *(one for more in definition.extensions for one in more.fields))
     known = dict.fromkeys(one.key for one in every if one.key in found | always)
     return [*known, *sorted(found - known.keys())]
+
+
+def _has_title(chosen: MetadataSet, extension: str | None) -> bool:
+    definition = SetDefinition.model_validate(chosen.definition)
+    return any(one.page_sources[:1] == ("title",) for one in definition.fields_for(extension))
 
 
 def _quoted(session: Session, wanted: Sequence[ColumnElement[bool]]) -> set[str]:

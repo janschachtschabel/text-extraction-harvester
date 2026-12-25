@@ -15,6 +15,7 @@ from starlette.testclient import TestClient
 from conftest import Clock
 from harvester.accounts.service import Language
 from harvester.db import Database
+from harvester.exports.models import Export
 from harvester.llm.errors import PauseReason
 from harvester.llm.profiles import ProfileData
 from harvester.records.models import Record
@@ -106,6 +107,15 @@ def test_the_main_button_follows_the_state(
     add_records(database, clock, source_id, [page.url for page in PAGES if "articles" in page.url])
     add_run(database, clock, source_id)
     page = ben.get(path).text
+    # The results come first until somebody has made a file of them.
+    assert main_buttons(page) == ["Show the results"]
+    assert page.index('id="source-results"') < page.index('id="source-update"')
+    assert page.count('id="source-results"') == 1
+    with database.write() as session:
+        file = Export(source_id=source_id, format="csv", state="ready", created_at=clock())
+        file.options = {"content": False}
+        session.add(file)
+    page = ben.get(path).text
     assert main_buttons(page) == ["Update"]
     assert "Not updated by itself. Set up a schedule" in text_of(page)
     assert f'href="{path}/settings#schedule"' in page
@@ -192,6 +202,21 @@ def test_the_last_report_in_one_line(
     assert texts["error.unknown.what"] in page
     add_update(database, clock, school, reason="ai:cap", counts={"changed": 1})
     assert texts["update.ai_paused"] in text_of(client.get(path).text)
+
+
+def test_an_update_that_had_nothing_to_read(
+    ben: TestClient, database: Database, clock: Clock, school: int
+) -> None:
+    path = f"/sources/{school}/runs"
+    add_update(database, clock, school, state="failed", reason="timeout")
+    page = ben.get(path).text
+    assert "did not begin" in text_of(page)
+    assert "-read-all" not in page
+    done = add_update(database, clock, school)
+    page = ben.get(path).text
+    assert "according to the website no page is new or changed" in text_of(page)
+    # Whoever knows better can have everything read, once, at the newest one.
+    assert page.count(f'id="update-{done}-read-all" name="read_all" value="on"') == 1
 
 
 def test_the_next_update_in_the_head(

@@ -1,7 +1,8 @@
 # text-extraction-harvester: design
 
 Status: approved by Jan 2026-12-24 00:48 (whole plan), with his additions: search orders over many
-websites, a tree for choosing pages, chat help for weeding out misfits (sections 4, 7, 10).
+websites, a tree for choosing pages, chat help for weeding out misfits (sections 4, 7, 10). Corrected
+2026-12-25 to what was built (package 8): sections 3 to 5, 8, 10, 12 and 13.
 Source: Jan's brief of 2026-12-24. "Jan" marks what he asked for; everything else is a proposal.
 
 ## 1. Intent
@@ -52,7 +53,7 @@ coordinates. All database access goes through SQLAlchemy, so PostgreSQL stays po
 
 ```
 Browser ── HTTPS ──> harvester (one container)
-                     ├─ web UI + API  (FastAPI, Jinja, htmx, SSE)
+                     ├─ web UI + API  (FastAPI, Jinja, htmx)
                      ├─ dispatcher    (asyncio, same process)
                      ├─ metadata      (rules, then LLM calls)
                      └─ /data         (SQLite WAL, previews, exports, secret key)
@@ -64,6 +65,8 @@ Browser ── HTTPS ──> harvester (one container)
   tokens of the text-extraction playground, `openai` SDK, httpx, structlog.
   Quality: ruff, mypy strict, pytest, Playwright for UI checks. Same conventions as
   text-extraction: English code and developer docs, UI and user guide German and English.
+- A page that shows something at work asks for its part again every few seconds; there is no open
+  connection for it (SSE).
 - Exactly one process. A restart resumes: every task and every job id at a worker is in the
   database; running worker jobs are polled on, lost ones are queued again.
 - Public port 8080 in the container; internal port 9090 with `/health`, `/ready`, `/metrics`.
@@ -96,8 +99,10 @@ Browser ── HTTPS ──> harvester (one container)
 - **Source**: name, kind (`website`, `list` or `search`, section 7), start URL(s) or search terms,
   selection rules, extraction settings, metadata set, fixed values,
   output format, rate limit, schedule. This is Jan's "Quelle mit zugeordneten Settings".
-- **Page**: a URL of a source: title, guessed type, group, state (`new`, `proposed`, `selected`,
-  `rejected`, `gone`), reason, who decided (rule, LLM, user), first and last seen.
+- **Page**: a URL of a source: title, guessed type, group, first and last seen. It has no single
+  state but three things side by side: a decision (take, leave or still open, made by a rule or
+  a user; the reason of an LLM that doubts it lies beside it), how its last reading went, and since when
+  it is gone.
 - **Run** ("Vorgang"): one execution for a source: `discover`, `harvest`, `update`, `metadata`,
   with a frozen copy of the settings, counters, cost.
 - **Task**: one page in a run: stage, state, worker, attempts, next attempt, error.
@@ -114,7 +119,8 @@ As in text-extraction: while no account exists the start page offers to create t
 (open 60 minutes after a start, optional `SETUP_CODE`). Difference: name and password instead of a
 pasted API key, because people log in here, not programs. Argon2 hashes, HttpOnly session cookie,
 CSRF protection, a limit on failed logins. An admin creates a user and gets a one-time start
-password to pass on; the user sets an own one. A lost admin password is reset with
+password to pass on; the user sets an own one. A user can be deactivated and then removed: the chats go
+with the account, sources and results stay. A lost admin password is reset with
 `harvester-admin reset-password <name>` in the container.
 
 ## 6. Workers
@@ -259,7 +265,9 @@ page field; for the LLM the model and set version) and, where asked for, the evi
   tokens of answer comes to about 0.0006 USD, so roughly 0.60 USD per 1,000 pages. This is
   arithmetic, not a measurement; package 5 measures it.
 - **Licences are never guessed.** Licence, licence version, image licence and author from the LLM
-  need a verbatim quote that occurs in the page text; without it the field stays empty.
+  need a verbatim quote that occurs in the page text; without it the field stays empty. This holds in
+  every set, also in one that a user or the chat has made: a field whose key or label says licence or
+  author needs the quote, whether or not its definition asks for one.
 
 ### Templates delivered
 
@@ -295,7 +303,7 @@ harvest can begin at once. Only a failure of the page costs an attempt.
 
 ## 10. Chat
 
-On every source and as a start page entry. The model gets tools: look at a site, list groups, read
+On every source and as a start page entry. The model gets tools: list the groups of a source, read
 sample pages, propose a selection, find misfits
 in it, choose or draft a metadata set, set format and settings, show
 status and errors, search the web (when a worker offers it), prepare a run or an update.
@@ -305,10 +313,15 @@ status and errors, search the web (when a worker offers it), prepare a run or an
 - **Weeding out:** "da sind noch Terminseiten dabei" makes the chat look through the current
   selection, list the misfits with a reason each, and offer to take them out, singly, as a whole
   node or as a rule for later runs. The tree beside the chat shows the change at once.
-- Sets are named in the text ("nimm WLO Basis"). "Erstelle ein Metadatenset für Rezepte" drafts one,
-  opens it in the editor, and it is saved as a template from there.
+- A website is looked at only once it is a source: the first card creates one and looks for its
+  pages.
+- Sets are named in the text ("nimm WLO Basis"). "Erstelle ein Metadatenset für Rezepte" drafts one on
+  a card with all its fields; the button creates it, and it is edited after that. Lists of values are
+  not drafted.
 - Page content reaches the model marked as foreign data, and tools carry the user's own rights, so
   a page's text cannot start or change anything.
+- The chat makes no file itself: a kind of file that the user names goes onto the card for the reading,
+  and at the end of the reading a button makes it.
 - Everything the chat does is also possible by hand; without an LLM profile the chat is hidden.
 - Chat Completions with tool calls, because other endpoints offer that; `reasoning_effort: none`,
   which OpenAI requires there for tool calls with this model.
@@ -333,7 +346,9 @@ Exports can hold everything or only what changed since a run or a date.
   detail view with text beside metadata, editing, history.
 - Formats: JSON (with a head: source, run, set, time), JSONL, CSV (UTF-8 with BOM, separator
   semicolon or comma, lists joined with ` | `, one extra column `<field>__origin` each, formula
-  characters neutralised), each with or without full text; ZIP with one Markdown or text file per
+  characters neutralised), each with or without full text. The CSV that a person orders has only the
+  address, the title, the fields and a few columns in the words of the page; origins and texts are a
+  tick away, and technical names or a stable link give every column. ZIP with one Markdown or text file per
   page, `metadata.json` and the screenshots.
 - Large exports are built in the background and stay on the server for 30 days.
 - A stable link per source gives the newest data to other systems, with a revocable token.
@@ -353,15 +368,17 @@ Shape of a JSON record:
 }
 ```
 
-**Statistics:** per source and overall: pages by status, pages per minute, errors by kind, fill rate per
-field, share per origin, distribution by subject, level and type, tokens and cost per run.
+**Statistics:** per source and overall: pages by status, pages per day (per minute: on the card of each
+worker), errors by kind, fill rate per field, share per origin, distribution by subject, level and type,
+tokens and cost per run.
 
 ## 13. Screens
 
 Start (running, needs attention, last results, "Neue Quelle") · Sources (list; a source with tabs
-Pages, Settings, Results, Runs, Chat) · Queue · Metadata sets and vocabularies · Exports ·
-Admin (workers, LLM, users). "Neue Quelle" is a guided path in four steps: address or file, pages,
-metadata and format, check and start.
+Pages, Settings, Results, Runs, Chat) · Queue · Metadata sets and vocabularies ·
+Admin (workers, LLM, users). Files and stable links are on the tab "Results" of their source.
+"Neue Quelle" is a guided path in four steps: address or file, pages, metadata and format, check and
+start.
 
 ```
 Neue Quelle   1 Adresse ─ 2 Seiten ─ 3 Metadaten ─ 4 Start

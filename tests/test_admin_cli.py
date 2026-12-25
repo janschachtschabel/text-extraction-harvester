@@ -1,6 +1,7 @@
 """`harvester-admin`, on real files and next to a service that has them open."""
 
 import contextlib
+import fcntl
 import io
 import itertools
 import os
@@ -18,7 +19,7 @@ from cryptography.fernet import Fernet
 from sqlalchemy import Engine
 
 from conftest import Clock
-from harvester import admin_cli
+from harvester import admin_cli, backup
 from harvester.accounts.errors import LoginFailedError
 from harvester.accounts.service import AccountService
 from harvester.admin_cli import main
@@ -489,6 +490,124 @@ def test_after_a_killed_restore_nothing_starts(
     assert names_in(data_dir / "harvester.db") == ["Anna"]
     with running(env):
         wait_for(env["INTERNAL_PORT"], "/ready", 200)
+
+
+def test_nobody_is_logged_in_after_a_restore(
+    archive: Path, token: str, service: AccountService, engine: Engine, data_dir: Path
+) -> None:
+    """A session that was ended since the backup must not come back."""
+    assert service.user_for(token)
+    engine.dispose()
+
+    assert main(["restore", str(archive)]) == 0
+
+    with contextlib.closing(sqlite3.connect(data_dir / "harvester.db")) as connection:
+        assert connection.execute("SELECT count(*) FROM sessions").fetchone() == (0,)
+
+
+def test_a_backup_of_a_newer_version_is_refused(
+    archive: Path, engine: Engine, data_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    engine.dispose()
+    with contextlib.closing(sqlite3.connect(data_dir / "harvester.db", autocommit=True)) as db:
+        db.execute("UPDATE alembic_version SET version_num = '9999'")
+    newer = archive.with_name("newer.tar.gz")
+    assert main(["backup", "--output", str(newer)]) == 0
+    assert main(["restore", str(archive)]) == 0
+    before = snapshot(data_dir)
+    capsys.readouterr()
+
+    assert main(["restore", str(newer)]) == 1
+
+    assert "newer version of the harvester" in capsys.readouterr().err
+    assert snapshot(data_dir) == before
+
+
+def killed_at(call: str, *arguments: str | Path, data_dir: Path) -> None:
+    """Run `harvester-admin` and kill it when it calls ``call``."""
+    module, name = call.rsplit(".", 1)
+    code = (
+        f"import os, sys, {module}; from harvester.admin_cli import main\n"
+        f"{module}.{name} = lambda *_, **__: os.kill(os.getpid(), 9)\n"
+        "main(sys.argv[1:])"
+    )
+    killed = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", code, *arguments],
+        env=environment(DATA_DIR=str(data_dir)),
+        timeout=WAIT,
+        check=False,
+    )
+    assert killed.returncode == -9
+
+
+def test_what_a_killed_backup_leaves(
+    token: str, secrets: SecretBox, engine: Engine, data_dir: Path
+) -> None:
+    """Nothing with the name of a backup, and no copy for ever."""
+    backups = data_dir / "backups"
+    killed_at("tarfile.open", "backup", data_dir=data_dir)
+    assert [one.name[:8] for one in backups.iterdir()] == [".backup-"]
+
+    assert main(["backup"]) == 0
+    (whole,) = backups.iterdir()
+    assert whole.name.startswith("harvester-")
+
+
+def test_a_backup_elsewhere_removes_nothing(
+    token: str, secrets: SecretBox, engine: Engine, data_dir: Path, tmp_path: Path
+) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    foreign = elsewhere / ".backup-photos" / "a.jpg"
+    foreign.parent.mkdir(parents=True)
+    foreign.touch()
+
+    assert main(["backup", "--output", str(elsewhere / "h.tar.gz")]) == 0
+
+    assert foreign.exists()
+
+
+def test_what_a_killed_restore_leaves(archive: Path, engine: Engine, data_dir: Path) -> None:
+    engine.dispose()
+    killed_at("harvester.backup._replace", "restore", archive, data_dir=data_dir)
+    assert len(list(data_dir.glob(".restore-*"))) == 1
+    in_use = data_dir / "backups" / ".backup-in-use"
+    in_use.mkdir(parents=True)
+    handle = os.open(in_use, os.O_RDONLY)
+    fcntl.flock(handle, fcntl.LOCK_EX)
+
+    backup.remove_leftovers(data_dir)  # as each start does
+
+    assert list(data_dir.glob(".restore-*")) == []
+    assert in_use.exists()  # somebody writes a backup now
+    os.close(handle)
+    backup.remove_leftovers(data_dir)
+    assert not in_use.exists()
+
+
+def test_delete_what_a_restore_has_set_aside(
+    archive: Path, engine: Engine, data_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    engine.dispose()
+    assert main(["delete-replaced", "--yes"]) == 0
+    assert "nothing to delete" in capsys.readouterr().out
+    assert main(["restore", str(archive)]) == 0
+    assert "harvester-admin delete-replaced --yes" in capsys.readouterr().out
+    kept = {path.name: path.stat().st_size for path in data_dir.glob("*.before-restore-*")}
+    others = {path.name for path in data_dir.iterdir()} - kept.keys()
+    assert len(kept) == 2
+
+    assert main(["delete-replaced"]) == 2  # names them first
+    said = capsys.readouterr()
+    assert "--yes" in said.err
+    assert all(name in said.err for name in kept)
+    assert len(list(data_dir.glob("*.before-restore-*"))) == 2
+
+    assert main(["delete-replaced", "--yes"]) == 0
+    said = capsys.readouterr()
+    assert all(name in said.out for name in kept)
+    assert not list(data_dir.glob("*.before-restore-*"))
+    assert {path.name for path in data_dir.iterdir()} == others
+    assert names_in(data_dir / "harvester.db")
 
 
 def test_forget_worker_keys(

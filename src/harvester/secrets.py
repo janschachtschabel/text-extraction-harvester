@@ -24,6 +24,16 @@ class SecretKeyError(Exception):
     """The key file is missing, damaged or not readable; the text names it."""
 
 
+class MissingKeyError(SecretKeyError):
+    """There is no key file, but there should be one."""
+
+    def __init__(self, path: Path) -> None:
+        super().__init__(
+            f"the file {path} is missing, and the stored keys cannot be read without it. "
+            f"{_WAYS_OUT}"
+        )
+
+
 class SecretUnreadableError(Exception):
     """The value was changed, or encrypted with another key file."""
 
@@ -87,10 +97,7 @@ class SecretBox:
                 _create(path)
             content = path.read_bytes()
         except FileNotFoundError:
-            raise SecretKeyError(
-                f"the file {path} is missing, and the stored keys cannot be read without it. "
-                f"{_WAYS_OUT}"
-            ) from None
+            raise MissingKeyError(path) from None
         except OSError as error:
             raise SecretKeyError(f"{path}: {error.strerror}") from None
         if not is_key(content):

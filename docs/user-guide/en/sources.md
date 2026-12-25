@@ -4,13 +4,14 @@ Deutsch: [Websites erschließen](../de/sources.md)
 
 This guide takes you from the address of a website to the finished file on your computer. If all you
 have is a list of addresses, you get there just as well. If an AI is connected, you can also
-[say in the chat](chat.md) what you want.
+[say in the chat](chat.md) what you want. If this is your very first website, take
+[The first hour](first-hour.md) instead.
 
 ## Before you begin
 
 - The Harvester is [installed](install.md), and you are logged in.
 - At least one worker is connected. That is the service that opens and reads the pages. Only an
-  admin can connect it, under "Workers".
+  admin can connect it, under "Workers". How that works is in [Workers](workers.md).
 
 ## Find a source again
 
@@ -73,8 +74,9 @@ The guide [Metadata](metadata.md) says more.
 1. Choose what the text should look like. If in doubt, leave everything as it is.
 2. Below that you see how long it takes at least. Press "Start reading".
 
-The Harvester reads slowly, so that the website is not overloaded. Under "Runs" you see how far it
-is. There you can also pause, resume and cancel.
+The Harvester reads slowly, so that the website is not overloaded. On the tab "Runs" of the
+source you see how far it is. There you can also pause, resume and cancel. The runs of all sources are in
+the menu under "Queue".
 
 ### 5. Download the file
 
@@ -89,18 +91,24 @@ is. There you can also pause, resume and cancel.
 | Data, one line per page (JSONL) | The same for a very large number of pages |
 | One text file per page (ZIP) | To read the texts, with one file for all the details |
 
-Long texts do not fit into a cell of Excel. Remove the tick at "With the text of the pages" if you
-only need the table. Finished files are deleted after 30 days. The results stay, so you can create a
-new file at any time.
+The table for Excel has the address, the title and the metadata of each page, and at the end when it was read
+and what has changed. The texts are not in it, since long ones do not fit into a cell of Excel; tick "Also
+the text of the pages" if you want them all the same. Another program takes "Technical names" under "More
+settings": then the table has every column. The other formats have the texts as long as the tick at "With the
+text of the pages" is there.
+
+Finished files are deleted after 30 days. The results stay, so you can create a new file at any time. If you
+create one while pages are still being read, it says so: these pages are missing in it.
 
 In a table every column has a name of its own. If two would have the same one, the second gets a
-number: a field called "title", like a column of the Harvester, is in the column "title 2".
+number: with technical names a field called "title", like a column of the Harvester, is in the column "title 2".
 
 While metadata are still being computed the file waits for them, at most 10 minutes. If it takes
 longer, the file is made all the same, and beside it you see how many pages were not finished.
 
 A table for Excel is safe to open only with the separator that you have chosen under "More settings".
-Only then is it certain that Excel runs nothing from foreign pages as a formula.
+Only then is it certain that Excel runs nothing from foreign pages as a formula. An English Excel needs the
+comma, a German one the semicolon; the one for the language of your pages is chosen already. If everything is in one column, or umlauts look strange, see [Help](help.md#results-and-files).
 
 Will the website change later? Then press "Update", or let the Harvester do it by itself:
 [Keep sources up to date](updates.md).
@@ -116,7 +124,8 @@ A file with all pages leaves out those that no longer exist, too, unless you ask
 
 Tick "With pages that no longer exist" if another program is to delete those as well. They have the
 status `gone` in the file. A file with changes then also has the pages that you have left out, with
-the status `deselected` and without their text.
+the status `deselected` and without their text. A table without technical names says it in words: "No longer on
+the website" and "Not selected".
 
 ### Stable links for other programs
 
@@ -152,7 +161,8 @@ For those who write the program:
 ## Numbers of a source
 
 The tab "Statistics" of a source shows how many pages were read and why some were not, how often every
-field is filled and by whom, and what the AI has cost. You find the same for everything under "Sources",
+field is filled and by whom, and what the AI has cost. "What the fields say" has the most frequent values
+of every field with a list, such as the subjects. A click on a field opens them. You find the same for everything under "Sources",
 "Statistics of all sources". With very many pages counting takes a moment. Such numbers are kept for 10
 minutes, and below them you see when they were counted. The pages per day and per worker are those of the
 last 30 days. If your harvester removes the lists of old runs sooner (`KEEP_TASKS_DAYS`), it says from
@@ -201,7 +211,8 @@ file, too. When you have a new version later, press "Upload a new list" at the s
 ## Search the whole web
 
 To collect pages on a topic from many websites, make a search. At least one worker needs a search
-engine for it. If none has one, it says so where you would make the search.
+engine for it. If none has one, it says so where you would make the search. An admin then finds help in
+[Search the web](workers.md#search-the-web).
 
 1. Open "Sources", "New source" and then "A search of the web".
 2. Write what you are looking for, one search per line, and press "Search".
@@ -230,13 +241,14 @@ Many hits have no date. So when you choose a period, older pages may be among th
 | Pages are missing | Enter overview pages in the settings, that is, pages with many links, and search again |
 | Pages were not read | On the right choose "Reading failed" under "Show": every page says why. The button at the top tries them again |
 | Not up to date | The last reading of this page did not work. The earlier text is still there |
-| Everything is waiting | No worker is ready. Tell an admin |
+| Everything is waiting | No worker is ready. Tell an admin: [What the card says](workers.md#what-the-card-says) |
 
 ## When a website wants no programs
 
 Many websites say what programs may read. The Harvester keeps to that. If you have an agreement with
 the owners, an admin can switch on "Full extraction" in the settings of the source under "More
-settings". The admin also writes down who has agreed and when.
+settings". The admin also writes down who has agreed and when. What the worker needs for it is in
+[Agreements with a website](workers.md#agreements-with-a-website).
 
 From then on only admins can change or delete this source and upload a new list. Everybody else can
 still search, choose pages and start reading.

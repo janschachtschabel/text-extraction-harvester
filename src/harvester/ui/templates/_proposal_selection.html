@@ -43,7 +43,7 @@
   {% for part in selection.parts %}
   {% if part.is_folded %}
   <details class="proposal-part" id="{{ part_id(part) }}">
-    <summary id="{{ part_id(part) }}-summary">{{ t("proposal_part." ~ part.key) }} ({{ num(part.count) }})</summary>
+    <summary id="{{ part_id(part) }}-summary">{{ t("proposal_part." ~ part.key) }} ({{ part.extent }})</summary>
     {{ lines_of(part) }}
   </details>
   {% else %}
@@ -74,6 +74,7 @@
     </div>
     {% endif %}
   </form>
+  {% if selection.still_open %}<p class="hint" id="proposal-{{ proposal.id }}-open">{{ t("proposal_card.still_open", what=selection.still_open) }}</p>{% endif %}
   <div class="row">
     <button form="proposal-{{ proposal.id }}-confirm-form" id="proposal-{{ proposal.id }}-confirm">{{ t("proposal_card.confirm") }}</button>
     <form method="post" action="{{ base }}/decline"{{ live("decline") }}>{{ back() }}<button class="secondary" id="proposal-{{ proposal.id }}-decline">{{ t("proposal_card.decline") }}</button></form>

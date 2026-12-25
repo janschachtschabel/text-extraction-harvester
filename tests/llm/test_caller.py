@@ -14,6 +14,7 @@ from sqlalchemy import func, select, update
 
 from conftest import Clock
 from fakes.llm import FakeLlm, Reply, called, failure
+from full_disk import locked, no_space_in_the_database
 from harvester.chat.models import Chat
 from harvester.db import Database
 from harvester.llm import caller as module
@@ -456,3 +457,32 @@ def test_no_text_and_no_key_in_the_log(setting: Setting, llm: FakeLlm) -> None:
         assert secret not in json.dumps(lines)
     with setting.database.read() as session:
         assert session.scalar(select(func.count()).select_from(LlmUsage)) == 1
+
+
+# A full disk
+
+
+def test_nothing_is_asked_without_room_for_the_answer(setting: Setting, llm: FakeLlm) -> None:
+    looks = [False, False, True]
+    setting.caller.has_room = lambda: looks.pop(0)
+    setting.once()
+    assert looks == []
+    assert setting.slept == [10, 10]
+    assert (len(llm.bodies), len(setting.rows())) == (1, 1)
+
+
+@pytest.mark.parametrize("error", [no_space_in_the_database(), locked()])
+def test_what_is_paid_is_booked_as_soon_as_that_is_possible(
+    setting: Setting, llm: FakeLlm, monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    book, errors = Caller._book, [error, error]
+
+    def full(self: Caller, *given: Any) -> None:
+        if errors:
+            raise errors.pop()
+        book(self, *given)
+
+    monkeypatch.setattr(Caller, "_book", full)
+    assert setting.once().text
+    assert setting.slept == [10, 10]
+    assert (len(llm.bodies), len(setting.rows())) == (1, 1)

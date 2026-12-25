@@ -296,7 +296,7 @@ def test_from_a_sentence_to_the_right_pages(
         # The second sentence
         use("list_sets", check=lambda sent: _has(sent, BEGIN)),
         use("suggest_metadata", lambda sent: _metadata(sent.number("WLO Basis"))),
-        use("suggest_reading", {"what": "new"}),
+        use("suggest_reading", {"what": "new", "file": None}),
         say(f"{SAID}: Zwei Karten."),
         # The card about reading has followed the change of the metadata.
         say(f"{SAID}: Jetzt kann es losgehen.", lambda sent: _has(sent, "metadata", "up to date")),

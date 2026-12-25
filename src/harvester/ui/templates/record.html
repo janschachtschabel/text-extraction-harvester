@@ -24,7 +24,9 @@
 {% block content %}
 <p class="lead">{{ foreign(record.url) }}</p>
 <p><a href="/sources/{{ source.id }}/results">{{ t("record.back", name=source.name) }}</a></p>
-{% if record.outdated %}
+{% if gone %}
+<p class="notice notice-warn">{{ gone }}</p>
+{% elif record.outdated %}
 <p class="notice notice-warn">{{ t("record.outdated") }} {% if record.error_code %}<strong>{{ error(record.error_code, "what") }}</strong> {{ error(record.error_code, "do") }}{% endif %}</p>
 {% elif record.state == "partial" %}
 <p class="notice notice-warn">{{ t("record.partial") }}{% if record.error_code %} {{ error(record.error_code, "what") }}{% endif %}</p>

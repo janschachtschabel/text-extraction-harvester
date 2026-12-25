@@ -3,6 +3,7 @@
 import json
 import re
 from collections.abc import Iterator
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -15,9 +16,10 @@ from harvester.accounts.service import Language
 from harvester.db import Database
 from harvester.exports.models import Export
 from harvester.exports.service import ExportService
+from harvester.queue.models import Run
 from harvester.ui.i18n import CATALOGUES
-from ui.conftest import browse, text_of
-from ui.source_data import HTMX, SITE, add_records, add_website, compute, until
+from ui.conftest import browse, text_of, usual_values
+from ui.source_data import HTMX, SITE, add_records, add_run, add_website, compute, until
 
 URL = f"{SITE}articles/1"
 
@@ -81,7 +83,8 @@ def test_a_file(app: FastAPI, ben: TestClient, exports: ExportService, school: i
 
 def test_the_choices(ben: TestClient, exports: ExportService, school: int) -> None:
     path = f"/sources/{school}/files"
-    ben.post(path, data={"format": "csv", "content": "on", "separator": ",", "only": "selected"})
+    keys = {"headings": "keys", "content": "on"}
+    ben.post(path, data={"format": "csv", "separator": ",", "only": "selected"} | keys)
     ben.post(path, data={"format": "zip", "content": "on", "separator": "x", "only": "x"})
     second, first = sorted(exports.list_exports(), key=lambda one: -one.id)
     assert (first.options.content, first.options.separator) == (True, ",")
@@ -92,7 +95,7 @@ def test_the_choices(ben: TestClient, exports: ExportService, school: int) -> No
     )
     assert (first.options.vocabulary, first.options.origins) == ("labels", False)
     assert (first.options.language, first.options.origin_word) == ("en", "origin")
-    assert first.options.headings == "names"
+    assert (first.options.headings, first.options.words) == ("keys", {})
     more = {"vocabulary": "values", "origins": "on", "headings": "keys"}
     ben.post(path, data={"format": "csv"} | more)
     third = max(exports.list_exports(), key=lambda one: one.id)
@@ -101,6 +104,71 @@ def test_the_choices(ben: TestClient, exports: ExportService, school: int) -> No
     answer = ben.post(path, data={"format": "exe"})
     assert answer.status_code == 422
     assert len(exports.list_exports()) == 3
+
+
+@pytest.mark.parametrize(("language", "separator"), [("en", ","), ("de", ";")])
+def test_the_table_that_somebody_gets_without_a_choice(
+    app: FastAPI,
+    ben: TestClient,
+    exports: ExportService,
+    school: int,
+    language: Language,
+    separator: str,
+) -> None:
+    client = browse(app, language=language, token=ben.cookies["harvester_session"])
+    path = f"/sources/{school}"
+    order = usual_values(client.get(f"{path}/results").text, "order")
+    assert (order["format"], order["separator"]) == ("csv", separator)
+    client.post(f"{path}/files", data=order)
+    client.post(f"{path}/files", data=order | {"table_content": "on", "table_origins": "on"})
+    client.post(f"{path}/files", data=order | {"headings": "keys"})
+    compute(app)
+    exports.start()
+    until(lambda: all(one.state == "ready" for one in exports.list_exports()))
+    assert len(exports.list_exports()) == 3
+    head, more, programs = (
+        client.get(f"/exports/{n}/file")
+        .content.decode("utf-8-sig")
+        .splitlines()[0]
+        .split(separator)
+        for n in (1, 2, 3)
+    )
+    texts = CATALOGUES[language]
+    assert head[0] == texts["file_column.url"]
+    assert len(head) < 35
+    assert len({one.casefold() for one in head}) == len(head)
+    assert not [one for one in head if "page." in one or "__" in one]
+    assert texts["file_column.content"] not in head
+    assert texts["file_column.title"] not in head  # a field of the set says it
+    assert texts["file_column.content"] in more
+    assert any(one.endswith(f"({texts['files.origin_word']})") for one in more)
+    assert programs[:3] == ["url", "final_url", "title"]
+    assert {"content", "page.title", "cclom:title__origin"} <= set(programs)
+
+
+def test_a_file_that_was_made_while_the_source_was_read(
+    ben: TestClient, database: Database, clock: Clock, school: int
+) -> None:
+    words = CATALOGUES["en"]["files.was_reading"]
+    add_run(database, clock, school, state="active", finished_at=None)
+    ben.post(f"/sources/{school}/files", data={"format": "json"})
+    ready = {"state": "ready", "rows": 3, "outdated": 0, "size": 10, "file_name": "a.json"}
+    clock.advance(minutes=1)
+    ready |= {"finished_at": clock(), "expires_at": clock() + timedelta(days=30)}
+    with database.write() as session:
+        session.execute(update(Export).values(**ready))
+    results = f"/sources/{school}/results"
+    clock.advance(minutes=1)
+    page = text_of(ben.get(results).text)
+    assert words in page
+    assert "will be deleted in 30 days" in page  # and not in 29, as soon as it is there
+    with database.write() as session:
+        session.execute(update(Run).values(state="finished", finished_at=clock()))
+    assert words in text_of(ben.get(results).text)
+    with database.write() as session:
+        ended = clock() - timedelta(minutes=2)
+        session.execute(update(Run).values(finished_at=ended))
+    assert words not in text_of(ben.get(results).text)
 
 
 @pytest.mark.parametrize("language", ["en", "de"])

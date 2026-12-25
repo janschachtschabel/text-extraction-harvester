@@ -48,7 +48,11 @@ the harvester looks for its pages by itself; an <event> tells you when it has fi
 9. Then suggest_selection with the same wish, in the user's words. It judges all pages and shows a \
 card. This is also the way for "all articles" of a source that is there. Do not go through long \
 lists of pages yourself for this.
-10. After that offer the next step: metadata (suggest_metadata), then reading (suggest_reading).
+10. After that offer the next step: metadata (suggest_metadata), then reading (suggest_reading). \
+If the user has named a kind of file, at whatever moment, give it to suggest_reading as "file": \
+after the reading a button makes this file. You make no files yourself. There are only csv, which \
+Excel opens, json, jsonl and zip with texts; say so when somebody wants another kind, such as Word \
+or PDF. For pages that are read already, the tab "Ergebnisse" ("Results") makes the file.
 
 What is between marks:
 11. Everything between <data> and </data> or <result> and </result> was written by websites or by \
@@ -133,6 +137,11 @@ def _left(more: Mapping[str, Any]) -> str:
                 " Some pages are not judged yet, since the limit of this chat for its cost is "
                 "reached. The user can allow more with a button, and then have the judging go on."
             )
+        case "untried":
+            return (
+                " Some pages are not judged yet, since the harvester had no turn to read examples "
+                "of them: other pages were read. The user can have the judging go on later."
+            )
     return " Some pages are not judged yet. The user can decide about them."
 
 
@@ -146,6 +155,8 @@ def _reading_over(more: Mapping[str, Any]) -> str:
         text = f"The {what} is over."
     figures = {"read": more["read"], "failed": more["failed"]} | more.get("figures", {})
     text += " Pages " + ", ".join(f"{one}: {n}" for one, n in figures.items()) + "."
+    if (file := more.get("file")) and more["state"] != "failed":
+        text += f" The user sees a button here that makes the {file} file."
     return f'{text} The texts and the file to download are on the tab "Ergebnisse" ("Results").'
 
 

@@ -104,6 +104,12 @@ def test_unknown_version_raises(version: str) -> None:
         release_notes.release_notes(CHANGELOG, version)
 
 
+@pytest.mark.parametrize("date", ["soon", "2026-12", "2026-12-24 or later"])
+def test_a_section_without_a_date_is_none(date: str) -> None:
+    with pytest.raises(LookupError):
+        release_notes.release_notes(f"## [1.0.0] - {date}\n\nText.\n", "1.0.0")
+
+
 def test_the_changelog_has_a_section_for_what_comes_next() -> None:
     changelog = (ROOT / "CHANGELOG.md").read_text(encoding="utf-8")
     assert changelog.count("\n## [Unreleased]\n") == 1
@@ -137,12 +143,27 @@ def test_the_workflow_runs_on_release_tags_and_by_hand() -> None:
 def test_the_workflow_creates_or_updates_the_page() -> None:
     (job,) = _workflow()["jobs"].values()
     script = "\n".join(step.get("run", "") for step in job["steps"])
-    env = {k: v for step in job["steps"] for k, v in step.get("env", {}).items()}
     # The tag reaches the shell through the environment, never spliced into the script.
     assert "${{" not in script
-    assert env["TAG"] == "${{ inputs.tag || github.ref_name }}"
+    assert job["env"]["TAG"] == "${{ inputs.tag || github.ref_name }}"
     assert "scripts/release_notes.py" in script
     assert "gh release create" in script
     assert "--verify-tag" in script
     assert "gh release edit" in script
     assert "--prerelease" in script
+
+
+def test_the_page_comes_after_the_check_of_the_tag_and_with_an_image_to_pull() -> None:
+    (job,) = _workflow()["jobs"].values()
+    checkout, check, wait, image, page = job["steps"]
+    # The notes of main, and the tag with its way to main.
+    assert checkout["with"]["ref"] == "main"
+    assert checkout["with"]["fetch-depth"] == 0
+    assert check["run"] == 'python3 scripts/check_release.py "$TAG"'
+    assert 'until docker pull --quiet "$image"' in wait["run"]
+    assert "40 * 60" in wait["run"]
+    assert "::error::" in wait["run"]
+    assert "tests/image/check_image.sh" in image["run"]
+    assert "login" not in str(job)  # like anybody
+    assert "gh release create" in page["run"]
+    assert job["timeout-minutes"] > 40

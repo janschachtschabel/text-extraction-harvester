@@ -51,6 +51,7 @@ from harvester.metadata.errors import (
     Problem as Mistake,
 )
 from harvester.metadata.service import SetView, VocabularyView
+from harvester.sources.errors import AdminNeededError
 from harvester.ui.forms import (
     Form,
     Problem,
@@ -61,6 +62,7 @@ from harvester.ui.forms import (
     whole_number,
 )
 from harvester.ui.i18n import CATALOGUES, translate
+from harvester.ui.lists import other_rows, pager_of, place_of, sheet_of
 from harvester.ui.metadata_words import (
     OtherwiseChangedError,
     ask,
@@ -177,9 +179,24 @@ def sets(request: Request, _user: CurrentUser) -> Response:
 
 
 def _sets_page(request: Request, problem: Problem | None = None) -> Response:
+    place = place_of(request, request.query_params)
+    if elsewhere := other_rows(request, place, _sets_path(place.page)):
+        return elsewhere
     cards = [_card(language_of(request), one) for one in metadata_of(request).list_sets()]
-    note = _note(request) if problem is None else None
-    return render(request, "sets.html", cards=cards, note=note, problem=problem)
+    own = sheet_of([one for one in cards if not one.builtin], place)
+    return render(
+        request,
+        "sets.html",
+        own=own,
+        pager=pager_of(own, place.rows, _sets_path, card="own"),
+        templates=[one for one in cards if one.builtin],
+        note=_note(request) if problem is None else None,
+        problem=problem,
+    )
+
+
+def _sets_path(page: int) -> str:
+    return f"/metadata?page={page}" if page > 1 else "/metadata"
 
 
 @router.post("/metadata/sets/{set_id}/default")
@@ -536,8 +553,10 @@ def change_settings(
 
 
 @router.post("/metadata/sets/{set_id}/remove")
-def remove_set(request: Request, _user: CurrentUser, set_id: RowId, form: SentForm) -> Response:
+def remove_set(request: Request, user: CurrentUser, set_id: RowId, form: SentForm) -> Response:
     view, language = _own_set(request, set_id), language_of(request)
+    if view.is_default and user.role != "admin":
+        raise AdminNeededError
     became_default = view.is_default and not form["default"]  # since the question was asked
     if form["sure"] != "yes" or became_default:
         return ask(
@@ -551,7 +570,7 @@ def remove_set(request: Request, _user: CurrentUser, set_id: RowId, form: SentFo
             return_to=f"/metadata/sets/{set_id}/settings",
         )
     try:
-        metadata_of(request).remove(set_id)
+        metadata_of(request).remove(set_id, user.id)
     except InUseError as error:
         return _settings_page(request, view, problem=in_use(request, error, "sets.in_use"))
     return see_other("/metadata?note=removed")

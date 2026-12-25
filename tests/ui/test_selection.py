@@ -71,7 +71,7 @@ def test_the_first_sight(ben: TestClient, school: int) -> None:
     # Everything is undecided, so to say so would be noise.
     assert "waiting for your decision" not in text_of(page)
     # Nothing is chosen, so nothing can be started, and the next step is said.
-    assert 'id="source-start"' not in page
+    assert '<button id="source-start" disabled>Continue</button>' in page
     assert "Choose pages" in text_of(page)
 
 
@@ -177,7 +177,7 @@ def test_the_filters(ben: TestClient, school: int, database: Database, clock: Cl
     part = decide(ben, school, "?text=Old", all="take")
     assert "Continue with 5 pages" in text_of(part)
     part = decide(ben, school, "?text=Old", all="leave")
-    assert 'id="source-start"' not in part
+    assert '<button id="source-start" disabled>' in part
     # Without a filter that would be everything, for which there is the tree.
     decide(ben, school, all="take")
     assert "selected" not in decisions(database, school).values()

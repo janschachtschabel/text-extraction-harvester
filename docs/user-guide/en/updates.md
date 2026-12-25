@@ -39,7 +39,7 @@ but only once. If a source has an agreement, only admins change its schedule.
 ## What has changed?
 
 At the top of the source the last result is in one line, for example "Today 6:00: 3 new, 2 changed,
-1 gone". Press a number to see exactly these pages. Under "Runs" you also find the earlier updates.
+1 gone". Press a number to see exactly these pages. On the tab "Runs" you also find the earlier updates.
 
 | What you see | What it means |
 |---|---|

@@ -19,7 +19,7 @@ from queue_tools import ready_worker
 from ui.conftest import error_at, text_of
 from ui.queue_data import workers_of
 from ui.source_data import HTMX, add_discovery, add_website, names, page_ids, sources_of, titles
-from ui.test_sources import german, go
+from ui.test_sources import german, go, mark_in
 
 FORM = {"terms": "climate\n\nweather", "take": "review", "period": "any", "most_new": "50"}
 
@@ -250,3 +250,13 @@ def test_the_hits_are_read_like_any_page(app: FastAPI, ben: TestClient, database
     go(ben, ben.post(f"/sources/{source_id}/start", data=form))
     order = sources_of(app).get(source_id).search
     assert order == SearchOrder(("climate",))  # the start knows nothing of it, and keeps it
+
+
+def test_two_clicks_make_one_search(app: FastAPI, ben: TestClient) -> None:
+    add_searcher(app)
+    sent = FORM | {"mark": mark_in(ben.get("/sources/new").text)}
+    first, second = (ben.post("/sources/search", data=sent) for _ in range(2))
+    assert first.headers["location"] == second.headers["location"]
+    assert len(sources_of(app).list_sources()) == 1
+    ben.post("/sources/search", data=sent | {"terms": "other"})
+    assert len(sources_of(app).list_sources()) == 2

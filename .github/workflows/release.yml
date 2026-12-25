@@ -4,6 +4,9 @@ name: release
 # (scripts/release_notes.py) and the published image. Runs on every release tag, and by hand for
 # a tag that already exists (Actions, "release", "Run workflow"). A second run only updates the
 # text. A 0.x version is a prototype and is marked as a pre-release.
+# The page appears only for a tag that fits its commit (scripts/check_release.py) and once anybody
+# can pull the image of this commit, which the workflow `image` publishes when every check is green,
+# and that image has passed the check once more, as it was pulled.
 on:
   push:
     tags: ["v*.*.*"]
@@ -23,25 +26,50 @@ concurrency:
 jobs:
   release:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 50
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
     steps:
       # The notes come from the changelog on main, so a fix to a section reaches its page.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
+          fetch-depth: 0
           persist-credentials: false
+
+      - name: Check that the tag fits the version, the changelog and main
+        run: python3 scripts/check_release.py "$TAG"
+
+      - name: Wait for the image
+        run: |
+          set -euo pipefail
+          image="ghcr.io/$GITHUB_REPOSITORY:${TAG#v}"
+          commit="$(git rev-parse "refs/tags/$TAG^{commit}")"
+          label='{{index .Config.Labels "org.opencontainers.image.revision"}}'
+          end=$((SECONDS + 40 * 60))
+          # A tag that was set again on another commit still has its old image at first.
+          until docker pull --quiet "$image" \
+            && [[ "$(docker image inspect --format "$label" "$image")" == "$commit" ]]; do
+            if ((SECONDS >= end)); then
+              echo "::error::$image of $commit cannot be pulled after 40 minutes: no release page." \
+                "Look at the run of the workflow image for $TAG, then start this one again."
+              exit 1
+            fi
+            sleep 30
+          done
+
+      # The image is built a second time to be published. The script comes from the tag, too.
+      - name: Check the published image
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/tag" "refs/tags/$TAG"
+          "$RUNNER_TEMP/tag/tests/image/check_image.sh" "ghcr.io/$GITHUB_REPOSITORY:${TAG#v}"
 
       - name: Create or update the release page
         env:
-          TAG: ${{ inputs.tag || github.ref_name }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "not a release tag: $TAG" >&2
-            exit 1
-          fi
           version="${TAG#v}"
           python3 scripts/release_notes.py "$version" > notes.md
           flags=()

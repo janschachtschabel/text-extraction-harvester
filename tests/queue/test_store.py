@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import insert
+from sqlalchemy import insert, select, update
 
 from conftest import Clock
 from harvester.accounts.service import AccountService
@@ -22,9 +22,12 @@ from harvester.queue.store import (
     WorkerStats,
 )
 from harvester.secrets import SecretBox
+from harvester.sources.models import Page
+from harvester.sources.service import FoundPage, SourceDraft, SourceService
 from harvester.workers.client import ExtractOptions
 from harvester.workers.service import WorkerService
 from queue_tools import OPTIONS, ready_worker, tasks_of, urls
+from sourcing import add_users
 from speed import cost_of
 
 
@@ -194,6 +197,95 @@ def test_retry(store: QueueStore, database: Database, clock: Clock) -> None:
     assert store.retry_failed(run_id) == 0
     assert store.failed_pages() == 0  # nobody can do anything about it
     assert store.tasks(TaskFilter()).items[0].run_state == "cancelled"
+
+
+def test_a_page_that_is_gone_is_not_asked_for_again(
+    store: QueueStore, database: Database, clock: Clock
+) -> None:
+    run_id = store.create_run("Run", urls(4), OPTIONS)
+    ids = [task.id for task in tasks_of(database)]
+    for task_id, code in zip(ids, ("page_gone", "invalid_url", "timeout", None), strict=True):
+        change(database, task_id, state="failed", error_code=code, finished_at=clock())
+    assert view(store, run_id).retryable == 2
+    assert store.retry_failed(run_id) == 2
+    assert view(store, run_id).errors == {"invalid_url": 1, "page_gone": 1}
+    assert store.retry_failed(run_id) == 0
+    # The website may have it again, and somebody who asks for this page knows that.
+    assert store.retry_failed(run_id, task_id=ids[0]) == 1
+
+
+def test_how_long_a_run_still_takes(
+    store: QueueStore, database: Database, workers: WorkerService, clock: Clock
+) -> None:
+    ready_worker(workers)
+    run_id = store.create_run("Run", urls(100), OPTIONS)
+    ids = [task.id for task in tasks_of(database)]
+    assert view(store, run_id).minutes_left is None  # nothing is known yet
+
+    begun = clock()
+    clock.advance(minutes=2)
+    for task_id in ids[:4]:
+        change(database, task_id, state="done", sent_at=begun, finished_at=clock())
+    change(database, ids[5], state="sent", sent_at=clock())
+    assert view(store, run_id).minutes_left is None  # four pages say too little
+    change(database, ids[4], state="failed", sent_at=begun, finished_at=clock())
+    assert view(store, run_id).minutes_left == 38  # 95 pages, 5 in two minutes
+
+    store.pause(run_id)
+    assert view(store, run_id).minutes_left is None
+    store.resume(run_id)
+    clock.advance(minutes=11)  # what was so long ago says nothing about now
+    assert view(store, run_id).minutes_left is None
+
+
+def test_the_sources_that_have_pages(store: QueueStore, database: Database, clock: Clock) -> None:
+    add_users(database)
+    sources = SourceService(database, clock, queue=store)
+    first, _second = (sources.create(SourceDraft("list", name=name), 1) for name in "AB")
+    store.create_run("-", urls(1), OPTIONS)
+    assert store.source_ids() == set()
+    store.create_run("A", urls(1), OPTIONS, source_id=first)
+    assert store.source_ids() == {first}
+
+
+def test_the_tasks_of_a_source(store: QueueStore, database: Database, clock: Clock) -> None:
+    add_users(database)
+    sources = SourceService(database, clock, queue=store)
+    first, second = (sources.create(SourceDraft("list", name=name), 1) for name in "AB")
+    store.create_run("A", urls(3), OPTIONS, source_id=first)
+    store.cancel(1)
+    newer = store.create_run("A", urls(2), OPTIONS, source_id=first)
+    store.create_run("B", urls(4), OPTIONS, source_id=second)
+    store.create_run("-", urls(5), OPTIONS)
+
+    found = store.tasks(TaskFilter(source_id=first))
+    assert [one.run_id for one in found.items] == [newer] * 2 + [1] * 3  # the newest first
+    assert store.tasks(TaskFilter(source_id=first, state="cancelled")).total == 3
+    assert store.tasks(TaskFilter(source_id=second, run_id=newer)).total == 0
+    assert store.tasks(TaskFilter(source_id=99)).total == 0
+
+
+def test_a_page_that_is_gone_is_no_failure(
+    store: QueueStore, database: Database, clock: Clock
+) -> None:
+    """Nobody can do anything about it, whether it has answered 410 or the website names it no
+    more."""
+    add_users(database)
+    sources = SourceService(database, clock, queue=store)
+    source_id = sources.create(SourceDraft("list", name="A"), 1)
+    sources.replace_list(source_id, [FoundPage(url, "file") for url in urls(3)], 1)
+    with database.read() as session:
+        ids = list(session.scalars(select(Page.id).order_by(Page.id)))
+    store.create_run("A", urls(4), OPTIONS, source_id=source_id, page_ids=[*ids, None])
+    for task in tasks_of(database):
+        change(database, task.id, state="failed", error_code="target_http_error")
+    assert store.failed_pages() == 4
+    for page_id, by in zip(ids, ("answer", "missing"), strict=False):
+        with database.write() as session:
+            session.execute(
+                update(Page).where(Page.id == page_id).values(gone_at=clock(), gone_by=by)
+            )
+    assert store.failed_pages() == 2
 
 
 def test_a_page_whose_answer_was_unreadable_is_retried_alone(

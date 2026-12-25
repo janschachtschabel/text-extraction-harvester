@@ -12,6 +12,7 @@ import pytest
 from pydantic import ValidationError
 
 from fakes.worker import PICTURE, Answer, FakeWorker, done, failed
+from harvester.answers import MAX_VALUES
 from harvester.logging import configure_logging
 from harvester.workers import client as client_module
 from harvester.workers.client import (
@@ -439,11 +440,51 @@ def test_a_job_id_that_would_lead_elsewhere(worker: FakeWorker) -> None:
 
 
 def test_an_answer_over_the_limit(worker: FakeWorker, monkeypatch: pytest.MonkeyPatch) -> None:
-    assert client_module.MAX_ANSWER_BYTES == 100_000_000
-    monkeypatch.setattr(client_module, "MAX_ANSWER_BYTES", 1000)
+    monkeypatch.setattr(client_module, "MAX_ANSWER_BYTES", 3000)
+    monkeypatch.setattr(client_module, "MAX_SMALL_BYTES", 1000)
     worker.answer = Answer(200, b" " * 1001)
-
     assert refusal(worker).kind == "invalid_answer"
+
+    outcomes: list[object] = []
+
+    async def of_a_job(client: WorkerClient) -> None:
+        for size in (2000, 3001):
+            worker.answer = Answer(200, info_body(worker).ljust(size))
+            try:
+                await client.job("job-1")
+            except WorkerError as error:
+                outcomes.append(error.__suppress_context__ and error.kind)
+
+    call(worker, of_a_job)
+    assert outcomes == ["invalid_answer"] * 2  # the first one is read, but it is no job
+
+
+def test_the_limits_leave_room_beside_the_normal_work() -> None:
+    """A worker ends a part of a job at 20 MB. With 100 MB three of them filled a server."""
+    assert 21_000_000 < client_module.MAX_ANSWER_BYTES <= 25_000_000
+    assert client_module.MAX_SMALL_BYTES <= 1_000_000
+    assert MAX_VALUES <= 1_000_000
+
+
+@pytest.mark.parametrize("where", ["links", "site"])
+def test_many_small_values_are_refused_before_they_are_parsed(
+    worker: FakeWorker, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    """A MB of them takes up to 170 MB once it is parsed."""
+    monkeypatch.setattr(client_module, "MAX_VALUES", 1000)
+    many: object = [{}] * 1000
+    if where == "site":
+        many = {"role": "sitemap", "parent": None, "sitemap": {"children": many}}
+    worker.outcomes[PAGE] = [done(**{where: many})]
+
+    async def read(client: WorkerClient) -> object:
+        return await client.job(await client.submit([PAGE], OPTIONS))
+
+    assert refusal(worker, read).kind == "invalid_answer"
+
+    # The same signs within a text take no more than the text.
+    worker.outcomes[PAGE] = [done(content='{"a": [1, 2]}, ' * 1000)]
+    assert call(worker, read)
 
 
 def info_body(worker: FakeWorker) -> bytes:
@@ -480,7 +521,7 @@ def test_the_limit_counts_after_decompression(
     worker: FakeWorker, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     body = info_body(worker)
-    monkeypatch.setattr(client_module, "MAX_ANSWER_BYTES", len(body))
+    monkeypatch.setattr(client_module, "MAX_SMALL_BYTES", len(body))
     worker.answer = Answer(200, gzip.compress(body), {"Content-Encoding": "gzip"})
     assert call(worker, lambda client: client.info())
 

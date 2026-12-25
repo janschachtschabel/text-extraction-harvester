@@ -409,14 +409,17 @@ def _proven(
         notes.append(f"{NOTES['no_other_license']}: {_shown(quote)}")
         return None
     texts = [one for one in (value if isinstance(value, list) else [value]) if isinstance(one, str)]
-    of_image = field.type == "text" and _is_image_license(field)
-    may_name = of_image or (field.type == "text" and any(map(read_license, texts)))
+    is_text = field.type == "text" or (field.type == "long_text" and field.names_license)
+    of_image = is_text and is_image_license(field)
+    may_name = of_image or (is_text and any(map(read_license, texts)))
     if role in ("license", "license_version") or (may_name and not field.vocabulary):
         whose: Whose = "page" if role else "image" if of_image else "any"
         return _proven_license(field, value, texts, quote, whose, page, notes)
     if field.type == "object":
         return _proven_object(field, value, quote, notes)
-    if field.type != "text" or field.vocabulary:
+    if field.vocabulary and field.names_license:
+        return _proven_entry(value, texts, quote, notes)
+    if not is_text or field.vocabulary:
         return value
     kept = _said_in(texts, quote, notes)
     return (kept if isinstance(value, list) else kept[0]) if kept else None
@@ -468,12 +471,23 @@ def _proven_license(
     return result
 
 
+def _proven_entry(value: Any, texts: list[str], quote: str, notes: list[str]) -> Any:
+    """An entry of a list of licences that has no place in the page data: another licence than
+    that of the quote is none."""
+    named = license_in(quote)
+    if named and any((said := read_license(one)) and said.key != named.key for one in texts):
+        notes.append(f"{NOTES['model_other']}: {_shown(value)}")
+        return None
+    return value
+
+
 def _place_of_license(words: str) -> tuple[int, int] | None:
     places = list(license_places(words))
     return (min(one[0] for one in places), max(one[1] for one in places)) if places else None
 
 
-def _is_image_license(field: FieldDef) -> bool:
+def is_image_license(field: FieldDef) -> bool:
+    """Whether it is about the licence of an image, and not that of the page."""
     names = f"{field.key} {field.label.get('de')} {field.label.get('en')}"
     names = fold(re.sub(r"[\W_]+", " ", names))
     return bool(re.search("lizenz|licen[cs]e", names)) and notice.names_image(names)

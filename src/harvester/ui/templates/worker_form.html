@@ -6,7 +6,7 @@
 {% block heading %}{{ headline }}{% endblock %}
 {% block width %}column medium{% endblock %}
 {% block content %}
-{% if not worker %}<p class="lead">{{ t("worker_form.intro") }}</p>{% endif %}
+{% if not worker %}<p class="lead">{{ t("worker_form.intro") }} {{ t("workers.where") }} <a href="{{ guide('workers') }}" target="_blank" rel="noopener noreferrer">{{ t("workers.guide") }}</a></p>{% endif %}
 {{ form_problem(problem) }}
 {% if checked %}
 <section class="card check-result" id="result" role="status">
@@ -14,24 +14,29 @@
   <h2>{{ t("worker_form.failed_title") }}</h2>
   <p class="notice notice-error"><strong>{{ t("worker_problem." ~ failure ~ ".what") }}</strong> {{ t("worker_problem." ~ failure ~ ".do") }}</p>
   {% if own_machine %}<p>{{ t("worker_form.localhost") }}</p>{% endif %}
+  {% if https_added %}<p>{{ t("worker_form.https_added") }}</p>{% endif %}
   <p class="muted">{{ t("worker_form.failed_text") }}</p>
   {% else %}
   <h2>{{ t("worker_form.good_title") }}</h2>
   <p>{{ t("worker_form.good_text") }}</p>
+  <p><button form="worker" name="action" value="save">{{ t("worker_form.save") }}</button></p>
   {% endif %}
   {% if info %}
   {{ limits_of_key(t, abilities) }}
+  <details class="more" id="facts">
+  <summary>{{ t("update.details") }}</summary>
   <dl class="facts">
     <div><dt>{{ t("workers.features") }}</dt><dd>{{ feature_list(t, abilities) }}</dd></div>
     <div><dt>{{ t("workers.version") }}</dt><dd>{{ info.version }}</dd></div>
     <div><dt>{{ t("worker_form.key_role") }}</dt><dd>{{ t("role." ~ info.role) }}</dd></div>
     <div><dt>{{ t("worker_form.rate") }}</dt><dd>{% if info.limits.rate_limit_per_minute is none %}{{ t("worker_form.no_rate") }}{% else %}{{ num(info.limits.rate_limit_per_minute) }}{% endif %}</dd></div>
   </dl>
+  </details>
   {% endif %}
 </section>
 {% endif %}
 <section class="card">
-  <form method="post" action="/workers{{ '/' ~ worker.id if worker }}">
+  <form id="worker" method="post" action="/workers{{ '/' ~ worker.id if worker }}">
     <input type="hidden" name="kept" value="{{ kept }}">
     {{ field("name", t("field.name"), problem, value=form["name"], hint=t("worker_form.name_hint"), required=false) }}
     {{ field("base_url", t("worker_form.url"), problem, value=form["base_url"], hint=t("worker_form.url_hint"), required=false) }}

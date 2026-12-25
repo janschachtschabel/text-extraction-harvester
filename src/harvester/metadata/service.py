@@ -23,6 +23,7 @@ from pydantic import Field
 from sqlalchemy import ColumnElement, delete, exists, func, select, update
 from sqlalchemy.orm import Session
 
+from harvester.accounts.models import User
 from harvester.db import Database
 from harvester.metadata.definition import (
     FieldDef,
@@ -65,7 +66,7 @@ from harvester.metadata.vocabulary import (
     vocabulary_problems,
 )
 from harvester.previews.paths import PreviewMode
-from harvester.sources.errors import FileError
+from harvester.sources.errors import AdminNeededError, FileError
 from harvester.sources.files import Table, read_table
 from harvester.sources.models import Source
 
@@ -237,13 +238,16 @@ class MetadataService:
             definition = SetDefinition.model_validate(row.definition)
             return self._add_set(session, definition, name, row.description, by)
 
-    def remove(self, set_id: int) -> None:
+    def remove(self, set_id: int, by: int) -> None:
         """`InUseError` with the names of the sources while there are any. The place of the default
-        set is taken by the page data."""
+        set is taken by the page data, so only an admin removes that one: `AdminNeededError`."""
         with self._database.write() as session:
             row = _set(session, set_id)
             if row.builtin_key is not None:
                 raise BuiltinError
+            role = session.scalar(select(User.role).where(User.id == by))
+            if row.is_default and role != "admin":
+                raise AdminNeededError
             (view,) = _set_views(session, [row])
             if view.used_by:
                 raise InUseError(view.used_by)

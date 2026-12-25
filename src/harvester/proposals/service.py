@@ -10,7 +10,7 @@ as if the user had used the page for it.
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any, Final, NoReturn, assert_never, cast
 
 import structlog
@@ -56,7 +56,7 @@ from harvester.proposals.kinds import (
     as_json,
     parse_payload,
 )
-from harvester.proposals.models import Proposal
+from harvester.proposals.models import KEPT_OPEN, Proposal
 from harvester.proposals.refreshing import KnownPage, Place, laid_over
 from harvester.sources.discovery import DiscoveryService
 from harvester.sources.errors import (
@@ -84,7 +84,6 @@ from harvester.updates.schedule import Every, ScheduleInputError
 from harvester.updates.service import UpdateOpenError, UpdateService
 from harvester.workers.client import Selector
 
-KEPT_OPEN: Final = timedelta(days=7)
 _OF_A_SOURCE: Final = ("selection", "metadata", "settings", "reading")
 _REFRESHES: Final = 3  # times that a user may correct the proposal while it is worked out
 _PROBLEMS: Final[tuple[tuple[type[Exception], ProposalProblem], ...]] = (

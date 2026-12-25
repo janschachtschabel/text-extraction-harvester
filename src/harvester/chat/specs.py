@@ -13,6 +13,8 @@ from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from harvester.exports.service import ExportFormat
+from harvester.metadata.definition import PageSource
 from harvester.previews.paths import PreviewMode
 from harvester.proposals.kinds import Among
 from harvester.updates.schedule import Every
@@ -145,6 +147,12 @@ class DraftField(Arguments):
     vocabulary: str | None = Field(
         description="With the type vocabulary: the key of one that list_sets has shown"
     )
+    page_source: PageSource | None = Field(
+        description="What pages say about themselves and belongs here, so that nobody has to ask "
+        "an AI: license for the licence of the page, authors for its authors, image for the "
+        "address of a preview image, and so on. null: there is nothing like it, as for the "
+        "licence of an image"
+    )
 
 
 class DraftSet(Arguments):
@@ -164,6 +172,11 @@ class SuggestReading(Arguments):
     what: Literal["new", "update", "update_all"] = Field(
         description="new: those that were not read yet; update: look for new pages first, then "
         "read new and changed ones; update_all: read all again"
+    )
+    file: ExportFormat | None = Field(
+        description="The kind of file that the user has named, whose button comes at the end. csv: "
+        "a table, as for Excel; json, or jsonl with one line per page: for programs; zip: one text "
+        "file per page. null: none was named"
     )
 
 

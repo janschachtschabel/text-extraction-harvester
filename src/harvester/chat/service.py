@@ -35,6 +35,7 @@ import structlog
 from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.orm import Session
 
+from harvester import disk
 from harvester.accounts.models import User
 from harvester.chat import dialog, prompt
 from harvester.chat.caps import CAP, cap_of
@@ -433,6 +434,19 @@ class ChatService:
         _log.info("chat_cap_raised", chat_id=chat_id, cap=float(cap + CAP))
         self._ring()
 
+    def follow_search(self, chat_id: int, user_id: int, source_id: int) -> None:
+        """The user had the pages of the source of this chat looked for again. The chat waits for
+        them and goes on by itself, as after the first search."""
+        search = self._discoveries.latest(source_id)
+        with self._database.write() as session:
+            chat = _own(session, chat_id, user_id)
+            if chat.state != "idle" or chat.source_id != source_id or search is None:
+                return
+            if search.state not in _SEARCHING:
+                return
+            chat.state, chat.tries, chat.waits_for = "waiting", 0, {"discovery": search.id}
+        self._ring()
+
     def remove(self, chat_id: int, user_id: int) -> None:
         """Delete the chat with its messages and cards."""
         with self._database.write() as session:
@@ -495,7 +509,7 @@ class ChatService:
             return {}
         card, before = found
         mark = self._proposals.reading_mark(source_id)
-        reading = self._tools.reading(source_id, before.what)
+        reading = self._tools.reading(source_id, before)
         if reading is None or not self._proposals.renew_reading(card, reading, mark):
             return {}
         return {"renewed": card, "reading": reading_text(reading)}
@@ -661,6 +675,8 @@ class ChatService:
                 row.result = result
                 if end and row.source_id is not None:  # else it has gone with its source
                     more = {"what": what, "source_id": row.source_id, **end}
+                    if file := row.payload.get("file"):
+                        more["file"] = file
                     self._event(session, chat, "reading_over", **more)
 
     def _end_of_run(self, run_id: int) -> dict[str, Any] | None:
@@ -704,6 +720,9 @@ class ChatService:
             await self._give_up(chat_id, "ask_error", reason=error.reason)
         except Exception as error:
             _log.error("chat_failed", chat_id=chat_id, **place_of(error))
+            if disk.is_full_error(error) and not self._caller.has_room():
+                await self._sleep(_TRY_AGAIN)
+                return  # the supervisor begins it once more
             await self._give_up(chat_id, "interrupted")
 
     async def _give_up(self, chat_id: int, code: EventCode, **more: Any) -> None:
@@ -1192,6 +1211,12 @@ def _selection_text(selection: Selection) -> str:
         text += (
             f" The judging has ended at its limit before it had looked at {unseen} pages. The user "
             "can have it go on."
+        )
+    if untried := sum(one.pages for one in selection.lines if one.note == "untried"):
+        text += (
+            f" Of {untried} pages the harvester wanted to read examples and had no turn, since "
+            "other pages were read. That says nothing about the website. The user can have the "
+            "judging go on with a button."
         )
     names = {"take": "take", "leave": "leave out", "ask": "the user decides"}
     lines = [

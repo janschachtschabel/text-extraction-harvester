@@ -419,6 +419,20 @@ def test_after_a_crash(bench: Bench) -> None:
     assert bench.ledger.recover() == 0
 
 
+def test_waits_end_earlier_after_the_clock_was_set_back(bench: Bench) -> None:
+    bench.worker()
+    bench.store.create_run("Run", urls(1), OPTIONS)
+    bench.answer(bad())  # again after 30 seconds
+    bench.rest_for_five_seconds("example.org")
+    bench.clock.advance(hours=-24)
+
+    bench.ledger.recover(timedelta(hours=24))
+
+    (task,) = tasks_of(bench.database)
+    assert task.not_before == bench.clock() + timedelta(seconds=30)
+    assert bench.pause() == 5
+
+
 def test_a_removed_worker(bench: Bench) -> None:
     worker = bench.worker()
     bench.store.create_run("Run", urls(2), OPTIONS)

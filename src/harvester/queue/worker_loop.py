@@ -25,6 +25,7 @@ from typing import Any, Final, Literal
 
 import structlog
 
+from harvester import disk
 from harvester.queue.health import Health
 from harvester.queue.jobs import Deletion, Job, JobBook, new_results
 from harvester.queue.ledger import LOST, UNREADABLE, Ledger, OpenJob
@@ -487,9 +488,13 @@ class WorkerLoop:
         job.running = page.state != "queued"
         if not results and not complete:
             return
-        taken = await self._in_thread(
-            self._ledger.take_over, job.row_id, results, complete=complete
-        )
+        try:
+            taken = await self._in_thread(
+                self._ledger.take_over, job.row_id, results, complete=complete
+            )
+        except Exception as error:
+            job.not_kept = job.not_kept or disk.is_full_error(error)
+            raise
         job.pages = taken.pages
         if not results:  # the job is over, and its last pages are lost
             self._health.job_lost(self._now())
@@ -504,7 +509,8 @@ class WorkerLoop:
         now = self._now()
         if error.kind == "gone":
             self._log.warning("worker_job_gone", job_id=job.job_id)
-            await self._give_up([job.row_id], LOST, delete=False)
+            lost = None if job.not_kept else LOST  # the worker has kept it long enough
+            await self._give_up([job.row_id], lost, delete=False)
             return
         if error.kind == "limited":
             job.poll_at = max(job.poll_at, now)

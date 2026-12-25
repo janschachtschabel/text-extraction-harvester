@@ -43,6 +43,8 @@ services:
       LOG_FORMAT: ${LOG_FORMAT:-}
     volumes:
       - data:/data
+    # When it needs more, only the harvester starts again, and not whatever else the server runs.
+    mem_limit: ${HARVESTER_MEMORY:-1g}
     read_only: true
     tmpfs:
       - /tmp

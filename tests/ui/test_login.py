@@ -1,12 +1,15 @@
 """Logins, sessions and who may see what."""
 
+from importlib.metadata import version
 from urllib.parse import quote
 
 import pytest
 from fastapi import FastAPI
+from starlette.requests import Request
 from starlette.testclient import TestClient
 
 from harvester.accounts.service import AccountService
+from harvester.ui.session import client_of
 from ui.conftest import NEW, PASSWORD, MakeApp, browse, error_at, text_of
 
 RIGHT = {"name": "Anna", "password": PASSWORD}
@@ -111,11 +114,14 @@ def test_missing_fields_are_no_attempt(app: FastAPI, anna: TestClient) -> None:
     assert client.post("/login", data=RIGHT).status_code == 303
 
 
+PROXY = "172.18.0.2"
+
+
 def test_too_many_logins(app: FastAPI, anna: TestClient) -> None:
     """The client is the last address that the proxy added; what the visitor sent comes before."""
 
     def log_in(password: str, address: str) -> int:
-        answer = browse(app).post(
+        answer = browse(app, peer=PROXY).post(
             "/login",
             data={"name": "Anna", "password": password},
             headers={"x-forwarded-for": address},
@@ -133,7 +139,7 @@ def test_too_many_logins(app: FastAPI, anna: TestClient) -> None:
 
 
 def test_an_address_that_is_none_does_not_count_as_a_client(app: FastAPI, anna: TestClient) -> None:
-    client = browse(app)
+    client = browse(app, peer=PROXY)
     for number in range(10):
         client.post(
             "/login",
@@ -142,6 +148,39 @@ def test_an_address_that_is_none_does_not_count_as_a_client(app: FastAPI, anna: 
         )
 
     assert client.post("/login", data=RIGHT).status_code == 429  # the peer
+
+
+@pytest.mark.parametrize(
+    ("peer", "forwarded", "client"),
+    [
+        ("203.0.113.200", None, "203.0.113.200"),
+        ("8.8.4.4", "10.0.0.7", "8.8.4.4"),  # a stranger says what it likes
+        (PROXY, "8.8.4.4", "8.8.4.4"),
+        ("::ffff:172.18.0.2", "8.8.4.4", "8.8.4.4"),
+        ("::ffff:8.8.4.4", "10.0.0.7", "8.8.4.4"),
+        ("fd00::2", "2001:4860:1:2:3:4:5:6", "2001:4860:1:2::/64"),
+        ("2001:4860:1:2:aaaa::1", "10.0.0.7", "2001:4860:1:2::/64"),
+        (PROXY, "nonsense", PROXY),
+        ("testclient", "10.0.0.7", "testclient"),
+    ],
+)
+def test_who_the_client_is(peer: str, forwarded: str | None, client: str) -> None:
+    headers = [] if forwarded is None else [(b"x-forwarded-for", forwarded.encode())]
+    assert client_of(Request({"type": "http", "client": (peer, 1), "headers": headers})) == client
+
+
+def test_a_stranger_cannot_lock_anybody_out(app: FastAPI, anna: TestClient) -> None:
+    """100 failures for a name, each with another address in the header, took 8 s."""
+    assert browse(app, peer="8.8.4.4").post("/login", data=RIGHT).status_code == 303
+    statuses = [
+        browse(app, peer="9.9.9.9")
+        .post("/login", data=RIGHT | {"password": "x"}, headers={"x-forwarded-for": f"8.8.4.{n}"})
+        .status_code
+        for n in range(20)
+    ]
+    assert statuses == [401] * 10 + [429] * 10
+    assert browse(app, peer="8.8.4.4").post("/login", data=RIGHT).status_code == 303
+    assert browse(app, peer="8.8.4.5").post("/login", data=RIGHT).status_code == 303
 
 
 def test_a_visitor_who_is_logged_in_goes_to_the_start_page(anna: TestClient) -> None:
@@ -234,3 +273,22 @@ def test_a_new_user_must_choose_a_password_first(app: FastAPI, accounts: Account
     answer = client.post("/account/password", data=own)
     assert answer.headers["location"] == "/"
     assert client.get("/users").status_code == 200
+
+
+def test_the_version_is_for_those_who_are_logged_in(ben: TestClient, app: FastAPI) -> None:
+    said = f"Harvester {version('text-extraction-harvester')}"
+    for path in ("/", "/sources", "/nowhere"):
+        assert said in text_of(ben.get(path).text), path
+    assert version("text-extraction-harvester") not in browse(app).get("/login").text
+
+
+def test_the_commit_tells_two_builds_of_a_version_apart(
+    ben: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As in the tag ``sha-0cc4a20`` of the image."""
+    said = f"Harvester {version('text-extraction-harvester')}"
+    monkeypatch.setenv("HARVESTER_COMMIT", "0cc4a20" + "e" * 33)
+    assert f"{said} (0cc4a20)" in text_of(ben.get("/").text)
+    for unknown in ("", "main", "<b>0cc4a20"):
+        monkeypatch.setenv("HARVESTER_COMMIT", unknown)
+        assert text_of(ben.get("/").text).endswith(said)

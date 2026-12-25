@@ -7,6 +7,7 @@ All methods use the database and block, so async code calls them in a thread.
 """
 
 import hashlib
+import itertools
 import json
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
@@ -15,6 +16,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from decimal import Decimal
 from typing import Any, Final, Literal, cast
+from urllib.parse import urlsplit
 
 import structlog
 from pydantic import ValidationError
@@ -398,6 +400,23 @@ def _checked(draft: SourceDraft) -> dict[str, Any]:
     }
 
 
+def _place_of(url: str) -> tuple[str, str, str]:
+    """What tells one website from another: neither ``www.`` nor ``http`` or ``https`` does."""
+    parts = urlsplit(url)
+    return parts.netloc.lower().removeprefix("www."), parts.path.rstrip("/"), parts.query
+
+
+def _free_name(session: Session, name: str) -> str:
+    """``name``, or "name (2)" if a source has it."""
+    taken = set(
+        session.scalars(select(Source.name).where(Source.name.startswith(name, autoescape=True)))
+    )
+    if name not in taken:
+        return name
+    stem = name[: _MAX_NAME - 8]
+    return next(one for number in itertools.count(2) if (one := f"{stem} ({number})") not in taken)
+
+
 def check_draft(draft: SourceDraft) -> None:
     """`SourceInputError` if no source can be made from it."""
     _checked(draft)
@@ -651,11 +670,14 @@ class SourceService:
     def create(self, draft: SourceDraft, by: int, *, wish: str | None = None) -> int:
         """A list gets its pages afterwards, with ``replace_list``. ``wish``: which pages the user
         wants, in own words; empty is none. It gets the default set for its metadata, with the
-        language model switched off."""
+        language model switched off. A name that nobody has typed gets a number if there is one like
+        it."""
         values, now = _checked(draft), self._now()
         with self._database.write() as session:
             if draft.contract:
                 _require_admin(session, by)
+            if not draft.name.strip():
+                values["name"] = _free_name(session, values["name"])
             source = Source(
                 **values,
                 metadata_set_id=session.scalar(
@@ -669,6 +691,19 @@ class SourceService:
             session.add(source)
         _log.info("source_created", source_id=source.id, kind=draft.kind, contract=draft.contract)
         return source.id
+
+    def with_address(self, start_url: str) -> list[SourceView]:
+        """The websites that begin at this address, the newest first; none if it is no address."""
+        address = clean_url(start_url)
+        if address is None:
+            return []
+        query = select(Source).where(Source.kind == "website", Source.removing_at.is_(None))
+        with self._database.read() as session:
+            return [
+                _view(one)
+                for one in session.scalars(query.order_by(Source.id.desc()))
+                if _place_of(one.start_url or "") == _place_of(address)
+            ]
 
     def update(
         self, source_id: int, draft: SourceDraft, by: int, *, wish: str | None = None

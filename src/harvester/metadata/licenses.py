@@ -79,6 +79,15 @@ class License:
         name = "CC0" if parts == ["0"] else f"CC {'-'.join(parts)}"
         return f"{name} {self.version}" if self.version else name
 
+    @property
+    def address(self) -> str | None:
+        """Its page at Creative Commons; None: which one it is is not known."""
+        if self.version is None or self.is_port:
+            return None
+        kind = "-".join(self.key.split("_")[1:]).lower()
+        path = "publicdomain/zero" if kind == "0" else f"licenses/{kind}"
+        return f"https://creativecommons.org/{path}/{self.version}/"
+
 
 def read_license(text: str) -> License | None:
     """The one licence that the text names; None if there is none, more than one, one that does

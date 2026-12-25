@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# The way from the first visit to a second user, with curl through the real forms.
+# The way from the first visit to a second user, a worker and a source, with curl through the real
+# forms. No worker listens at the address, so nothing is read.
 #
-#   http_flow.sh first ORIGIN STATE   on an empty harvester: create the main admin and a user
-#   http_flow.sh again ORIGIN STATE   later: both can still log in
+#   http_flow.sh first ORIGIN STATE   on an empty harvester: create all of that
+#   http_flow.sh again ORIGIN STATE   later: both users can still log in, and the rest is there
 #
-# ORIGIN is http://<host:port>; STATE is a new folder that keeps the start password between the two.
+# ORIGIN is http://<host:port> or https://<domain>; STATE is a new folder that keeps the start
+# password between the two.
 set -euo pipefail
 
 step="$1" origin="$2" state="$3"
@@ -63,6 +65,13 @@ esac
 # Both log in, each in a new browser.
 request admin "303 /" /login name=checker "password=$password" > /dev/null
 request admin 200 /users | contains second
+if [[ "$step" == first ]]; then
+  request admin "303 /workers?done=added#worker-1" /workers "name=Flow worker" \
+    base_url=http://worker.invalid:8080 key=flow-key max_pages=10 action=save > /dev/null
+  request admin "303 /sources/1" /sources start_url=https://www.example.org/ > /dev/null
+fi
+request admin 200 /workers | contains "Flow worker"
+request admin 200 /sources | contains www.example.org
 request second "303 /" /login name=second "password=$(cat "$state/start-password")" > /dev/null
 request second "303 /account" / > /dev/null # first an own password
 echo "http_flow: $step ok"

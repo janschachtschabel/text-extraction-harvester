@@ -34,6 +34,7 @@ from sqlalchemy import case, func, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from harvester import disk
 from harvester.accounts.limits import AttemptLimiter
 from harvester.accounts.models import User
 from harvester.db import Database
@@ -43,7 +44,6 @@ from harvester.exports.service import (
     OnRecord,
     RecordFiles,
     StoppedError,
-    is_disk_full,
 )
 from harvester.exports.writers import (
     DOCUMENT_END,
@@ -385,7 +385,7 @@ class FeedService:
             return
         except Exception as error:
             _unlink(part, *paths)  # first, since the database may need the space
-            code: ExportProblem = "disk_full" if is_disk_full(error) else "internal_error"
+            code: ExportProblem = "disk_full" if disk.is_full_error(error) else "internal_error"
             _log.error("feed_failed", feed_id=feed_id, code=code, exc_info=code != "disk_full")
             self._update(feed_id, error_code=code)
             return

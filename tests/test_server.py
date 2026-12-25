@@ -4,6 +4,7 @@ import contextlib
 import json
 import signal
 import sqlite3
+import stat
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -11,6 +12,8 @@ from pathlib import Path
 import pytest
 
 from conftest import Clock
+from full_disk import no_space_in_the_database
+from harvester import server
 from harvester.db import Database
 from harvester.llm.profiles import ProfileData, ProfileService
 from harvester.secrets import SecretBox
@@ -102,7 +105,7 @@ def newer_version(path: Path) -> None:
         connection.execute("INSERT INTO alembic_version VALUES ('9999')")
 
 
-@pytest.mark.parametrize("spoil", [garbage, newer_version, Path.mkdir])
+@pytest.mark.parametrize("spoil", [garbage, Path.mkdir])
 def test_an_unusable_database_ends_the_start(tmp_path: Path, spoil: Callable[[Path], None]) -> None:
     path = tmp_path / "harvester.db"
     spoil(path)
@@ -113,6 +116,68 @@ def test_an_unusable_database_ends_the_start(tmp_path: Path, spoil: Callable[[Pa
     assert (line["event"], line["level"]) == ("database_start_failed", "error")
     assert line["path"] == str(path)
     assert line["exception"]
+
+
+def test_data_of_a_newer_version_end_the_start_with_the_way_out(tmp_path: Path) -> None:
+    path = tmp_path / "harvester.db"
+    newer_version(path)
+    before = path.read_bytes()
+    env = environment(DATA_DIR=str(tmp_path))
+
+    code, line = failed_start(env)
+
+    assert code == 1
+    assert (line["event"], line["level"]) == ("database_from_newer_version", "error")
+    assert "newer version of the harvester" in line["message"]
+    assert "Nothing was changed" in line["message"]
+    assert "Start the newer version again" in line["message"]
+    assert "harvester-admin restore FILE" in line["message"]
+
+    (tmp_path / "backups").mkdir()
+    for day in ("20261223", "20261224"):
+        (tmp_path / "backups" / f"before-update-{day}T103000Z.tar.gz").touch()
+    _, line = failed_start(env)
+    file = tmp_path / "backups" / "before-update-20261224T103000Z.tar.gz"
+    assert f"harvester-admin restore {file}" in line["message"]
+    assert path.read_bytes() == before
+
+
+def test_the_data_are_for_nobody_else(tmp_path: Path) -> None:
+    """Neither those of an older version, which let every account of the server read them."""
+    env = environment(DATA_DIR=str(tmp_path))
+    (tmp_path / "harvester.db.gone").symlink_to("nothing")  # whose rights cannot be set
+    for _ in range(2):
+        with running(env) as process:
+            wait_for(env["INTERNAL_PORT"], "/ready", 200)
+            files = [one for one in tmp_path.iterdir() if one.is_file()]
+            assert "harvester.db-wal" in {one.name for one in files}
+            modes = {one.name: stat.S_IMODE(one.stat().st_mode) for one in files}
+            assert set(modes.values()) == {0o600}, modes
+            process.kill()  # so that the write-ahead log stays
+            process.wait(WAIT)
+        for one in files:
+            one.chmod(0o644)
+        (tmp_path / "secret.key").chmod(0o600)
+        (tmp_path / "harvester.lock").chmod(0o600)
+        (tmp_path / "reserve").unlink(missing_ok=True)
+
+
+def test_a_full_disk_ends_the_start_with_a_clear_line(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """What is written before anybody can log in finds no room."""
+
+    def full(*_: object, **__: object) -> None:
+        raise no_space_in_the_database()
+
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(server, "create_public_app", full)
+    with pytest.raises(SystemExit) as caught:
+        server.main()
+    assert caught.value.code == 1
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    (error,) = [line for line in lines if line["level"] == "error"]
+    assert (error["event"], str(tmp_path) in error["message"]) == ("disk_full", True)
 
 
 def test_a_second_process_on_the_same_data_does_not_start(tmp_path: Path) -> None:

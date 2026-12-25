@@ -18,6 +18,7 @@ from chat.test_dialog import is_valid
 from conftest import in_parallel
 from fakes.chat import Sent, raw, say, together, use
 from fakes.llm import Reply, failure
+from full_disk import no_space_in_the_database
 from harvester.accounts.models import User
 from harvester.chat.caps import CAP, CAP_TOKENS
 from harvester.chat.errors import ChatBusyError, ChatInputError, ChatNotFoundError
@@ -285,6 +286,24 @@ def test_an_unknown_error(stage: Stage, monkeypatch: pytest.MonkeyPatch) -> None
     assert "Geheimnis" not in str(logs)
 
 
+def test_a_full_disk_does_not_end_an_answer(stage: Stage, monkeypatch: pytest.MonkeyPatch) -> None:
+    counts, left, is_full = stage.app.state.records.counts, [4], threading.Event()
+    monkeypatch.setattr(stage.app.state.llm_caller, "has_room", lambda: not is_full.is_set())
+
+    def full(*given: Any) -> Any:
+        if left[0]:
+            left[0] -= 1
+            is_full.set()
+            raise no_space_in_the_database()
+        is_full.clear()
+        return counts(*given)
+
+    monkeypatch.setattr(stage.app.state.records, "counts", full)
+    stage.talk(use("show_source"), say("Bitte."))
+    assert (left, stage.view().ended, stage.messages()[-1].text) == ([0], None, "Bitte.")
+    assert len(stage.llm.bodies) == 2  # nothing is paid twice
+
+
 # Who
 
 
@@ -355,6 +374,24 @@ def test_a_user_who_is_switched_off(stage: Stage) -> None:
     run(test())
     assert stage.selection.cancelled == [1]
     assert roles(stage) == ["user", "assistant", "tool"]
+
+
+def test_a_user_who_is_switched_off_while_the_model_is_asked(stage: Stage) -> None:
+    """Nobody reads what follows, and each call costs money."""
+
+    def switch_off(_: Sent) -> None:
+        with stage.database.write() as session:
+            session.execute(update(User).where(User.id == BEN).values(active=False))
+
+    stage.play(use("show_source", check=switch_off), say("Zu viel."))
+
+    async def test() -> None:
+        async with stage.running():
+            await asyncio.to_thread(stage.send)
+            await stage.idle()
+
+    run(test())
+    assert (len(stage.llm.bodies), stage.view().state) == (1, "idle")
 
 
 # Length and cost
@@ -750,7 +787,7 @@ def test_the_end_of_a_reading_is_told_after_a_restart(stage: Stage) -> None:
     state = stage.app.state
     state.sources.decide_node(stage.source_id, "e.example/blog/", "", True)
     stage.play(
-        *(use("suggest_reading", {"what": "new"}), say("Bitte."), say("Es läuft.")),
+        *(use("suggest_reading", {"what": "new", "file": "csv"}), say("Bitte."), say("Es läuft.")),
         say("Unter Ergebnisse.", lambda sent: _has(sent, "Wo ist meine Datei?")),
     )
 
@@ -776,6 +813,7 @@ def test_the_end_of_a_reading_is_told_after_a_restart(stage: Stage) -> None:
     told = " ".join(stage.script.sent[-1].texts)
     assert "reading was cancelled" in told
     assert "Pages read: 0" in told
+    assert "button here that makes the csv file" in told
     assert '"Ergebnisse" ("Results")' in str(stage.script.sent[-1].messages[0])
 
 

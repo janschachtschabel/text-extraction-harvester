@@ -24,7 +24,7 @@ from zoneinfo import ZoneInfo
 import pytest
 import uvicorn
 from fastapi import FastAPI
-from playwright.sync_api import Browser, Page, expect, sync_playwright
+from playwright.sync_api import Browser, Locator, Page, expect, sync_playwright
 from sqlalchemy import select, update
 
 from conftest import Clock
@@ -32,6 +32,7 @@ from fakes import answers
 from fakes.llm import FakeLlm
 from fakes.site import FakePage, FakeSite
 from fakes.worker import FakeWorker, done, failed
+from full_disk import DiskOfDatabase, set_free
 from harvester.accounts.service import Language
 from harvester.app import create_public_app
 from harvester.db import Database, create_db_engine, utcnow
@@ -39,6 +40,7 @@ from harvester.llm.models import LlmJob
 from harvester.llm.profiles import ProfileData
 from harvester.llm.runner import LlmRunner
 from harvester.metadata.definition import SetDefinition
+from harvester.metadata.models import RecordMetadata
 from harvester.previews.models import Preview
 from harvester.queue.dispatcher import Dispatcher
 from harvester.queue.models import Run, Task
@@ -175,6 +177,26 @@ def log_in(page: Page, name: str, password: str) -> None:
     page.locator("main button").click()
 
 
+def open_menu(page: Page) -> None:
+    """On a phone the menu is folded."""
+    menu = page.locator(".menu > summary")
+    if menu.is_visible():
+        menu.click()
+
+
+def open_actions(row: Locator) -> None:
+    """What can be done with a user is folded."""
+    row.locator("summary").click()
+
+
+def add_user(page: Page, name: str) -> None:
+    """From the page with the users, as soon as there are several of them."""
+    if page.locator("#new-user:not([open])").count():
+        page.locator("#new-user > summary").click()
+    page.fill("#name", name)
+    page.locator(".new-user button").click()
+
+
 def test_axe_is_the_published_file_and_finds_a_mistake(chromium: Browser) -> None:
     assert hashlib.sha256(AXE.read_bytes()).hexdigest() == AXE_SHA256
     with browsing(chromium, "en") as page:
@@ -202,8 +224,7 @@ def test_from_the_first_visit_to_a_second_user(
         look(page, "start")
 
         page.goto(f"{origin}/users")
-        page.fill("#name", "anna")
-        page.locator(".new-user button").click()
+        add_user(page, "anna")
         expect(page.locator("h1")).to_have_text(text("handover.created_title", name="anna"))
         page.click(f"text={text('handover.copy')}")
         expect(page.locator("[data-copy]")).to_have_text(text("handover.copied"))
@@ -213,6 +234,7 @@ def test_from_the_first_visit_to_a_second_user(
         look(page, "users")
         page.goto(f"{origin}/account")
         look(page, "account")
+        open_menu(page)
         page.click(f"text={text('nav.logout')}")
 
         expect(page).to_have_url(f"{origin}/login")
@@ -260,12 +282,12 @@ def test_mistakes_and_error_pages(chromium: Browser, port: str, width: int) -> N
         page.locator(".new-user button").click()
         page.goto(f"{origin}/users")
         look(page, "users-long-name")
-        page.fill("#name", "JAN")
-        page.locator(".new-user button").click()
+        add_user(page, "JAN")
         expect(page.locator("#name-problem")).to_be_visible()
         look(page, "users-mistake")
         page.goto(f"{origin}/nirgends")
         look(page, "not-found")
+        open_menu(page)
         page.locator(".user-menu button").click()
         log_in(page, "jan", "falsch")
         expect(page.locator("[role=alert]")).to_be_visible()
@@ -277,11 +299,11 @@ def test_a_deactivation_asks_first(chromium: Browser, port: str) -> None:
     with browsing(chromium, "de", 390) as page:
         set_up(page, origin)
         page.goto(f"{origin}/users")
-        page.fill("#name", "anna")
-        page.locator(".new-user button").click()
+        add_user(page, "anna")
         page.goto(f"{origin}/users")
         row = page.locator("tbody tr", has_text="anna")
         deactivate = row.get_by_role("button", name="Deaktivieren anna")
+        open_actions(row)
 
         deactivate.click()
         dialog = page.locator("#confirm")
@@ -298,8 +320,73 @@ def test_a_deactivation_asks_first(chromium: Browser, port: str) -> None:
         dialog.get_by_role("button", name="Deaktivieren").click()
         expect(row).to_contain_text("Deaktiviert")
         look(page, "users-deactivated")
+        open_actions(row)
         row.get_by_role("button", name="Aktivieren anna").click()  # nothing to confirm
+        open_actions(row)
         expect(row.get_by_role("button", name="Deaktivieren anna")).to_be_visible()
+
+
+@pytest.mark.parametrize("width", [1440, 320])
+@pytest.mark.parametrize("script", [True, False])
+def test_a_removal_of_a_user_asks_first(
+    chromium: Browser, port: str, width: int, script: bool
+) -> None:
+    origin = f"http://127.0.0.1:{port}"
+    with browsing(chromium, "de", width) as page:
+        set_up(page, origin)
+        page.goto(f"{origin}/users")
+        add_user(page, "anna")
+        page.goto(f"{origin}/users")
+        row = page.locator("tbody tr", has_text="anna")
+        expect(row.get_by_role("button", name="Löschen anna")).to_have_count(0)
+        open_actions(row)
+        row.get_by_role("button", name="Deaktivieren anna").click()
+        page.locator("#confirm").get_by_role("button", name="Deaktivieren").click()
+        expect(row).to_contain_text("Deaktiviert")
+        look(page, "users-can-be-removed")
+        if script:
+            open_actions(row)
+            row.get_by_role("button", name="Löschen anna").click()
+            question = page.locator("#confirm")
+        else:
+            row.locator("form[action$='/remove']").evaluate("form => form.submit()")
+            page.wait_for_url("**/remove")
+            question = page.locator("main")
+        expect(question).to_contain_text("anna löschen?" if script else "Chats von anna")
+        look(page, "users-remove" if script else "users-remove-page")
+        question.get_by_role("button", name="Endgültig löschen").click()
+        expect(page.locator("[role=status]")).to_contain_text("Das Konto ist gelöscht")
+        expect(row).to_have_count(0)
+
+
+@pytest.mark.parametrize("width", [1440, 320])
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_full_disk(
+    chromium: Browser,
+    school: tuple[FastAPI, str, int],
+    language: Language,
+    width: int,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app, origin, _ = school
+    app.state.accounts.set_language(1, language)
+    disk = DiskOfDatabase(app.state.database)
+    with browsing(chromium, language, width, expected="status of 5") as page:
+        enter(page, app, origin)
+        set_free(monkeypatch, 90_000_000, 10**11)
+        page.goto(origin)
+        expect(page.locator("#disk")).to_contain_text("90,0 MB" if language == "de" else "90.0 MB")
+        look(page, "start-disk-full")
+        disk.full = True
+        page.goto(f"{origin}/users")
+        for number in range(200):  # names are short, and the last page has some room left
+            with page.expect_navigation() as answer:
+                add_user(page, f"{'x' * 50}{number}")
+            if answer.value.status == 507:
+                break
+            page.goto(f"{origin}/users")
+        expect(page.locator("h1")).to_have_text(translate(language, "error.507.title"))
+        look(page, "disk-full")
 
 
 def test_plain_http_by_address(chromium: Browser, port: str) -> None:
@@ -312,11 +399,11 @@ def test_plain_http_by_address(chromium: Browser, port: str) -> None:
             "undefined",
         ]
         page.goto(f"{origin}/users")
-        page.fill("#name", "anna")
-        page.locator(".new-user button").click()
+        add_user(page, "anna")
         page.click("text=Copy")
         expect(page.locator("[data-copy]")).to_have_text("Copied")
         start = page.locator("#start-password").inner_text()
+        open_menu(page)
         page.locator(".user-menu button").click()
         page.focus("#password")
         page.keyboard.press("ControlOrMeta+v")
@@ -328,18 +415,20 @@ def test_everything_works_without_a_script(chromium: Browser, port: str) -> None
     with browsing(chromium, "en", java_script_enabled=False) as page:
         set_up(page, origin)
         page.goto(f"{origin}/users")
-        page.fill("#name", "anna")
-        page.locator(".new-user button").click()
+        add_user(page, "anna")
         start = page.locator("#start-password").inner_text()
         expect(page.locator("[data-copy]")).to_be_hidden()
         page.click("text=Back to the users")
         row = page.locator("tbody tr", has_text="anna")
+        open_actions(row)
         row.get_by_role("button", name="Deactivate").click()
         expect(row).to_contain_text("Deactivated")
+        open_actions(row)
         row.get_by_role("button", name="Activate").click()
         page.get_by_role("button", name="Deutsch").click()
         expect(page).to_have_url(f"{origin}/users")
         expect(page.locator("h1")).to_have_text("Nutzer")
+        open_menu(page)
         page.locator(".user-menu button").click()
         log_in(page, "anna", start)
         expect(page).to_have_url(re.compile("/account$"))
@@ -370,7 +459,10 @@ def test_from_the_first_worker_to_a_finished_run(
         page.keyboard.press("Enter")
         expect(page.locator("#result h2")).to_have_text("Die Verbindung klappt")
         look(page, "worker-form-good")
-        page.get_by_role("button", name="Speichern").click()
+        # The next step is in sight, without a way back to the end of the form.
+        save = page.locator("#result button[value=save]")
+        expect(save).to_be_in_viewport()
+        save.click()
         expect(page.locator("#worker-1 .pill")).to_have_text("Bereit")
 
         engine = create_db_engine(tmp_path / "data" / "harvester.db")
@@ -540,6 +632,13 @@ def test_the_pages_with_a_lot_in_them(
         page.locator("#run-3-errors-summary").click()
         page.locator("#task-19-summary").click()
         look(page, "queue-errors")
+        long = "Unterrichtsmaterialien für die Sekundarstufe eins: Mathematik, Biologie, " * 2
+        source_id = add_list(app, ["https://a.example/1"], name=long.strip())
+        page.goto(f"{origin}/queue?source={source_id}")
+        if width < 720:
+            page.locator("#filter-fold-summary").click()
+        expect(page.locator("#filter-source")).to_have_value(str(source_id))
+        look(page, "queue-source")
         page.goto(f"{origin}/queue?text=nirgends")
         look(page, "queue-nothing-found")
 
@@ -693,7 +792,7 @@ def connect(page: Page, origin: str, worker: FakeWorker) -> None:
     page.fill("#base_url", worker.url)
     page.fill("#key", worker.key)
     page.locator("button[value=check]").click()
-    page.locator("main button:not(.secondary)[value=save]").click()
+    page.locator("#result button[value=save]").click()
     expect(page.locator("#worker-1 .pill-good")).to_be_visible()
 
 
@@ -1173,7 +1272,24 @@ def test_the_numbers(
 ) -> None:
     app, origin, source_id = large
     now = utcnow()
+    lists = {
+        one.vocabulary.key: [entry.value for entry in one.vocabulary.entries]
+        for one in app.state.metadata.list_vocabularies()
+    }
+    view = app.state.metadata.get_set(sources_of(app).get(source_id).metadata_set_id)
+    with_list = [one for one in view.definition.fields if one.active and one.vocabulary]
+    assert len(with_list) > 6
     with database.write() as session:
+        for row in session.scalars(select(RecordMetadata)):
+            values = dict(row.values)
+            for place, one in enumerate(with_list):
+                words = lists[one.vocabulary]
+                n = row.record_id * row.record_id // (place + 2)
+                if n % 5:  # the others have none
+                    some = [words[(n % 17) % len(words)], words[(n % 7) % len(words)]]
+                    value = list(dict.fromkeys(some)) if one.multiple else some[0]
+                    values[one.key] = {"value": value, "origin": "llm"}
+            row.values = values
         session.execute(update(Run).values(source_id=source_id))
         ids = list(session.scalars(select(Task.id).order_by(Task.id)))[:900]
         for day in range(30):
@@ -1200,9 +1316,15 @@ def test_the_numbers(
             expect(page.locator("#chart-days")).to_be_visible()
             expect(page.locator("#chart-months tbody tr")).to_have_count(3)
             look(page, f"statistics-{name}")
+            # A line for each of some fields; one click brings all the values.
+            expect(page.locator("#chart-spread .chart").locator("visible=true")).to_have_count(0)
             screens = page.evaluate("document.documentElement.scrollHeight / innerHeight")
             if width != 320:
                 assert screens <= (2 if width == 1440 else 4), (name, screens)
+            page.locator("#values-1-summary").click()
+            expect(page.locator("#values-1 tbody tr").first).to_be_visible()
+            look(page, f"statistics-{name}-values")
+            page.locator("#values-1-summary").click()
             for summary in page.locator(".charts summary").all():
                 summary.click()
             look(page, f"statistics-{name}-open")
@@ -1834,6 +1956,29 @@ def test_the_set_for_new_sources(
         expect(page.locator("#start-submit")).to_be_visible()
 
 
+@pytest.mark.parametrize("width", [1440, 390, 320])
+def test_a_page_that_is_gone_and_a_set_that_stays(
+    chromium: Browser, school: tuple[FastAPI, str, int], database: Database, width: int
+) -> None:
+    """What a user reads who is no admin."""
+    app, origin, source_id = school
+    with database.write() as session:
+        gone = {"gone_at": utcnow() - timedelta(days=3), "gone_by": "answer"}
+        session.execute(update(PageRow).where(PageRow.url == article(1).url).values(**gone))
+    compute(app)
+    mine = app.state.metadata.copy(2, "Rezepte für die Schulküche", 1)
+    app.state.metadata.make_default(mine)
+    with browsing(chromium, "de", width) as page:
+        enter(page, app, origin, "user")
+        page.goto(f"{origin}/sources/{source_id}/results/1")
+        expect(page.locator(".notice-warn").first).to_contain_text("Die Daten bleiben.")
+        look(page, "result-gone")
+        page.goto(f"{origin}/metadata/sets/{mine}/settings")
+        expect(page.locator("main")).to_contain_text("Nur Admins können es löschen.")
+        expect(page.locator("#remove")).to_have_count(0)
+        look(page, "set-default-user")
+
+
 # Language models
 
 
@@ -1855,12 +2000,12 @@ def test_from_a_key_to_a_connected_model(
         look(page, "llm-failed")
         page.fill("#key", llm.key)
         page.locator("button[value=check]").click()
-        expect(page.locator("#result")).to_contain_text(translate(language, "llm_mode.schema"))
+        expect(page.locator("#result button[value=save]")).to_be_in_viewport()
         look(page, "llm-connected")
         page.locator("#prices > summary").click()
         page.locator("#more > summary").click()
         look(page, "llm-open")
-        page.locator("button:not(.secondary)[value=save]").click()
+        page.locator("#result button[value=save]").click()
         expect(page.locator("#llm-1 .pill-good")).to_be_visible()
 
         profiles = app.state.llm_profiles
@@ -2065,7 +2210,7 @@ def test_a_model_without_a_script(chromium: Browser, still: tuple[FastAPI, str])
         page.fill("#base_url", llm.url)
         page.fill("#key", llm.key)
         page.locator("button[value=check]").click()
-        page.locator("button[value=save]").click()
+        page.locator("#result button[value=save]").click()
         page.locator("#llm-1-check").click()
         expect(page.locator(".notice-good")).to_contain_text("OpenAI: Verbunden.")
         page.locator("#llm-1-enabled").click()

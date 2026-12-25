@@ -5,12 +5,13 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Awaitable, Callable
-from typing import Any
+from datetime import timedelta
+from typing import Any, Final
 
 import pytest
 from sqlalchemy.orm import Session
 
-from fakes.worker import Answer, done, failed
+from fakes.worker import Answer, FakeWorker, done, failed
 from harvester.db import Database
 from harvester.queue import dispatcher as dispatcher_module
 from harvester.queue.ledger import Ledger
@@ -18,8 +19,10 @@ from harvester.queue.models import SitePause, Task
 from harvester.queue.scheduler import Scheduler
 from harvester.secrets import SecretBox
 from harvester.workers.client import PageResult
-from queue_tools import OPTIONS, Harness, Recorder, good, tasks_of, urls
+from queue_tools import OPTIONS, START, FastTime, Harness, Recorder, good, tasks_of, urls
 from speed import WHOLE
+
+ONE_DAY: Final = timedelta(days=1)
 
 
 @pytest.fixture
@@ -762,5 +765,52 @@ def test_a_dispatcher_starts_once(harness: Harness) -> None:
         async with harness.running():
             with pytest.raises(RuntimeError):
                 harness.dispatcher.start()
+
+    run(test)
+
+
+@pytest.mark.parametrize("hours", [1, 24])
+def test_a_clock_that_is_set_back_does_not_stop_the_reading(
+    real: Harness, capsys: pytest.CaptureFixture[str], hours: int
+) -> None:
+    async def test() -> None:
+        worker_time = FastTime(90)  # its clock is right
+        with FakeWorker(clock=worker_time.timestamp, latency=3) as fake:
+            real.register(fake)
+            run_id = real.store.create_run("Run", urls(300), OPTIONS, pages_per_minute=120)
+            async with real.running():
+                await real.until(lambda: real.counts(run_id).get("done", 0) > 5)
+                assert isinstance(real.time, FastTime)
+                real.time.set_back = timedelta(hours=hours)
+                assert not real.finished(run_id)
+                await real.until(lambda: real.finished(run_id))
+                assert real.dispatcher.healthy
+            assert real.counts(run_id) == {"done": 300}
+            assert Counter(visit.url for visit in fake.visits) == Counter(urls(300))
+
+    run(test)
+    out = capsys.readouterr().out
+    assert out.count("clock_set_back") == 1
+    assert "dispatcher_crashed" not in out
+
+
+def test_a_start_with_a_clock_that_was_set_back(real: Harness) -> None:
+    """It happened while the service did not run, so nobody knows by how much."""
+
+    async def test() -> None:
+        with real.fake() as fake:
+            real.register(fake)
+            run_id = real.store.create_run("Run", urls(40), OPTIONS, pages_per_minute=60)
+            async with real.running():
+                await real.until(lambda: real.counts(run_id).get("done", 0) > 5)
+            with real.database.write() as session:
+                session.add(SitePause(host="other.example", until=START + ONE_DAY, step=1))
+            assert isinstance(real.time, FastTime)
+            real.time.set_back = ONE_DAY
+            async with real.running():
+                await real.until(lambda: real.finished(run_id))
+            with real.database.read() as session:
+                pause = session.get_one(SitePause, "other.example")
+                assert pause.until < real.time() + timedelta(hours=1)
 
     run(test)

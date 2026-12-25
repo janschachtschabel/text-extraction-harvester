@@ -1,6 +1,6 @@
 {% extends "frame.html" %}
 {% from "fields.html" import field, form_problem, select %}
-{% from "llm_facts.html" import good_words, problem_words %}
+{% from "llm_facts.html" import check_details, good_words, problem_words %}
 {% set headline = t("worker_form.edit_title", name=profile.name) if profile else t("llm.add") %}
 {% set wrong = problem.field if problem else none %}
 {% set works = result is not none and not result.problem %}
@@ -16,6 +16,8 @@
   <h2>{{ t("worker_form.good_title") }}</h2>
   <p>{{ good_words(t, num, result) }}</p>
   <p>{{ t("llm_form.good_text") }}</p>
+  <p><button form="llm" name="action" value="save">{{ t("worker_form.save") }}</button></p>
+  {{ check_details(t, result, "facts") }}
   {% else %}
   <h2>{{ t("llm_form.failed_title") }}</h2>
   <p class="notice notice-error">{{ problem_words(t, result.problem) }}</p>
@@ -24,7 +26,7 @@
 </section>
 {% endif %}
 <section class="card">
-  <form method="post" action="/llm{{ '/' ~ profile.id if profile }}">
+  <form id="llm" method="post" action="/llm{{ '/' ~ profile.id if profile }}">
     <input type="hidden" name="kept" value="{{ kept }}">
     <input type="hidden" name="priced" value="{{ priced }}">
     {{ field("name", t("field.name"), problem, value=form["name"], hint=t("llm_form.name_hint"), required=false) }}

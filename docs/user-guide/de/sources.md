@@ -4,13 +4,14 @@ English: [Harvest websites](../en/sources.md)
 
 Diese Anleitung bringt dich von der Adresse einer Website bis zur fertigen Datei auf deinem
 Computer. Wer nur seine Adressen in einer Liste hat, kommt genauso ans Ziel. Ist eine KI verbunden, kannst
-du auch [im Chat sagen](chat.md), was du willst.
+du auch [im Chat sagen](chat.md), was du willst. Ist das deine allererste Website, nimm lieber
+[Die erste Stunde](first-hour.md).
 
 ## Bevor du anfängst
 
 - Der Harvester ist [installiert](install.md), und du bist angemeldet.
 - Mindestens ein Worker ist verbunden. Das ist der Dienst, der die Seiten öffnet und liest.
-  Verbinden kann ihn nur ein Admin, unter „Worker“.
+  Verbinden kann ihn nur ein Admin, unter „Worker“. Wie das geht, steht in [Worker](workers.md).
 
 ## Eine Quelle wiederfinden
 
@@ -75,8 +76,9 @@ Mehr dazu steht in der Anleitung [Metadaten](metadata.md).
 1. Wähle, wie der Text aussehen soll. Im Zweifel lässt du alles, wie es ist.
 2. Darunter steht, wie lange es mindestens dauert. Drücke „Lesen starten“.
 
-Der Harvester liest langsam, damit die Website nicht überlastet wird. Unter „Vorgänge“ siehst du,
-wie weit er ist. Dort kannst du auch anhalten, fortsetzen und abbrechen.
+Der Harvester liest langsam, damit die Website nicht überlastet wird. Auf dem Tab
+„Vorgänge“ der Quelle siehst du, wie weit er ist. Dort kannst du auch anhalten, fortsetzen und abbrechen.
+Die Vorgänge aller Quellen stehen im Menü unter „Warteschlange“.
 
 ### 5. Datei herunterladen
 
@@ -91,18 +93,25 @@ wie weit er ist. Dort kannst du auch anhalten, fortsetzen und abbrechen.
 | Daten, eine Zeile pro Seite (JSONL) | Dasselbe für sehr viele Seiten |
 | Eine Textdatei pro Seite (ZIP) | Zum Lesen der Texte, mit einer Datei für alle Angaben |
 
-Lange Texte passen in Excel nicht in ein Feld. Nimm den Haken bei „Mit dem Text der Seiten“ heraus,
-wenn du nur die Tabelle brauchst. Fertige Dateien werden nach 30 Tagen gelöscht. Die Ergebnisse
-bleiben, du kannst also jederzeit eine neue Datei erstellen.
+In der Tabelle für Excel stehen von jeder Seite die Adresse, der Titel und die Metadaten, und am Ende, wann sie
+gelesen wurde und was sich geändert hat. Die Texte fehlen, weil lange in Excel nicht in ein Feld passen; setz den
+Haken bei „Auch der Text der Seiten“, wenn du sie trotzdem willst. Ein anderes Programm wählt unter „Weitere
+Einstellungen“ „Technische Namen“: Dann hat die Tabelle alle Spalten. Die anderen Formate enthalten die Texte,
+solange der Haken bei „Mit dem Text der Seiten“ gesetzt ist.
+
+Fertige Dateien werden nach 30 Tagen gelöscht. Die Ergebnisse bleiben, du kannst also jederzeit eine neue Datei
+erstellen. Erstellst du eine, während noch gelesen wird, steht es dabei: Diese Seiten fehlen darin.
 
 In einer Tabelle hat jede Spalte einen eigenen Namen. Hätten zwei denselben, bekommt die zweite eine
-Nummer: Heißt ein Feld „title“ wie eine Spalte des Harvesters, steht es in der Spalte „title 2“.
+Nummer: Heißt mit technischen Namen ein Feld „title“ wie eine Spalte des Harvesters, steht es in der Spalte „title 2“.
 
 Werden gerade noch Metadaten berechnet, wartet die Datei darauf, höchstens 10 Minuten. Dauert es
 länger, entsteht sie trotzdem, und daneben steht, wie viele Seiten noch nicht fertig waren.
 
 Öffne eine Tabelle für Excel nur mit dem Trennzeichen, das du unter „Weitere Einstellungen“ gewählt
-hast. Nur damit ist sicher, dass Excel nichts aus fremden Seiten als Formel ausführt.
+hast. Nur damit ist sicher, dass Excel nichts aus fremden Seiten als Formel ausführt. Ein englisches Excel
+braucht das Komma, ein deutsches das Semikolon; das zur Sprache deiner Seiten ist schon gewählt. Steht alles in einer Spalte oder sehen Umlaute seltsam aus, hilft
+[Hilfe](help.md#ergebnisse-und-dateien).
 
 Die Website ändert sich später? Dann drücke „Aktualisieren“, oder lass das den Harvester von selbst
 machen: [Quellen aktuell halten](updates.md).
@@ -119,7 +128,8 @@ Auch in einer Datei mit allen Seiten fehlen die, die es nicht mehr gibt, außer 
 
 Setze den Haken bei „Mit Seiten, die es nicht mehr gibt“, wenn ein anderes Programm auch diese löschen
 soll. Sie haben in der Datei den Status `gone`. In einer Datei mit Änderungen stehen dann auch die
-Seiten, die du abgewählt hast, mit dem Status `deselected` und ohne ihren Text.
+Seiten, die du abgewählt hast, mit dem Status `deselected` und ohne ihren Text. Eine Tabelle ohne technische
+Namen sagt es in Worten: „Nicht mehr auf der Website“ und „Nicht ausgewählt“.
 
 ### Feste Links für andere Programme
 
@@ -155,7 +165,9 @@ Für alle, die das Programm schreiben:
 ## Zahlen einer Quelle
 
 Der Tab „Statistik“ einer Quelle zeigt, wie viele Seiten gelesen wurden und warum manche nicht, wie oft
-jedes Feld gefüllt ist und von wem, und was die KI gekostet hat. Dasselbe für alles findest du unter
+jedes Feld gefüllt ist und von wem, und was die KI gekostet hat. Unter „Was in den Feldern steht“ siehst
+du die häufigsten Werte jedes Felds mit einer Auswahlliste, etwa der Fächer. Ein Klick auf ein Feld klappt
+sie auf. Dasselbe für alles findest du unter
 „Quellen“, „Statistik aller Quellen“. Bei sehr vielen Seiten dauert das Zählen einen Moment. Solche Zahlen
 bleiben 10 Minuten stehen, und darunter steht, wann gezählt wurde. Die Seiten pro Tag und pro Worker sind
 die der letzten 30 Tage. Löscht dein Harvester die Listen alter Läufe früher (`KEEP_TASKS_DAYS`), steht
@@ -206,7 +218,8 @@ hochladen“.
 ## Im ganzen Netz suchen
 
 Willst du zu einem Thema Seiten von vielen Websites sammeln, leg eine Suche an. Dafür braucht
-mindestens ein Worker eine Suchmaschine. Fehlt sie, steht das da, wo du die Suche anlegen würdest.
+mindestens ein Worker eine Suchmaschine. Fehlt sie, steht das da, wo du die Suche anlegen würdest. Ein Admin findet
+dann Hilfe unter [Im Netz suchen](workers.md#im-netz-suchen).
 
 1. Öffne „Quellen“, „Neue Quelle“ und dann „Eine Suche im Netz“.
 2. Schreibe, wonach du suchst, eine Suche pro Zeile, und drücke „Suchen“.
@@ -237,13 +250,14 @@ Viele Treffer haben kein Datum. Wählst du einen Zeitraum, können darum auch ä
 | Es fehlen Seiten | Trage in den Einstellungen Übersichtsseiten ein, also Seiten mit vielen Links, und suche noch einmal |
 | Seiten wurden nicht gelesen | Wähle rechts unter „Zeigen“ „Lesen nicht geklappt“: Bei jeder Seite steht der Grund. Der Knopf oben versucht sie noch einmal |
 | Nicht aktuell | Das letzte Lesen dieser Seite hat nicht geklappt. Der frühere Text ist noch da |
-| Alles wartet | Kein Worker ist bereit. Sag einem Admin Bescheid |
+| Alles wartet | Kein Worker ist bereit. Sag einem Admin Bescheid: [Was auf der Karte steht](workers.md#was-auf-der-karte-steht) |
 
 ## Wenn eine Website keine Programme will
 
 Viele Websites legen fest, was Programme lesen dürfen. Daran hält sich der Harvester. Hast du eine
 Vereinbarung mit den Betreibern, kann ein Admin in den Einstellungen der Quelle unter „Weitere
-Einstellungen“ die „Volle Erschließung“ einschalten. Dabei schreibt er auf, wer wann zugestimmt hat.
+Einstellungen“ die „Volle Erschließung“ einschalten. Dabei schreibt er auf, wer wann zugestimmt hat. Was der
+Worker dafür braucht, steht in [Vereinbarungen mit einer Website](workers.md#vereinbarungen-mit-einer-website).
 
 Danach können nur noch Admins diese Quelle ändern oder löschen und eine neue Liste hochladen. Alle
 anderen können weiter suchen, Seiten auswählen und das Lesen starten.

@@ -77,6 +77,7 @@ class Reader:
 
     def file(self, source: str, format_: str) -> bytes:
         choice = {"content": "on", "only": "selected", "separator": ";", "origins": "on"}
+        choice |= {"table_content": "on", "table_origins": "on"}  # the boxes of the table
         self.send(f"{source}/files", format=format_, vocabulary="labels", **choice)
         found = rf'<strong>[^<]+\.{format_}</strong>.*?href="(/exports/\d+/file)"'
         page = self.wait(f"{source}/results", lambda page: re.search(found, page, re.DOTALL))
@@ -135,14 +136,14 @@ def check_files(reader: Reader, source: str, title_column: str = "", **columns: 
     content = reader.file(source, "csv")
     assert content.startswith(b"\xef\xbb\xbf")  # for Excel
     table = csv.DictReader(io.StringIO(content.decode("utf-8-sig"), newline=""), delimiter=";")
-    rows = {row["url"]: row for row in table}
-    assert {url: row["title"] for url, row in rows.items()} == expected
-    assert {url: row["content"] for url, row in rows.items()} == {
+    rows = {row["Address"]: row for row in table}
+    assert {url: row["Title"] for url, row in rows.items()} == expected
+    assert {url: row["Text"] for url, row in rows.items()} == {
         url: one["content"] for url, one in records.items()
     }
     for url, row in rows.items():
         wanted = cells(expected[url])
-        assert {name: row[f"import.{name}"] for name in wanted} == wanted
+        assert {name: row[f"{name} (from your list)"] for name in wanted} == wanted
 
 
 def test_from_an_address_to_the_files(reader: Reader, fake: FakeWorker) -> None:

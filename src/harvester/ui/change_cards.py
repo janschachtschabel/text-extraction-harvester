@@ -30,10 +30,11 @@ from harvester.ui.i18n import format_number, translate, translate_count
 from harvester.ui.llm_words import profile_for
 from harvester.ui.metadata_words import metadata_of, set_name
 from harvester.ui.session import language_of, visitor
-from harvester.ui.source_page import able_workers
-from harvester.ui.templating import about_text, limit_text
+from harvester.ui.source_page import able_workers, sources_of
+from harvester.ui.templating import about_text, limit_text, wait_text
 
 _FIELDS: Final = 8  # names of a new set, else folded
+_SAME: Final = 3  # sources for the same website
 _CHOICES: Final = ("format", "mode", "preview")  # their texts stand in `reading`
 
 
@@ -56,6 +57,7 @@ class ChangeCard:
     facts: Sequence[Fact]
     names: Sequence[str]  # of the fields of a set
     more_names: Sequence[str]  # folded away
+    same: Sequence[SourceView]  # the sources that a new one is like
 
 
 def chats_of(request: Request) -> ChatService:
@@ -97,8 +99,13 @@ def change_card(
 
 def _card(**values: Any) -> ChangeCard:
     usual: dict[str, Any] = {"lead": "", "address": "", "wish": ""}
-    usual |= dict.fromkeys(("notes", "warnings", "facts", "names", "more_names"), ())
+    usual |= dict.fromkeys(("notes", "warnings", "facts", "names", "more_names", "same"), ())
     return ChangeCard(**(usual | values))
+
+
+def _is_admin(request: Request) -> bool:
+    user = visitor(request)
+    return user is not None and user.role == "admin"
 
 
 def _new_source(
@@ -126,6 +133,7 @@ def _new_source(
         wish=payload.wish,
         notes=[translate(language, "change.website_follows")],
         warnings=[translate(language, "change.foreign_address")] if is_foreign else [],
+        same=sources_of(request).with_address(payload.start_url or "")[:_SAME],
         facts=[
             Fact(
                 translate(language, "change.finds_at_most"),
@@ -177,6 +185,8 @@ def _metadata(
     if payload.before is not None:
         before = _metadata_words(request, language, payload.before)
     facts = _changed(language, [(key, value, before.get(key)) for key, value in after.items()])
+    if after["set"] == before.get("set"):  # so that a reader sees that it was understood
+        facts = (Fact(translate(language, "change.set"), after["set"]), *facts)
     notes, warnings = [], []
     if payload.llm:
         profile = profile_for(request, source.llm_profile_id)
@@ -259,10 +269,13 @@ def _reading(
         if payload.cost is not None:
             cost = about_text(language, Decimal(payload.cost))
         facts.append(Fact(translate(language, "change.cost"), cost))
+    if payload.file is not None:
+        file = translate(language, f"file_format.{payload.file}")
+        facts.append(Fact(translate(language, "change.file"), file))
     missing = able_workers(request, browser=source.mode == "browser", contract=source.contract)[1]
     return _card(
         lead=translate(language, "change.at_most", what=pages) if is_all else pages,
         facts=facts,
         notes=[translate(language, f"change_reading.{payload.what}")],
-        warnings=[] if missing is None else [translate(language, f"wait.{missing}")],
+        warnings=[] if missing is None else [wait_text(language, _is_admin(request), missing)],
     )

@@ -2,7 +2,8 @@
 
 import dataclasses
 import re
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, replace
 from typing import Any, Final
 from urllib.parse import urlencode
 
@@ -12,7 +13,7 @@ from starlette.responses import Response
 
 from harvester.accounts.service import UserView
 from harvester.queue.store import (
-    INVALID_URL,
+    FINAL_ERRORS,
     TASK_STATES,
     RunNotFoundError,
     RunView,
@@ -25,7 +26,7 @@ from harvester.ui.lists import Place, other_rows, pager_of, place_of
 from harvester.ui.llm_words import open_jobs
 from harvester.ui.routes_workers import queue_of, wake_dispatcher, workers_of
 from harvester.ui.security import local_or_start
-from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other
+from harvester.ui.session import STOP_POLLING, CurrentUser, for_live_part, language_of, see_other
 from harvester.ui.source_page import sources_of
 from harvester.ui.templating import error_text, render
 
@@ -33,12 +34,16 @@ router = APIRouter()
 
 _MOST_RUNS: Final = 200  # that are not over
 _MOST_ENDED: Final = 20
-_ENDED_SHOWN: Final = 3  # the others are folded away
+_OPEN_SHOWN: Final = 5  # the others are folded away
+_ENDED_SHOWN: Final = 3  # none while there are more open ones than are shown
+# Why a run waits until somebody does something about it.
+_NEEDS_HELP: Final = frozenset(
+    {"no_worker", "no_contract_worker", "no_browser_worker", "no_ready_worker", "disk_full"}
+)
 _MAX_TEXT: Final = 200
 _CODE: Final = re.compile(r"[a-z0-9_]{1,64}")
 _WITH_RUNS: Final = re.compile(r"/queue|/sources/[0-9]+/runs")  # the pages that show runs
 _NO_RETRY: Final = "no_retry"  # `?note=`: a retry has found no page
-_STOP_POLLING: Final = 286  # for htmx a good answer, after which it does not ask again
 
 
 @dataclass(frozen=True)
@@ -52,6 +57,7 @@ class Query:
         """An address with these filters, by default with this page number."""
         page = self.place.page if page is None else page
         values = {
+            "source": self.filter.source_id,
             "run": self.filter.run_id,
             "worker": self.filter.worker_id,
             "state": self.filter.state,
@@ -69,6 +75,7 @@ def _query(request: Request, user: UserView) -> Query:
     code = values.get("error", "")
     return Query(
         TaskFilter(
+            source_id=whole_number(values.get("source", "")),
             run_id=whole_number(values.get("run", "")),
             # Only admins see the workers.
             worker_id=whole_number(values.get("worker", "")) if user.role == "admin" else None,
@@ -92,13 +99,20 @@ def runs_of(
 
 
 def run_cards(open_runs: list[RunView], ended: list[RunView], return_to: str) -> dict[str, Any]:
-    """What `_queue_runs.html` shows."""
+    """What `_queue_runs.html` shows. The open runs that need somebody come first."""
+    open_runs = sorted(
+        open_runs, key=lambda one: one.state != "paused" and one.waits not in _NEEDS_HELP
+    )
+    # Nobody has to open a fold for one run.
+    most = len(open_runs) if len(open_runs) <= _OPEN_SHOWN + 1 else _OPEN_SHOWN
+    ended_shown = _ENDED_SHOWN if most == len(open_runs) else 0
     return {
-        "open_runs": open_runs,
-        "ended_runs": ended[:_ENDED_SHOWN],
-        "older_runs": ended[_ENDED_SHOWN:],
+        "open_runs": open_runs[:most],
+        "more_runs": open_runs[most:],
+        "ended_runs": ended[:ended_shown],
+        "older_runs": ended[ended_shown:],
         "states": TASK_STATES,
-        "final_error": INVALID_URL,
+        "final_errors": FINAL_ERRORS,
         "return_to": return_to,
     }
 
@@ -126,18 +140,26 @@ def _task_values(request: Request, user: UserView, query: Query) -> dict[str, An
     }
 
 
-def _page_values(request: Request, user: UserView, query: Query) -> dict[str, Any]:
-    language = language_of(request)
-    open_runs, ended = runs_of(request)
-    all_runs = [*open_runs, *ended]
-    chosen = query.filter.run_id
-    if chosen is not None and all(run.id != chosen for run in all_runs):
-        all_runs += queue_of(request).runs(run_id=chosen)  # an older one
+def _names(request: Request) -> dict[int, str]:
+    """Those of the sources, by their ids."""
+    return {one.source.id: one.source.name for one in sources_of(request).list_sources()}
+
+
+def _page_values(
+    request: Request, user: UserView, query: Query, names: Mapping[int, str]
+) -> dict[str, Any]:
+    language, source_id = language_of(request), query.filter.source_id
+    open_runs, ended = runs_of(request, source_id=source_id)
+    any_run = bool(open_runs or ended or (source_id is not None and any(runs_of(request))))
+    all_runs = _runs_to_choose(request, query, [*open_runs, *ended])
+    with_pages = queue_of(request).source_ids() | {source_id}
     codes = {code for run in all_runs for code in run.errors}
     if query.filter.error_code is not None:
         codes.add(query.filter.error_code)
     return {
-        "all_runs": all_runs,
+        "any_run": any_run,
+        "all_runs": all_runs,  # to choose from
+        "source_names": [(id, name) for id, name in names.items() if id in with_pages],
         "filters_set": sum(value is not None for value in dataclasses.astuple(query.filter)),
         "codes": sorted((error_text(language, code, "what"), code) for code in codes),
         **_run_values(query, open_runs, ended),
@@ -145,9 +167,16 @@ def _page_values(request: Request, user: UserView, query: Query) -> dict[str, An
     }
 
 
+def _runs_to_choose(request: Request, query: Query, runs: list[RunView]) -> list[RunView]:
+    chosen = query.filter.run_id
+    if chosen is not None and all(run.id != chosen for run in runs):
+        return runs + queue_of(request).runs(run_id=chosen)  # an older one
+    return runs
+
+
 def _queue_page(request: Request, user: UserView, problem: Problem | None = None) -> Response:
     query = _query(request, user)
-    names = {one.source.id: one.source.name for one in sources_of(request).list_sources()}
+    names = _names(request)
     return render(
         request,
         "queue.html",
@@ -155,7 +184,7 @@ def _queue_page(request: Request, user: UserView, problem: Problem | None = None
         open_jobs=open_jobs(request, names),
         nothing_retried=request.query_params.get("note") == _NO_RETRY,
         first_part=query.path("/queue/first"),
-        **_page_values(request, user, query),
+        **_page_values(request, user, query, names),
     )
 
 
@@ -173,10 +202,10 @@ def queue_first(request: Request, user: CurrentUser) -> Response:
     query = _query(request, user)
     if not for_live_part(request):
         return see_other(query.path())
-    values = _page_values(request, user, query)
-    if not values["all_runs"]:
+    values = _page_values(request, user, query, _names(request))
+    if not values["any_run"]:
         return render(request, "_queue_runs.html", **values)
-    return render(request, "_queue_content.html", status_code=_STOP_POLLING, **values)
+    return render(request, "_queue_content.html", status_code=STOP_POLLING, **values)
 
 
 @router.get("/queue/runs")
@@ -184,7 +213,19 @@ def queue_runs(request: Request, user: CurrentUser) -> Response:
     query = _query(request, user)
     if not for_live_part(request):
         return see_other(query.path())
-    return render(request, "_queue_runs.html", **_run_values(query, *runs_of(request)))
+    runs = runs_of(request, source_id=query.filter.source_id)
+    return render(request, "_queue_runs.html", **_run_values(query, *runs))
+
+
+@router.get("/queue/choices")
+def queue_choices(request: Request, user: CurrentUser) -> Response:
+    """The runs of a source to choose from, when somebody chooses another source."""
+    query = _query(request, user)
+    if not for_live_part(request):
+        return see_other(query.path())
+    query = Query(replace(query.filter, run_id=None), query.place)
+    open_runs, ended = runs_of(request, source_id=query.filter.source_id)
+    return render(request, "_run_choices.html", all_runs=[*open_runs, *ended], query=query)
 
 
 @router.get("/queue/tasks")

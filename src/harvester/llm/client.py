@@ -21,10 +21,12 @@ from typing import Any, Final, Literal, Self
 from urllib.parse import urlsplit
 from uuid import uuid4
 
+import httpx2
 import openai
 from openai import AsyncOpenAI, DefaultAsyncHttpx2Client
 from pydantic import BaseModel, ValidationError
 
+from harvester.answers import UnusableAnswerError, has_more_values, unpacked
 from harvester.llm.errors import LlmError, LlmErrorKind, Setting
 
 # How the form of an answer is asked for: as a strict JSON schema, as any JSON with the schema in
@@ -39,6 +41,10 @@ type ChatMessage = Mapping[str, Any]
 
 TOTAL_SECONDS: float = 120
 _CONNECT_SECONDS: Final = 10
+# Of an answer. The longest that is asked for has 16,000 tokens; the few values around
+# the text are far below 1,000.
+MAX_ANSWER_BYTES: Final = 4_000_000
+_MAX_VALUES: Final = 50_000
 PER_TOKEN: Final = 3.5  # characters, as in `text.fit`
 MOST_TOKENS: Final = 100_000_000  # of one call that are believed; more is a broken endpoint
 _MAX_MODEL: Final = 200  # characters of its name
@@ -365,6 +371,38 @@ def _refusal(error: openai.APIStatusError, *, had_tools: bool) -> LlmError:
     )
 
 
+class _BoundedTransport(httpx2.AsyncBaseTransport):
+    """Hands over only whole answers that cannot fill the memory; the SDK bounds neither their size
+    nor what it unpacks."""
+
+    def __init__(self) -> None:
+        # What `trust_env` is about: see `LlmClient`.
+        limits = openai.DEFAULT_CONNECTION_LIMITS
+        self._inner = httpx2.AsyncHTTPTransport(limits=limits, trust_env=False)
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        response = await self._inner.handle_async_request(request)
+        try:
+            assert isinstance(response.stream, httpx2.AsyncByteStream)  # noqa: S101 - as declared
+            encoding = response.headers.get("content-encoding")
+            content = await unpacked(response.stream, encoding, MAX_ANSWER_BYTES)
+        finally:
+            await response.aclose()
+        if has_more_values(content, _MAX_VALUES):
+            raise UnusableAnswerError
+        headers = [
+            (name, value)
+            for name, value in response.headers.raw
+            if name.lower() not in (b"content-encoding", b"content-length", b"transfer-encoding")
+        ]
+        return httpx2.Response(
+            response.status_code, headers=headers, content=content, extensions=response.extensions
+        )
+
+    async def aclose(self) -> None:
+        await self._inner.aclose()
+
+
 class LlmClient:
     """Calls with one profile, any number at the same time. Close it, or use it with ``async
     with``. How many calls go out at once, and how fast, is up to the caller."""
@@ -375,8 +413,9 @@ class LlmClient:
             api_key=profile.key,
             base_url=profile.base_url,
             max_retries=0,
-            default_headers={"User-Agent": _USER_AGENT},
+            default_headers={"User-Agent": _USER_AGENT, "Accept-Encoding": "gzip"},
             http_client=DefaultAsyncHttpx2Client(
+                transport=_BoundedTransport(),
                 timeout=openai.Timeout(TOTAL_SECONDS, connect=_CONNECT_SECONDS),
                 follow_redirects=False,
                 trust_env=False,  # no proxy of the environment: it would see the key
@@ -417,6 +456,7 @@ class LlmClient:
             raise _refusal(error, had_tools=bool(tools)) from None
         except openai.APIConnectionError:
             raise LlmError("unreachable") from None
-        except (openai.OpenAIError, ValueError, RecursionError):  # JSON that is none
+        # The first: too large. The others: JSON that is none.
+        except (UnusableAnswerError, openai.OpenAIError, ValueError, RecursionError):
             raise LlmError("server") from None
         return _read(answer, self._profile)

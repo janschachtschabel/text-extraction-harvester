@@ -10,8 +10,9 @@ from fastapi import APIRouter
 from starlette.requests import Request
 from starlette.responses import FileResponse, Response
 
+from harvester.accounts.service import Language
 from harvester.exports.service import ExportFormat, ExportNotFoundError, ExportService, ExportView
-from harvester.exports.writers import ExportOptions
+from harvester.exports.writers import OWN_FIELDS, ExportOptions
 from harvester.feeds.service import FeedService, read_since
 from harvester.metadata.definition import ORIGINS, FieldDef, SetDefinition
 from harvester.metadata.engine import Value, ValueOrigin, role_of
@@ -45,6 +46,7 @@ from harvester.ui.metadata_words import metadata_of
 from harvester.ui.record_metadata import evidence_in, record_ai, shown_metadata, value_texts
 from harvester.ui.routes_previews import preview_values, previews_of
 from harvester.ui.session import (
+    STOP_POLLING,
     CurrentUser,
     base_url,
     for_live_part,
@@ -72,6 +74,7 @@ _MOST_COLUMNS: Final = 4
 _MAX_CELL: Final = 120  # letters of a value in the list
 _COLUMNS_COOKIE: Final = "result_columns"  # what a user has chosen for a source, in this browser
 _COOKIE_SECONDS: Final = 365 * 86400
+_SEPARATORS: Final = (";", ",")
 FORMATS: Final[tuple[ExportFormat, ...]] = ("csv", "json", "jsonl", "zip")
 STATUSES: Final[tuple[RecordStatus, ...]] = get_args(RecordStatus.__value__)
 STATES: Final[tuple[RecordState, ...]] = get_args(RecordState.__value__)
@@ -317,7 +320,10 @@ def _since_text(request: Request, since: str | None) -> str | None:
     return day_text(request, datetime.fromisoformat(since)) if since else None
 
 
-def _results_page(request: Request, source_id: int, problem: Problem | None = None) -> Response:
+def _results_page(
+    request: Request, source_id: int, problem: Problem | None = None, *, first: bool = False
+) -> Response:
+    """``first``: only what `source_results.html` shows, as soon as there is something."""
     values = head_values(request, source_id, "results")
     groups = _field_groups(request, values["source"])
     fields = {one.key: one for group in groups for one in group.fields}
@@ -345,6 +351,10 @@ def _results_page(request: Request, source_id: int, problem: Problem | None = No
         "feed_count": len(feeds_of(request).list(source_id)),
         "return_to": values["query"].path(page=values["records"].page),
     }
+    if first:
+        if values["reading"] and not values["counts"].total:
+            return Response(status_code=204)  # htmx leaves everything as it is
+        return render(request, "source_results.html", status_code=STOP_POLLING, **values)
     response = source_page(request, "source_results.html", values, problem)
     if "column" in request.query_params:
         response.set_cookie(
@@ -367,6 +377,14 @@ def _choices(request: Request, field: FieldDef) -> list[str]:
 @router.get("/sources/{source_id}/results")
 def results(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
     return _results_page(request, source_id)
+
+
+@router.get("/sources/{source_id}/results/first")
+def results_first(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
+    """The live part while nothing is read yet: with the first page it becomes the whole content."""
+    if not for_live_part(request):
+        return see_other(f"/sources/{source_id}/results")
+    return _results_page(request, source_id, first=True)
 
 
 @router.get("/sources/{source_id}/results/live")
@@ -399,6 +417,15 @@ def _record(request: Request, source_id: int, record_id: int) -> RecordView:
     return record
 
 
+def _gone_text(request: Request, record: RecordView) -> str:
+    """That the page is gone, and since when; empty: it is not."""
+    if record.gone_at is None:
+        return ""
+    day = day_text(request, record.gone_at.astimezone(settings_of(request).zone))
+    # Those that were gone before version 0.3 have no reason.
+    return translate(language_of(request), f"record_gone.{record.gone_by or 'answer'}", day=day)
+
+
 def _record_page(
     request: Request,
     record: RecordView,
@@ -411,6 +438,7 @@ def _record_page(
     note = request.query_params.get("note")
     values: dict[str, Any] = {
         "record": record,
+        "gone": _gone_text(request, record),
         "source": source,
         "shown": shown_metadata(request, record, edit, raw, evidence.places),
         "ai": record_ai(request, record, source),
@@ -485,23 +513,42 @@ def files(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
     return render(request, "_files.html", **_file_values(request, source_id))
 
 
-def options_of(request: Request, form: Form, format: ExportFormat) -> ExportOptions:
-    """What `_file_options.html` asks for."""
+def options_of(
+    request: Request, form: Form, format: ExportFormat, *, for_people: bool = False
+) -> ExportOptions:
+    """What `_file_options.html` asks for. ``for_people``: a table without technical names has
+    only what a person reads, and boxes of its own for more."""
     language = language_of(request)
+    usual = "," if language == "en" else ";"  # what Excel in this language takes
+    separator = form["separator"] if form["separator"] in _SEPARATORS else usual
+    is_table = for_people and format == "csv" and form["headings"] != "keys"
+    table = "table_" if is_table else ""
     return ExportOptions(
-        content=form["content"] == "on",
-        separator="," if form["separator"] == "," and format == "csv" else ";",
+        content=form[f"{table}content"] == "on",
+        separator="," if separator == "," and format == "csv" else ";",
         only="all" if form["only"] == "all" else "selected",
         gone=form["gone"] == "on",
         vocabulary="values" if form["vocabulary"] == "values" else "labels",
         language=language,
-        origins=form["origins"] == "on",
+        origins=form[f"{table}origins"] == "on",
         evidence=form["evidence"] == "on",
         headings="keys" if form["headings"] == "keys" else "names",
         origin_word=translate(language, "files.origin_word"),
         evidence_word=translate(language, "files.evidence_word"),
         base_url=base_url(request),
+        words=_table_words(language) if is_table else {},
     )
+
+
+def _table_words(language: Language) -> dict[str, str]:
+    """`ExportOptions.words`: as the pages call them."""
+    texts = {f"column.{one}": f"file_column.{one}" for one in OWN_FIELDS}
+    texts |= {"import": "file_column.import"}
+    texts |= {f"status.{one}": f"record_status.{one}" for one in STATUSES}
+    texts |= {"status.gone": "page_state.gone", "status.deselected": "page_state.unselected"}
+    texts |= {f"state.{one}": f"record_state.{one}" for one in STATES}
+    texts |= {f"origin.{one}": f"origin_badge.{one}" for one in VALUE_ORIGINS}
+    return {name: translate(language, key) for name, key in texts.items()}
 
 
 def _since(request: Request, source_id: int, form: Form) -> str | Problem | None:
@@ -526,7 +573,7 @@ def order_file(request: Request, user: CurrentUser, source_id: RowId, form: Sent
     since = _since(request, source_id, form)
     if isinstance(since, Problem):
         return _results_page(request, source_id, since)
-    options = replace(options_of(request, form, format_), since=since)
+    options = replace(options_of(request, form, format_, for_people=True), since=since)
     exports_of(request).begin(source_id, format_, options, user.id)
     return see_other(f"/sources/{source_id}/results#files")
 

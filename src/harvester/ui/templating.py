@@ -3,9 +3,12 @@
 Every template gets ``t`` and ``tn`` (texts), ``when`` (a moment), ``num``, ``size`` (of a file),
 ``at`` (a moment as a day and a time of the clock: "today 6:00"),
 ``usd`` (an amount of money), ``about`` (an estimated one),
-``error`` (what a page failed with), ``warning`` (of a worker), ``address`` (a foreign address as it
+``error`` (what a page failed with), ``warning`` (of a worker),
+``wait`` (why something waits), ``address`` (a foreign address as it
 can be shown), ``is_picture`` (whether a text is the address of a screenshot here), ``lang``,
-``user`` (None before the login), ``navigation`` (a function, since only whole pages need it),
+``user`` (None before the login), ``version`` (of this service),
+``guide`` (the address of a page of the user guide),
+``navigation`` (a function, since only whole pages need it),
 ``here`` (the page to come back to) and ``problem`` (what is wrong with the form that was sent, or
 None). A page may set ``return_to`` when ``here`` is not enough, since it lacks the query.
 """
@@ -15,6 +18,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from functools import partial
+from math import floor
 from pathlib import Path
 from typing import Any, Final, Literal
 from urllib.parse import urlsplit
@@ -33,6 +37,7 @@ from harvester.previews.paths import is_path
 from harvester.ui.forms import Problem
 from harvester.ui.i18n import CATALOGUES, LANGUAGES, format_number, translate, translate_count
 from harvester.ui.session import language_of, page_path, settings_of, visitor
+from harvester.version import build
 
 
 @dataclass(frozen=True)
@@ -55,6 +60,9 @@ NAVIGATION: Final = (
     NavigationItem("users", "/users", admin_only=True),
 )
 
+_GUIDE: Final = (
+    "https://github.com/janschachtschabel/text-extraction-harvester/blob/main/docs/user-guide"
+)
 _LONGEST_SHOWN: Final = 90  # letters of an address
 
 # StrictUndefined: a misspelt name in a template is an error, not an empty text.
@@ -110,14 +118,23 @@ def time_words(language: Language, relation: Relation, seconds: float) -> str:
 
 
 def moment_element(
-    language: Language, zone: ZoneInfo, now: datetime, moment: datetime, *, since: bool = False
+    language: Language,
+    zone: ZoneInfo,
+    now: datetime,
+    moment: datetime,
+    *,
+    since: bool = False,
+    up: bool = False,
 ) -> Markup:
     """``moment`` in words, with the exact time behind it. That is in the time zone of the
-    settings, since the server does not know that of the reader; `ui.js` does."""
+    settings, since the server does not know that of the reader; `ui.js` does. ``up``: a day that
+    has begun counts, as for a time that something is kept for."""
     seconds = (now - moment).total_seconds()
     if since:
         words = time_words(language, "since", seconds)
     elif seconds < 0:
+        if up and -seconds > _DAY:
+            seconds = _DAY * floor(seconds / _DAY)
         words = time_words(language, "ahead", -seconds)
     else:
         words = time_words(language, "ago", seconds)
@@ -139,6 +156,7 @@ def _time_element(language: Language, zone: ZoneInfo, moment: datetime, words: s
     return element.format(moment.isoformat(timespec="seconds"), exact, words)
 
 
+_DAY: Final = 86400
 _NEAR_DAYS: Final = {-1: "yesterday", 0: "today", 1: "tomorrow"}
 
 
@@ -209,6 +227,11 @@ def size_text(language: Language, size: int) -> str:
     return f"{size} B"
 
 
+def guide_address(language: Language, page: str = "index") -> str:
+    """Where the user guide says more: the file ``docs/user-guide/<language>/<page>.md``."""
+    return f"{_GUIDE}/{language}/{page}.md"
+
+
 def usd_text(language: Language, amount: Decimal) -> str:
     """An amount in US dollars, to the cent."""
     if 0 < amount < Decimal("0.01"):
@@ -243,6 +266,14 @@ def about_text(language: Language, amount: Decimal) -> str:
         rounded = (amount * size).quantize(Decimal(1), ROUND_HALF_UP) / size
     text = format_number(language, float(rounded), 0 if size == 1 else 2)
     return translate(language, "money.about", amount=text)
+
+
+def wait_text(language: Language, is_admin: bool, reason: str) -> str:
+    """Why something waits, and for whoever is no admin, whom to tell."""
+    text = translate(language, f"wait.{reason}")
+    if is_admin or not reason.startswith("no_"):
+        return text
+    return f"{text} {translate(language, 'queue.tell_admin')}"
 
 
 def warning_text(language: Language, code: str) -> str:
@@ -289,12 +320,15 @@ def render(
         "usd": partial(usd_text, language),
         "limit": partial(limit_text, language),
         "about": partial(about_text, language),
+        "guide": partial(guide_address, language),
         "is_picture": is_path,
+        "wait": partial(wait_text, language, user is not None and user.role == "admin"),
         "warning": partial(warning_text, language),
         "license_place": partial(license_place, language),
         "now": now,
         "lang": language,
         "languages": LANGUAGES,
+        "version": build(),
         "user": user,
         "navigation": partial(_navigation, request, user),
         "here": page_path(request),

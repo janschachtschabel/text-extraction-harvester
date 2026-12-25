@@ -11,9 +11,11 @@ import re
 import shutil
 import unicodedata
 import zipfile
-from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from functools import partial
+from operator import attrgetter
 from pathlib import Path
 from typing import Any, BinaryIO, Final, Literal
 
@@ -22,7 +24,8 @@ from harvester.metadata.engine import Value
 from harvester.records.service import PAGE_FIELDS, PageFields
 
 _BETWEEN: Final = " | "  # the entries of a list in one cell
-_FORMULA: Final = ("=", "+", "-", "@", "\t", "\r")  # a spreadsheet may run such a cell
+# A spreadsheet may run such a cell. Some take the full-width signs for the usual ones.
+_FORMULA: Final = tuple("=+-@\t\r\uff1d\uff0b\uff0d\uff20")
 # JSON allows them within a text, but some programs end a line there.
 _LINE_ENDS: Final = {"\x85": "\\u0085", "\u2028": "\\u2028", "\u2029": "\\u2029"}
 _MAX_SLUG: Final = 60
@@ -48,6 +51,9 @@ class ExportOptions:
     # Also the pages that are not there any more, with this status; with ``since`` those, too, that
     # were left out ("deselected").
     gone: bool = False
+    # Of a CSV file for people: what its columns ("column.url") and the states in them
+    # ("status.new", "origin.page") are called. Empty: all columns, as programs know them.
+    words: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -65,6 +71,7 @@ class ExportHead:
     names: Mapping[str, Label] = field(default_factory=dict)  # of the fields, as far as known
     quoted: Collection[str] = ()  # the fields that may have evidence
     since: datetime | None = None  # there is only what has changed since then
+    has_title: bool = False  # one of the fields is the title of the page
 
 
 @dataclass(frozen=True)
@@ -96,14 +103,16 @@ class ExportRecord:
 
 
 _ALL: Final = tuple(ExportRecord.__dataclass_fields__)
-_OWN: Final = _ALL[: _ALL.index("metadata")]
+OWN_FIELDS: Final = _ALL[: _ALL.index("metadata")]
+_IN_WORDS: Final = ("status", "state")  # they have a few values, which a person need not know
+type _Column = tuple[str, Callable[[ExportRecord], Any]]  # the heading, and what is below it
 # For `feeds.changes`, which takes files apart that were written here.
-STATUS_CELL: Final = _OWN.index("status")
+STATUS_CELL: Final = OWN_FIELDS.index("status")
 DOCUMENT_END: Final = b"\n]}\n"
 
 
 def _own_fields(options: ExportOptions) -> list[str]:
-    return [name for name in _OWN if options.content or name != "content"]
+    return [name for name in OWN_FIELDS if options.content or name != "content"]
 
 
 def _as_dict(record: ExportRecord, fields: Iterable[str], options: ExportOptions) -> dict[str, Any]:
@@ -171,10 +180,48 @@ def write_csv(
     """For spreadsheets: with a BOM, else Excel reads the umlauts wrong."""
     text = codecs.getwriter("utf-8-sig")(target, "replace")
     table = csv.writer(text, delimiter=options.separator, lineterminator="\r\n")
+    columns = _columns_for_people(head, options) if options.words else _columns(head, options)
+    table.writerow([_cell(name) for name, _ in columns])
+    for record in records:
+        table.writerow([_cell(read(record)) for _, read in columns])
+
+
+def _columns(head: ExportHead, options: ExportOptions) -> list[_Column]:
     fields = _own_fields(options)
     # The fields have names of the users, so these give way: first to ours, then to each other.
     after = [f"page.{name}" for name in PAGE_FIELDS] + [f"import.{one}" for one in head.columns]
-    taken = {*fields, *after}
+    return [
+        *((name, attrgetter(name)) for name in fields),
+        *_columns_of_fields(head, options, {*fields, *after}),
+        *((f"page.{name}", partial(_of_page, name)) for name in PAGE_FIELDS),
+        *((f"import.{name}", partial(_of_file, name)) for name in head.columns),
+    ]
+
+
+def _columns_for_people(head: ExportHead, options: ExportOptions) -> list[_Column]:
+    """What the page is about, then how it was read, in the words of the user interface. What the
+    page declares itself is in the fields already."""
+    words = options.words
+    left_out = {"title"} if head.has_title else set()
+    left_out |= set() if options.content else {"content", "content_format"}
+    own: dict[str, _Column] = {
+        name: (words.get(f"column.{name}", name), partial(_own_in_words, words, name))
+        for name in OWN_FIELDS
+        if name not in left_out
+    }
+    first = [own.pop(name) for name in ("url", "title") if name in own]
+    taken = {name for name, _ in (*first, *own.values())}
+    fields = _columns_of_fields(head, options, taken)
+    of_file: list[_Column] = [
+        (_free(f"{name} ({words['import']})", taken, " "), partial(_of_file, name))
+        for name in head.columns
+    ]
+    return [*first, *fields, *of_file, *own.values()]
+
+
+def _columns_of_fields(
+    head: ExportHead, options: ExportOptions, taken: set[str]
+) -> Iterator[_Column]:
     if options.headings == "names":
         labels = (head.names.get(key, Label()).get(options.language) or key for key in head.fields)
         names = [_free(" ".join(label.split()), taken, " ") for label in labels]
@@ -186,27 +233,42 @@ def write_csv(
         origins = [f"{name}__origin" for name in names]
         evidence = [f"{name}__evidence" for name in names]
         between = "_"
-    headings: list[str] = []
     for key, name, origin, quote in zip(head.fields, names, origins, evidence, strict=True):
-        headings.append(name)
-        headings += [_free(origin, taken, between)] if options.origins else []
-        headings += [_free(quote, taken, between)] if _is_quoted(key, head, options) else []
-    table.writerow([_cell(name) for name in fields + headings + after])
-    for record in records:
-        values = [getattr(record, name) for name in fields]
-        for key in head.fields:
-            one = record.metadata.get(key)
-            shown = one and (
-                one.shown(options.language) if options.vocabulary == "labels" else one.value
-            )
-            values.append(shown)
-            if options.origins:
-                values.append(one and one.origin)
-            if _is_quoted(key, head, options):
-                values.append(one and one.evidence)
-        values += [record.page[name] for name in PAGE_FIELDS]
-        values += [record.imported.get(column) for column in head.columns]
-        table.writerow([_cell(value) for value in values])
+        yield name, partial(_value, key, options)
+        if options.origins:
+            yield _free(origin, taken, between), partial(_origin, key, options)
+        if _is_quoted(key, head, options):
+            yield _free(quote, taken, between), partial(_evidence, key)
+
+
+def _value(key: str, options: ExportOptions, record: ExportRecord) -> Any:
+    one = record.metadata.get(key)
+    if one is None:
+        return None
+    return one.shown(options.language) if options.vocabulary == "labels" else one.value
+
+
+def _origin(key: str, options: ExportOptions, record: ExportRecord) -> str | None:
+    one = record.metadata.get(key)
+    return None if one is None else options.words.get(f"origin.{one.origin}", one.origin)
+
+
+def _evidence(key: str, record: ExportRecord) -> str | None:
+    one = record.metadata.get(key)
+    return None if one is None else one.evidence
+
+
+def _of_page(name: str, record: ExportRecord) -> Any:
+    return record.page[name]
+
+
+def _of_file(name: str, record: ExportRecord) -> str | None:
+    return record.imported.get(name)
+
+
+def _own_in_words(words: Mapping[str, str], name: str, record: ExportRecord) -> Any:
+    value = getattr(record, name)
+    return words.get(f"{name}.{value}", value) if name in _IN_WORDS else value
 
 
 def _is_quoted(key: str, head: ExportHead, options: ExportOptions) -> bool:
@@ -231,7 +293,9 @@ def _cell(value: Any) -> str | int | float | None:
         return "true" if value else "false"
     if isinstance(value, list):
         value = _BETWEEN.join(map(str, value))
-    return f"'{value}" if isinstance(value, str) and value.startswith(_FORMULA) else value
+    return (
+        f"'{value}" if isinstance(value, str) and value.lstrip("\n").startswith(_FORMULA) else value
+    )
 
 
 def write_zip(
@@ -257,17 +321,18 @@ def _with_files(
 ) -> Iterator[dict[str, Any]]:
     """The metadata of each record, once its text and its screenshot are in the archive."""
     fields = _own_fields(ExportOptions(content=False))
+    images, texts = ("bilder", "texte") if options.language == "de" else ("images", "texts")
     for number, record in enumerate(records, 1):
         entry = _as_dict(record, fields, options)
         name = "-".join(filter(None, (f"{number:04d}", slug(record.title or ""))))
         if record.preview is not None:
             # One that has just been removed or replaced is no reason to give up all.
             with contextlib.suppress(FileNotFoundError):
-                archive.write(record.preview, f"bilder/{name}.webp", zipfile.ZIP_STORED)
-                entry = {"screenshot_file": f"bilder/{name}.webp"} | entry
+                archive.write(record.preview, f"{images}/{name}.webp", zipfile.ZIP_STORED)
+                entry = {"screenshot_file": f"{images}/{name}.webp"} | entry
         if options.content and (record.content or record.status not in ("gone", "deselected")):
             ending = "md" if record.content_format == "markdown" else "txt"
-            entry = {"file": f"texte/{name}.{ending}"} | entry
+            entry = {"file": f"{texts}/{name}.{ending}"} | entry
             text = f"{record.url}\n\n{record.content}"
             archive.writestr(entry["file"], text.encode("utf-8", "replace"))
         yield entry

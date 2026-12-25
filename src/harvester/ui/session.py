@@ -4,7 +4,7 @@ Routes take `CurrentUser` or `AdminUser` as a parameter; both turn away whoever 
 page before the route runs.
 """
 
-from ipaddress import ip_address
+from ipaddress import IPv4Address, IPv6Address, IPv6Network, ip_address
 from typing import Annotated, Final
 from urllib.parse import quote, urlsplit
 
@@ -39,6 +39,9 @@ def settings_of(request: Request) -> Settings:
 def see_other(path: str) -> Response:
     """Send the browser on with a GET."""
     return RedirectResponse(path, status_code=303)
+
+
+STOP_POLLING: Final = 286  # for htmx a good answer, after which it does not ask again
 
 
 def for_live_part(request: Request) -> bool:
@@ -136,12 +139,26 @@ def _last(request: Request, header: str) -> str:
     return values[-1].rpartition(",")[2].strip() if values else ""
 
 
-def client_of(request: Request) -> str:
-    """The address of the visitor for the limit on failed logins."""
+def _address(text: str) -> IPv4Address | IPv6Address | None:
     try:
-        return str(ip_address(_last(request, "x-forwarded-for")))
+        address = ip_address(text)
     except ValueError:
-        return request.client.host if request.client is not None else ""
+        return None
+    mapped = address.ipv4_mapped if isinstance(address, IPv6Address) else None
+    return mapped or address
+
+
+def client_of(request: Request) -> str:
+    """The address of the visitor for the limit on failed logins; of IPv6 the part that a
+    connection has, since the rest changes all the time. What ``X-Forwarded-For`` says counts only
+    from a private address, where the proxy is: a stranger could write another one each time."""
+    peer = request.client.host if request.client is not None else ""
+    sender = _address(peer)
+    if sender is not None and sender.is_private:
+        sender = _address(_last(request, "x-forwarded-for")) or sender
+    if isinstance(sender, IPv6Address):
+        return str(IPv6Network((sender, 64), strict=False))
+    return peer if sender is None else str(sender)
 
 
 def _over_https(request: Request) -> bool:

@@ -3,6 +3,7 @@
 import io
 import json
 import time
+import tracemalloc
 import zipfile
 from collections.abc import Sequence
 from datetime import date, datetime, timedelta
@@ -280,6 +281,60 @@ def test_broken_files(name: str, content: bytes, code: str) -> None:
     assert problem(name, content) == code
 
 
+def sheet_of(xml: str) -> bytes:
+    """A workbook whose only sheet is this text."""
+    kind = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    parts = {
+        "_rels/.rels": f'<R><Relationship Id="a" Type="{kind}/officeDocument" Target="b.xml"/></R>',
+        "b.xml": f'<b xmlns:r="{kind}"><sheet name="a" r:id="s"/></b>',
+        "_rels/b.xml.rels": f'<R><Relationship Id="s" Type="{kind}/worksheet" Target="s.xml"/></R>',
+        "s.xml": xml,
+    }
+    content = io.BytesIO()
+    with zipfile.ZipFile(content, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
+        for name, text in parts.items():
+            archive.writestr(name, text)
+    return content.getvalue()
+
+
+CELL = '<c r="A{row}" t="inlineStr"><is><t>{text}</t></is></c>'
+
+
+@pytest.mark.parametrize(
+    ("name", "make", "code"),
+    [
+        ("a.json", lambda: b"[" + b'{"a":{}},' * 600_000 + b"1]", "too_nested"),
+        ("a.jsonl", lambda: b'{"a":[' + b"{}," * 1_800_000 + b"1]}", "too_nested"),
+        ("a.csv", lambda: b"ab," * 1_800_000, "too_many_columns"),
+        ("a.tsv", lambda: b"ab\t" * 1_800_000, "too_many_columns"),
+        ("a.csv", lambda: b"a" * 5_000_000, "cell_too_long"),
+        ("a.txt", lambda: b"ab\n" * 1_800_000, "too_many_rows"),
+        ("a.xlsx", lambda: sheet_of(ONE_CELL % ("a" * 60_000_000)), "cell_too_long"),
+        ("a.xlsx", lambda: sheet_of(f'<w a="{"b" * 60_000_000}"/>'), "unreadable"),
+        ("a.xlsx", lambda: sheet_of(f"<w><!--{'b' * 60_000_000}--></w>"), "unreadable"),
+    ],
+)
+def test_a_file_that_would_fill_the_memory(name: str, make: Any, code: str) -> None:
+    """A file of 20 MB took up to 560 MB more, and one of 1 MB from Excel 430 MB."""
+    content = make()
+    tracemalloc.start()
+    try:
+        with pytest.raises(FileError) as caught:
+            read_table(name, content)
+        most = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert (caught.value.code, most < 60_000_000) == (code, True), most
+
+
+def test_a_row_of_a_million_cells_takes_no_minutes() -> None:
+    def read() -> None:
+        with pytest.raises(FileError, match="too_many_columns"):
+            read_table("a.csv", b"ab," * 300_000)  # shorter than the longest line
+
+    assert cost_of(read, 3) < 3
+
+
 def test_a_hidden_sheet_is_left_out() -> None:
     assert read_table("a.xlsx", xlsx([[A]], [[B]], hidden=[0])).rows == [[B]]
 
@@ -287,7 +342,7 @@ def test_a_hidden_sheet_is_left_out() -> None:
 SHEET = (
     '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">{}</worksheet>'
 )
-CELL = '<c r="A{row}" t="inlineStr"><is><t>{text}</t></is></c>'
+ONE_CELL = '<w><row><c r="A1" t="str"><v>%s</v></c></row></w>'
 
 
 def with_sheet(xml: str) -> bytes:

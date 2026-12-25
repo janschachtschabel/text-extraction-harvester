@@ -1,0 +1,41 @@
+{#- The check report: choose a source, see all that the report says, and download it. -#}
+{% extends "frame.html" %}
+{% from "fields.html" import field, select, checkbox %}
+{% block title %}{{ t("check.title") }}{% endblock %}
+{% block heading %}{{ t("check.title") }}{% endblock %}
+{% block width %}column medium{% endblock %}
+{% block content %}
+<p class="lead">{{ t("check.intro") }}</p>
+{% if not sources %}
+<section class="card"><p>{{ t("check.no_source") }}</p></section>
+{% else %}
+<section class="card">
+  <form method="get" action="/statistics/check#report">
+    <input type="hidden" name="shown" value="1">
+    {{ select("source", t("check.source"), sources, form["source"], problem) }}
+    <fieldset class="field">
+      <legend class="label">{{ t("check.counted") }}</legend>
+      <p class="hint">{{ t("check.counted_hint") }}</p>
+      <div class="filters">
+        {% for name in counted %}
+        {{ field(name, t("check." ~ name), problem, value=form[name], required=false) }}
+        {% endfor %}
+        {{ field("estimate", t("check.estimate"), problem, value=form["estimate"], required=false) }}
+      </div>
+    </fieldset>
+    {{ checkbox("model", t("check.model"), form["model"] == "on", t("check.model_hint")) }}
+    <button id="show">{{ t("check.show") }}</button>
+  </form>
+</section>
+{% endif %}
+{% if is_counting %}
+<section class="card" id="report"><p role="status">{{ t("statistics.counting") }} {{ t("statistics.reload") }}</p></section>
+{% elif report is not none %}
+<section class="card" id="report">
+  <h2 id="report-title">{{ t("check.content") }}</h2>
+  <p>{{ t("check.content_text") }}</p>
+  <p><a class="button" id="download" href="{{ file }}">{{ t("check.download") }}</a></p>
+  <pre class="report" tabindex="0" role="region" aria-labelledby="report-title">{{ report }}</pre>
+</section>
+{% endif %}
+{% endblock %}

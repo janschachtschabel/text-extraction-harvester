@@ -102,8 +102,8 @@ Sets belong to everybody: whoever is logged in can use and change them.
 On the page "Metadata" admins have two more buttons:
 
 - **Use as the default for new sources:** every new source gets this set. Sources that are already there keep
-  theirs. The AI stays switched off, so this costs nothing. If the default set is deleted, "Page data
-  only" takes its place.
+  theirs. The AI stays switched off, so this costs nothing. Only admins can delete the default
+  set; "Page data only" takes its place then.
 - **Hide:** nobody can choose this template for a source any more, not even in the chat. Sources that use it
   keep it. "Show again" brings it back. The default cannot be hidden.
 
@@ -121,10 +121,11 @@ ways to write an entry, such as "Maths" for "Mathematics". Then the Harvester kn
 
 ## Metadata in the files
 
-All files have the metadata. The table has a column for every field and beside it one with the origin,
-for example "Subject" and "Subject (origin)". If two fields have the same name, the second one gets a
-number: "Subject 2".
+All files have the metadata. The table has a column for every field. If two fields have the same name, the
+second one gets a number: "Subject 2".
 
-Under "More settings" you leave the origins out, or take the evidence of AI in. For another program you choose identifiers instead of
-words there, and "Technical names" for the columns: then they are called as in the set, with the template
-"WLO Basic" for example `ccm:taxonid` and `ccm:taxonid__origin`. The JSON files always have the technical names.
+Under "More settings" you take in a column with the origin of each value, such as "Subject (origin)", or the
+evidence of AI. For another program you choose identifiers instead of words there, and "Technical names" for the
+columns: then they are called as in the set, with the template "WLO Basic" for example `ccm:taxonid` and
+`ccm:taxonid__origin`, and all that the pages declare themselves is there, too. The JSON files always have the
+technical names. A stable link always gives the full table.

@@ -39,6 +39,9 @@ ENV PATH=/app/.venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     DATA_DIR=/data
+# Shown beside the version. Last, since it is another one in every build.
+ARG HARVESTER_COMMIT
+ENV HARVESTER_COMMIT=$HARVESTER_COMMIT
 EXPOSE 8080 9090
 USER 10001
 ENTRYPOINT ["/usr/bin/tini", "--"]

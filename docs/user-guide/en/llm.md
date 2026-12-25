@@ -13,8 +13,10 @@ same interface. A server of your own works, too.
 
 1. Open "AI" at the top and press "Connect an AI".
 2. Enter the key. OpenAI and one of its models are filled in already; for another provider or model change the
-   address, the model and the prices, too. Press "Test the connection".
+   address, the model and the prices, too. Press "Check connection".
 3. If the test works, press "Save".
+
+![The card of an AI: its address, its model, what it is used for and what it has cost](../images/en/ai.webp)
 
 The prices of the model are under "Prices". Check them at the provider: only with the right prices are
 the estimate and the limit right.
@@ -58,8 +60,8 @@ filters". Look at some of them and correct what is not right.
 
 ## Cost and limit
 
-Under "Runs" you see how far AI has come, what it has cost so far and how many fields it fills on
-average. "Exact figures" also has the cost of 1,000 pages. Read some 100 pages first: then you know
+On the tab "Runs" of the source you see how far AI has come, what it has cost so far and how many
+fields it fills on average. "Exact figures" also has the cost of 1,000 pages. Read some 100 pages first: then you know
 what the rest costs and whether you like the result.
 
 The estimate before the start is a rough one. After the first answers it goes by your real figures.

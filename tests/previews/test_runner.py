@@ -10,6 +10,7 @@ import pytest
 from sqlalchemy import select
 
 from fakes.worker import PICTURE, Answer, done, failed
+from harvester import disk
 from harvester.db import Database
 from harvester.previews import runner as module
 from harvester.previews import service
@@ -214,7 +215,7 @@ def test_a_full_disk(previews: Previews, monkeypatch: pytest.MonkeyPatch) -> Non
             previews.register(fake)
             setting.add(5)
             async with previews.running():
-                monkeypatch.setattr(service, "KEEP_FREE", 10**18)
+                monkeypatch.setattr(disk, "KEEP_FREE", 10**18)
                 await previews.passes(200)
                 assert fake.shots == []  # nothing is taken that has no place
                 monkeypatch.undo()

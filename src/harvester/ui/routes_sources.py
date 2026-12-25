@@ -1,7 +1,10 @@
 """The sources: their list, the way to a new one, the start of the reading, runs and settings."""
 
 import dataclasses
+import secrets
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
+from http import HTTPStatus
 from pathlib import PurePath
 from typing import Any, Final, cast, get_args
 from urllib.parse import urlencode
@@ -21,6 +24,7 @@ from harvester.sources.errors import (
     NothingToReadError,
     SourceBusyError,
     SourceInputError,
+    SourceNotFoundError,
 )
 from harvester.sources.files import found_pages, read_pasted, read_table
 from harvester.sources.search import (
@@ -42,6 +46,7 @@ from harvester.sources.service import (
     SourceView,
 )
 from harvester.sources.tree import host_name
+from harvester.ui.change_cards import chats_of
 from harvester.ui.forms import (
     Form,
     Problem,
@@ -60,6 +65,8 @@ from harvester.ui.removals import begin_removal
 from harvester.ui.routes_queue import run_cards, runs_of
 from harvester.ui.routes_selection import pages_page
 from harvester.ui.routes_workers import wake_dispatcher
+from harvester.ui.security import is_local_path
+from harvester.ui.sent_forms import SentForms
 from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other
 from harvester.ui.source_list import GROUPS, ListedSource, listed_sources
 from harvester.ui.source_page import (
@@ -125,6 +132,7 @@ _CHOICES: Final[dict[str, tuple[str, ...]]] = {
 }
 assert set(_CHOICES["mode"]) == set(get_args(Mode.__value__))  # noqa: S101 - in our order
 _MAX_TEXT: Final = 200  # of a search
+_SAME_SHOWN: Final = 3  # sources for the same website
 _FULL: Final = 507  # the status when the disk is
 _LIST_NOTES: Final = frozenset({"removed", "removing", "upload_gone"})  # texts `sources.note.<key>`
 
@@ -224,20 +232,35 @@ def sources_live(request: Request, _user: CurrentUser) -> Response:
 # A new one
 
 
+class _ThereAlreadyError(Exception):
+    """The website has been added before, and nobody has said yet that it is meant twice."""
+
+    def __init__(self, sources: Sequence[SourceView]) -> None:
+        super().__init__("such a source exists")
+        self.sources = sources
+
+
 def _new_page(
-    request: Request, form: Form, problem: Problem | None = None, *, search_sent: bool = False
+    request: Request,
+    form: Form,
+    problem: Problem | None = None,
+    *,
+    search_sent: bool = False,
+    same: Sequence[SourceView] = (),
 ) -> Response:
     return render(
         request,
         "source_new.html",
         form=Form(_search_form(SearchOrder(())) | form),
         search_sent=search_sent,
+        same=same[:_SAME_SHOWN],
         problem=problem,
         limits=_LIMITS,
         hit_languages=_LANGUAGES,
         search_missing=able_workers(request, search=True)[1],
         judge=caller_of(request).state(),
         judge_calls=CAP.calls,
+        mark=secrets.token_urlsafe(16),
     )
 
 
@@ -247,16 +270,41 @@ def new_source(request: Request, _user: CurrentUser) -> Response:
     return _new_page(request, Form(start_url=request.query_params.get("start_url", "")))
 
 
+def _create_once(
+    request: Request, user: UserView, form: Form, draft: SourceDraft, wish: str | None = None
+) -> Response:
+    """The new source, for whose pages the search begins at once; the second one of two clicks
+    goes where the first one goes. `SourceInputError`, and `_ThereAlreadyError` unless the form
+    says ``again`` about this address."""
+    service, sent = sources_of(request), cast(SentForms, request.app.state.sent_forms)
+
+    def make() -> int:
+        address = draft.start_url or ""
+        if address and form["again"] != address and (same := service.with_address(address)):
+            raise _ThereAlreadyError(same)
+        source_id = service.create(draft, user.id, wish=wish)
+        discoveries_of(request).begin(source_id, user.id)
+        return source_id
+
+    def is_there(source_id: int) -> bool:
+        try:
+            return service.get(source_id).removing_at is None
+        except SourceNotFoundError:
+            return False
+
+    return see_other(f"/sources/{sent.once(user.id, form, make, is_there)}")
+
+
 @router.post("/sources")
 def add_website(request: Request, user: CurrentUser, form: SentForm) -> Response:
     """Step 1 with an address: the search for its pages begins at once."""
     draft = SourceDraft("website", start_url=form["start_url"])
     try:
-        source_id = sources_of(request).create(draft, user.id)
+        return _create_once(request, user, form, draft)
     except SourceInputError as error:
         return _new_page(request, form, _input_problem(request, error))
-    discoveries_of(request).begin(source_id, user.id)
-    return see_other(f"/sources/{source_id}")
+    except _ThereAlreadyError as error:
+        return _new_page(request, form, same=error.sources)
 
 
 def _search_form(order: SearchOrder) -> dict[str, str]:
@@ -292,13 +340,19 @@ def _wish_of(form: Form) -> str:
 def add_search(request: Request, user: CurrentUser, form: SentForm) -> Response:
     """Step 1 with search terms: the search begins at once."""
     try:
-        source_id = sources_of(request).create(
-            SourceDraft("search", search=_order_of(form)), user.id, wish=_wish_of(form)
-        )
+        draft = SourceDraft("search", search=_order_of(form))
+        return _create_once(request, user, form, draft, _wish_of(form))
     except SourceInputError as error:
         return _new_page(request, form, _input_problem(request, error), search_sent=True)
-    discoveries_of(request).begin(source_id, user.id)
-    return see_other(f"/sources/{source_id}")
+
+
+def _keep_list(
+    request: Request, user: UserView, upload: Upload, text: str, name: str, source_id: int | None
+) -> str:
+    uploads = uploads_of(request)
+    with uploads.reading:
+        table = read_table(upload.name, upload.content) if upload.name else read_pasted(text)
+        return uploads.keep(user.id, name, source_id, table)
 
 
 def _take_upload(
@@ -318,8 +372,7 @@ def _take_upload(
     else:
         field = "file" if upload.name else "text"
         try:
-            table = read_table(upload.name, upload.content) if upload.name else read_pasted(text)
-            token = uploads_of(request).keep(user.id, name, source_id, table)
+            token = _keep_list(request, user, upload, text, name, source_id)
         except FileError as error:
             status = _FULL if error.code == "disk_full" else 422
             problem = Problem(status, translate(language, f"file_error.{error.code}"), field)
@@ -389,6 +442,11 @@ def choose_columns(request: Request, user: CurrentUser, token: str) -> Response:
 @router.post("/sources/upload/{token}")
 def take_list(request: Request, user: CurrentUser, token: str, form: SentForm) -> Response:
     """The pages of the list become a new source, or the pages of the one it is for."""
+    with uploads_of(request).reading:
+        return _take_list(request, user, token, form)
+
+
+def _take_list(request: Request, user: UserView, token: str, form: Form) -> Response:
     uploads, service = uploads_of(request), sources_of(request)
     waiting = uploads.find(user.id, token)
     table = None if waiting is None else uploads.table(waiting)
@@ -454,8 +512,11 @@ def discover(request: Request, user: CurrentUser, source_id: RowId) -> Response:
 
 
 @router.post("/sources/{source_id}/discover/http")
-def discover_with_http(request: Request, user: CurrentUser, source_id: RowId) -> Response:
-    """Look for the pages at http://, for a website that has nothing at https://."""
+def discover_with_http(
+    request: Request, user: CurrentUser, source_id: RowId, form: SentForm
+) -> Response:
+    """Look for the pages at http://, for a website that has nothing at https://. A chat that has
+    asked for it goes on once they are found."""
     service = sources_of(request)
     source = service.get(source_id)
     address = source.start_url or ""
@@ -465,7 +526,12 @@ def discover_with_http(request: Request, user: CurrentUser, source_id: RowId) ->
             service.update(source_id, draft, user.id)
         except SourceBusyError:
             return pages_page(request, source_id, _busy(request))
-    return discover(request, user, source_id)
+    answer = discover(request, user, source_id)
+    chat_id = whole_number(form["chat"])
+    if chat_id is None or answer.status_code != HTTPStatus.SEE_OTHER:
+        return answer
+    chats_of(request).follow_search(chat_id, user.id, source_id)
+    return see_other(form["next"] if is_local_path(form["next"]) else f"/chats/{chat_id}")
 
 
 @router.post("/sources/{source_id}/discover/cancel")

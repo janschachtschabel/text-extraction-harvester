@@ -10,6 +10,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- "Check report" at the statistics, for admins: what a source has done, in numbers alone, for the people who
+  build the harvester. The page shows all that the file holds. A [guide](docs/user-guide/en/release-check.md)
+  leads through the check with a real AI and three real websites that comes before version 1.0.
+- Guides for the start: "The first hour" leads from the empty server to a table in Excel, "Workers" shows how
+  to install and connect one, and "Help" says what to do about what you see. The installation guide shows
+  how to go back to the version from before and how much storage 1,000 pages take.
 - Chat: say in one sentence what you want, such as "Get all articles of www.example.org". An AI looks at
   the website and suggests the next step on a card; nothing changes before you press its button. It works
   on the start page, under "Chat", and beside the pages of a source. With this, all that v0.3 is to
@@ -21,7 +27,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   you see the result before it counts. A search of the web can take the new hits that fit by itself.
 - While it reads for the fields, the AI can check whether each page fits. What may not fit stays out of the
   results until you decide.
-- When everything is read, the chat says so, with the figures and a link to the results.
+- When everything is read, the chat says so, with the figures and a link to the results. If you have named a kind
+  of file in the chat, such as a table for Excel, a button there makes it.
+- The table for Excel has only what a person reads: the address, the title, the metadata, and in words what has
+  changed. The text of the pages and the origin of each value are one tick away, and "Technical names" brings back
+  every column. Stable links stay as they are.
+- "Suggest pages" does not count the time that a website is busy with other pages, and says of pages that had no
+  turn that they were not tried. "Go on checking" looks at them.
 - Only you see your chats. Each one says to which address its texts go and what it has cost, and stops at
   0.50 USD until you allow more.
 - Everybody who can log in may use the chat and "Suggest pages", and so spends through the AI that is
@@ -30,7 +42,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   after an admin has pressed "Use for chat and selection", and "Do not use for chat and selection" ends it.
 - An admin chooses the metadata set that new sources get, on the page "Metadata"; at first it is the template
   WLO Basic, and not page data only as before. Sources that are already there keep theirs, and the AI stays
-  off until somebody switches it on. If the default is deleted, page data only takes its place.
+  off until somebody switches it on. If the default is deleted, which only an admin can do, page data only takes its
+  place.
+- The statistics show the most frequent values of every field with a list, such as the subjects.
+- The queue can be filtered by source, and the page of a result says since when its page is gone. The start
+  page no longer counts such pages among those that could not be read.
+- The version of the harvester stands at the end of every page for everybody who is logged in, with the
+  commit it was built from, such as `0.0.1 (0cc4a20)`: the image `sha-0cc4a20` is this one.
+- An older version that finds the data of a newer one says so in the log, with the way out, and changes
+  nothing. `harvester-admin delete-replaced --yes` deletes the files that a restore has set aside.
+- Two clicks on the form for a new website or search make one source, also without a script.
 - An admin can hide a template, so that nobody is offered it any more. In the choice of a source your own sets
   come first, the default is marked, and of more than six sets the rest is folded.
 - A licence that a page names is also found in a list of your own that has it as people write it, such as
@@ -105,12 +126,43 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- Before an update changes the database, the harvester writes a backup by itself and keeps the last three of
+  these. Without room for it nothing is updated.
+- When the storage runs out, admins see on the start page what takes it and what helps. Below 100 MB reading,
+  updates and the AI pause and go on by themselves, and a change that finds no room says so on a page of its
+  own.
+- `docker-compose.yml` has changed: the harvester may take 1 GB of memory, or what you enter at
+  `HARVESTER_MEMORY`. It also needs less, above all for large lists. All cells of an uploaded table together
+  may have at most 50 million characters.
+- Once a day the suggestions of the AI that are done with go after `KEEP_TASKS_DAYS`, and the searches for
+  pages except the last ten of a source. Costs stay.
+- Admins can delete a user who is deactivated. The chats of this user go; sources, schedules and results stay.
 - A file with all pages leaves out the pages that no longer exist. Tick "With pages that no longer
   exist" to have them, as before.
 - The first update after the upgrade reads every selected page once, since no date of an earlier
   reading is stored. Pages that have stayed the same cost no AI.
 - The column with the titles of an uploaded list is now kept as a column, too, so that it can go into
   a field.
+
+### Fixed
+
+- A clock of the server that is set back no longer stops the reading.
+- The AI needs a quote from the page for a licence and an author in every set, also in one of your own. Such
+  fields of your own sets are therefore asked again when the AI next fills the fields, which costs once more.
+- Large files and answers no longer fill the memory: an uploaded file, a worker or the endpoint of an AI
+  that sends too much gets an error instead. Several uploads at once wait for each other on the disk.
+- A login no longer fails while a large list is stored.
+- With a full disk an admin can still log in and make room: the harvester keeps 20 MB for this.
+- A backup or restore that was killed leaves no copy of the data behind, and a backup only gets its name
+  when it is whole. Data of a newer version are refused with a clear message.
+
+### Security
+
+- Failed logins from elsewhere no longer lock you out where you have logged in before: there only your own
+  failed attempts count. For this the addresses from which users log in are kept for 90 days.
+- The harvester only believes a proxy about the address of a visitor if the proxy is in a private network.
+- A restore ends all logins, a form that takes too long is ended, and all files of the data belong to the
+  harvester alone.
 
 ## [0.1.0] - not released yet
 

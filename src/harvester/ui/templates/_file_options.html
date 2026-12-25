@@ -1,4 +1,5 @@
-{#- What a file has in it, for a download and for a stable link. -#}
+{#- What a file has in it, for a download and for a stable link. With
+    ``for_people`` a table has boxes of its own, since most want it without all that. -#}
 {% from "fields.html" import checkbox %}
 <div class="field">
   <label for="only">{{ t("files.only") }}</label>
@@ -21,16 +22,21 @@
     <option value="names">{{ t("files.names") }}</option>
     <option value="keys">{{ t("files.keys") }}</option>
   </select>
-  <p class="hint" id="headings-hint">{{ t("files.headings_hint") }}</p>
+  <p class="hint" id="headings-hint">{{ t("files.headings_hint") }}{% if for_people %} {{ t("files.keys_more") }}{% endif %}</p>
 </div>
 {{ checkbox("gone", t("files.gone"), false, t("files.gone_hint")) }}
+{% if for_people %}
+<div class="only-table">{{ checkbox("table_origins", t("files.table_origins"), false) }}</div>
+<div class="not-table">{{ checkbox("origins", t("files.origins"), true, t("files.origins_hint")) }}</div>
+{% else %}
 {{ checkbox("origins", t("files.origins"), true, t("files.origins_hint")) }}
+{% endif %}
 {{ checkbox("evidence", t("files.evidence"), false, t("files.evidence_hint")) }}
 <div class="field">
   <label for="separator">{{ t("files.separator") }}</label>
   <select id="separator" name="separator" aria-describedby="separator-hint">
     <option value=";">{{ t("files.semicolon") }}</option>
-    <option value=",">{{ t("files.comma") }}</option>
+    <option value=","{% if lang == "en" %} selected{% endif %}>{{ t("files.comma") }}</option>
   </select>
   <p class="hint" id="separator-hint">{{ t("files.separator_hint") }}</p>
 </div>

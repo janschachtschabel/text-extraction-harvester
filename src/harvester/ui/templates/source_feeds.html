@@ -44,7 +44,7 @@
     <details class="more" id="file-options">
       <summary>{{ t("worker_form.more") }}</summary>
       {{ checkbox("content", t("files.content"), true) }}
-      {% include "_file_options.html" %}
+      {% with for_people = false %}{% include "_file_options.html" %}{% endwith %}
     </details>
     <button>{{ t("feeds.create") }}</button>
   </form>

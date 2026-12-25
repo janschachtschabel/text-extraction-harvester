@@ -289,6 +289,28 @@ def test_what_comes_of_a_card_further_up_is_in_sight(
         assert is_above_the_field(page)
 
 
+@pytest.mark.parametrize("width", [1440, 390])
+def test_where_a_chat_begins(
+    chromium: Browser, app: FastAPI, site: tuple[str, int], width: int
+) -> None:
+    """At its end; only a card that waits and does not fit there is read from its beginning."""
+    origin, source_id = site
+    chat_id = old_chat(app)
+    card = add_card(app, chat_id, "selection", selection(9), source_id=source_id)
+    add_message(app, chat_id, "assistant", "Hier ist der Vorschlag.")
+    with browsing(chromium, "de", width) as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/chats/{chat_id}")
+        expect(page.locator(f"#proposal-{card}-title")).to_be_in_viewport()
+        expect(page.locator(".message").last).not_to_be_in_viewport()
+        add_message(app, chat_id, "user", "Und die Termine?")
+        add_message(app, chat_id, "assistant", "Die sind dabei.")
+        page.goto(f"{origin}/chats/{chat_id}")
+        expect(page.locator(".message").last).to_be_in_viewport()
+        assert is_above_the_field(page)
+        expect(page.locator(f"#proposal-{card}-title")).not_to_be_in_viewport()
+
+
 # How it looks
 
 
@@ -315,7 +337,7 @@ def test_a_long_chat(
     language: Language,
     width: int,
 ) -> None:
-    """A thousand messages, and a card with 60 lines."""
+    """A thousand messages, and a card with 60 lines, which is read from its beginning."""
     origin, source_id = site
     text = text_in(language)
     chat_id = old_chat(app, source_id)
@@ -329,9 +351,8 @@ def test_a_long_chat(
         for path, name in ((f"/sources/{source_id}/chat", "beside"), (f"/chats/{chat_id}", "chat")):
             page.goto(origin + path)
             expect(page.locator(".message")).to_have_count(30)
-            expect(page.locator(".message").last).to_be_in_viewport()  # it begins at its end
+            expect(page.locator(".message-card .proposal-heading")).to_be_in_viewport()
             expect(page.locator("#chat-text")).to_be_in_viewport()
-            assert is_above_the_field(page)
             expect(page.locator("#tree")).to_be_visible(visible=name == "beside" and width > 1000)
             look(page, f"chat-long-{name}")
             first = page.locator(".message").first.get_attribute("id")

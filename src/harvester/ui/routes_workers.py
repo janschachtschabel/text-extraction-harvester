@@ -51,7 +51,8 @@ _ENABLED: Final = {"true": True, "false": False}
 _DONE: Final = frozenset({"added", "changed", "removed"})  # texts `workers.done.<key>`
 _GOOD: Final = "good"  # the result of a check without a problem
 # In the order in which they are shown; `jobs` is no choice but a condition.
-_FEATURES: Final = ("browser", "ocr", "transcribe", "search", "unblock")
+# Of what the harvester uses: it never orders a transcript.
+_FEATURES: Final = ("browser", "ocr", "search", "unblock")
 _FIELDS: Final[dict[InputProblem, str]] = {
     "name_invalid": "name",
     "name_taken": "name",
@@ -225,6 +226,13 @@ def is_own_machine(base_url: str) -> bool:
         return host == "localhost" or host.endswith(".localhost")
 
 
+def _with_scheme(address: str) -> str:
+    """An address as people write it, without ``https://``. Never ``http://``, since the key goes
+    there."""
+    address = address.strip()
+    return f"https://{address}" if address and "://" not in address else address
+
+
 def _form_page(
     request: Request,
     form: Form,
@@ -234,6 +242,7 @@ def _form_page(
     kept: str = "",
     key_kept: bool = False,
     result: CheckResult | None = None,
+    https_added: bool = False,
 ) -> Response:
     info = None if result is None else result.info
     failure = None if result is None else _failure(result)
@@ -250,6 +259,7 @@ def _form_page(
         info=info,
         abilities=None if info is None else _abilities(info.role, info.features),
         own_machine=failure == "unreachable" and is_own_machine(form["base_url"]),
+        https_added=https_added and failure in ("unreachable", "invalid_answer"),
         most_pages=MAX_MAX_PAGES,
     )
 
@@ -309,6 +319,8 @@ async def _submit(
         return memory.keep(admin.id, base_url, key, result)
 
     try:
+        typed_url = form["base_url"].strip()
+        form = Form(form, base_url=_with_scheme(typed_url))
         base_url = normalize_base_url(form["base_url"])
         if form["action"] == "check":
             if key or worker is None:
@@ -316,8 +328,15 @@ async def _submit(
             else:
                 result = await _check_stored(service, worker.id, base_url)
             token = keep(base_url)
-            form = Form(form, base_url=base_url)
-            return _form_page(request, form, worker, kept=token, key_kept=bool(key), result=result)
+            return _form_page(
+                request,
+                Form(form, base_url=base_url),
+                worker,
+                kept=token,
+                key_kept=bool(key),
+                result=result,
+                https_added=form["base_url"] != typed_url,
+            )
         worker_id = await run_in_threadpool(_save, service, form, key, worker)
     except WorkerInputError as error:
         if error.problem.startswith("key_"):

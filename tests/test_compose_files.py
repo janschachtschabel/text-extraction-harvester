@@ -98,6 +98,12 @@ def test_the_container_is_hardened(path: Path) -> None:
     assert "9090/ready" in " ".join(service["healthcheck"]["test"])
 
 
+@pytest.mark.parametrize("path", [ROOT_FILE, BUILD_FILE], ids=["root", "build"])
+def test_the_memory_has_a_limit(path: Path) -> None:
+    """Else a small server would stop whatever is largest, such as the worker beside it."""
+    assert _service(path)["mem_limit"] == "${HARVESTER_MEMORY:-1g}"
+
+
 def test_the_build_file_differs_only_in_the_image() -> None:
     """So a check of the build file holds for the root file as well."""
     root, build = _service(ROOT_FILE), _service(BUILD_FILE)

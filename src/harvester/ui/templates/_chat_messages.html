@@ -18,7 +18,10 @@
 {% elif item.kind == "answer" %}
 <div class="message" id="message-{{ item.id }}">{{ folded(item) }}<p>{{ item.text }}</p></div>
 {% elif item.kind == "event" %}
-<div class="message message-event" id="message-{{ item.id }}">{{ folded(item) }}<p>{{ item.text }}{% if item.results %} <a id="message-{{ item.id }}-results" href="{{ item.results }}">{{ t("source.to_results") }}</a>{% endif %}</p></div>
+<div class="message message-event" id="message-{{ item.id }}">{{ folded(item) }}<p>{{ item.text }}{% if item.results %} <a id="message-{{ item.id }}-results" href="{{ item.results }}">{{ t("source.to_results") }}</a>{% endif %}{% if item.offer %} {{ item.offer.note }}{% endif %}</p>{% if item.offer %}
+
+  <form method="post" action="{{ item.offer.action }}">{% for name, value in item.offer.fields.items() %}<input type="hidden" name="{{ name }}" value="{{ value }}">{% endfor %}<button class="secondary small" id="message-{{ item.id }}-offer">{{ item.offer.text }}</button></form>{% endif %}
+</div>
 {% else %}
 <div class="message message-card" id="message-{{ item.name }}">
   <div class="live" id="proposal-{{ item.card.view.id }}" tabindex="-1" data-live hx-target="this" hx-swap="innerHTML">

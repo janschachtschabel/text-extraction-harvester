@@ -1,25 +1,31 @@
 """The list of sources, the way to a new one, its start, its settings and its end."""
 
-import errno
+import os
 import re
+import tempfile
 import threading
+import tracemalloc
 from collections.abc import Callable
 from pathlib import Path
+from tempfile import SpooledTemporaryFile
 from typing import Any
 
 import pytest
 from fastapi import FastAPI
+from starlette import formparsers
 from starlette.testclient import TestClient
 
 from conftest import Clock, in_parallel
+from full_disk import no_space, set_free
 from harvester.db import Database
 from harvester.queue.dispatcher import Dispatcher
 from harvester.sources.errors import SourceBusyError
-from harvester.sources.files import read_table
+from harvester.sources.files import Table, read_table
 from harvester.sources.models import Source
 from harvester.sources.service import PageFilter, SourceDraft, SourceService
+from harvester.ui import uploads as uploads_module
 from harvester.ui.i18n import CATALOGUES
-from harvester.ui.uploads import Uploads
+from harvester.ui.uploads import Uploads, receive_on_disk
 from queue_tools import ready_worker
 from speed import WAIT
 from ui.conftest import ORIGIN, browse, error_at, text_of
@@ -71,6 +77,66 @@ def test_the_list(app: FastAPI, ben: TestClient, database: Database) -> None:
 
 
 # A website
+
+
+def mark_in(page: str) -> str:
+    """The mark of the forms for a new source."""
+    (mark,) = set(re.findall(r'name="mark" value="([^"]+)"', page))
+    return str(mark)
+
+
+def test_two_clicks_make_one_source(app: FastAPI, anna: TestClient, ben: TestClient) -> None:
+    mark = mark_in(ben.get("/sources/new").text)
+    assert mark != mark_in(ben.get("/sources/new").text)
+    sent = {"start_url": "school.example", "mark": mark}
+    answers: list[Any] = in_parallel([lambda: ben.post("/sources", data=sent)] * 2)
+    assert [one.headers["location"] for one in answers] == ["/sources/1"] * 2
+    assert len(sources_of(app).list_sources()) == 1
+
+    # Another address, another form and another user are not the second click.
+    other = ben.post("/sources", data=sent | {"start_url": "b.example"})
+    assert other.headers["location"] == "/sources/2"
+    again = sent | {"mark": mark_in(ben.get("/sources/new").text), "again": "school.example"}
+    assert ben.post("/sources", data=again).headers["location"] == "/sources/3"
+    assert anna.post("/sources", data=again).headers["location"] == "/sources/4"
+    # Nor is the same form once the source is gone.
+    app.state.discoveries.cancel(1)
+    app.state.discoveries.cancel(3)
+    sources_of(app).remove(3, 1)
+    assert ben.post("/sources", data=again).headers["location"] == "/sources/5"
+
+
+def test_a_website_that_is_there_already(app: FastAPI, ben: TestClient) -> None:
+    sources = sources_of(app)
+
+    def send(address: str, **more: str) -> Any:
+        return ben.post("/sources", data={"start_url": address} | more)
+
+    first = send("school.example").headers["location"]
+    for same in ("school.example", "http://www.school.example/", " https://School.example "):
+        page = send(same)
+        assert page.status_code == 200
+        assert "This website is here already" in text_of(page.text)
+        assert f'<a href="{first}">school.example</a>' in page.text
+    assert len(sources.list_sources()) == 1
+    # Another part of the website, or another address than the one that was asked about.
+    assert send("school.example/blog").status_code == 303
+    assert send("school.example", again="b.example").status_code == 200
+
+    asked = re.search(r'name="again" value="([^"]+)"', send("school.example").text)
+    assert asked
+    assert send("school.example", again=asked[1]).status_code == 303
+    names = {one.source.name for one in sources.list_sources()}
+    assert names == {"school.example", "school.example/blog", "school.example (2)"}
+
+
+def test_a_refused_form_is_not_remembered(app: FastAPI, ben: TestClient) -> None:
+    sent = {"start_url": "http://", "mark": mark_in(ben.get("/sources/new").text)}
+    for _ in range(2):
+        answer = ben.post("/sources", data=sent)
+        assert answer.status_code == 422
+        assert mark_in(answer.text)
+    assert sources_of(app).list_sources() == []
 
 
 def test_a_website_is_searched_at_once(app: FastAPI, ben: TestClient) -> None:
@@ -283,15 +349,36 @@ def test_only_admins_give_a_contract_source_another_list(
 
 
 def test_a_full_disk(ben: TestClient, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    def full(self: Path, *_: object) -> int:
-        self.write_bytes(b"[")
-        raise OSError(errno.ENOSPC, "No space left on device")
+    def full(path: Path, _: object) -> None:
+        path.write_bytes(b"[")
+        raise no_space()
 
-    monkeypatch.setattr(Path, "write_text", full)
-    answer = ben.post("/sources/upload", files=FILE)
-    assert answer.status_code == 507
-    assert "no space left on the server" in error_at(answer.text, "file")
+    with monkeypatch.context() as patch:
+        patch.setattr(uploads_module, "_write", full)
+        answers = [ben.post("/sources/upload", files=FILE)]
+    set_free(monkeypatch, 10**8 - 1)
+    answers.append(ben.post("/sources/upload", files=FILE))
+    for answer in answers:
+        assert answer.status_code == 507
+        assert "no space left on the server" in error_at(answer.text, "file")
     assert list((tmp_path / "uploads").iterdir()) == []
+
+
+def test_a_text_that_all_rows_share_is_in_memory_only_once(tmp_path: Path) -> None:
+    """A small file can say it for 25,000 rows. As one text these took 300 MB."""
+    note = "ä" * 1900
+    table = Table(["url", "note"], [[f"https://a.example/{n}", note] for n in range(25_000)], 0, 1)
+    uploads = Uploads(tmp_path)
+    tracemalloc.start()
+    try:
+        waiting = uploads.find(1, uploads.keep(1, "a", None, table))
+        assert waiting
+        read = uploads.table(waiting)
+        assert tracemalloc.get_traced_memory()[1] < 30_000_000
+    finally:
+        tracemalloc.stop()
+        uploads.drop(waiting.token if waiting else "")
+    assert read == table
 
 
 def test_a_list_leaves_no_thread(tmp_path: Path) -> None:
@@ -326,6 +413,69 @@ def test_the_limits_of_an_upload(app: FastAPI, ben: TestClient, database: Databa
             assert "at most 20 MB" in text_of(answer.text)
     for path in ("/sources", "/sources/uploads", f"/sources/{source_id}/start"):
         assert ben.post(path, content=multipart(70_000), headers=KIND).status_code == 413
+
+
+def test_a_file_is_only_in_memory_while_it_is_read(
+    app: FastAPI, ben: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """30 uploads of 19 MB at once took 526 MB, although they were read one after the other."""
+    order: list[str] = []
+    uploads = app.state.uploads
+
+    class Turn:
+        def __enter__(self) -> None:
+            order.append("turn")
+
+        def __exit__(self, *_: object) -> None:
+            order.append("over")
+
+    monkeypatch.setattr(uploads, "reading", Turn())
+    read = SpooledTemporaryFile.read
+
+    def reading(self: Any, *given: int) -> Any:
+        order.append("read")
+        return read(self, *given)
+
+    monkeypatch.setattr(SpooledTemporaryFile, "read", reading)
+
+    assert ben.post("/sources/upload", files=FILE).status_code == 303
+    assert order == ["turn", "read", "over"]
+
+
+def test_what_comes_in_waits_on_the_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``/tmp`` of the container is memory."""
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    receive_on_disk(tmp_path / "data")
+    with tempfile.SpooledTemporaryFile(max_size=1) as file:
+        file.write(b"more")
+        where = os.readlink(f"/proc/self/fd/{file.fileno()}")
+    assert where.startswith(str(tmp_path / "data" / "uploads"))
+
+
+def test_a_disk_that_is_full_while_a_file_comes_in(
+    ben: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(*_: object, **__: object) -> None:
+        raise no_space()
+
+    monkeypatch.setattr(formparsers, "SpooledTemporaryFile", full)
+
+    answer = ben.post("/sources/upload", files=FILE)
+
+    assert answer.status_code == 507
+    assert "The storage is full" in text_of(answer.text)
+
+
+def test_too_much_text_to_paste(ben: TestClient) -> None:
+    """It is in memory at once, unlike a file."""
+    nothing = {"file": ("", b"")}
+    text = "https://a.example/1\n" * 240_000
+    assert ben.post("/sources/upload", data={"text": text}, files=nothing).status_code != 413
+
+    answer = ben.post("/sources/upload", data={"text": text * 2}, files=nothing)
+
+    assert answer.status_code == 413
+    assert "Save it as a file" in text_of(answer.text)
 
 
 def test_an_upload_without_a_login_is_not_read(app: FastAPI, anna: TestClient) -> None:

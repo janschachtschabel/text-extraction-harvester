@@ -1,6 +1,7 @@
 """Protection of the public port: security headers on every answer, forms only from our own
-pages, and small bodies."""
+pages, and small bodies that come soon."""
 
+import asyncio
 import re
 from collections.abc import Callable
 from typing import Final
@@ -20,6 +21,10 @@ from harvester.sources.files import MAX_BYTES
 MAX_BODY_BYTES: Final = 64 * 1024
 _UPLOADS: Final = re.compile(r"/sources/([0-9]+/)?upload")  # a file, and the form around it
 _METADATA_UPLOADS: Final = re.compile(r"/metadata/(lists/([0-9]+/)?)?upload")
+# Seconds for a whole body. An open connection costs one of the files that the process may have
+# open, and nobody has to be logged in for one.
+BODY_SECONDS: Final = 30.0
+UPLOAD_SECONDS: Final = 600.0
 STATIC_PREFIX: Final = "/static/"
 PREVIEWS_PREFIX: Final = "/previews/"
 FEEDS_PREFIX: Final = "/feeds/"
@@ -98,13 +103,13 @@ def _from_our_page(headers: Headers) -> bool:
     return same_origin(headers.get("origin", ""), headers.get("host"))
 
 
-def _limit_of(path: str) -> tuple[int, str]:
-    """How large a body may be, and the text for one that is larger."""
+def _limits_of(path: str) -> tuple[int, str, float]:
+    """How large a body may be, the text for one that is larger, and how long it may take."""
     if _UPLOADS.fullmatch(path):
-        return MAX_BYTES + MAX_BODY_BYTES, "error.upload_too_large"
+        return MAX_BYTES + MAX_BODY_BYTES, "error.upload_too_large", UPLOAD_SECONDS
     if _METADATA_UPLOADS.fullmatch(path):
-        return MAX_FILE + MAX_BODY_BYTES, "metadata_file.too_large"
-    return MAX_BODY_BYTES, "error.413.text"
+        return MAX_FILE + MAX_BODY_BYTES, "metadata_file.too_large", UPLOAD_SECONDS
+    return MAX_BODY_BYTES, "error.413.text", BODY_SECONDS
 
 
 def _announces_more_than(limit: int, headers: Headers) -> bool:
@@ -143,9 +148,10 @@ class SecurityMiddleware:
     """Pure ASGI middleware around the whole public app.
 
     A request that changes something is refused with 403 unless one of our pages sent it, before
-    its body is read, and with 413 when its body is too large, also without a
-    ``Content-Length``. An error that nobody handled is logged here and becomes a 500 page, since
-    Starlette's own one is made outside of every middleware and would lack the headers.
+    its body is read, with 413 when its body is too large, also without a
+    ``Content-Length``, and with 408 when the body takes too long. An error that nobody handled is
+    logged here and becomes a 500 page, since Starlette's own one is made outside of every
+    middleware and would lack the headers.
     """
 
     def __init__(self, app: ASGIApp, error_page: ErrorPage) -> None:
@@ -182,13 +188,20 @@ class SecurityMiddleware:
             response = await run_in_threadpool(self._error_page, Request(scope), status, reason)
             await response(scope, receive, send_with_headers)
 
-        received = 0
-        limit, too_large = _limit_of(scope["path"])
+        received, is_whole = 0, False
+        limit, too_large, seconds = _limits_of(scope["path"])
+        end = asyncio.get_running_loop().time() + seconds
 
         async def limited_receive() -> Message:
-            nonlocal received
-            message = await receive()
+            nonlocal received, is_whole
+            try:
+                # After the body this only waits for the end of the connection.
+                async with asyncio.timeout_at(None if is_whole else end):
+                    message = await receive()
+            except TimeoutError:
+                raise HTTPException(408, headers={"connection": "close"}) from None
             if message["type"] == "http.request":
+                is_whole = not message.get("more_body", False)
                 received += len(message.get("body", b""))
                 if received > limit:
                     raise HTTPException(413, too_large)

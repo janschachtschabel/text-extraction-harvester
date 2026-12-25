@@ -11,6 +11,7 @@ from sqlalchemy import select, update
 
 from fakes.site import Entry, FakePage, FakeSite
 from fakes.worker import Answer, FakeWorker, done, failed
+from full_disk import no_space_in_the_database
 from harvester.db import Database
 from harvester.secrets import SecretBox
 from harvester.sources import discovery as discovery_module
@@ -630,6 +631,30 @@ def test_an_error_of_the_database_is_no_end(tools: Tools, monkeypatch: pytest.Mo
             assert (view.state, view.found, len(fake.structures)) == ("finished", 4, 1)
 
     run(test)
+
+
+def test_a_full_disk_is_no_end_however_long_it_lasts(
+    tools: Tools, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, left = DiscoveryService._store, [20]
+
+    def full(self: Any, *given: Any) -> None:
+        if left[0]:
+            left[0] -= 1
+            raise no_space_in_the_database()
+        store(self, *given)
+
+    monkeypatch.setattr(DiscoveryService, "_store", full)
+
+    async def test() -> None:
+        with one_site(tools) as fake:
+            tools.register(fake)
+            async with tools.running():
+                view = await tools.discover(tools.website())
+            assert (view.state, view.found, len(fake.structures)) == ("finished", 4, 1)
+
+    run(test)
+    assert left == [0]
 
 
 # Cancelling

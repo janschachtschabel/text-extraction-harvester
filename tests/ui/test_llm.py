@@ -113,7 +113,12 @@ def test_test_then_save(anna: TestClient, llm: FakeLlm, profiles: ProfileService
 
     assert tested.status_code == 200
     words = text_of(tested.text)
-    assert re.search(r"Connected\. Answers in \d\.\d s\. It keeps strictly to the form", words)
+    assert re.search(r"Connected\. Answers in \d\.\d s\. You can save now\. Save Details", words)
+    details = tested.text.partition('<details class="more" id="facts">')[2].partition("</details>")[
+        0
+    ]
+    assert "It keeps strictly to the form" in details
+    assert '<button form="llm" name="action" value="save">' in tested.text
     assert KEY not in tested.text
     assert profiles.list() == []
 
@@ -136,7 +141,8 @@ def test_the_page_in_german(anna: TestClient, llm: FakeLlm) -> None:
     llm.refused = {"reasoning_effort", "json_schema"}
     tested = anna.post("/llm", data=entry(anna, llm, "check"))
     words = text_of(tested.text)
-    assert re.search(r"Verbunden\. Antwortet in \d,\d s\. Die Form der Antworten wird nur", words)
+    assert re.search(r"Verbunden\. Antwortet in \d,\d s\. Deine Einstellung zum Nachdenken", words)
+    assert "Die Form der Antworten wird nur" in words
     assert "Nachdenken nimmt der Server nicht an" in words
     anna.post("/llm", data=fields(tested.text) | {"action": "save"})
     shown = card(anna.get("/llm").text)

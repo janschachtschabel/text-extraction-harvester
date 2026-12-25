@@ -2,6 +2,8 @@
 {% extends "frame.html" %}
 {% from "_metadata_tabs.html" import metadata_tabs %}
 {% from "fields.html" import form_problem %}
+{% from "_list.html" import rows_box %}
+{% from "_pager.html" import pager_bar %}
 {% block title %}{{ t("nav.metadata") }}{% endblock %}
 {% block heading %}{{ t("nav.metadata") }}{% endblock %}
 {% macro holds(card) %}
@@ -30,10 +32,8 @@
 {{ metadata_tabs(t, "sets") }}
 {% if note %}<p class="notice notice-good" role="status">{{ t("sets.note." ~ note) }}</p>{% endif %}
 {{ form_problem(problem) }}
-{% set own = cards | rejectattr("builtin") | list %}
-{% if own %}
-<h2>{{ t("sets.own") }}</h2>
-{% for card in own %}
+{% macro own_sets() %}
+{% for card in own.items %}
 <article class="card source-card set-card" id="set-{{ card.id }}" aria-labelledby="set-{{ card.id }}-title">
   <div>
     {{ title(card) }}
@@ -46,11 +46,20 @@
   </div>
 </article>
 {% endfor %}
+{% endmacro %}
+{% if own.items %}
+<section class="own-sets" id="own" aria-labelledby="own-title">
+  <h2 id="own-title">{{ t("sets.own") }}</h2>
+  {{ pager_bar(t, num, pager, above=true) }}
+  {% if pager.is_shown %}{% call rows_box(t, pager.link(own.page)) %}{{ own_sets() }}{% endcall %}
+  {% else %}{{ own_sets() }}{% endif %}
+  {{ pager_bar(t, num, pager) }}
+</section>
 {% endif %}
 <h2 class="part">{{ t("sets.templates") }}</h2>
 <p class="muted">{{ t("sets.templates_text") }}</p>
 <div class="tiles">
-  {% for card in cards if card.builtin %}
+  {% for card in templates %}
   <article class="card" id="set-{{ card.id }}" aria-labelledby="set-{{ card.id }}-title">
     {{ title(card) }}
     <p>{{ card.description }}</p>

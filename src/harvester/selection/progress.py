@@ -37,6 +37,7 @@ class Progress:
     step: Step = "waiting"
     done: int = 0  # of the step: groups or pages, and how many there are
     total: int = 0
+    waits: bool = False  # for its turn, while pages of others are read
     language: Language = "de"
     wish: str = ""  # what the model is told
     chosen_for: str = ""  # with "misfits": the wish of the source
@@ -83,6 +84,11 @@ class Progress:
             code == "none" for code, _ in self.pages.values()
         )
 
+    @property
+    def has_untried(self) -> bool:
+        """Whether pages that it wanted to read had no turn."""
+        return "untried" in self.notes.values()
+
     def verdict(self, key: Key) -> Verdict | None:
         said = self.said.get(key)
         return None if said is None else said[0]
@@ -124,7 +130,7 @@ class Progress:
             "whys": list(self.whys),
             "pages": {str(page_id): list(said) for page_id, said in self.pages.items()},
             **{"is_limited": self.is_limited, "goes_on": self.goes_on},
-            "at_chat_cap": self.at_chat_cap,
+            **{"at_chat_cap": self.at_chat_cap, "waits": self.waits},
             "has_gaps": self.has_gaps,  # for others, who read only this
         }
 
@@ -149,6 +155,7 @@ class Progress:
             is_limited=stored["is_limited"],
             goes_on=stored["goes_on"],
             at_chat_cap=stored.get("at_chat_cap", False),
+            waits=stored.get("waits", False),
         )
 
 

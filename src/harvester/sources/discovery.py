@@ -29,6 +29,7 @@ import structlog
 from sqlalchemy import exists, func, select, update
 from sqlalchemy.orm import Session, aliased
 
+from harvester import disk
 from harvester.db import Database, utcnow
 from harvester.queue.dispatcher import Dispatcher, Needs, NoWorkerError
 from harvester.queue.jobs import STALLED
@@ -392,7 +393,9 @@ class DiscoveryService:
             except _FailedError as error:
                 await self._in_thread(self._end, order, "failed", error.code)
                 return
-            except Exception:
+            except Exception as error:
+                if disk.is_full_error(error):
+                    raise  # no fault of the discovery, and a new task takes it up again
                 _log.exception("discovery_crashed", discovery_id=order.id, crash=crash)
                 await self._sleep(_LOOK_AGAIN)
             # From what is stored, as after a restart.

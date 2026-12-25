@@ -1,5 +1,5 @@
 {#- The live part of workers.html. Every control has an id, by which the focus survives. -#}
-{% from "worker_facts.html" import feature_list, limits_of_key %}
+{% from "worker_facts.html" import feature_list, full_extraction, limits_of_key %}
 {% set pills = {"ready": "pill-good", "busy": "pill-good", "limited": "pill-warn", "faulty": "pill-off", "unreachable": "pill-off"} %}
 {% for card in cards %}
 {% set worker = card.worker %}
@@ -33,7 +33,7 @@
     <div><dt>{{ t("workers.last_problem") }}</dt><dd>{{ t("worker_problem." ~ worker.last_error ~ ".what") }} <span class="muted">({{ when(worker.last_error_at) }})</span></dd></div>
     {% endif %}
     {% if card.abilities %}
-    <div><dt>{{ t("workers.features") }}</dt><dd>{{ feature_list(t, card.abilities) }}</dd></div>
+    <div><dt>{{ t("workers.features") }}</dt><dd>{{ feature_list(t, card.abilities) }}{{ full_extraction(t, card.abilities) }}</dd></div>
     <div><dt>{{ t("workers.version") }}</dt><dd>{{ worker.version }}</dd></div>
     {% endif %}
     <div><dt>{{ t("workers.group") }}</dt><dd>{{ worker.ip_group or worker.address or t("workers.group_unknown") }}

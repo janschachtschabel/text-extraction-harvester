@@ -9,7 +9,7 @@
 <p class="notice notice-warn" data-stale hidden>{{ t("live.stale") }}</p>
 <p class="visually-hidden" role="status" id="live-status"></p>
 {{ llm_working(t, tn, open_jobs) }}
-{% if all_runs %}
+{% if any_run %}
 {% include "_queue_content.html" %}
 {% else %}
 {# No filter without a page: the first run brings it. #}

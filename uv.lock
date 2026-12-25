@@ -1032,6 +1032,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "google-re2" },
     { name = "httpx" },
+    { name = "httpx2" },
     { name = "jinja2" },
     { name = "openai" },
     { name = "openpyxl" },
@@ -1046,7 +1047,6 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
-    { name = "httpx2" },
     { name = "jsonschema" },
     { name = "mypy" },
     { name = "playwright" },
@@ -1070,6 +1070,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.162.0" },
     { name = "google-re2", specifier = ">=1.1.20261208" },
     { name = "httpx", specifier = ">=0.28" },
+    { name = "httpx2", specifier = ">=2.16.0" },
     { name = "jinja2", specifier = ">=3.1.6" },
     { name = "openai", specifier = ">=3.66.0" },
     { name = "openpyxl", specifier = ">=3.1.5" },
@@ -1084,7 +1085,6 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "httpx2", specifier = ">=2.16.0" },
     { name = "jsonschema", specifier = ">=4.26.0" },
     { name = "mypy" },
     { name = "playwright", specifier = ">=1.64" },

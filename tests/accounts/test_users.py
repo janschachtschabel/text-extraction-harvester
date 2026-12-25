@@ -1,6 +1,9 @@
+from datetime import timedelta
+from decimal import Decimal
 from functools import partial
 
 import pytest
+from sqlalchemy import func, select
 
 from conftest import Clock, in_parallel
 from harvester.accounts import passwords
@@ -9,12 +12,21 @@ from harvester.accounts.errors import (
     LoginFailedError,
     NameInvalidError,
     NameTakenError,
+    OwnAccountError,
+    StillActiveError,
     UserNotFoundError,
 )
 from harvester.accounts.service import AccountService
+from harvester.chat.models import Chat, ChatMessage
 from harvester.db import Database
+from harvester.llm.models import LlmUsage
+from harvester.proposals.models import Proposal
+from harvester.selection.models import Judgement
+from harvester.sources.models import Source
+from harvester.sources.service import SourceDraft, SourceService
 
 PASSWORD = "correct horse"  # noqa: S105
+SITE = "https://e.example"
 
 
 @pytest.fixture
@@ -168,3 +180,88 @@ def test_no_hashing_inside_a_write_transaction(
 
     assert calls.count("hash_password") == 4
     assert calls.count("verify_password") == 2
+
+
+# Removing
+
+
+def remove(service: AccountService, user_id: int, by: int) -> None:
+    service.set_active(user_id, False)
+    service.remove_user(user_id, by)
+
+
+def test_a_removed_user_leaves_the_work_behind(
+    service: AccountService, database: Database, admin: int, clock: Clock
+) -> None:
+    anna = service.create_user("Anna", "user")[0].id
+    sources = SourceService(database, clock)
+    source_id = sources.create(SourceDraft("website", name="S", start_url=SITE), anna)
+    now = {"created_at": clock()}
+    judged = {"source_id": source_id, "among": "all", "wish": "w", "automatic": False, **now}
+    judged |= {"created_by": anna}
+    card = {"kind": "selection", "payload": {}, "source_id": source_id, "created_by": anna, **now}
+    with database.write() as session:
+        source = session.get_one(Source, source_id)
+        source.schedule, source.schedule_at, source.schedule_by = "daily", "03:00", anna
+        source.next_update_at = clock()
+        for user_id in (anna, admin):
+            session.add(Chat(user_id=user_id, title="C", active_at=clock(), **now))
+        session.flush()
+        session.add(ChatMessage(chat_id=1, role="user", content="Hallo", at=clock()))
+        for chat_id in (1, 1, 2, None):
+            session.add(Judgement(chat_id=chat_id, **judged))
+            session.add(Proposal(chat_id=chat_id, **card))
+        session.flush()
+        session.get_one(Judgement, 1).state = "done"
+        session.get_one(Judgement, 1).finished_at = clock() - timedelta(days=1)
+        session.add(
+            LlmUsage(
+                **{"purpose": "chat", "chat_id": 1, "tokens_input": 5, "tokens_cached": 0},
+                **{"tokens_output": 2, "cost": Decimal(1), "at": clock()},
+            )
+        )
+
+    remove(service, anna, admin)
+
+    assert [one.name for one in service.list_users()] == ["Main"]
+    with database.read() as session:
+        source = session.get_one(Source, source_id)
+        assert (source.created_by, source.schedule_by, source.schedule) == (None, None, "daily")
+        assert source.next_update_at == clock()
+        assert session.scalars(select(Chat.id)).all() == [2]
+        assert session.scalars(select(ChatMessage.id)).all() == []
+        cards = session.execute(select(Proposal.chat_id, Proposal.created_by)).all()
+        assert [tuple(one) for one in cards] == [(2, None), (None, None)]
+        # Those of the chat end with it, since nobody could see what comes of them.
+        ends = session.execute(select(Judgement.state, Judgement.finished_at)).all()
+        assert [tuple(one) for one in ends] == [
+            ("done", clock() - timedelta(days=1)),
+            ("cancelled", clock()),
+            ("waiting", None),
+            ("waiting", None),
+        ]
+        assert session.scalar(select(func.sum(LlmUsage.cost))) == 1
+        assert session.connection().exec_driver_sql("PRAGMA foreign_key_check").all() == []
+
+
+def test_the_name_is_free_again(service: AccountService, admin: int) -> None:
+    anna = service.create_user("Anna", "user")[0].id
+    remove(service, anna, admin)
+    created, start = service.create_user("Anna", "user")
+    assert service.user_for(service.log_in("Anna", start, "client")) is not None
+    assert created.must_change_password
+
+
+def test_who_cannot_be_removed(service: AccountService, admin: int) -> None:
+    other = service.create_user("Anna", "admin")[0].id
+    with pytest.raises(StillActiveError):
+        service.remove_user(other, admin)
+    with pytest.raises(OwnAccountError):
+        service.remove_user(admin, admin)
+    service.set_active(other, False)
+    for by in (admin, other):
+        with pytest.raises(LastAdminError):
+            service.remove_user(admin, by)
+    with pytest.raises(UserNotFoundError):
+        service.remove_user(99, admin)
+    assert len(service.list_users()) == 2
