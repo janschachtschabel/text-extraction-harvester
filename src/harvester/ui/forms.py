@@ -4,9 +4,9 @@ Forms are parsed here and not by FastAPI, which would answer a missing field wit
 """
 
 import math
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
-from typing import Annotated, Final, Self
+from collections.abc import AsyncIterator, Iterable, Mapping
+from dataclasses import dataclass, field
+from typing import Annotated, BinaryIO, Final, Self
 from urllib.parse import parse_qsl
 
 from fastapi import Depends
@@ -14,6 +14,7 @@ from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException
 from starlette.requests import Request
 
+from harvester import disk
 from harvester.accounts import passwords
 from harvester.accounts.errors import (
     AccountError,
@@ -29,13 +30,13 @@ from harvester.accounts.errors import (
     StillActiveError,
     TooManyAttemptsError,
 )
-from harvester.sources.files import MAX_BYTES
 from harvester.ui.i18n import translate, translate_count
 from harvester.ui.session import language_of
 
 _FORM_TYPE: Final = "application/x-www-form-urlencoded"
 _UPLOAD_TYPE: Final = "multipart/form-data"
 _MAX_FIELDS: Final = 500
+_MAX_TEXT: Final = 5_000_000  # bytes of a text beside a file; unlike that it is kept in memory
 BUSY_RETRY_SECONDS: Final = 10
 
 
@@ -76,35 +77,56 @@ type SentForm = Annotated[Form, Depends(_read_form)]
 
 @dataclass(frozen=True)
 class Upload:
-    """A form with a file."""
+    """A form with a file, which lies on the disk until it is asked for."""
 
     form: Form
     name: str = ""  # of the file, as the browser says; empty without one
-    content: bytes = b""
+    file: BinaryIO | None = field(default=None, repr=False)
+
+    @property
+    def content(self) -> bytes:
+        """The file, read anew: of several uploads at once only the one whose turn it is has to be
+        in memory."""
+        if self.file is None:
+            return b""
+        self.file.seek(0)
+        return self.file.read()
 
 
-async def _read_upload(request: Request) -> Upload:
+async def _sent_upload(request: Request) -> AsyncIterator[Upload]:
     """Dependency: a form with at most one file. A route names the user before it, so that nobody
     else gets a large body read."""
     kind = request.headers.get("content-type", "").partition(";")[0].strip().lower()
     if kind != _UPLOAD_TYPE:
-        return Upload(Form())
+        yield Upload(Form())
+        return
     try:
-        async with request.form(
-            max_files=1, max_fields=_MAX_FIELDS, max_part_size=MAX_BYTES
-        ) as sent:
-            pairs = [(name, one) for name, one in sent.multi_items() if isinstance(one, str)]
-            for one in sent.values():
-                if isinstance(one, UploadFile) and one.filename:
-                    return Upload(Form.of(pairs), one.filename, await one.read())
-            return Upload(Form.of(pairs))
+        sent = await request.form(max_files=1, max_fields=_MAX_FIELDS, max_part_size=_MAX_TEXT)
     except HTTPException as error:
         if error.status_code != 400:
             raise
-        return Upload(Form())  # broken, or more than allowed
+        if "exceeded maximum size" in str(error.detail):  # a text, since a file has no such bound
+            raise HTTPException(413, "error.pasted_too_large") from None
+        yield Upload(Form())  # broken, or more than allowed
+        return
+    except OSError as error:
+        if disk.is_full_error(error):
+            raise HTTPException(507) from None
+        raise
+    try:
+        pairs = [(name, one) for name, one in sent.multi_items() if isinstance(one, str)]
+        files = [one for one in sent.values() if isinstance(one, UploadFile) and one.filename]
+        first = files[0] if files else None
+        yield Upload(
+            Form.of(pairs),
+            "" if first is None else first.filename or "",
+            None if first is None else first.file,
+        )
+    finally:
+        await sent.close()
 
 
-type SentUpload = Annotated[Upload, Depends(_read_upload)]
+type SentUpload = Annotated[Upload, Depends(_sent_upload)]
 
 
 def whole_number(text: str) -> int | None:

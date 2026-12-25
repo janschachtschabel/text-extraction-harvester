@@ -32,6 +32,7 @@ type FileProblem = Literal[
     "too_many_columns",
     "too_many_cells",
     "cell_too_long",
+    "too_nested",
     "takes_too_long",
     "unknown_format",
     "unreadable",

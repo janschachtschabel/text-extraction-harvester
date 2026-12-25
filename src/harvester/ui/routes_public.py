@@ -93,7 +93,9 @@ def setup(request: Request, form: SentForm) -> Response:
         if problem is not None:
             return _setup_page(request, form, problem)
     try:
-        token = accounts.complete_setup(form["name"].strip(), form["password"], form["code"])
+        token = accounts.complete_setup(
+            form["name"].strip(), form["password"], form["code"], client_of(request)
+        )
     except SetupClosedError:
         text = translate(language_of(request), "problem.setup_closed")
         return _login_page(request, Form(), Problem(409, text))

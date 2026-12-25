@@ -185,7 +185,7 @@ def test_remove_a_user(anna: TestClient, ben: TestClient, accounts: AccountServi
     question = anna.post(path, data={"sure": ""})  # without a script
     assert question.status_code == 200
     shown = text_of(question.text)
-    for part in ("Delete Ben?", "chats", "schedules", "cannot be undone"):
+    for part in ("Delete Ben?", "chats", "schedules", "Stable links stay", "cannot be undone"):
         assert part in shown
     assert len(accounts.list_users()) == 2
 

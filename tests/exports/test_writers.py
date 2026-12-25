@@ -298,7 +298,21 @@ def test_csv_without_the_text() -> None:
 
 @pytest.mark.parametrize(
     "text",
-    ["=1+1", "+49", "-1", "@x", "\tx", "\rx", '=HYPERLINK("https://x.example")', "= a;b\r\n"],
+    [
+        "=1+1",
+        "+49",
+        "-1",
+        "@x",
+        "\tx",
+        "\rx",
+        "\n=1",
+        "\uff1d1",
+        "\uff0b1",
+        "\uff0d1",
+        "\uff20x",
+        '=HYPERLINK("https://x.example")',
+        "= a;b\r\n",
+    ],
 )
 def test_csv_runs_no_formula(text: str) -> None:
     page = page_fields({"title": text, "keywords": [text, "b"]})

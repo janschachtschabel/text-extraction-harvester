@@ -66,7 +66,9 @@ was faster. Then delete the project together with its data (the volume), deploy 
 3. Pass it on. At the first login it is replaced by a password of the user's own.
 
 Who leaves is first deactivated there. After that you can also delete the account: the chats go with
-it, and sources, schedules and results stay.
+it, and sources, schedules and results stay. So do the
+[stable links](sources.md#stable-links-for-other-programs), which need no login: switch off those that
+this person knows, and create new ones.
 
 ### 5. What comes next
 
@@ -79,8 +81,9 @@ included. All other guides are in the [overview](index.md).
 
 ### 6. Close the port
 
-This step is optional. Once your domain works, you can close the unencrypted way in: set
-`HARVESTER_PORT` to `127.0.0.1:8090` in the `.env` and deploy again. Then only
+We recommend this step as soon as your domain works. Port 8090 is a second way in from the
+internet, without encryption, and there the harvester cannot always tell by the address who guesses
+passwords. Set `HARVESTER_PORT` to `127.0.0.1:8090` in the `.env` and deploy again. Then only
 `https://<your domain>` is left.
 
 ## Install on another server
@@ -249,6 +252,9 @@ shows their names. When all is well, delete them to save room, with the names th
 ```bash
 docker compose run --rm harvester rm /data/harvester.db.before-restore-DATE /data/secret.key.before-restore-DATE
 ```
+
+Everybody has to log in again. The users, roles, passwords and stable links are those of the day of the
+backup: check "Users" and the stable links, and switch off what has been ended since.
 
 If preview images are missing then, open "Results" at the source and press "Create preview images
 again". This is the same on a new server.

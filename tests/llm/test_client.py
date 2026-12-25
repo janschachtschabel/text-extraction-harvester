@@ -1,6 +1,7 @@
 """The client for OpenAI-compatible endpoints."""
 
 import asyncio
+import gzip
 import json
 import traceback
 from collections.abc import Iterator
@@ -272,6 +273,41 @@ def test_no_answer(llm: FakeLlm, monkeypatch: pytest.MonkeyPatch) -> None:
         assert error_of(used).kind == "timeout"
     llm.die()
     assert error_of(used).kind == "unreachable"
+
+
+def of_size(size: int) -> bytes:
+    text = json.dumps({"choices": [{"message": {"content": "x"}}]})
+    return text.replace('"x"', '"' + "x" * (size - len(text) + 1) + '"').encode()
+
+
+def test_an_answer_that_would_fill_the_memory(
+    llm: FakeLlm, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """600 MB fit into 600 kB, and the SDK takes them all."""
+    assert client_module.MAX_ANSWER_BYTES <= 4_000_000
+    monkeypatch.setattr(client_module, "MAX_ANSWER_BYTES", 10_000)
+    packed = {"content-encoding": "gzip"}
+    llm.failures = [
+        Response(of_size(10_000)),
+        Response(gzip.compress(of_size(10_000)), 200, packed),
+    ]
+    assert ask(profile(llm)).text == ask(profile(llm)).text
+    assert {one["accept-encoding"] for one in llm.headers} == {"gzip"}
+
+    for answer in (
+        Response(of_size(10_001)),
+        Response(gzip.compress(of_size(10_001)), 200, packed),
+        Response(gzip.compress(of_size(10_001)), 400, packed),  # an error is read as well
+        Response(
+            gzip.compress(gzip.compress(of_size(100))), 200, {"content-encoding": "gzip, gzip"}
+        ),
+        Response(b"{}", 200, {"content-encoding": "br"}),
+        Response(b"none", 200, packed),
+        Response(b'{"choices": [' + b"{}," * 3000 + b"{}]}"),
+    ):
+        monkeypatch.setattr(client_module, "_MAX_VALUES", 5000)
+        llm.failures = [answer]
+        assert error_of(profile(llm)).kind == "server"
 
 
 def test_a_call_can_be_broken_off(llm: FakeLlm) -> None:

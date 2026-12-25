@@ -69,7 +69,9 @@ Lösche dann das Projekt samt seinen Daten (dem Volume), stelle es neu bereit un
 3. Gib es weiter. Bei der ersten Anmeldung wird es durch ein eigenes Passwort ersetzt.
 
 Wer aufhört, wird dort zuerst deaktiviert. Danach kannst du das Konto auch löschen: Die Chats gehen
-mit, und Quellen, Zeitpläne und Ergebnisse bleiben.
+mit, und Quellen, Zeitpläne und Ergebnisse bleiben. Es bleiben auch die
+[festen Links](sources.md#feste-links-für-andere-programme), die keine Anmeldung brauchen: Schalte
+die ab, die diese Person kennt, und erstelle neue.
 
 ### 5. Wie es weitergeht
 
@@ -82,8 +84,9 @@ einer Tabelle in Excel, mitsamt dem Worker. Alle anderen Anleitungen stehen in d
 
 ### 6. Den Port schließen
 
-Dieser Schritt ist freiwillig. Sobald deine Domain funktioniert, kannst du den unverschlüsselten
-Zugang schließen: Setze `HARVESTER_PORT` in der `.env` auf `127.0.0.1:8090` und stelle noch einmal
+Wir empfehlen diesen Schritt, sobald deine Domain funktioniert. Port 8090 ist ein zweiter Zugang aus
+dem Internet, ohne Verschlüsselung, und dort kann der Harvester nicht immer an der Adresse erkennen, wer
+Passwörter ausprobiert. Setze `HARVESTER_PORT` in der `.env` auf `127.0.0.1:8090` und stelle noch einmal
 bereit. Dann bleibt nur `https://<deine Domain>`.
 
 ## Auf einem anderen Server installieren
@@ -257,6 +260,9 @@ die du gesehen hast:
 ```bash
 docker compose run --rm harvester rm /data/harvester.db.before-restore-DATE /data/secret.key.before-restore-DATE
 ```
+
+Alle müssen sich neu anmelden. Nutzer, Rollen, Passwörter und feste Links sind die vom Tag der
+Sicherung: Prüfe „Nutzer“ und die festen Links, und schalte ab, was seitdem beendet wurde.
 
 Fehlen danach Vorschaubilder, öffne bei der Quelle „Ergebnisse“ und drücke „Vorschaubilder neu
 erstellen“. Das gilt auch auf einem neuen Server.

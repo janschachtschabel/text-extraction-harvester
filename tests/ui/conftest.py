@@ -48,14 +48,18 @@ def accounts(app: FastAPI) -> AccountService:
     return service
 
 
-def browse(app: FastAPI, *, language: str = "en", token: str | None = None) -> TestClient:
-    """A browser of its own: it sends an ``Origin``, follows no redirect and keeps cookies."""
+def browse(
+    app: FastAPI, *, language: str = "en", token: str | None = None, peer: str = "testclient"
+) -> TestClient:
+    """A browser of its own: it sends an ``Origin``, follows no redirect and keeps cookies.
+    ``peer``: the address that the connection comes from."""
     client = TestClient(
         app,
         base_url=ORIGIN,
         follow_redirects=False,
         raise_server_exceptions=False,
         headers={"origin": ORIGIN, "accept-language": language},
+        client=(peer, 50000),
     )
     if token is not None:
         set_cookie(client, "harvester_session", token)

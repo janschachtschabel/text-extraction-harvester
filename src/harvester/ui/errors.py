@@ -1,6 +1,5 @@
 """Pages for errors, in the visitor's language and without any detail of the cause."""
 
-import sqlite3
 from typing import Final
 
 import structlog
@@ -13,6 +12,7 @@ from starlette.responses import Response
 from harvester import disk
 from harvester.accounts.errors import BusyError, UserNotFoundError
 from harvester.chat.errors import ChatNotFoundError
+from harvester.db import is_locked
 from harvester.exports.service import ExportNotFoundError
 from harvester.feeds.service import FeedNotFoundError
 from harvester.llm.errors import JobNotFoundError, ProfileNotFoundError
@@ -37,7 +37,6 @@ from harvester.workers.errors import WorkerNotFoundError
 
 # The statuses with a text of their own: `error.<status>.title` and `error.<status>.text`.
 _KNOWN: Final = frozenset({403, 404, 405, 409, 413, 422, 500, 503, 507})
-_LOCKED: Final = frozenset({sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED})
 
 _log = structlog.get_logger(__name__)
 
@@ -75,8 +74,7 @@ def _database_error(request: Request, error: Exception) -> Response:
     if disk.is_full_error(error):
         _log.error("disk_full", exc_info=error)
         return error_page(request, 507)
-    code = getattr(getattr(error, "orig", None), "sqlite_errorcode", 0)
-    locked = code & 0xFF in _LOCKED  # the low byte is the primary code
+    locked = is_locked(error)
     _log.error("database_error", locked=locked, exc_info=error)
     return error_page(request, 503 if locked else 500)
 

@@ -11,7 +11,6 @@ does not break an older harvester.
 import asyncio
 import math
 import re
-import zlib
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from email.utils import parsedate_to_datetime
@@ -21,12 +20,14 @@ from typing import Annotated, Any, Final, Literal, Self
 import httpx
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
+from harvester.answers import MAX_VALUES, UnusableAnswerError, has_more_values, unpacked
 from harvester.workers.errors import WorkerError, WorkerErrorKind
 
 MAX_BATCH_URLS: Final = 20
 MAX_SELECTORS: Final = 50  # with more, the worker refuses the whole batch
 MAX_URL_LENGTH: Final = 2048  # one longer address makes the worker refuse the whole batch
-MAX_ANSWER_BYTES = 100_000_000
+MAX_ANSWER_BYTES = 24_000_000  # a worker ends a part of a job at 20 MB, before its envelope
+MAX_SMALL_BYTES = 1_000_000  # of an answer that only has a few words about the worker or a job
 MAX_PICTURE_BYTES = 5_000_000
 # The wait for one piece of an answer is bounded by the timeout; this bounds the whole call, also
 # for a worker that sends its answer in drops.
@@ -469,7 +470,7 @@ class WorkerClient:
     # The routes
 
     async def info(self) -> WorkerInfo:
-        return await self._call("GET", "/v1/info", WorkerInfo)
+        return await self._call("GET", "/v1/info", WorkerInfo, small=True)
 
     async def submit(
         self, urls: Sequence[str], options: ExtractOptions, *, enforce: bool = False
@@ -477,13 +478,15 @@ class WorkerClient:
         """Hand over 1 to 20 pages and return the id of the job. The items of the job have the
         order of ``urls``. ``enforce``: see ``ExtractOptions.payload``."""
         body = options.payload(urls, enforce=enforce)
-        return (await self._call("POST", "/v1/batch", JobAccepted, body=body)).id
+        return (await self._call("POST", "/v1/batch", JobAccepted, body=body, small=True)).id
 
     async def site_structure(self, url: str, options: SiteOptions, *, enforce: bool = False) -> str:
         """Let the worker find the pages of a website, and return the id of the job. Its items
         grow while it runs."""
         body = options.payload(url, enforce=enforce)
-        return (await self._call("POST", "/v1/site-structure", JobAccepted, body=body)).id
+        return (
+            await self._call("POST", "/v1/site-structure", JobAccepted, body=body, small=True)
+        ).id
 
     async def extract(
         self, url: str, options: ExtractOptions, *, enforce: bool = False
@@ -499,7 +502,9 @@ class WorkerClient:
     ) -> ScreenshotResult:
         """Take a picture of the page; ``picture`` fetches it. See ``screenshot_payload``."""
         body = screenshot_payload(url, contract=contract, enforce=enforce)
-        return await self._send("POST", "/v1/screenshot", ScreenshotResult, body=body, slow=True)
+        return await self._send(
+            "POST", "/v1/screenshot", ScreenshotResult, body=body, slow=True, small=True
+        )
 
     async def search(self, body: dict[str, Any]) -> SearchResult:
         """Ask the search engines behind the worker; ``body`` is a ``search_payload``."""
@@ -525,7 +530,7 @@ class WorkerClient:
     async def delete_job(self, job_id: str) -> None:
         """Cancel and delete the job. One that the worker no longer has is no error."""
         try:
-            await self._call("DELETE", f"/v1/jobs/{job_id}", JobDeleted, job=True)
+            await self._call("DELETE", f"/v1/jobs/{job_id}", JobDeleted, job=True, small=True)
         except WorkerError as error:
             if error.kind != "gone":
                 raise
@@ -541,10 +546,13 @@ class WorkerClient:
         body: dict[str, Any] | None = None,
         params: dict[str, int] | None = None,
         job: bool = False,
+        small: bool = False,
     ) -> T:
         """Send one request and return the ``data`` of the answer as ``model``."""
         envelope: type[_Envelope[T]] = _Envelope[model]  # type: ignore[valid-type]
-        answer = await self._send(method, path, envelope, body=body, params=params, job=job)
+        answer = await self._send(
+            method, path, envelope, body=body, params=params, job=job, small=small
+        )
         return answer.data
 
     async def _send[T: BaseModel](
@@ -557,17 +565,30 @@ class WorkerClient:
         params: dict[str, int] | None = None,
         job: bool = False,
         slow: bool = False,
+        small: bool = False,
     ) -> T:
         """Send one request and return the whole answer as ``model``. ``job``: the path names a
-        job, so 404 means that it is gone. ``slow``: the answer may take long to begin."""
+        job, so 404 means that it is gone. ``slow``: the answer may take long to begin. ``small``:
+        it is never longer than ``MAX_SMALL_BYTES``."""
         content, status = await self._exchange(
-            method, path, body=body, params=params, job=job, slow=slow
+            *(method, path),
+            body=body,
+            params=params,
+            job=job,
+            slow=slow,
+            most=MAX_SMALL_BYTES if small else None,
         )
+
+        def parsed() -> T:
+            if has_more_values(content, MAX_VALUES):
+                raise UnusableAnswerError
+            return model.model_validate_json(content)
+
         try:
             if len(content) > _LARGE_ANSWER:
-                return await asyncio.to_thread(model.model_validate_json, content)
-            return model.model_validate_json(content)
-        except ValidationError:
+                return await asyncio.to_thread(parsed)
+            return parsed()
+        except (ValidationError, UnusableAnswerError):
             raise WorkerError("invalid_answer", status=status) from None
 
     async def _exchange(
@@ -595,7 +616,10 @@ class WorkerClient:
                     timeout=_READING_TIMEOUT if slow else _TIMEOUT,
                 ) as response,
             ):
-                content = await _read(response, most or MAX_ANSWER_BYTES)
+                encoding = response.headers.get("content-encoding")
+                content = await unpacked(response.aiter_raw(), encoding, most or MAX_ANSWER_BYTES)
+        except UnusableAnswerError:
+            raise WorkerError("invalid_answer", status=response.status_code) from None
         except httpx.InvalidURL:
             raise WorkerError("invalid_answer") from None
         except (httpx.TransportError, TimeoutError):
@@ -613,31 +637,6 @@ def _is_webp(content: bytes) -> bool:
         and content[12:16] in _PICTURE_KINDS
         and int.from_bytes(content[4:8], "little") + 8 == len(content)
     )
-
-
-async def _read(response: httpx.Response, most: int) -> bytes:
-    """The body, at most ``most`` bytes. It is unpacked here and not by httpx, which takes
-    several layers of compression and unpacks each piece whole: a small answer could fill the
-    memory before anyone sees its size."""
-    bad = WorkerError("invalid_answer", status=response.status_code)
-    encoding = response.headers.get("content-encoding", "identity").strip().lower()
-    if encoding not in ("identity", "gzip"):
-        raise bad
-    unpacker = zlib.decompressobj(31) if encoding == "gzip" else None
-    content = bytearray()
-    async for part in response.aiter_raw():
-        if unpacker is not None:
-            try:  # one byte more than allowed shows that there is more
-                part = unpacker.decompress(part, most + 1 - len(content))
-            except zlib.error:
-                raise bad from None
-        content += part
-        # Anything after the end of the compressed data would pile up in `unused_data`.
-        if len(content) > most or (unpacker is not None and unpacker.unused_data):
-            raise bad
-    if unpacker is not None and not unpacker.eof:
-        raise bad
-    return bytes(content)
 
 
 def _refusal(response: httpx.Response, content: bytes, *, job: bool) -> WorkerError:
@@ -658,6 +657,8 @@ def _refusal(response: httpx.Response, content: bytes, *, job: bool) -> WorkerEr
 
 
 def _error_code(content: bytes) -> str | None:
+    if len(content) > MAX_SMALL_BYTES:
+        return None
     try:
         return _ErrorEnvelope.model_validate_json(content).error.code
     except ValidationError:

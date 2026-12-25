@@ -6,6 +6,7 @@ A restart forgets all of them.
 
 import json
 import secrets
+import tempfile
 import threading
 import time
 from collections.abc import Sequence
@@ -18,10 +19,19 @@ from harvester import disk
 from harvester.sources.errors import FileError
 from harvester.sources.files import Table
 
+_FOLDER: Final = "uploads"
 LIFETIME: Final = 3600.0  # seconds
 _MOST: Final = 3  # of one user; the oldest one goes
 _FIRST_ROWS: Final = 5
 _LONG: Final = 100  # characters
+
+
+def receive_on_disk(data_dir: Path) -> None:
+    """Let what comes in wait on the disk of the data: ``/tmp`` of the container is memory, which
+    a few large files at once would fill."""
+    folder = data_dir / _FOLDER
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tempfile.tempdir = str(folder)
 
 
 @dataclass(frozen=True)
@@ -46,7 +56,7 @@ class Uploads:
     server, so the second one waits."""
 
     def __init__(self, data_dir: Path) -> None:
-        self._folder = data_dir / "uploads"
+        self._folder = data_dir / _FOLDER
         self._lock = threading.Lock()
         self._waiting: dict[str, WaitingList] = {}  # the oldest come first
         self._timers: dict[str, threading.Timer] = {}

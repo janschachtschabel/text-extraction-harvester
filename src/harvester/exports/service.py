@@ -55,7 +55,7 @@ LONGEST_WAIT: Final = timedelta(minutes=10)  # for metadata that are being compu
 LOOK_AGAIN: Final = 1.0  # seconds, while an order waits for them
 TRY_AGAIN: Final = 60.0  # seconds after an error outside of an export, such as a locked database
 # What was read just before a file was made may have been stored only after it: a writer waits up
-# to 15 s for its turn. So a file promises to be complete only up to so long before.
+# to a minute for its turn. So a file promises to be complete only up to so long before.
 SETTLED: Final = timedelta(minutes=2)
 _CHUNK: Final = 200  # records in one query; between two of these it looks for a stop
 _WRITERS: Final = {

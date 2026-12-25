@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 import pytest
+from sqlalchemy import select
 
 from conftest import Clock, MakeService, in_parallel
 from harvester.accounts import passwords
@@ -12,7 +13,9 @@ from harvester.accounts.errors import (
     TooManyAttemptsError,
 )
 from harvester.accounts.limits import AttemptLimiter
+from harvester.accounts.models import KnownClient
 from harvester.accounts.service import AccountService
+from harvester.db import Database
 
 PASSWORD = "correct horse"  # noqa: S105
 WRONG = "wrong horse"
@@ -98,6 +101,16 @@ def test_old_keys_are_dropped(clock: Clock) -> None:
     assert len(limiter) == 1
 
 
+def test_a_clock_that_is_set_back_locks_nobody_out(clock: Clock) -> None:
+    limiter = AttemptLimiter(clock, limit=1)
+    limiter.check("key")
+    clock.advance(hours=-24)
+
+    limiter.check("key")
+
+    assert len(limiter) == 1
+
+
 def test_the_number_of_keys_is_capped_oldest_out_first(clock: Clock) -> None:
     limiter = AttemptLimiter(clock, limit=1, max_keys=2)
     limiter.check("first")
@@ -161,17 +174,53 @@ def test_one_name_over_all_clients(service: AccountService, clock: Clock) -> Non
     fail(service, 1, client="last")
 
     with pytest.raises(TooManyAttemptsError) as caught:
-        service.log_in("Anna", PASSWORD, "right")
+        service.log_in("Anna", PASSWORD, "new")
     assert caught.value.retry_after == 3600
     fail(service, 1, name="Ben")
 
     clock.advance(minutes=60)
-    service.log_in("Anna", PASSWORD, "right")
+    service.log_in("Anna", PASSWORD, "new")
 
 
 def fail_with_invented_names(service: AccountService, times: int, client: str = "a") -> None:
     for number in range(times):
         fail(service, 1, name=f"nobody-{number}", client=client)
+
+
+def test_failures_elsewhere_do_not_lock_out_where_the_user_logs_in(
+    service: AccountService, clock: Clock, database: Database
+) -> None:
+    """Else anybody without an account could lock out the only admin, hour after hour."""
+    service.complete_setup("Anna", PASSWORD, None, "home")
+    service.create_user("Ben", "user")
+    service.log_in("Anna", PASSWORD, "office")
+    for number in range(100):
+        fail(service, 1, client=str(number))
+
+    for client in ("home", "office"):
+        service.log_in("Anna", PASSWORD, client)
+    for name, client in (("Anna", "new"), ("Anna", "1")):
+        with pytest.raises(TooManyAttemptsError):
+            service.log_in(name, PASSWORD, client)
+
+    # There, too, nobody can go on guessing.
+    fail(service, 10, client="home")
+    with pytest.raises(TooManyAttemptsError):
+        service.log_in("Anna", PASSWORD, "home")
+
+    # It holds after a restart, for 90 days after the last login, and for the last 20 addresses.
+    clock.advance(days=80)
+    service.log_in("Anna", PASSWORD, "home")
+    clock.advance(days=20)
+    service.log_in("Anna", PASSWORD, "home")
+    with database.read() as session:
+        assert session.scalars(select(KnownClient.client)).all() == ["home"]
+    for number in range(20):
+        clock.advance(minutes=1)
+        service.log_in("Anna", PASSWORD, f"train-{number}")
+    with database.read() as session:
+        known = set(session.scalars(select(KnownClient.client)))
+    assert known == {f"train-{number}" for number in range(20)}
 
 
 def test_one_client_over_all_names(service: AccountService, clock: Clock) -> None:

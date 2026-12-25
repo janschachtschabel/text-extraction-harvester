@@ -1,14 +1,18 @@
 """The list of sources, the way to a new one, its start, its settings and its end."""
 
+import os
 import re
+import tempfile
 import threading
 import tracemalloc
 from collections.abc import Callable
 from pathlib import Path
+from tempfile import SpooledTemporaryFile
 from typing import Any
 
 import pytest
 from fastapi import FastAPI
+from starlette import formparsers
 from starlette.testclient import TestClient
 
 from conftest import Clock, in_parallel
@@ -21,7 +25,7 @@ from harvester.sources.models import Source
 from harvester.sources.service import PageFilter, SourceDraft, SourceService
 from harvester.ui import uploads as uploads_module
 from harvester.ui.i18n import CATALOGUES
-from harvester.ui.uploads import Uploads
+from harvester.ui.uploads import Uploads, receive_on_disk
 from queue_tools import ready_worker
 from speed import WAIT
 from ui.conftest import ORIGIN, browse, error_at, text_of
@@ -384,6 +388,69 @@ def test_the_limits_of_an_upload(app: FastAPI, ben: TestClient, database: Databa
             assert "at most 20 MB" in text_of(answer.text)
     for path in ("/sources", "/sources/uploads", f"/sources/{source_id}/start"):
         assert ben.post(path, content=multipart(70_000), headers=KIND).status_code == 413
+
+
+def test_a_file_is_only_in_memory_while_it_is_read(
+    app: FastAPI, ben: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """30 uploads of 19 MB at once took 526 MB, although they were read one after the other."""
+    order: list[str] = []
+    uploads = app.state.uploads
+
+    class Turn:
+        def __enter__(self) -> None:
+            order.append("turn")
+
+        def __exit__(self, *_: object) -> None:
+            order.append("over")
+
+    monkeypatch.setattr(uploads, "reading", Turn())
+    read = SpooledTemporaryFile.read
+
+    def reading(self: Any, *given: int) -> Any:
+        order.append("read")
+        return read(self, *given)
+
+    monkeypatch.setattr(SpooledTemporaryFile, "read", reading)
+
+    assert ben.post("/sources/upload", files=FILE).status_code == 303
+    assert order == ["turn", "read", "over"]
+
+
+def test_what_comes_in_waits_on_the_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """``/tmp`` of the container is memory."""
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    receive_on_disk(tmp_path / "data")
+    with tempfile.SpooledTemporaryFile(max_size=1) as file:
+        file.write(b"more")
+        where = os.readlink(f"/proc/self/fd/{file.fileno()}")
+    assert where.startswith(str(tmp_path / "data" / "uploads"))
+
+
+def test_a_disk_that_is_full_while_a_file_comes_in(
+    ben: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(*_: object, **__: object) -> None:
+        raise no_space()
+
+    monkeypatch.setattr(formparsers, "SpooledTemporaryFile", full)
+
+    answer = ben.post("/sources/upload", files=FILE)
+
+    assert answer.status_code == 507
+    assert "The storage is full" in text_of(answer.text)
+
+
+def test_too_much_text_to_paste(ben: TestClient) -> None:
+    """It is in memory at once, unlike a file."""
+    nothing = {"file": ("", b"")}
+    text = "https://a.example/1\n" * 240_000
+    assert ben.post("/sources/upload", data={"text": text}, files=nothing).status_code != 413
+
+    answer = ben.post("/sources/upload", data={"text": text * 2}, files=nothing)
+
+    assert answer.status_code == 413
+    assert "Save it as a file" in text_of(answer.text)
 
 
 def test_an_upload_without_a_login_is_not_read(app: FastAPI, anna: TestClient) -> None:

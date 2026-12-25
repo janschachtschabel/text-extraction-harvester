@@ -287,7 +287,8 @@ def test_the_cost_and_the_cap(app: FastAPI, llm: FakeLlm, german: TestClient) ->
     german.post(f"/chats/{chat_id}/cap", data={"seen": "0.50"})  # pressed twice
     view = chats_of(app).get(chat_id, 1)
     assert (view.cap, view.state) == (Decimal("1.00"), "working")
-    assert german.post(f"/chats/{chat_id}/cap", data={"seen": "x"}).status_code == 303
+    for odd in ("x", "NaN", "sNaN", "Infinity"):
+        assert german.post(f"/chats/{chat_id}/cap", data={"seen": odd}).status_code == 303
 
 
 def test_the_own_chats_are_listed_and_removed(

@@ -14,7 +14,7 @@ from sqlalchemy import func, select, update
 
 from conftest import Clock
 from fakes.llm import FakeLlm, Reply, called, failure
-from full_disk import no_space_in_the_database
+from full_disk import locked, no_space_in_the_database
 from harvester.chat.models import Chat
 from harvester.db import Database
 from harvester.llm import caller as module
@@ -471,10 +471,11 @@ def test_nothing_is_asked_without_room_for_the_answer(setting: Setting, llm: Fak
     assert (len(llm.bodies), len(setting.rows())) == (1, 1)
 
 
-def test_what_is_paid_is_booked_as_soon_as_there_is_room(
-    setting: Setting, llm: FakeLlm, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("error", [no_space_in_the_database(), locked()])
+def test_what_is_paid_is_booked_as_soon_as_that_is_possible(
+    setting: Setting, llm: FakeLlm, monkeypatch: pytest.MonkeyPatch, error: Exception
 ) -> None:
-    book, errors = Caller._book, [no_space_in_the_database(), no_space_in_the_database()]
+    book, errors = Caller._book, [error, error]
 
     def full(self: Caller, *given: Any) -> None:
         if errors:

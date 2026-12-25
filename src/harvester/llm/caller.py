@@ -32,7 +32,7 @@ from sqlalchemy.orm import Session
 
 from harvester import disk
 from harvester.chat.models import Chat
-from harvester.db import Database
+from harvester.db import Database, is_locked
 from harvester.llm.client import (
     ChatMessage,
     Completion,
@@ -60,7 +60,7 @@ _AGAIN_AFTER: Final = 2.0  # seconds, once, after an error of the endpoint
 _PASSES: Final = frozenset({"server", "timeout", "unreachable"})
 _RESTS: Final = 2  # after a 429
 _LONGEST_REST: Final = 20.0  # seconds
-_ROOM_AGAIN: Final = 10.0  # while the disk is full
+_ROOM_AGAIN: Final = 10.0  # while the disk is full or the database locked
 _FIRST_REST: Final = 5.0  # without a time from the endpoint; it doubles
 
 _log = structlog.get_logger(__name__)
@@ -312,13 +312,13 @@ class Caller:
             self._open.append(call)
 
     async def _book_surely(self, call: _Call, usage: Usage, price: Decimal | None) -> None:
-        """As soon as there is room, for it is paid."""
+        """As soon as there is room and nobody else holds the database, for it is paid."""
         while True:
             try:
                 await asyncio.to_thread(self._book, call, usage, price)
                 return
             except SQLAlchemyError as error:
-                if not disk.is_full_error(error):
+                if not (disk.is_full_error(error) or is_locked(error)):
                     raise
                 _log.warning("llm_usage_waits", again_in_seconds=_ROOM_AGAIN)
             await self._sleep(_ROOM_AGAIN)

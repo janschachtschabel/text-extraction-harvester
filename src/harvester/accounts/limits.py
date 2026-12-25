@@ -48,7 +48,8 @@ class AttemptLimiter:
             now = self._now()
             self._drop_old(now)
             attempts = self._attempts.setdefault(key, deque())
-            while attempts and attempts[0] <= now - self._window:
+            # The second: from before the clock was set back.
+            while attempts and (attempts[0] <= now - self._window or attempts[0] > now):
                 attempts.popleft()
             if len(attempts) >= self._limit:
                 wait = attempts[0] + self._window - now
@@ -83,6 +84,6 @@ class AttemptLimiter:
     def _drop_old(self, now: datetime) -> None:
         while self._attempts:
             key, attempts = next(iter(self._attempts.items()))
-            if attempts[-1] > now - self._window:
+            if now - self._window < attempts[-1] <= now:
                 return
             del self._attempts[key]

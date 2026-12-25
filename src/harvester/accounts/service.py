@@ -34,7 +34,7 @@ from harvester.accounts.errors import (
     UserNotFoundError,
 )
 from harvester.accounts.limits import AttemptLimiter
-from harvester.accounts.models import LoginSession, User
+from harvester.accounts.models import KnownClient, LoginSession, User
 from harvester.chat.models import Chat
 from harvester.db import Database
 from harvester.selection.models import Judgement
@@ -48,6 +48,8 @@ type SetupState = Literal["open", "expired", "closed"]
 
 _NAME = re.compile(r"[A-Za-z0-9ÄÖÜäöüß][A-Za-z0-9ÄÖÜäöüß._@-]{0,63}")
 _SETUP_KEY = "setup"
+_KNOWN_FOR = timedelta(days=90)  # after the last login from there
+_MOST_KNOWN = 20  # addresses of one user; the newest stay
 
 _log = structlog.get_logger(__name__)
 
@@ -172,9 +174,11 @@ class AccountService:
             return "closed"
         return "open" if self._now() < self._setup_ends_at else "expired"
 
-    def complete_setup(self, name: str, password: str, code: str | None) -> str:
+    def complete_setup(
+        self, name: str, password: str, code: str | None, client: str | None = None
+    ) -> str:
         """Create the main admin, log in and return the session token. Any refusal but
-        ``SetupClosedError`` leaves the setup open."""
+        ``SetupClosedError`` leaves the setup open. ``client``: as in `log_in`."""
         if self.setup_state() != "open":
             raise SetupClosedError
         self._check_setup_code(code)
@@ -195,6 +199,8 @@ class AccountService:
             session.flush()
             token = self._start_session(session, user)
             user.last_login_at = self._now()
+            if client is not None:
+                self._remember_client(session, user, client)
         _log.info("setup_completed", user_id=user.id)
         return token
 
@@ -216,18 +222,19 @@ class AccountService:
 
     def log_in(self, name: str, password: str, client: str) -> str:
         """Start a session and return its token. ``client`` is the address of the visitor, for
-        the limit on failed logins."""
+        the limit on failed logins. Those from elsewhere do not count for an address from which
+        this user has logged in lately: else anybody could lock out everybody by name."""
         try:
             key = _name_key(name)
         except NameInvalidError:
             key = ""  # nobody's name; it takes the same way as an unknown one
         with self._counted_attempt(key, client):
             while True:
-                token = self._try_log_in(key, password)
+                token = self._try_log_in(key, password, client)
                 if token is not None:
                     return token
 
-    def _try_log_in(self, key: str, password: str) -> str | None:
+    def _try_log_in(self, key: str, password: str, client: str) -> str | None:
         """The token, or None when the stored hash was replaced during the verification: then
         the password has to be verified against the new one."""
         with self._database.read() as session:
@@ -248,7 +255,35 @@ class AccountService:
             if renewed is not None:
                 current.password_hash = renewed
             current.last_login_at = self._now()
+            self._remember_client(session, current, client)
             return self._start_session(session, current)
+
+    def _remember_client(self, session: Session, user: User, client: str) -> None:
+        now = self._now()
+        known = session.get(KnownClient, (user.id, client))
+        if known is None:
+            session.add(KnownClient(user_id=user.id, client=client, last_login_at=now))
+        else:
+            known.last_login_at = now
+        session.flush()
+        session.execute(delete(KnownClient).where(KnownClient.last_login_at <= now - _KNOWN_FOR))
+        mine = select(KnownClient).where(KnownClient.user_id == user.id)
+        newest = mine.order_by(KnownClient.last_login_at.desc(), KnownClient.client)
+        for old in session.scalars(newest.offset(_MOST_KNOWN)).all():
+            session.delete(old)
+
+    def _knows(self, key: str, client: str) -> bool:
+        query = (
+            select(KnownClient.client)
+            .join(User, User.id == KnownClient.user_id)
+            .where(
+                User.name_key == key,
+                KnownClient.client == client,
+                KnownClient.last_login_at > self._now() - _KNOWN_FOR,
+            )
+        )
+        with self._database.read() as session:
+            return session.scalar(query) is not None
 
     @contextmanager
     def _counted_attempt(self, key: str, client: str) -> Iterator[None]:
@@ -260,12 +295,14 @@ class AccountService:
             for limiter, limited, moment in counted:
                 limiter.release(limited, moment)
 
+        limits: list[tuple[AttemptLimiter, Hashable]] = [
+            (self._pair_attempts, pair),
+            (self._client_attempts, client),
+        ]
+        if not self._knows(key, client):
+            limits.append((self._name_attempts, key))
         try:
-            for limiter, limited in (
-                (self._pair_attempts, pair),
-                (self._client_attempts, client),
-                (self._name_attempts, key),
-            ):
+            for limiter, limited in limits:
                 counted.append((limiter, limited, limiter.check(limited)))
         except TooManyAttemptsError:
             take_back()
@@ -279,7 +316,7 @@ class AccountService:
             take_back()
             raise
         take_back()
-        # Only here: the other two also count failures with other names or from other clients.
+        # Only here: the others also count failures with other names or from other clients.
         self._pair_attempts.reset(pair)
 
     def _start_session(self, session: Session, user: User) -> str:

@@ -22,7 +22,8 @@ from harvester.metadata.engine import Value
 from harvester.records.service import PAGE_FIELDS, PageFields
 
 _BETWEEN: Final = " | "  # the entries of a list in one cell
-_FORMULA: Final = ("=", "+", "-", "@", "\t", "\r")  # a spreadsheet may run such a cell
+# A spreadsheet may run such a cell. Some take the full-width signs for the usual ones.
+_FORMULA: Final = tuple("=+-@\t\r\uff1d\uff0b\uff0d\uff20")
 # JSON allows them within a text, but some programs end a line there.
 _LINE_ENDS: Final = {"\x85": "\\u0085", "\u2028": "\\u2028", "\u2029": "\\u2029"}
 _MAX_SLUG: Final = 60
@@ -231,7 +232,9 @@ def _cell(value: Any) -> str | int | float | None:
         return "true" if value else "false"
     if isinstance(value, list):
         value = _BETWEEN.join(map(str, value))
-    return f"'{value}" if isinstance(value, str) and value.startswith(_FORMULA) else value
+    return (
+        f"'{value}" if isinstance(value, str) and value.lstrip("\n").startswith(_FORMULA) else value
+    )
 
 
 def write_zip(

@@ -26,10 +26,12 @@ MAX_STRINGS_BYTES: Final = 100_000_000  # of the texts that the cells share
 MAX_PART_BYTES: Final = 10_000_000  # of the styles and the lists of parts
 MAX_CELLS: Final = 2_000_000  # with a value, and as many shared texts
 MAX_TEXT: Final = 50_000_000  # characters of all cells: one shared text can fill many
+MAX_PIECE: Final = 5_000_000  # bytes without an end, such as one attribute; the parser keeps them
 MAX_SECONDS: Final = 30  # a file with 1,000,000 cells takes some seconds
 _READ: Final = 65_536
 _MAX_DEPTH: Final = 100  # of elements within others; the parts that count have less than 10
 _MAX_FORMAT: Final = 255  # characters of a number format, as in Excel
+_LONGEST_TEXT: Final = 1_000_000  # characters that are kept of one; a cell of Excel has 32,767
 _ESCAPE: Final = re.compile(r"_x(00[0-9A-Fa-f]{2})_")  # how a control character is written
 
 # The name of an element without its namespace; its attributes at the start, its text at the end.
@@ -41,23 +43,30 @@ class _Events:
 
     def __init__(self) -> None:
         self.new: list[_Event] = []
+        self.is_moving = False  # whether the parser has said anything since that was unset
         self._text: list[str] = []
+        self._length = 0
         self._depth = 0
 
     def start(self, tag: str, attributes: Mapping[str, str]) -> None:
+        self.is_moving = True
         self._depth += 1
         if self._depth > _MAX_DEPTH:  # the parser remembers every open element
             raise FileError("unreadable")
-        self._text = []
+        self._text, self._length = [], 0
         self.new.append((tag.rpartition("}")[2], attributes, ""))
 
     def end(self, tag: str) -> None:
+        self.is_moving = True
         self._depth -= 1
         self.new.append((tag.rpartition("}")[2], None, "".join(self._text)))
-        self._text = []
+        self._text, self._length = [], 0
 
     def data(self, text: str) -> None:
-        self._text.append(text)
+        self.is_moving = True
+        if self._length < _LONGEST_TEXT:  # what is left is still too long for a cell
+            self._text.append(text)
+            self._length += len(text)
 
     def close(self) -> None:
         """Nothing is left to do."""
@@ -119,11 +128,16 @@ class Workbook:
             raise FileError("too_large")
         events = _Events()
         parser = XMLParser(target=events)
+        still = 0  # bytes since the parser has said something
         with self._archive.open(path) as part:
             while data := part.read(_READ):
                 if time.monotonic() > self._until:
                     raise FileError("takes_too_long")
+                events.is_moving = False
                 parser.feed(data)
+                still = 0 if events.is_moving else still + len(data)
+                if still > MAX_PIECE:
+                    raise FileError("unreadable")
                 yield from events.new
                 events.new.clear()
         parser.close()
