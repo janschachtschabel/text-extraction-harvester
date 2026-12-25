@@ -18,8 +18,8 @@ from harvester.ui.forms import Problem
 from harvester.ui.i18n import CATALOGUES
 from harvester.ui.job_rows import JobTable, job_table, jobs_service
 from harvester.ui.routes_workers import queue_of, workers_of
-from harvester.ui.session import language_of, see_other, visitor
-from harvester.ui.templating import has_chat, render
+from harvester.ui.session import language_of, see_other
+from harvester.ui.templating import render
 from harvester.ui.update_report import report_of
 from harvester.updates.service import OPEN, UpdateService
 from harvester.workers.service import WorkerView
@@ -36,9 +36,10 @@ type Stage = Literal[
     "ready",  # ticked pages wait to be read for the first time
     "read",
 ]
-type Tab = Literal["pages", "chat", "metadata", "results", "runs", "statistics", "settings"]
+type Tab = Literal["pages", "metadata", "results", "runs", "statistics", "settings"]
 TABS: Final[tuple[Tab, ...]] = (
-    *("pages", "chat", "metadata", "results", "runs", "statistics", "settings"),
+    *("pages", "metadata", "results"),
+    *("runs", "statistics", "settings"),
 )
 OPEN_DISCOVERY: Final = ("waiting", "running")
 
@@ -154,18 +155,13 @@ def _search_news(view: DiscoveryView | None, source: SourceView) -> SearchNews |
     )
 
 
-def _has_chat(request: Request) -> bool:
-    user = visitor(request)
-    return user is not None and has_chat(request, user)
-
-
 def _head_jobs(request: Request, source_id: int, tab: Tab) -> JobTable:
     """What runs for the source, with its buttons. One tab has them all below the head, and on some
     the judgement has a place of its own."""
     found: Sequence[Job] = ()
     if tab != "runs":
         found = jobs_service(request).list(source_id=source_id, is_open=True).items
-    if tab in ("pages", "chat"):
+    if tab == "pages":
         found = [one for one in found if one.kind != "choosing"]
     path = f"/sources/{source_id}" + ("" if tab == "pages" else f"/{tab}")
     return job_table(request, found, path, with_source=False, prefix="head")
@@ -195,7 +191,7 @@ def head_values(request: Request, source_id: int, tab: Tab) -> dict[str, Any]:
         "last_update": report_of(language_of(request), over) if over else None,
         "tab": tab,
         "head_jobs": _head_jobs(request, source_id, tab),
-        "tabs": [one for one in TABS if one != "chat" or _has_chat(request)],
+        "tabs": TABS,
     }
 
 

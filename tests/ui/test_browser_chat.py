@@ -118,7 +118,7 @@ def test_somebody_writes_while_an_answer_comes(
         expect(field).to_have_value("Und noch etwas")
         held.free.set()
         expect(page.locator(".message").last).to_have_text("Zwei.")
-        expect(page.locator("#live-status")).to_have_text("Antwort: Zwei.")
+        expect(page.locator("#chat-status")).to_have_text("Antwort: Zwei.")
         expect(field).to_have_value("Und noch etwas")
         expect(field).to_be_focused()
         expect(page.locator("#chat-stop")).to_have_count(0)
@@ -143,13 +143,13 @@ def test_two_tabs_show_the_same(
         for page in (one, two):
             page.goto(f"{origin}/chats/{chat_id}")
         one.bring_to_front()
-        one.click(f"#proposal-{card}-confirm")
+        one.click(f"#chat-proposal-{card}-confirm")
         # The chat goes on by itself, and nothing is there twice.
         expect(one.locator(".message").last).to_have_text("Das Set ist angelegt.")
         two.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
         expect(two.locator(".message").last).to_have_text("Das Set ist angelegt.")
         for page in (one, two):
-            expect(page.locator(f"#proposal-{card}-result")).to_be_visible()
+            expect(page.locator(f"#chat-proposal-{card}-result")).to_be_visible()
             ids = page.eval_on_selector_all(".message", "all => all.map(one => one.id)")
             assert len(ids) == len(set(ids)) == 4
         two.close()
@@ -206,10 +206,10 @@ def test_from_a_sentence_to_the_ticks_beside_the_chat(
         expect(page.locator("#chat-text")).to_be_visible()
         look(page, "chat-source-1-new")
         page.click(f"text={text('chat_first.articles')}")
-        expect(page).to_have_url(re.compile(r"/chat\?chat=1#chat-end"))
+        expect(page).to_have_url(re.compile(r"/chats/1#chat-end"))
         look(page, "chat-source-2-works")
         with chatting(app):
-            expect(page.locator(".message-card .proposal-tree")).to_be_visible(timeout=20_000)
+            expect(page.locator("main .proposal-tree")).to_be_visible(timeout=20_000)
             expect(page.locator(".message").last).to_contain_text("Der Vorschlag ist da")
             # A correction stays, whatever comes in the meantime.
             leaf = page.locator(".proposal-tree .node:not(:has(.node))", has_text="ags")
@@ -225,7 +225,7 @@ def test_from_a_sentence_to_the_ticks_beside_the_chat(
             tree = page.locator("#tree-rows [aria-checked=true]")
             expect(tree).to_have_count(0)
             url = page.url
-            page.locator(".proposal-end button").first.click()
+            page.locator(".message-card .proposal-end button").first.click()
             # The tree and the numbers beside it change without loading the page.
             expect(selected).not_to_have_text("0")
             expect(tree.first).to_be_visible()
@@ -253,14 +253,15 @@ def test_an_open_card_is_corrected_while_the_next_answer_comes(
         page.fill("#chat-text", "Wie lange dauert das?")
         page.locator("#chat-text").press("Enter")
         expect(page.locator("#chat-stop")).to_be_visible()
-        page.check(f"#check-fit-{card}")  # which nothing stores before the click
+        page.check(f"#proposal-{card}-fit")  # which nothing stores before the click
+        expect(page.locator(f"#chat-proposal-{card}-fit")).to_be_checked()
         tick = page.locator(f"#line-{card}-2-tick")
         tick.click()
         expect(tick).to_have_attribute("aria-checked", "false")
         held.free.set()
         expect(page.locator(".message").last).to_have_text("Das dauert nicht lange.")
         expect(tick).to_have_attribute("aria-checked", "false")
-        expect(page.locator(f"#check-fit-{card}")).to_be_checked()
+        expect(page.locator(f"#proposal-{card}-fit")).to_be_checked()
 
 
 def is_above_the_field(page: Page) -> bool:
@@ -292,7 +293,7 @@ def test_what_comes_of_a_card_further_up_is_in_sight(
         assert is_above_the_field(page)
 
 
-@pytest.mark.parametrize("width", [1440, 390])
+@pytest.mark.parametrize("width", [1010, 390])
 def test_where_a_chat_begins(
     chromium: Browser, app: FastAPI, site: tuple[str, int], width: int
 ) -> None:
@@ -304,14 +305,14 @@ def test_where_a_chat_begins(
     with browsing(chromium, "de", width) as page:
         enter(page, app, origin)
         page.goto(f"{origin}/chats/{chat_id}")
-        expect(page.locator(f"#proposal-{card}-title")).to_be_in_viewport()
+        expect(page.locator(f"#chat-proposal-{card}-title")).to_be_in_viewport()
         expect(page.locator(".message").last).not_to_be_in_viewport()
         add_message(app, chat_id, "user", "Und die Termine?")
         add_message(app, chat_id, "assistant", "Die sind dabei.")
         page.goto(f"{origin}/chats/{chat_id}")
         expect(page.locator(".message").last).to_be_in_viewport()
         assert is_above_the_field(page)
-        expect(page.locator(f"#proposal-{card}-title")).not_to_be_in_viewport()
+        expect(page.locator(f"#chat-proposal-{card}-title")).not_to_be_in_viewport()
 
 
 # How it looks
@@ -351,12 +352,14 @@ def test_a_long_chat(
     add_message(app, chat_id, "assistant", "Hier ist der Vorschlag.")
     with browsing(chromium, language, width) as page:
         enter(page, app, origin)
-        for path, name in ((f"/sources/{source_id}/chat", "beside"), (f"/chats/{chat_id}", "chat")):
-            page.goto(origin + path)
+        settings = f"/sources/{source_id}/settings"
+        for path, name in ((settings, "beside"), (f"/chats/{chat_id}", "chat")):
+            page.goto(f"{origin}/chats/{chat_id}")
+            if name == "beside" and width >= 1200:  # else the chat is a page of its own
+                page.goto(origin + path)
             expect(page.locator(".message")).to_have_count(30)
             expect(page.locator(".message-card .proposal-heading")).to_be_in_viewport()
             expect(page.locator("#chat-text")).to_be_in_viewport()
-            expect(page.locator("#tree")).to_be_visible(visible=name == "beside" and width > 1000)
             look(page, f"chat-long-{name}")
             first = page.locator(".message").first.get_attribute("id")
             page.locator("#chat-older-link").click()
@@ -384,22 +387,24 @@ def test_a_card_switches_how_much_of_the_website(
         set_chat(app, chat_id, state="idle")
         page.goto(f"{site[0]}/chats/{chat_id}")
         look(page, "extent-whole")
-        page.click(f"#proposal-{card}-topic-summary")
+        page.click(f"#chat-proposal-{card}-topic-summary")
         look(page, "extent-asks")
-        page.fill(f"#proposal-{card}-topic-field", "Vulkane, Erdbeben")
+        page.fill(f"#chat-proposal-{card}-topic-field", "Vulkane, Erdbeben")
         page.keyboard.press("Enter")
-        chosen = page.locator(f"#proposal-{card}-topic")
+        chosen = page.locator(f"#chat-proposal-{card}-topic")
         expect(chosen).to_have_attribute("aria-pressed", "true")
-        expect(page.locator(f"#proposal-{card}")).to_contain_text(text("change.words"))
+        expect(page.locator(f"#chat-proposal-{card}")).to_contain_text(text("change.words"))
         look(page, "extent-topic")
-        page.click(f"#proposal-{card}-area-summary")
-        page.fill(f"#proposal-{card}-area-field", "www.neu.example/geografie")
-        page.click(f"#proposal-{card}-area-submit")
-        expect(page.locator(f"#proposal-{card}-area")).to_have_attribute("aria-pressed", "true")
-        expect(page.locator(f"#proposal-{card}")).to_contain_text("www.neu.example/geografie/")
+        page.click(f"#chat-proposal-{card}-area-summary")
+        page.fill(f"#chat-proposal-{card}-area-field", "www.neu.example/geografie")
+        page.click(f"#chat-proposal-{card}-area-submit")
+        expect(page.locator(f"#chat-proposal-{card}-area")).to_have_attribute(
+            "aria-pressed", "true"
+        )
+        expect(page.locator(f"#chat-proposal-{card}")).to_contain_text("www.neu.example/geografie/")
         look(page, "extent-area")
-        page.click(f"#proposal-{card}-confirm")
-        expect(page.locator(f"#proposal-{card}-result")).to_be_visible()
+        page.click(f"#chat-proposal-{card}-confirm")
+        expect(page.locator(f"#chat-proposal-{card}-result")).to_be_visible()
     assert app.state.sources.get(site[1] + 1).scope == "path"
 
 
@@ -414,6 +419,8 @@ def test_nobody_has_to_leave_the_chat(
     width: int,
 ) -> None:
     """What runs is stopped, a set is changed and a file is loaded down on the same page."""
+    # The next card is confirmed while the page beside the chat is still being brought up to date.
+    overtaken = "htmx:(afterRequest|sendAbort)"
     origin, source_id = site
     state, text = app.state, text_in(language)
     sources_of(app).decide_node(source_id, "school.example/", "", True)
@@ -448,27 +455,28 @@ def test_nobody_has_to_leave_the_chat(
     file = add_card(app, chat_id, "file", {"format": "csv"}, source_id=source_id)
     state.exports.start()
     try:
-        with browsing(chromium, language, width) as page:
+        with browsing(chromium, language, width, expected=overtaken) as page:
             enter(page, app, origin)
             page.goto(f"{origin}/chats/{chat_id}")
-            line = page.locator(f"#job-reading-{run_id}")
+            line = page.locator(f"#chat-reading-{run_id}")
             expect(line).to_contain_text(text("chat_job.done", done="60", total="168"))
             line.scroll_into_view_if_needed()
             look(page, "chat-does-1")
-            page.locator(f"#proposal-{stop}").scroll_into_view_if_needed()
+            page.locator(f"#chat-proposal-{stop}").scroll_into_view_if_needed()
             look(page, "chat-does-2")
-            page.click(f"#job-reading-{run_id}-stop")
+            page.click(f"#chat-reading-{run_id}-stop")
+            page.click("#confirm-yes")
             expect(line).to_have_count(0)
             for card in (stop, change, copy):
-                page.click(f"#proposal-{card}-confirm")
-                expect(page.locator(f"#proposal-{card} .pill-good")).to_be_visible()
-            page.click(f"#proposal-{file}-confirm")
-            expect(page.locator(f"#proposal-{file}-get")).to_be_visible(timeout=20_000)
+                page.click(f"#chat-proposal-{card}-confirm")
+                expect(page.locator(f"#chat-proposal-{card} .pill-good")).to_be_visible()
+            page.click(f"#chat-proposal-{file}-confirm")
+            expect(page.locator(f"#chat-proposal-{file}-get")).to_be_visible(timeout=20_000)
             with page.expect_download() as download:
-                page.click(f"#proposal-{file}-get")
+                page.click(f"#chat-proposal-{file}-get")
             assert download.value.suggested_filename.endswith(".csv")
             assert page.url == f"{origin}/chats/{chat_id}"
-            page.locator(f"#proposal-{file}").scroll_into_view_if_needed()
+            page.locator(f"#chat-proposal-{file}").scroll_into_view_if_needed()
             look(page, "chat-does-3")
     finally:
         state.exports.stop()

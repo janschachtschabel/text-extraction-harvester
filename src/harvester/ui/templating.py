@@ -8,7 +8,8 @@ Every template gets ``t`` and ``tn`` (texts), ``when`` (a moment), ``num``, ``si
 can be shown), ``is_picture`` (whether a text is the address of a screenshot here), ``lang``,
 ``user`` (None before the login), ``version`` (of this service),
 ``guide`` (the address of a page of the user guide),
-``navigation`` (a function, since only whole pages need it),
+``navigation``, ``open_chat`` (the chat beside the page, or None) and ``has_chat`` (functions, since
+only whole pages need them),
 ``here`` (the page to come back to), ``job_over`` (whether a button for a job came too late, see
 routes_jobs.py) and ``problem`` (what is wrong with the form that was sent, or None). A page
 may set ``return_to`` when ``here`` is not enough, since it lacks the query.
@@ -39,6 +40,7 @@ from harvester.llm.caller import Caller
 from harvester.previews.paths import is_path
 from harvester.sources.search import MOST_ASKED, SearchOrder
 from harvester.sources.tree import host_name
+from harvester.ui.chat_column import open_chat, settle
 from harvester.ui.forms import Problem
 from harvester.ui.i18n import CATALOGUES, LANGUAGES, format_number, translate, translate_count
 from harvester.ui.session import language_of, page_path, settings_of, visitor
@@ -387,10 +389,12 @@ def render(
         "version": build(),
         "user": user,
         "navigation": partial(_navigation, request, user),
+        "open_chat": partial(open_chat, request),
+        "has_chat": lambda: user is not None and has_chat(request, user),
         "here": page_path(request),
         "job_over": request.query_params.get("note") == "job_over",
         "problem": problem,
         **context,
     }
     content = _ENVIRONMENT.get_template(template).render(values)
-    return HTMLResponse(content, status_code, headers)
+    return settle(request, HTMLResponse(content, status_code, headers))

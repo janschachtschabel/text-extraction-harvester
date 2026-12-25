@@ -244,7 +244,7 @@ def test_a_click_by_htmx_has_the_page_load_its_parts_again(
     queue.create_run("R", urls(2), OPTIONS)
     page = ben.get("/jobs").text
     assert 'hx-post="/jobs/reading/1/pause"' in page
-    assert 'hx-post="/jobs/reading/1/stop"' not in page  # it asks first
+    assert 'hx-post="/jobs/reading/1/stop" hx-trigger="confirmed"' in page  # it asks first
     answer = ben.post("/jobs/reading/1/pause", headers=HTMX)
     assert (answer.status_code, answer.headers["hx-trigger"]) == (204, "jobs-changed")
     assert "jobs-changed from:body" in page

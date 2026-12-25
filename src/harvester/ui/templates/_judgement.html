@@ -45,9 +45,9 @@
   </div>
 </section>
 {% elif suggestion.card %}
-<section class="card suggestion" id="suggestion" aria-labelledby="proposal-{{ suggestion.card.view.id }}-title" data-finished="{{ t('suggest.is_there') }}">
+<section class="card suggestion" id="suggestion" aria-labelledby="{{ suggestion.card.id }}-title" data-finished="{{ t('suggest.is_there') }}">
   <p class="eyebrow">{{ t("suggest.title") }}</p>
-  <div class="live" id="proposal-{{ suggestion.card.view.id }}" tabindex="-1" data-live hx-target="this" hx-swap="innerHTML" hx-include="unset" hx-sync="unset">
+  <div class="live" id="{{ suggestion.card.id }}" tabindex="-1" data-live hx-target="this" hx-swap="innerHTML" hx-include="unset" hx-sync="unset">
   {% with card = suggestion.card %}{% include "_proposal.html" %}{% endwith %}
   </div>
   {% if suggestion.can_ask %}

@@ -21,6 +21,7 @@ from harvester.metadata.definition import Label
 from harvester.records.models import Record, RecordText
 from harvester.sources.models import Source
 from harvester.sources.service import FoundPage
+from harvester.ui.chat_column import CHAT_COOKIE
 from ui.chatting import SET_CARD, add_card, add_message, chats_of, set_chat
 from ui.queue_data import fill
 from ui.source_data import (
@@ -159,7 +160,7 @@ _EDGES: Final = """() => {
     const box = one.getBoundingClientRect(), style = getComputedStyle(one);
     return [box.left + parseFloat(style.paddingLeft), box.right - parseFloat(style.paddingRight)];
   };
-  return ["main", ".masthead-inner", ".footer"].map(one => of(document.querySelector(one)));
+  return [".workspace", ".masthead-inner", ".footer"].map(one => of(document.querySelector(one)));
 }"""
 # How much of the content's width is taken by what stands in it, from 0 to 1.
 _FILLED: Final = """() => {
@@ -197,6 +198,7 @@ def test_every_page_fills_the_same_frame(
         resize(page, width, height)
         enter(page, app, origin)
         for name, path in paths.items():
+            page.context.clear_cookies(name=CHAT_COOKIE)  # test_browser_column.py has them with it
             page.goto(origin + path)
             edges = page.evaluate(_EDGES)
             if edges[0] != edges[1] or edges[0] != edges[2]:
@@ -244,8 +246,10 @@ def test_every_page_at_other_sizes(
         resize(page, *size)
         enter(page, app, origin)
         for name, path in paths.items():
+            page.context.clear_cookies(name=CHAT_COOKIE)  # test_browser_column.py has them with it
             page.goto(origin + path)
-            assert page.evaluate(_FILLED) > 0.98, name
+            if not (name in ("chat", "source-chat") and size[0] < 1200):  # there the chat is alone
+                assert page.evaluate(_FILLED) > 0.98, name
             look(page, f"frame-{name}")
 
 
@@ -264,17 +268,19 @@ def test_a_title_of_a_user_takes_one_line(
     for width in (1920, 390):
         with browsing(chromium, "de", width) as page:
             enter(page, app, origin)
-            for path in (f"/chats/{chat_id}", paths["source"], paths["record"]):
+            places = {paths["source"]: "h1", paths["record"]: "h1"}
+            places[f"/chats/{chat_id}"] = "#chat-title"
+            for path, title in places.items():
                 page.goto(origin + path)
-                heading = page.locator("h1").bounding_box()
+                heading = page.locator(title).bounding_box()
                 assert heading
                 assert heading["height"] <= 40, path
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), path
                 if "/chats/" not in path:
                     cut = "one => one.scrollWidth > one.clientWidth"
-                    assert page.locator("h1").evaluate(cut), path
+                    assert page.locator(title).evaluate(cut), path
             page.goto(f"{origin}/chats/{chat_id}")
-            expect(page.locator("h1")).to_have_text(re.compile("^Bitte suche .*…$"))
+            expect(page.locator("#chat-title")).to_have_text(re.compile("^Bitte suche .*…$"))
             expect(page.locator(".message-user p").first).to_have_text(first.strip())
 
 
@@ -300,6 +306,7 @@ def test_the_pages_have_room_for_a_column_beside_them(
         resize(page, 1440, 900)
         enter(page, app, origin)
         for name, path in paths.items():
+            page.context.clear_cookies(name=CHAT_COOKIE)  # test_browser_column.py has them with it
             page.goto(origin + path)
             page.locator("main").evaluate(
                 "(one, width) => { one.style.width = `${width}px`; }", width

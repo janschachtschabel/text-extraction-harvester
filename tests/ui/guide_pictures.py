@@ -35,6 +35,7 @@ from harvester.records.models import Record, RecordText
 from harvester.secrets import SecretBox
 from harvester.settings import Settings
 from harvester.sources.service import FoundPage, SourceDraft, SourceMetadata
+from harvester.ui.chat_column import CHAT_COOKIE
 from harvester.workers.service import CheckResult
 from queue_tools import OPTIONS
 from ui.chatting import add_card, add_message, chats_of, set_chat
@@ -350,9 +351,10 @@ def take_all(browser: Browser, language: Language, data_dir: Path) -> None:
         camera.take("ai", "/llm", "#llm-1")
         chat_id = add_chat(app, source_id, words)
         camera.page.set_viewport_size({"width": WIDTH, "height": 1180})  # the chat fills it
-        camera.take("chat", f"/chats/{chat_id}", "main h1", ".message-card")
+        camera.take("chat", f"/chats/{chat_id}", "#chat-column")
         camera.page.set_viewport_size({"width": WIDTH, "height": 900})
         add_others(app, clock, words)
+        context.clear_cookies(name=CHAT_COOKIE)  # else the chat is beside this page, too
         camera.take("start", "/", "main h1", ".tiles")
     context.close()
     engine.dispose()

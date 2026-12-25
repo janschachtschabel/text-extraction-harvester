@@ -8,6 +8,9 @@
 {% macro came_from() %}{% if tab == "runs" %}<input type="hidden" name="next" value="{{ base }}/runs">{% endif %}{% endmacro %}
 {% if tab != "pages" and (run or searching or update or card.ai_active) %}
 <div hidden data-poll hx-get="{{ base }}/head?tab={{ tab }}" hx-target="#live-head" hx-trigger="every 5s, refresh, jobs-changed from:body"></div>
+{% elif tab != "pages" %}
+{# Nothing goes on by itself, but what is paused can be stopped, also in the chat. #}
+<div hidden hx-get="{{ base }}/head?tab={{ tab }}" hx-target="#live-head" hx-trigger="jobs-changed from:body"></div>
 {% endif %}
 <section class="card source-head" aria-label="{{ t('source.head') }}">
   <div class="source-figures">
@@ -46,8 +49,6 @@
       <a class="button{{ ' secondary' if card.found }}" id="source-list" href="{{ base }}/list">{{ t("source.new_list") }}</a>
       {% endif %}
     </div>
-    {% elif tab == "chat" and card.read %}
-    <div class="row source-actions"><a class="button secondary" id="source-results" href="{{ base }}/results">{{ t("source.to_results") }}</a></div>
     {% endif %}
   </div>
   {% if head_jobs.rows %}

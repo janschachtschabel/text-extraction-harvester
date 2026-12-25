@@ -1,6 +1,7 @@
 {#- In the order in which somebody asks: what do I want to open up, what is running, what needs me,
     what has changed, what comes next. Each part is short, whatever the number of sources. -#}
 {% extends "frame.html" %}
+{% from "_chat_parts.html" import cost, questions, write %}
 {% from "_report.html" import next_time, report_text %}
 {% macro problem_pill() %}<span class="pill pill-off">{{ t("start.problem") }}</span> {% endmacro %}
 {% macro lines(part, more_link="") %}
@@ -37,7 +38,13 @@
 </section>
 {% endif %}
 {% if talk %}
-{% include "_chat.html" %}
+{% if not open_chat() %}{# else its field stands beside this #}
+<section class="card chat-new" id="chat-end" aria-label="{{ t('chat.title') }}">
+  {{ write(t, talk, text, chat_problem, user.role == "admin", t("chat.ask")) }}
+  {{ questions(t, talk) }}
+  {{ cost(t, talk) }}
+</section>
+{% endif %}
 {% elif asks_for_model and not source_count %}
 <section class="card" id="chat-setup">
   <h2>{{ t("chat.set_up") }}</h2>
@@ -112,5 +119,4 @@
   </section>
   {% endif %}
 </div>
-{% include "_confirm.html" %}
 {% endblock %}

@@ -197,21 +197,22 @@ def test_the_tree_in_a_chat(
         card = add_card(app, chat_id, "selection", payload, source_id=source_id)
         enter(page, app, origin)
         page.goto(f"{origin}/chats/{chat_id}")
-        rows = page.locator(f"#proposal-{card}-lines-rows")
+        # On a wide window the tree is beside the chat, else in the card.
+        own = "" if width == 1920 else "chat-"
+        rows = page.locator(f"#{own}proposal-{card}-lines-rows")
         assert rows.evaluate("one => one.clientHeight") <= 430
         look(page, "tree-4-chat")
         rows.evaluate("one => one.scrollTop = 200")
-        box = f"#proposal-{card}-lines-rows"
+        box = f"#{own}proposal-{card}-lines-rows"
         tick(page, box, "Videos").dispatch_event("click")
         expect(tick(page, box, "Videos")).to_have_attribute("aria-checked", "true")
         assert rows.evaluate("one => one.scrollTop") == 200
-        # Beside another page the card is short, and this page has the tree.
         page.goto(f"{origin}/sources/{source_id}?proposal={card}")
         look(page, "tree-5-of-a-chat")
         page.click(f"#proposal-{card}-lines-none")
-        expect(page.locator(".proposal-heading")).to_contain_text("Keine der")
+        expect(page.locator("main .proposal-heading")).to_contain_text("Keine der")
         page.click(f"#proposal-{card}-confirm")
-        expect(page.locator(".proposal-over")).to_contain_text("Übernommen")
+        expect(page.locator("main .proposal-over")).to_contain_text("Übernommen")
 
 
 def test_a_proposal_without_a_script(

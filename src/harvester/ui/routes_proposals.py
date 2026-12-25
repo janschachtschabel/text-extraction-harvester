@@ -1,9 +1,10 @@
 """The cards of the proposals: correct them, confirm or decline them, bring them up to date.
 
 Every button works as a plain form that leads back to the page with the card (``next``). Asked by
-htmx the answer is the card alone; after a decision it brings the event ``selection-changed``, so
-that a page which shows the tree beside the chat can load it again. A card of a chat always leads
-back to this chat, where it says itself why something was refused.
+htmx the answer is the card alone, with an event for what stands beside it. ``selection-changed``:
+what was confirmed has changed the source or something else. ``proposal-changed``: the card itself
+is another one, and the tree of the same proposal follows its short card, and the other way round.
+A card of a chat always leads back to this chat, where it says itself why something was refused.
 """
 
 import contextlib
@@ -34,7 +35,7 @@ from harvester.ui.errors import error_page
 from harvester.ui.forms import Form, Problem, RowId, SecondId, SentForm, whole_number
 from harvester.ui.i18n import translate
 from harvester.ui.lists import keep_rows, other_rows, pager_of, place_of, sheet_of
-from harvester.ui.proposal_cards import card_of, proposals_of
+from harvester.ui.proposal_cards import card_id, card_of, proposals_of
 from harvester.ui.proposal_tree import has_choice, line_name, lines_below, lines_path
 from harvester.ui.proposal_words import origin_text, problem_text, state_text, title_of
 from harvester.ui.routes_results import options_of
@@ -48,6 +49,8 @@ from harvester.ui.tree_rows import Tick
 router = APIRouter()
 
 _ROWS: Final = 50  # single pages, for a reader who has not chosen
+_CONFIRMED: Final = "selection-changed"
+_CORRECTED: Final = "proposal-changed"
 _CHOICES: Final[dict[str, LineChoice]] = {one: one for one in TAKES}
 
 # With all that a file from the chat can have in it; a table has what a person reads.
@@ -64,7 +67,7 @@ def _back(view: ProposalView, form: Form, **query: Any) -> Response:
     """To the page with the card."""
     if view.chat_id is not None:
         path = _next_of(form) or f"/chats/{view.chat_id}"
-        return see_other(f"{path}#proposal-{view.id}")
+        return see_other(f"{path}#{card_id(view, in_chat=form['shown'] != 'page')}")
     if path := _next_of(form):
         return see_other(path)
     if view.source_id is None:
@@ -78,10 +81,10 @@ def _card(
     view: ProposalView,
     form: Form,
     *,
-    changed: bool = False,
+    event: str = "",
     is_live: bool = False,
 ) -> Response:
-    headers = {"hx-trigger": "selection-changed"} if changed else None
+    headers = {"hx-trigger": event} if event else None
     card = card_of(
         request,
         view,
@@ -162,7 +165,7 @@ def confirm(request: Request, user: CurrentUser, proposal_id: RowId, form: SentF
             with contextlib.suppress(SourceBusyError):  # it is being removed
                 sources_of(request).check_fit(view.source_id, on)
     if for_live_part(request):
-        return _card(request, view, form, changed=True)
+        return _card(request, view, form, event=_CONFIRMED)
     return _back(view, form, decided=proposal_id)
 
 
@@ -174,7 +177,9 @@ def decline(request: Request, user: CurrentUser, proposal_id: RowId, form: SentF
     ):
         return answer
     view = service.get(proposal_id, user.id)
-    return _card(request, view, form) if for_live_part(request) else _back(view, form)
+    if for_live_part(request):
+        return _card(request, view, form, event=_CORRECTED)
+    return _back(view, form)
 
 
 @router.post("/proposals/{proposal_id}/extent")
@@ -204,7 +209,9 @@ def set_extent(request: Request, user: CurrentUser, proposal_id: RowId, form: Se
     if answer is not None:
         return answer
     view = service.get(proposal_id, user.id)
-    return _card(request, view, form) if for_live_part(request) else _back(view, form)
+    if for_live_part(request):
+        return _card(request, view, form, event=_CORRECTED)
+    return _back(view, form)
 
 
 @router.post("/proposals/{proposal_id}/refresh")
@@ -220,7 +227,9 @@ def refresh(request: Request, user: CurrentUser, proposal_id: RowId, form: SentF
     if answer is not None:
         return answer
     view = service.get(proposal_id, user.id)
-    return _card(request, view, form) if for_live_part(request) else _back(view, form)
+    if for_live_part(request):
+        return _card(request, view, form, event=_CORRECTED)
+    return _back(view, form)
 
 
 def _choice_of(word: str) -> LineChoice:
@@ -277,11 +286,13 @@ def choose(request: Request, user: CurrentUser, proposal_id: RowId, form: SentFo
     if line is not None:
         if for_live_part(request):
             values = _pages_values(request, view, line, form)
-            return render(request, "_proposal_pages.html", **values)
+            headers = {"hx-trigger": _CORRECTED}
+            return render(request, "_proposal_pages.html", headers=headers, **values)
         page = whole_number(form["at"]) or 1
         return see_other(f"{lines_path(view.id, line, page, _next_of(form))}#pages")
     if for_live_part(request):
-        return _card(request, view, form, is_live=True)
+        event = _CORRECTED if form["shown"] == "page" else ""  # else it has its own tree
+        return _card(request, view, form, event=event, is_live=True)
     return _back(view, form)
 
 
@@ -336,7 +347,9 @@ def _pages_values(request: Request, view: ProposalView, number: int, form: Form)
         "title_of": title_of,
         "origin_of": lambda page: origin_text(language, page.origin),
         "is_misfits": payload.among == "selected",
-        "return_to": f"{back or f'/sources/{view.source_id}'}#proposal-{view.id}",
+        "return_to": (
+            f"{back or f'/sources/{view.source_id}'}#{card_id(view, in_chat=bool(back))}"
+        ),
         "next": back,
     }
 

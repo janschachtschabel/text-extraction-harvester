@@ -11,6 +11,7 @@ from starlette.responses import Response
 from harvester import disk
 from harvester.accounts import passwords
 from harvester.accounts.errors import AccountError, SetupClosedError
+from harvester.ui.chat_column import keep_open, settle
 from harvester.ui.chat_words import chat_values, first_questions, new_talk
 from harvester.ui.forms import Form, Problem, SentForm, explain, missing, not_repeated
 from harvester.ui.i18n import known_language, translate
@@ -160,7 +161,8 @@ def logout(request: Request) -> Response:
         accounts_of(request).log_out(token)
     response = see_other("/login")
     end_session(request, response)
-    return response
+    keep_open(request, None)
+    return settle(request, response)
 
 
 @router.post("/language")

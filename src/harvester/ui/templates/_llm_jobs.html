@@ -44,6 +44,9 @@
 {% endmacro %}
 {% if jobs_live %}
 <div hidden data-poll hx-get="{{ base }}/ai" hx-target="#live-ai" hx-trigger="every 5s, refresh, jobs-changed from:body"></div>
+{% else %}
+{# Nothing goes on by itself, but what is paused can be stopped, also in the chat. #}
+<div hidden hx-get="{{ base }}/ai" hx-target="#live-ai" hx-trigger="jobs-changed from:body"></div>
 {% endif %}
 {% for one in jobs %}
 {{ job_card(one) }}

@@ -83,6 +83,10 @@ NEW = "another horse"
 BERLIN: Final = ZoneInfo("Europe/Berlin")
 AXE: Final = Path(__file__).parent / "vendor" / "axe-core-4.14.0.min.js"
 AXE_SHA256: Final = "20c09fe157a8a34a30e241aaa1fcdade657734f08ab379ecfbeb7d45cc46e878"
+# Playwright leaves an empty style at each field, which the chat would keep for the next page.
+_AS_BEFORE: Final = """() => {
+  document.querySelectorAll('[style=""]').forEach(one => one.removeAttribute("style"));
+}"""
 _RUN_AXE: Final = """async () => {
   const tags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "best-practice"];
   const result = await axe.run(document, {runOnly: {type: "tag", values: tags}});
@@ -159,6 +163,7 @@ def look(page: Page, name: str) -> None:
     label = f"{language}-{size['width']}-{name}"
     if folder := os.environ.get("HARVESTER_SCREENSHOTS"):
         page.screenshot(path=Path(folder) / f"{label}.png", full_page=True)
+        page.evaluate(_AS_BEFORE)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), label
     page.evaluate(AXE.read_text("utf-8"))
     assert page.evaluate(_RUN_AXE) == [], label

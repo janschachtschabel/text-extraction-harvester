@@ -31,7 +31,6 @@
 <div class="live" id="set-editor" tabindex="-1" data-live hx-target="#set-editor" hx-swap="innerHTML" hx-sync="#set-editor:queue all">
 {% include "_set_editor.html" %}
 </div>
-{% include "_confirm.html" %}
 {% if not card.builtin %}
 <dialog id="unsaved" aria-labelledby="unsaved-title" aria-describedby="unsaved-text">
   <h2 id="unsaved-title">{{ t("unsaved.title") }}</h2>

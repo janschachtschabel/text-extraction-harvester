@@ -104,9 +104,17 @@ class _Folder:
 
 class ProposalTree:
     def __init__(
-        self, language: Language, proposal_id: int, source_id: int, payload: Selection, back: str
+        self,
+        language: Language,
+        proposal_id: int,
+        source_id: int,
+        payload: Selection,
+        back: str,
+        own: str = "",
     ) -> None:
-        """``back``: the page with the card, if it is not that of the source."""
+        """``back``: the page with the card, if it is not that of the source. ``own``: how its ids
+        begin, where the same tree can be on the page twice."""
+        self._own = own
         self._language = language
         self._proposal_id = proposal_id
         self._source_id = source_id
@@ -221,7 +229,7 @@ class ProposalTree:
         is_one = len(lines) == 1
         place = f"{first.node} {kind}"
         value = str(first.number) if is_one else place
-        name = f"line-{self._proposal_id}-{first.number}"
+        name = f"{self._own}line-{self._proposal_id}-{first.number}"
         row = TreeRow(
             id=name,
             label=label,
@@ -263,7 +271,7 @@ class ProposalTree:
         place, tick = f"{node} {origin}", self._tick(lines)
         is_open = is_open or self._is_small or any(map(is_doubtful, lines))
         row = TreeRow(
-            id=f"branch-{self._proposal_id}-{id_of(place)}",
+            id=f"{self._own}branch-{self._proposal_id}-{id_of(place)}",
             label=label,
             tick=tick,
             press=("branch", f"{'leave' if tick == 'true' else 'take'} {place}"),

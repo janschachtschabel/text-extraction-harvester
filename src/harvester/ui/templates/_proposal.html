@@ -3,7 +3,7 @@
 {% set proposal = card.view %}
 {% set base = "/proposals/" ~ proposal.id %}
 {% macro live(action) %}{% if card.in_chat %} hx-post="{{ base }}/{{ action }}"{% endif %}{% endmacro %}
-{% macro hand() %}<a class="proposal-hand" id="proposal-{{ proposal.id }}-hand" href="{{ card.by_hand }}">{{ t("proposal_hand." ~ proposal.kind) }}</a>{% endmacro %}
+{% macro hand() %}<a class="proposal-hand" id="{{ card.id }}-hand" href="{{ card.by_hand }}">{{ t("proposal_hand." ~ proposal.kind) }}</a>{% endmacro %}
 {% macro back() %}{% if card.next %}<input type="hidden" name="next" value="{{ card.next }}">{% endif %}{% if card.shown %}<input type="hidden" name="shown" value="{{ card.shown }}">{% endif %}{% endmacro %}
 {% if card.selection %}
 {% include "_proposal_selection.html" %}
@@ -11,15 +11,15 @@
 {% include "_proposal_change.html" %}
 {% else %}
 <div class="proposal-over">
-  <h2 class="proposal-heading" id="proposal-{{ proposal.id }}-title">{{ card.title }}{% if proposal.state == "accepted" and not card.file %} <span class="pill pill-good">{{ t("proposal_state.accepted") }}</span>{% endif %}</h2>
+  <h2 class="proposal-heading" id="{{ card.id }}-title">{{ card.title }}{% if proposal.state == "accepted" and not card.file %} <span class="pill pill-good">{{ t("proposal_state.accepted") }}</span>{% endif %}</h2>
   {% if card.text %}<p>{{ card.text }}</p>{% endif %}
   {% if card.file %}{% include "_proposal_file.html" %}{% endif %}
-  {% if proposal.state == "accepted" and proposal.link and proposal.kind != "file" %}<p><a id="proposal-{{ proposal.id }}-result" href="{{ proposal.link }}">{{ t("proposal_result." ~ proposal.kind) }}</a></p>{% endif %}
-  {% if proposal.state == "accepted" and proposal.kind == "reading" and card.source %}<p><a id="proposal-{{ proposal.id }}-texts" href="/sources/{{ card.source.id }}/results">{{ t("source.to_results") }}</a></p>{% endif %}
+  {% if proposal.state == "accepted" and proposal.link and proposal.kind != "file" %}<p><a id="{{ card.id }}-result" href="{{ proposal.link }}">{{ t("proposal_result." ~ proposal.kind) }}</a></p>{% endif %}
+  {% if proposal.state == "accepted" and proposal.kind == "reading" and card.source %}<p><a id="{{ card.id }}-texts" href="/sources/{{ card.source.id }}/results">{{ t("source.to_results") }}</a></p>{% endif %}
   {% if proposal.state in ("open", "expired") %}
   <div class="row">
-    {% if card.can_refresh %}<form method="post" action="{{ base }}/refresh"{{ live("refresh") }}>{{ back() }}<button id="proposal-{{ proposal.id }}-refresh">{{ t("proposal_card.refresh") }}</button></form>{% endif %}
-    <form method="post" action="{{ base }}/decline"{{ live("decline") }}>{{ back() }}<button class="secondary" id="proposal-{{ proposal.id }}-decline">{{ t("proposal_card.decline") }}</button></form>
+    {% if card.can_refresh %}<form method="post" action="{{ base }}/refresh"{{ live("refresh") }}>{{ back() }}<button id="{{ card.id }}-refresh">{{ t("proposal_card.refresh") }}</button></form>{% endif %}
+    <form method="post" action="{{ base }}/decline"{{ live("decline") }}>{{ back() }}<button class="secondary" id="{{ card.id }}-decline">{{ t("proposal_card.decline") }}</button></form>
   </div>
   {% endif %}
 </div>

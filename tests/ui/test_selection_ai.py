@@ -48,7 +48,7 @@ def test_nothing_without_profile(
     source_id = add_website(app, database)
     path = f"/sources/{source_id}"
     page = ben.get(path).text
-    assert "suggest" not in page
+    assert 'id="suggest' not in page
     assert "AI" not in text_of(page)
     page = anna.get(path).text
     assert 'id="suggestion"' not in page

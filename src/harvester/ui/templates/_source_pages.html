@@ -2,11 +2,14 @@
 {% from "_list.html" import both_ends, filter_fold, rows_box %}
 {% from "_pager.html" import pager_bar %}
 {% from "_tree_rows.html" import tree_level, tree_tools %}
-{% if not beside %}{% include "_source_head.html" %}{% endif %}
+{% include "_source_head.html" %}
 
 {% set is_judging = suggestion is not none and suggestion.is_at_work %}
-{% if searching or run or update or is_judging or card.ai_active and not beside %}
+{% if searching or run or update or is_judging or card.ai_active %}
 <div hidden data-poll hx-post="/sources/{{ source.id }}/view" hx-trigger="every {{ 2 if is_judging else 5 }}s, refresh, jobs-changed from:body" hx-sync="#live-source:drop"></div>
+{% else %}
+{# Nothing goes on by itself, but what is paused can be stopped, also in the chat. #}
+<div hidden hx-post="/sources/{{ source.id }}/view" hx-trigger="jobs-changed from:body" hx-sync="#live-source:drop"></div>
 {% endif %}
 <form id="decide" method="post" action="/sources/{{ source.id }}/decide" hx-post="/sources/{{ source.id }}/decide">
   <input type="hidden" id="view-path" name="next" value="{{ view.path(page=view.page) }}">

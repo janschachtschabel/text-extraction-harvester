@@ -9,8 +9,7 @@
 {% endif %}
 {% endmacro %}
 {% if talk.older %}
-{% set query = "?before=" ~ talk.older ~ ("&beside=" ~ talk.beside if talk.beside else "") %}
-<p class="chat-older" id="chat-older"><a class="button secondary small" id="chat-older-link" href="{{ talk.path }}{{ '&' if '?' in talk.path else '?' }}before={{ talk.older }}" hx-get="/chats/{{ talk.chat.id }}/older{{ query }}" hx-target="#chat-older" hx-swap="outerHTML">{{ t("chat.older") }}</a></p>
+<p class="chat-older" id="chat-older"><a class="button secondary small" id="chat-older-link" href="{{ talk.path }}?before={{ talk.older }}" hx-get="/chats/{{ talk.chat.id }}/older?before={{ talk.older }}" hx-target="#chat-older" hx-swap="outerHTML">{{ t("chat.older") }}</a></p>
 {% endif %}
 {% for item in talk.items %}
 {% if item.kind == "user" %}
@@ -24,7 +23,7 @@
 </div>
 {% else %}
 <div class="message message-card" id="message-{{ item.name }}">
-  <div class="live" id="proposal-{{ item.card.view.id }}" tabindex="-1" data-live hx-target="this" hx-swap="innerHTML">
+  <div class="live" id="{{ item.card.id }}" tabindex="-1" data-live{% if item.card.is_open %} hx-get="{{ item.card.part }}" hx-trigger="proposal-changed from:body"{% endif %} hx-target="this" hx-swap="innerHTML">
   {% with card = item.card %}{% include "_proposal.html" %}{% endwith %}
   </div>
 </div>

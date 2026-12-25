@@ -13,6 +13,7 @@ from harvester.proposals.errors import ProposalNotFoundError
 from harvester.proposals.service import ProposalView
 from harvester.selection.service import CAP, JudgementView
 from harvester.sources.service import SourceView
+from harvester.ui.chat_column import open_chat
 from harvester.ui.forms import whole_number
 from harvester.ui.i18n import format_number, translate, translate_count
 from harvester.ui.proposal_cards import (
@@ -91,9 +92,13 @@ def suggestion_of(
     judgement = judgements_of(request).latest(source.id)
     is_open = judgement is not None and judgement.finished_at is None
     proposal = proposals_of(request).open_for(source.id, user.id, "selection")
-    # The one of a chat is confirmed there, unless somebody comes from it.
-    card = None
-    if (asked := _asked(request, source.id, user.id, proposal_id)) is not None:
+    # The one of a chat has its tree here while this chat is open, or when somebody comes from it.
+    card, chat = None, open_chat(request)
+    asked = _asked(request, source.id, user.id, proposal_id)
+    if (asked is None or asked.state != "open") and proposal is not None:
+        is_beside = chat is not None and chat.id is not None and proposal.chat_id == chat.id
+        asked = proposal if is_beside else asked
+    if asked is not None:
         card = card_of(request, asked, tree_path(asked))
     elif proposal is not None and proposal.chat_id is None and not is_open:
         card = card_of(request, proposal)

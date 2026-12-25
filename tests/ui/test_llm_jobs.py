@@ -430,7 +430,7 @@ def test_the_head_follows_the_ai(
     """Else it would go on without a word when the model stops."""
     base = f"/sources/{school}"
     empty = CATALOGUES["en"]["queue.empty"]
-    asks = f'hx-get="{base}/head?tab=runs"'
+    asks = f'data-poll hx-get="{base}/head?tab=runs"'
     assert asks not in ben.get(f"{base}/runs").text
     assert empty in text_of(ben.get(f"{base}/runs").text)
     jobs_of(app).recompute(school, 2, cap=Decimal(2), only="missing")

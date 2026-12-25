@@ -1,5 +1,5 @@
-"""The rows of jobs, the same wherever jobs are shown: their own page, the start page, and the head
-and a tab of a source. `_jobs.html` draws them, and in a narrow place each one as a card:
+"""The rows of jobs, the same wherever jobs are shown: their own page, the start page, the head and
+a tab of a source, and the chat. `_jobs.html` draws them, and in a narrow place each one as a card:
 
     values["jobs"] = job_table(request, jobs_of(request).list(is_open=True).items, "/")
     {% from "_jobs.html" import job_table with context %}{{ job_table(jobs) }}
@@ -139,12 +139,13 @@ def job_table(
     *,
     with_source: bool = True,
     with_details: bool = True,
+    with_workers: bool = True,
     prefix: str = "job",
     quiet: Collection[JobKind] = (),
 ) -> JobTable:
     """``prefix``: another one for each table of a page, since the ids of the rows begin with it.
     ``quiet``: kinds of which something else on the page says that they are finished."""
-    names = worker_names(request)
+    names = worker_names(request) if with_workers else {}
     return JobTable(
         [_row(request, one, names, prefix, quiet) for one in jobs],
         return_to,

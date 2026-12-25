@@ -4,9 +4,9 @@
     is open survive when the part is loaded again. -#}
 {% macro button(table, row, action, text, class, asks=false) %}
 {% set job = row.job %}
-{# What asks first, or can be refused with a page, is no matter for htmx. #}
-{% set is_live = not asks and job.kind != "describing" %}
-<form class="job-{{ action }}" method="post" action="/jobs/{{ job.kind }}/{{ job.id }}/{{ action }}"{% if is_live %} hx-post="/jobs/{{ job.kind }}/{{ job.id }}/{{ action }}" hx-swap="none" hx-include="unset" hx-sync="unset"{% endif %}{% if asks %} data-confirm-title="{{ t('jobs.stop_title', kind=row.kind, name=row.source) }}" data-confirm-text="{{ t('jobs.stop_text.' ~ job.kind) }}" data-confirm-yes="{{ t('jobs.stop') }}"{% endif %}>
+{# What can be refused with a page is no matter for htmx. What asks first is sent by ui.js. #}
+{% set is_live = action == "stop" or job.kind != "describing" %}
+<form class="job-{{ action }}" method="post" action="/jobs/{{ job.kind }}/{{ job.id }}/{{ action }}"{% if is_live %} hx-post="/jobs/{{ job.kind }}/{{ job.id }}/{{ action }}"{% if asks %} hx-trigger="confirmed"{% endif %} hx-swap="none" hx-include="unset" hx-sync="unset"{% endif %}{% if asks %} data-confirm-title="{{ t('jobs.stop_title', kind=row.kind, name=row.source) }}" data-confirm-text="{{ t('jobs.stop_text.' ~ job.kind) }}" data-confirm-yes="{{ t('jobs.stop') }}"{% endif %}>
   <input type="hidden" name="next" value="{{ table.return_to }}">
   {% if asks %}<input type="hidden" name="sure" value="">{% endif %}
   <button class="{{ class }}" id="{{ row.name }}-{{ action }}">{{ text }}<span class="visually-hidden"> {{ row.kind }}, {{ row.source }}</span></button>

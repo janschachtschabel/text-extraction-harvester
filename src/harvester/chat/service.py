@@ -365,6 +365,14 @@ class ChatService:
             used=self._caller.used(chat_id=chat_id),
         )
 
+    def find(self, chat_id: int, user_id: int) -> ChatLine | None:
+        """None: there is no such chat of this user."""
+        with self._database.read() as session:
+            try:
+                return _line(session, _own(session, chat_id, user_id))
+            except ChatNotFoundError:
+                return None
+
     def messages(
         self,
         chat_id: int,

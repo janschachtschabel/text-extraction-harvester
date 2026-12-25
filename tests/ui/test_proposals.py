@@ -428,8 +428,8 @@ def choices(app: FastAPI, card: int) -> str:
 
 
 def test_lines_as_a_tree(app: FastAPI, ben: TestClient, flat: tuple[int, int]) -> None:
-    _, chat_id = flat
-    page = ben.get(f"/chats/{chat_id}").text
+    card, _ = flat
+    page = ben.get(f"/proposals/{card}", headers=HTMX).text
     assert names(page) == [
         *(HOST, "Overview pages", "Tags", "Categories"),
         *("Portal", "Posts", "Part 1", "Part 2", "a", "Everything else in it", "b/c"),
@@ -468,7 +468,7 @@ def test_many_lines_at_once(
     assert " open>" not in part.text  # the script opens what the reader had open
     assert choices(app, card) == after
     answer = ben.post(f"/proposals/{card}/choose", data=sent)
-    assert answer.headers["location"] == f"/chats/{chat_id}#proposal-{card}"
+    assert answer.headers["location"] == f"/chats/{chat_id}#chat-proposal-{card}"
 
 
 @pytest.mark.parametrize(
@@ -509,7 +509,7 @@ def test_the_card_of_a_chat_beside_its_tree(
     part = ben.post(f"/proposals/{card}/choose", data=data, headers=HTMX).text
     assert names(part) == []
     assert f'href="{way}#suggestion"' in part
-    assert f'id="proposal-{card}-confirm"' in part
+    assert f'id="chat-proposal-{card}-confirm"' in part
     assert "Wanted: Artikel" in text_of(part)
 
     assert f"proposal-{card}" not in ben.get(f"/sources/{source_id}").text

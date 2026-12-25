@@ -191,7 +191,10 @@ def test_a_chat_is_deleted_with_what_runs(
     with browsing(chromium, "de", java_script_enabled=script) as page:
         enter(page, app, busy)
         page.goto(f"{busy}/chats/1" if ticked else f"{busy}/chats")
-        page.locator("main form[action='/chats/1/remove'] button").click()
+        if ticked:
+            page.locator("#chat-menu-summary").click()
+        place = "#chat-column" if ticked else "main"
+        page.locator(f"{place} form[action='/chats/1/remove'] button").click()
         box = page.locator("#confirm-box")
         expect(box).to_be_checked()
         expect(page.locator("#confirm-choice" if script else ".confirm-choice")).to_contain_text(

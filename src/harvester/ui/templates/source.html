@@ -5,6 +5,17 @@
 {% set user_title = true %}
 {% block title %}{{ source.name }}{% endblock %}
 {% block heading %}{{ source.name }}{% endblock %}
+{% block actions %}
+{% if has_chat() %}
+{% set opened = open_chat() %}
+<form class="chat-open page-actions{{ ' is-open' if opened and opened.source_id == source.id }}" method="post" action="/chats/open" hx-post="/chats/open" hx-target=".workspace" hx-swap="afterbegin">
+  <input type="hidden" name="source_id" value="{{ source.id }}">
+  <input type="hidden" name="next" value="{{ return_to | default(here) }}" data-here>
+  <button class="secondary only-beside" id="open-chat">{{ t("chat.title") }}</button>
+  <button class="secondary only-alone" id="open-chat-page" name="to" value="chat">{{ t("chat.title") }}</button>
+</form>
+{% endif %}
+{% endblock %}
 {% block content %}
 {% if source.start_url and address(source.start_url).link %}
 <p class="lead"><a href="{{ source.start_url }}" target="_blank" rel="noopener noreferrer">{{ address(source.start_url).text }}</a></p>
@@ -21,11 +32,9 @@
 <p class="visually-hidden" role="status" id="live-status"></p>
 {% if part == "_source_pages.html" %}
 {# One live part for the head, the tree and the list, since a tick changes all of them. #}
-<div class="live" id="live-source" tabindex="-1" data-live hx-target="#live-source" hx-swap="innerHTML" hx-sync="#live-source:replace" hx-include="#view-path, #live-source [name=loaded], #live-source [name=wide]">
+<div class="live" id="live-source" tabindex="-1" data-live data-source="/sources/{{ source.id }}" data-reveal="suggestion" hx-post="/sources/{{ source.id }}/view" hx-trigger="selection-changed from:body, chat-news" hx-target="#live-source" hx-swap="innerHTML" hx-sync="#live-source:replace" hx-include="#view-path, #live-source [name=loaded], #live-source [name=wide]">
 {% include part %}
 </div>
-{% elif part == "source_chat.html" %}
-{% include part %}
 {% else %}
 {% if not starting %}
 <div class="live" id="live-head" tabindex="-1" data-live>
@@ -34,5 +43,4 @@
 {% endif %}
 {% include part %}
 {% endif %}
-{% include "_confirm.html" %}
 {% endblock %}

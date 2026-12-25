@@ -10,7 +10,7 @@ from typing import Any, get_args
 import pytest
 from fastapi import FastAPI
 from fastapi.routing import APIRoute, iter_route_contexts
-from sqlalchemy import select, update
+from sqlalchemy import update
 from starlette.testclient import TestClient
 
 from conftest import Clock
@@ -117,9 +117,11 @@ def test_the_chat_of_another_user_is_not_shown_beside_the_pages(
     source_id = add_website(app, database)
     chat_id = new_chat(app, user_id=2, source_id=source_id)
 
-    assert "Was gibt es?" not in anna.get(f"/sources/{source_id}/chat").text
-    assert anna.get(f"/sources/{source_id}/chat?chat={chat_id}").status_code == 404
-    assert "Was gibt es?" in ben.get(f"/sources/{source_id}/chat").text
+    path = f"/sources/{source_id}/chat"
+    assert anna.get(path).headers["location"] == f"/chats?source={source_id}"
+    assert "Was gibt es?" not in anna.get(f"/chats?source={source_id}").text
+    assert anna.get(f"{path}?chat={chat_id}", follow_redirects=True).status_code == 404
+    assert "Was gibt es?" in ben.get(path, follow_redirects=True).text
 
 
 # To say something and to get an answer
@@ -224,11 +226,11 @@ def test_what_it_does_now_in_words(app: FastAPI, llm: FakeLlm, german: TestClien
     set_chat(app, chat_id, state="working")
     page = german.get(f"/chats/{chat_id}").text
     assert "Sucht im Netz: Vulkane &lt;b&gt;" in page
-    assert "Anhalten" in page
+    assert "Antwort abbrechen" in page
 
     german.post(f"/chats/{chat_id}/stop")
     page = german.get(f"/chats/{chat_id}").text
-    assert "Du hast die Antwort angehalten." in page
+    assert "Du hast die Antwort abgebrochen." in page
     assert "Weitermachen" in page  # it goes on, and does not begin again
     assert "Noch einmal versuchen" not in page
     german.post(f"/chats/{chat_id}/again")
@@ -405,7 +407,7 @@ def test_old_chats_can_be_read_when_the_model_is_switched_off(
     chat_id = new_chat(app, source_id=source_id)
     app.state.llm_profiles.set_enabled(1, False)
     for path in (f"/chats/{chat_id}", f"/sources/{source_id}/chat"):
-        page = german.get(path).text
+        page = german.get(path, follow_redirects=True).text
         assert "Zwei Blogs." in page
         assert 'id="chat-text"' not in page
         assert "Die Verbindung zur KI ist ausgeschaltet." in page
@@ -420,47 +422,30 @@ def test_old_chats_can_be_read_when_the_model_is_switched_off(
 def test_a_source_opens_its_newest_chat(
     app: FastAPI, database: Database, llm: FakeLlm, anna: TestClient, clock: Clock
 ) -> None:
+    """At the addresses that the chat of a source had before."""
     source_id, other = add_website(app, database), add_website(app, database, name="Other")
-    path = f"/sources/{source_id}/chat"
-    page = anna.get(path).text
-    assert f'href="{path}" aria-current="page"' in page
+    path, place = f"/sources/{source_id}/chat", f"/chats?source={source_id}"
+    assert anna.get(path).headers["location"] == place
+    page = anna.get(place).text
     assert 'id="chat-text"' in page
     assert 'id="tree"' in page
 
     begun = anna.post("/chats", data={"text": "Alle Artikel", "source_id": str(source_id)})
-    assert begun.headers["location"] == f"{path}?chat=1#chat-end"
+    assert begun.headers["location"] == "/chats/1#chat-end"
     set_chat(app, 1, state="idle")
-    old = 1
     new = new_chat(app, source_id=source_id)
-    assert f'action="/chats/{new}/messages"' in anna.get(path).text
-    assert f'href="{path}?chat={old}"' in anna.get(path).text
-    assert f'action="/chats/{old}/messages"' in anna.get(f"{path}?chat={old}").text
-    assert 'action="/chats"' in anna.get(f"{path}?chat=new").text
-    # One about another source is not shown beside these pages.
+    assert anna.get(path).headers["location"] == f"/chats/{new}"
+    assert anna.get(f"{path}?chat=1").headers["location"] == "/chats/1"
+    assert anna.get(f"{path}?chat=new").headers["location"] == place
     foreign = new_chat(app, source_id=other)
     assert anna.get(f"{path}?chat={foreign}").headers["location"] == f"/chats/{foreign}"
-
-
-def test_the_pages_beside_the_chat(
-    app: FastAPI, database: Database, llm: FakeLlm, anna: TestClient
-) -> None:
-    source_id = add_website(app, database)
-    page = anna.get(f"/sources/{source_id}/chat").text
-    assert "selection-changed from:body" in page
-    assert page.count('id="count-selected"') == 1
-    part = anna.post(
-        f"/sources/{source_id}/view", data={"beside": "1", "next": ""}, headers=HTMX
-    ).text
-    assert 'id="tree"' in part
-    assert 'class="tabs"' not in part  # the head stands above both
-    assert f'href="/sources/{source_id}/chat"' in anna.get(f"/sources/{source_id}").text
 
 
 def test_the_first_questions_fit_the_source(
     app: FastAPI, database: Database, llm: FakeLlm, german: TestClient
 ) -> None:
     source_id = add_website(app, database)
-    path = f"/sources/{source_id}/chat"
+    path = f"/chats?source={source_id}"
 
     def questions() -> list[str]:
         return re.findall(r'name="text" value="([^"]+)"', german.get(path).text)
@@ -535,7 +520,7 @@ def cards(source_id: int) -> dict[Kind, tuple[dict[str, Any], list[str], str]]:
         ),
         "stop": (
             {"jobs": [{"kind": "reading", "id": 1, "name": "Vulkane"}]},
-            ["Anhalten", "Seiten lesen", "Vulkane", "Was schon gelesen ist, bleibt."],
+            ["Stoppen", "Seiten lesen", "Vulkane", "Was schon gelesen ist, bleibt."],
             "/jobs",
         ),
         "set_change": (
@@ -579,19 +564,23 @@ def test_every_kind_of_card_can_be_confirmed(
     payload, words, by_hand = cards(source_id)[kind]
     card = add_card(app, chat_id, kind, payload, source_id=source_id)
 
-    page = german.get(f"/chats/{chat_id}").text
+    page = german.get(f"/chats/{chat_id}/column", headers=HTMX).text  # without the page beside it
+    if kind == "selection":  # the tree is there, or in the card where there is no such page
+        way = re.search(r'id="chat-proposal-\d+-tree-here"[^>]* hx-get="([^"]+)"', page)
+        assert way
+        page = german.get(way[1], params={"next": f"/chats/{chat_id}"}, headers=HTMX).text
     shown = text_of(page)
     for one in words:
         assert one in shown, one
     assert f'href="{by_hand}"' in page
     form = re.search(rf'<form[^>]*action="/proposals/{card}/confirm"[^>]*>', page)
     assert form
-    main = re.findall(rf'<button(?![^>]*secondary)[^>]*id="proposal-{card}-[^>]*>', page)
+    main = re.findall(rf'<button(?![^>]*secondary)[^>]*id="chat-proposal-{card}-[^>]*>', page)
     assert len(main) == 1  # one main button
 
     # Without a script it leads back to the chat, with one the card alone comes.
     answer = german.post(f"/proposals/{card}/confirm", data={"next": f"/chats/{chat_id}"})
-    assert answer.headers["location"] == f"/chats/{chat_id}#proposal-{card}"
+    assert answer.headers["location"] == f"/chats/{chat_id}#chat-proposal-{card}"
     done = app.state.proposals.get(card, 1)
     assert done.state == "accepted"
     part = german.post(f"/proposals/{card}/confirm", headers=HTMX)
@@ -613,7 +602,7 @@ def test_a_refused_card_stays_in_the_chat(
     app.state.metadata.create(SetDefinition(), "Andere", "", 1)
     answer = german.post(f"/proposals/{again}/confirm", data={"next": f"/chats/{chat_id}"})
     assert answer.status_code == 303
-    assert answer.headers["location"] == f"/chats/{chat_id}#proposal-{again}"
+    assert answer.headers["location"] == f"/chats/{chat_id}#chat-proposal-{again}"
     assert "mit diesem Namen gibt es schon" in german.get(f"/chats/{chat_id}").text
 
 
@@ -637,8 +626,8 @@ def test_a_newer_card_puts_the_older_one_away(
     last = messages_of(german.get(f"/chats/{chat_id}").text)[-1].removeprefix("message-")
     new = add_card(app, chat_id, "settings", {"pages_per_minute": 20}, source_id=source_id)
     part = german.get(f"/chats/{chat_id}/new?after={last}", headers=HTMX).text
-    assert re.search(rf'id="proposal-{old}" hx-swap-oob="innerHTML"', part)
-    assert re.search(rf'id="proposal-{new}"[^>]*data-live', part)
+    assert re.search(rf'id="chat-proposal-{old}" hx-swap-oob="innerHTML"', part)
+    assert re.search(rf'id="chat-proposal-{new}"[^>]*data-live', part)
 
 
 @pytest.mark.parametrize("kind", ["metadata", "settings"])
@@ -668,7 +657,7 @@ def test_a_card_about_reading_follows_another_card(
         assert renewed.minutes == pages
     assert app.state.proposals.get(other, 1).payload.pages == 999  # that is another chat
     part = german.get(f"/chats/{chat_id}/new?after={last}", headers=HTMX).text
-    card = part[part.index(f'id="proposal-{reading}" hx-swap-oob="innerHTML"') :]
+    card = part[part.index(f'id="chat-proposal-{reading}" hx-swap-oob="innerHTML"') :]
     assert f"/proposals/{reading}/confirm" in card
     assert f"{pages} Seiten" in text_of(card)
     german.post(f"/proposals/{reading}/confirm")
@@ -683,7 +672,7 @@ def test_a_card_that_another_tab_has_confirmed(
     last = messages_of(german.get(f"/chats/{chat_id}").text)[-1].removeprefix("message-")
     german.post(f"/proposals/{card}/confirm")
     part = german.get(f"/chats/{chat_id}/new?after={last}", headers=HTMX).text
-    assert re.search(rf'id="proposal-{card}" hx-swap-oob="innerHTML"', part)
+    assert re.search(rf'id="chat-proposal-{card}" hx-swap-oob="innerHTML"', part)
     assert "every 1s" in part  # the chat goes on by itself
 
 
@@ -706,8 +695,8 @@ def test_from_the_wish_to_the_new_source(app: FastAPI, llm: FakeLlm, german: Tes
     (card,) = re.findall(r'action="/proposals/(\d+)/confirm"', page)
     german.post(f"/proposals/{card}/confirm", data={"next": "/chats/1"})
     page = german.get("/chats/1").text
-    assert 'href="/sources/1/chat?chat=1"' in page  # now the pages can stand beside it
-    assert "Seiten suchen bisher 0 gefunden" in text_of(page)
+    assert '<h1 class="one-line" title="neu.example">' in page  # its page is beside the chat
+    assert 'id="chat-search-1"' in page
 
 
 def test_the_card_switches_how_much_of_the_website(
@@ -717,20 +706,24 @@ def test_the_card_switches_how_much_of_the_website(
     card = add_card(app, chat_id, "source", {"kind": "website", "start_url": "https://a.example/"})
     path = f"/proposals/{card}/extent"
     page = german.get(f"/chats/{chat_id}").text
-    assert f'id="proposal-{card}-whole" name="extent" value="whole" aria-pressed="true"' in page
-    assert f'id="proposal-{card}-topic"' not in page  # nobody can search
+    assert (
+        f'id="chat-proposal-{card}-whole" name="extent" value="whole" aria-pressed="true"' in page
+    )
+    assert f'id="chat-proposal-{card}-topic"' not in page  # nobody can search
     add_searcher(app)
-    assert f'<details class="extent-asks" id="proposal-{card}-topic">' in (
+    assert f'<details class="extent-asks" id="chat-proposal-{card}-topic">' in (
         german.get(f"/chats/{chat_id}").text
     )
     part = german.post(path, data={"extent": "topic"}, headers=HTMX).text
     assert "Schreibe, wonach du suchst" in text_of(part)
     part = german.post(path, data={"extent": "topic", "words": "Optik, Linsen"}, headers=HTMX).text
     assert "Gesucht wird nach Optik, Linsen" in text_of(part)
-    assert f'id="proposal-{card}-topic" name="extent" value="topic" aria-pressed="true"' in part
+    assert (
+        f'id="chat-proposal-{card}-topic" name="extent" value="topic" aria-pressed="true"' in part
+    )
     assert "/sources/new?goal=topic&amp;start_url=https%3A%2F%2Fa.example%2F&amp;topic=" in part
     answer = german.post(path, data={"extent": "area", "address": "a.example/blog"})
-    assert answer.headers["location"] == f"/chats/{chat_id}#proposal-{card}"
+    assert answer.headers["location"] == f"/chats/{chat_id}#chat-proposal-{card}"
     assert "a.example/blog/" in text_of(german.get(f"/chats/{chat_id}").text)
     assert german.post(path, data={"extent": "all"}).status_code == 404
     german.post(f"/proposals/{card}/confirm")
@@ -753,7 +746,7 @@ def test_a_judgement_goes_on_from_a_card_of_the_chat(
     with app.state.database.write() as session:
         sources_of(app).add_found(session, source_id, case.found())
     chat_id = new_chat(app, source_id=source_id)
-    path, texts = f"/sources/{source_id}/chat", CATALOGUES["de"]
+    path, texts = f"/chats/{chat_id}", CATALOGUES["de"]
     form = {"chat_id": str(chat_id), "wish": case.wishes[0].text, "next": path}
     assert ben.post(f"/sources/{source_id}/suggest", data=form).status_code == 404
 
@@ -904,7 +897,7 @@ def test_the_file_that_was_asked_for_is_one_click_away(
     order = card + 1  # a card of its own, so that nobody has to leave the chat
     assert f'action="/proposals/{order}/confirm"' in page
     answer = german.post(f"/proposals/{order}/confirm", data={"next": f"/chats/{chat_id}"})
-    assert answer.headers["location"] == f"/chats/{chat_id}#proposal-{order}"
+    assert answer.headers["location"] == f"/chats/{chat_id}#chat-proposal-{order}"
     (made,) = app.state.exports.list_exports(source_id)
     assert (made.format, made.options.language) == (file, "de")
     assert made.options.content == (file == "json")  # the table is for people
@@ -934,13 +927,14 @@ def test_a_website_without_encryption_is_searched_again_from_the_chat(
     source_id = add_website(app, database, [])
     chat_id = new_chat(app, source_id=source_id)
     path = f"/chats/{chat_id}"
+    column = f"{path}/column"  # the page beside it offers the same
     failed: dict[str, Any] = {"code": "search_over", "state": "failed", "found": 0}
     add_discovery(database, clock, source_id, state="failed", error_code="connection_error")
 
     add_message(app, chat_id, "event", **failed, error="bot_protection")
-    assert "Mit http:// suchen" not in german.get(path).text
+    assert "Mit http:// suchen" not in german.get(column, headers=HTMX).text
     add_message(app, chat_id, "event", **failed, error="connection_error")
-    page = german.get(path).text
+    page = german.get(column, headers=HTMX).text
     assert page.count("Mit http:// suchen") == 1
     assert "Vielleicht antwortet die Website nur unter http://" in text_of(page)
     form = re.search(r'<form method="post" action="([^"]*/discover/http)">(.*?)</form>', page)
@@ -954,7 +948,7 @@ def test_a_website_without_encryption_is_searched_again_from_the_chat(
     assert (source.start_url or "").startswith("http://")
     chat = chats_of(app).get(chat_id, 1)
     assert (chat.state, chat.waits) == ("waiting", "discovery")
-    assert "Mit http:// suchen" not in german.get(path).text
+    assert "Mit http:// suchen" not in german.get(column, headers=HTMX).text
 
 
 def test_the_card_names_the_set_that_stays(
@@ -970,21 +964,6 @@ def test_the_card_names_the_set_that_stays(
     assert facts[0].startswith(CATALOGUES["de"]["change.set"])
     assert "bisher" not in facts[0]
     assert "bisher" in facts[1]
-
-
-def test_the_tab_with_the_chat_leads_to_the_results(
-    app: FastAPI, database: Database, llm: FakeLlm, anna: TestClient, clock: Clock
-) -> None:
-    source_id = add_website(app, database)
-    path = f"/sources/{source_id}/chat"
-    assert 'id="source-results"' not in anna.get(path).text
-    with database.write() as session:
-        one = session.scalars(select(Page)).first()
-        assert one
-        one.decision, one.read_state, one.read_at = "selected", "success", clock()
-    page = anna.get(path).text
-    assert re.search(rf'id="source-results" href="/sources/{source_id}/results"', page)
-    assert 'id="source-update"' not in page  # nothing else: this is the tab of the chat
 
 
 # Small things
@@ -1017,17 +996,13 @@ def test_without_a_script_a_chat_outlives_its_source(
 ) -> None:
     source_id = add_website(app, database)
     chat_id = new_chat(app, source_id=source_id)
-    beside = {"beside": str(source_id)}
-    path = f"/chats/{chat_id}/stop"
-    there = f"/sources/{source_id}/chat?chat={chat_id}#chat-end"
-    assert anna.post(path, data=beside).headers["location"] == there
+    there = f"/chats/{chat_id}#chat-end"
     sources_of(app).remove(source_id, 1)
-    alone = f"/chats/{chat_id}#chat-end"
-    assert anna.post(path, data=beside).headers["location"] == alone
-    new = f"/chats/{chat_id}/new?beside={source_id}"
-    assert anna.get(new).headers["location"] == alone
-    sent = anna.post(f"/chats/{chat_id}/messages", data=beside | {"text": "Hallo", "once": "z"})
-    assert sent.headers["location"] == alone
+    assert anna.post(f"/chats/{chat_id}/stop").headers["location"] == there
+    assert anna.get(f"/chats/{chat_id}/new").headers["location"] == there
+    sent = anna.post(f"/chats/{chat_id}/messages", data={"text": "Hallo", "once": "z"})
+    assert sent.headers["location"] == there
+    assert "Hallo" in anna.get(f"/chats/{chat_id}").text
 
 
 def test_the_judging_that_goes_on_says_how_far_it_came(
@@ -1099,35 +1074,35 @@ def test_what_runs_is_shown_and_stopped_in_the_chat(
     source_id = add_website(app, database)
     sources_of(app).decide_node(source_id, "school.example/", "", True)
     chat_id = new_chat(app, source_id=source_id)
-    path = f"/chats/{chat_id}"
-    assert "chat-jobs" not in german.get(path).text
+    path = f"/chats/{chat_id}/column"
+    assert 'class="jobs"' not in german.get(path, headers=HTMX).text
     run_id = sources_of(app).start_run(source_id, 1, only_unread=False)
     pages = sources_of(app).card(source_id).selected
 
-    page = german.get(path).text
-    assert f"Seiten lesen 0 von {pages}" in text_of(page)
-    assert f'id="job-reading-{run_id}-stop"' in page
+    page = german.get(path, headers=HTMX).text
+    assert f"Wartet 0 von {pages} Seiten fertig" in text_of(page)  # there is no worker
+    assert f'id="chat-reading-{run_id}-stop"' in page
     assert "every 5s" in page
-    job = {"kind": "reading", "id": str(run_id)}
     app.state.jobs.pause("reading", run_id)
-    page = german.get(path).text
-    assert "pausiert" in text_of(page)
-    assert f'id="job-reading-{run_id}-resume"' in page
-    german.post(f"{path}/job", data=job | {"do": "resume"})
+    page = german.get(path, headers=HTMX).text
+    assert "Angehalten" in text_of(page)
+    # Its buttons are those of the list of all jobs, and lead back to the chat.
+    assert f'id="chat-reading-{run_id}-resume"' in page
+    assert f'action="/jobs/reading/{run_id}/resume"' in page
+    data = {"next": f"/chats/{chat_id}"}
+    answer = german.post(f"/jobs/reading/{run_id}/resume", data=data)
+    assert answer.headers["location"] == f"/chats/{chat_id}"
     assert app.state.jobs.get("reading", run_id).can_pause
 
     # Only what belongs to the source of this chat.
     other = add_website(app, database, name="Other")
     foreign = new_chat(app, source_id=other)
-    answer = german.post(f"/chats/{foreign}/job", data=job | {"do": "stop"})
-    assert answer.status_code == 404
-    for odd in ({"kind": "x"}, {"id": "x"}, {"do": "x"}):
-        assert german.post(f"{path}/job", data=job | {"do": "stop"} | odd).status_code == 404
-    assert app.state.jobs.get("reading", run_id).can_stop
+    assert "chat-reading" not in german.get(f"/chats/{foreign}/column", headers=HTMX).text
 
-    part = german.post(f"{path}/job", data=job | {"do": "stop"}, headers=HTMX).text
+    stop = f"/jobs/reading/{run_id}/stop"
+    assert german.post(stop, data={"sure": "yes"}, headers=HTMX).status_code == 204
     assert app.state.jobs.get("reading", run_id).state == "cancelled"
-    assert "chat-jobs" not in part
+    assert "chat-reading" not in german.get(path, headers=HTMX).text
 
 
 def test_while_the_chat_waits_for_the_search(
@@ -1139,15 +1114,14 @@ def test_while_the_chat_waits_for_the_search(
     add_discovery(database, app.state.now, source_id, state="running", found=7, finished_at=None)
     search = app.state.discoveries.latest(source_id).id
     set_chat(app, chat_id, state="waiting", waits_for={"discovery": search})
-    page = german.get(f"/chats/{chat_id}").text
-    assert text_of(page).count("bisher 7 gefunden") == 1
-    assert f'id="job-search-{search}-stop"' in page
+    page = german.get(f"/chats/{chat_id}/column", headers=HTMX).text
+    assert text_of(page).count("7 Seiten gefunden") == 1
+    assert f'id="chat-search-{search}-stop"' in page
     assert "Nicht darauf warten" in text_of(page)
     german.post(f"/chats/{chat_id}/stop")
     assert app.state.jobs.get("search", search).can_stop
     assert chats_of(app).get(chat_id, 1).state == "idle"
-    data = {"kind": "search", "id": str(search), "do": "stop"}
-    german.post(f"/chats/{chat_id}/job", data=data)
+    german.post(f"/jobs/search/{search}/stop", data={"sure": "yes"})
     assert app.state.jobs.get("search", search).state == "cancelled"
 
 

@@ -2,11 +2,13 @@
     the page that has it (``card.compact``). Each press is stored at once. -#}
 {% from "_tree_rows.html" import tree_level, tree_tools %}
 {% set selection = card.selection %}
-<h2 id="proposal-{{ proposal.id }}-title" class="proposal-heading">{{ selection.heading }}</h2>
+<h2 id="{{ card.id }}-title" class="proposal-heading">{{ selection.heading }}</h2>
 {% if selection.wish %}<p class="muted one-line" title="{{ selection.wish }}">{{ t("proposal_card.wish", wish=selection.wish) }}</p>{% endif %}
 {% if card.text %}<p class="notice notice-warn">{{ card.text }}</p>{% endif %}
 {% if card.compact %}
-<p class="proposal-way"><a id="proposal-{{ proposal.id }}-tree" href="{{ card.tree_path }}#suggestion">{{ t("proposal_card.to_tree") }}</a></p>
+<p class="proposal-way only-beside"><a id="{{ card.id }}-tree" data-tree href="{{ card.tree_path }}#suggestion">{{ t("proposal_card.to_tree") }}</a></p>
+{# Where no page stands beside the chat, the tree comes into the card as soon as it is seen. #}
+<p class="proposal-way only-alone"><a id="{{ card.id }}-tree-here" href="{{ card.tree_path }}#suggestion" hx-get="{{ base }}" hx-trigger="intersect once, click"{% if card.next %} hx-vals='{{ {"next": card.next} | tojson }}'{% endif %}>{{ t("proposal_card.to_tree") }}</a></p>
 {% else %}
 <form id="{{ selection.tree.form }}" class="proposal-lines" method="post" action="{{ base }}/choose">{{ back() }}</form>
 <div class="proposal-body">
@@ -26,25 +28,27 @@
   <input type="hidden" name="goes_on" value="{{ selection.goes_on }}">
   {% if proposal.chat_id %}<input type="hidden" name="chat_id" value="{{ proposal.chat_id }}">{{ back() }}{% endif %}
 
-  <span>{{ t("suggest.not_all") }}</span> <button class="secondary small" id="proposal-{{ proposal.id }}-goes-on">{{ t("suggest.go_on") }}</button>
+  <span>{{ t("suggest.not_all") }}</span> <button class="secondary small" id="{{ card.id }}-goes-on">{{ t("suggest.go_on") }}</button>
 </form>
 {% endif %}
 <div class="proposal-end">
-  <form id="proposal-{{ proposal.id }}-confirm-form" method="post" action="{{ base }}/confirm"{{ live("confirm") }}>
+  <form id="{{ card.id }}-confirm-form" method="post" action="{{ base }}/confirm"{{ live("confirm") }}>
     {{ back() }}
     {% if selection.may_check_fit %}
     <input type="hidden" name="asks_fit" value="1">
     <div class="choice">
-      <input type="checkbox" id="check-fit-{{ proposal.id }}" name="check_fit" value="on" data-keep{% if selection.checks_fit %} checked{% endif %} aria-describedby="check-fit-{{ proposal.id }}-hint">
-      <label for="check-fit-{{ proposal.id }}">{{ t("fit.check") }}</label>
-      <p class="hint" id="check-fit-{{ proposal.id }}-hint">{{ t("fit.check_hint") }}{% if not card.has_llm %} {{ t("fit.needs_llm") }}{% endif %}</p>
+      <input type="checkbox" id="{{ card.id }}-fit" name="check_fit" value="on" data-keep{% if selection.checks_fit %} checked{% endif %}{% if not card.compact %} aria-describedby="{{ card.id }}-fit-hint"{% endif %}>
+      <label for="{{ card.id }}-fit">{{ t("fit.check") }}</label>
+      {% if not card.compact %}
+      <p class="hint" id="{{ card.id }}-fit-hint">{{ t("fit.check_hint") }}{% if not card.has_llm %} {{ t("fit.needs_llm") }}{% endif %}</p>
+      {% endif %}
     </div>
     {% endif %}
   </form>
-  {% if selection.still_open %}<p class="hint" id="proposal-{{ proposal.id }}-open">{{ t("proposal_card.still_open", what=selection.still_open) }}</p>{% endif %}
+  {% if selection.still_open %}<p class="hint" id="{{ card.id }}-open">{{ t("proposal_card.still_open", what=selection.still_open) }}</p>{% endif %}
   <div class="row">
-    <button form="proposal-{{ proposal.id }}-confirm-form" id="proposal-{{ proposal.id }}-confirm">{{ t("proposal_card.confirm") }}</button>
-    <form method="post" action="{{ base }}/decline"{{ live("decline") }}>{{ back() }}<button class="secondary" id="proposal-{{ proposal.id }}-decline">{{ t("proposal_card.decline") }}</button></form>
+    <button form="{{ card.id }}-confirm-form" id="{{ card.id }}-confirm">{{ t("proposal_card.confirm") }}</button>
+    <form method="post" action="{{ base }}/decline"{{ live("decline") }}>{{ back() }}<button class="secondary" id="{{ card.id }}-decline">{{ t("proposal_card.decline") }}</button></form>
     {% if card.in_chat and not card.compact %}{{ hand() }}{% endif %}
 
   </div>

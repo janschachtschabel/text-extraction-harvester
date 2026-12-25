@@ -8,7 +8,7 @@ part itself knows (``loaded``). So without a script every link and tick is a pag
 from collections.abc import Collection, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
-from typing import Any, Final, Literal
+from typing import Any, Final
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from fastapi import APIRouter
@@ -315,11 +315,9 @@ def _topic_sites(order: SearchOrder | None) -> list[str]:
     return [host_name(one) for one in allowed] if len(allowed) <= MOST_ASKED else []
 
 
-def _values(
-    request: Request, view: View, opened: Opened, tab: Literal["pages", "chat"] = "pages"
-) -> dict[str, Any]:
+def _values(request: Request, view: View, opened: Opened) -> dict[str, Any]:
     service, language = sources_of(request), language_of(request)
-    values = head_values(request, view.source_id, tab)
+    values = head_values(request, view.source_id, "pages")
     rows = view.place.rows
     pages = service.pages(view.source_id, view.filter, view.page, rows)
     view = replace(view, place=Place(pages.page, rows))
@@ -352,18 +350,13 @@ def _values(
             if one != "doubtful" or values["card"].doubtful or view.show == one
         ),
         "title_of": title_of,
-        # Beside a chat the head stands above both, and the chat is asked instead.
-        "beside": tab == "chat",
-        "suggestion": None
-        if tab == "chat"
-        else suggestion_of(request, values, view.proposal or None),
+        "suggestion": suggestion_of(request, values, view.proposal or None),
     }
 
 
 def values_beside(request: Request, source_id: int) -> dict[str, Any]:
-    """The pages of a source, for the tab with the chat."""
-    view = View.of(request, source_id, {})
-    return _values(request, view, Opened(), "chat") | {"list_news": None}
+    """The pages of a source, for the page of a chat about it."""
+    return _values(request, View.of(request, source_id, {}), Opened()) | {"list_news": None}
 
 
 def pages_page(
@@ -384,14 +377,18 @@ def pages_page(
     return source_page(request, "_source_pages.html", values, problem)
 
 
-def _part(request: Request, view: View, form: Form) -> Response:
-    """The live part again, with the same branches."""
+def _part(request: Request, view: View, form: Form, *, changed: bool = False) -> Response:
+    """The live part again, with the same branches. ``changed``: a card in the chat may say
+    something else now."""
     opened = Opened.of(form)
-    values = _values(request, view, opened, "chat" if form["beside"] == "1" else "pages")
+    values = _values(request, view, opened)
     if values["source"].removing_at is not None:
         return Response(status_code=204, headers={"hx-redirect": "/sources"})
     live = bool(opened.loaded)
-    answer = render(request, "_source_pages.html", list_news=None, live=live, **values)
+    headers = {"hx-trigger": "proposal-changed"} if changed else None
+    answer = render(
+        request, "_source_pages.html", headers=headers, list_news=None, live=live, **values
+    )
     return keep_rows(request, answer, view.place)
 
 
@@ -487,7 +484,7 @@ def decide(request: Request, _user: CurrentUser, source_id: RowId, form: SentFor
                 service.decide_node(source_id, node, origin, name == "take")
     if not for_live_part(request):
         return see_other(f"{view.path(page=view.page)}#tree")
-    return _part(request, view, form)
+    return _part(request, view, form, changed=True)
 
 
 def _decide_tree(service: SourceService, view: View, language: Language, take: bool) -> None:

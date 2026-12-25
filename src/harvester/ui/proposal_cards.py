@@ -1,6 +1,7 @@
 """What the card of a proposal shows: `_proposal.html`, on the page of a source and in the chat."""
 
 from dataclasses import dataclass
+from urllib.parse import urlencode
 
 from starlette.requests import Request
 
@@ -54,6 +55,11 @@ class ProposalCard:
     is_live: bool  # it replaces one that the reader has open, with its branches as they are
 
     @property
+    def id(self) -> str:
+        """Its id on a page, which can hold it twice: in the chat, and with its tree beside it."""
+        return card_id(self.view, in_chat=self.in_chat)
+
+    @property
     def is_open(self) -> bool:
         return self.view.state == "open"
 
@@ -61,6 +67,13 @@ class ProposalCard:
     def shown(self) -> str:
         """Where it stands; its forms carry this along, so that the answer is the same card."""
         return "page" if not self.in_chat else "compact" if self.compact else ""
+
+    @property
+    def part(self) -> str:
+        """The card as it is now, for a page that shows it."""
+        values = {"next": self.next, "shown": self.shown}
+        query = urlencode({name: value for name, value in values.items() if value})
+        return f"/proposals/{self.view.id}" + (f"?{query}" if query else "")
 
     @property
     def tree_path(self) -> str:
@@ -81,6 +94,10 @@ def judgements_of(request: Request) -> SelectionService:
 def caller_of(request: Request) -> Caller:
     caller: Caller = request.app.state.llm_caller
     return caller
+
+
+def card_id(view: ProposalView, *, in_chat: bool) -> str:
+    return f"{'chat-' if in_chat else ''}proposal-{view.id}"
 
 
 def tree_path(view: ProposalView) -> str:
@@ -107,7 +124,7 @@ def card_of(
     payload, selection, change = view.payload, None, None
     is_open = view.state == "open"
     if isinstance(payload, Selection) and is_open and source is not None:
-        selection = _selection_card(request, language, view, payload, source, next)
+        selection = _selection_card(request, language, view, payload, source, next, in_chat)
     elif is_open:
         change = change_card(request, view, source)
     words, file = variant_of(payload) or view.kind, None
@@ -156,10 +173,11 @@ def _selection_card(
     payload: Selection,
     source: SourceView,
     next: str,
+    in_chat: bool,
 ) -> SelectionCard:
     is_misfits = payload.among == "selected"
     lines = payload.lines
-    made = ProposalTree(language, view.id, source.id, payload, next)
+    made = ProposalTree(language, view.id, source.id, payload, next, "chat-" if in_chat else "")
     pages, taken = sum(one.pages for one in lines), sum(taken_of(one) for one in lines)
     shown = {
         "taken": format_number(language, taken),
@@ -193,7 +211,7 @@ def _selection_card(
         wish="" if is_misfits else payload.wish,
         tree=Tree(
             made.rows,
-            form=f"proposal-{view.id}-lines",
+            form=f"{card_id(view, in_chat=in_chat)}-lines",
             chosen="",  # the heading says it
             post=f"/proposals/{view.id}/choose",
             keeps=is_misfits,

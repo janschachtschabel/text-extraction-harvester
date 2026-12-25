@@ -38,7 +38,7 @@ _CODE: Final = re.compile(r"[a-z0-9_]{1,64}")
 # The pages that show jobs, to which a button leads back.
 _WITH_JOBS: Final = re.compile(
     r"/|/jobs|/chats/[0-9]+"
-    r"|/sources/[0-9]+(/(chat|metadata|results|runs|statistics|settings|start|recompute))?"
+    r"|/sources/[0-9]+(/(metadata|results|runs|statistics|settings|start|recompute))?"
 )
 _NO_RETRY: Final = "no_retry"  # `?note=`: a retry has found no page
 JOB_OVER: Final = "job_over"  # `?note=` of any page: a button came too late
