@@ -10,6 +10,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- "Check report" at the statistics, for admins: what a source has done, in numbers alone, for the people who
+  build the harvester. The page shows all that the file holds. A [guide](docs/user-guide/en/release-check.md)
+  leads through the check with a real AI and three real websites that comes before version 1.0.
 - Guides for the start: "The first hour" leads from the empty server to a table in Excel, "Workers" shows how
   to install and connect one, and "Help" says what to do about what you see. The installation guide shows
   how to go back to the version from before and how much storage 1,000 pages take.

@@ -22,6 +22,7 @@ Bist du neu hier? Dann fang mit den ersten drei an, von oben nach unten.
 | In einem Satz sagen, was du haben möchtest | [Der Chat](chat.md) |
 | Nachholen, was neu ist, einmal oder jede Woche | [Quellen aktuell halten](updates.md) |
 | Etwas reparieren | [Hilfe](help.md) |
+| Vor der Version 1.0 prüfen, ob alles mit echter KI und echten Websites geht | [Die Prüfung vor Version 1.0](release-check.md) |
 
 ## Wörter
 

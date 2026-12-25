@@ -22,6 +22,7 @@ Are you new here? Then begin with the first three, from top to bottom.
 | Say in one sentence what you want | [The chat](chat.md) |
 | Get what is new, once or every week | [Keep sources up to date](updates.md) |
 | Repair something | [Help](help.md) |
+| Check before version 1.0 that all works with a real AI and real websites | [The check before version 1.0](release-check.md) |
 
 ## Words
 

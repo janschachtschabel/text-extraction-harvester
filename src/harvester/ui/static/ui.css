@@ -2626,6 +2626,17 @@ form:has(#take-all:checked) .only-fitting {
   font-family: var(--font-code);
 }
 
+/* The check report, as it is in the file. */
+.report {
+  max-height: 60vh;
+  margin: 16px 0 0;
+  padding: 12px 16px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-field);
+  font: 13px/1.5 var(--font-code);
+}
+
 .found {
   margin: 4px 0 12px;
   padding: 8px 12px;
