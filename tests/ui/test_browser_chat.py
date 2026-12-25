@@ -248,7 +248,7 @@ def test_an_open_card_is_corrected_while_the_next_answer_comes(
         enter(page, app, origin)
         page.goto(f"{origin}/sources/{source_id}/chat")
         page.fill("#chat-text", "Wie lange dauert das?")
-        page.keyboard.press("Enter")
+        page.locator("#chat-text").press("Enter")
         expect(page.locator("#chat-stop")).to_be_visible()
         page.check(f"#check-fit-{card}")  # which nothing stores before the click
         tick = page.locator(f"#line-{card}-2")
