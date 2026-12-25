@@ -78,16 +78,32 @@ def _row(language: Language, view: VocabularyView) -> ListRow:
     )
 
 
+def _lists_path(text: str, page: int) -> str:
+    values: dict[str, str | int] = {"text": text} if text else {}
+    if page > 1:
+        values["page"] = page
+    return f"/metadata/lists?{urlencode(values)}" if values else "/metadata/lists"
+
+
 @router.get("/metadata/lists")
 def lists(request: Request, _user: CurrentUser) -> Response:
+    """The own ones are few. Those of the package are many, so they have a search and pages."""
+    text = request.query_params.get("text", "").strip()[:200]
+    place = place_of(request, request.query_params)
+    if elsewhere := other_rows(request, place, _lists_path(text, place.page)):
+        return elsewhere
     language = language_of(request)
     rows = [_row(language, one) for one in metadata_of(request).list_vocabularies()]
     rows.sort(key=lambda one: one.name.casefold())
+    builtin = [one for one in rows if one.builtin and fold(text) in fold(one.name)]
+    sheet = sheet_of(builtin, place)
     return render(
         request,
         "lists.html",
         own=[one for one in rows if not one.builtin],
-        builtin=[one for one in rows if one.builtin],
+        builtin=sheet,
+        text=text,
+        pager=pager_of(sheet, place.rows, lambda page: _lists_path(text, page), card="builtin"),
         note=_note(request, _LIST_NOTES),
     )
 

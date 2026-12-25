@@ -50,9 +50,33 @@ def test_the_lists(app: FastAPI, ben: TestClient) -> None:
     add(app, "Rot")
     words = text_of(ben.get("/metadata/lists").text)
     assert "Own lists Name Entries Used by Colours 1 entry no set yet" in words
+    words = text_of(ben.get("/metadata/lists?text=Subject").text)
     assert "Subject 69 entries WLO Basic, WLO Basic with extensions" in words
-    words = text_of(german(app, ben).get("/metadata/lists").text)
+    words = text_of(german(app, ben).get("/metadata/lists?text=Fach").text)
     assert "Fach 69 Einträge WLO Basis, WLO Basis mit Erweiterungen" in words
+
+
+def test_the_lists_of_the_package_are_found_by_name(app: FastAPI, ben: TestClient) -> None:
+    add(app, "Rot")
+    count = sum(one.builtin for one in service_of(app).list_vocabularies())
+    assert count > 50
+    page = ben.get("/metadata/lists").text
+    assert page.count('scope="row"') == 25 + 1  # and the own one
+    assert f"{count} lists" in text_of(page)
+    assert sheet_of(page) == (1, -(-count // 25))
+    assert ben.get("/metadata/lists?page=9").text.count('scope="row"') == (count % 25 or 25) + 1
+
+    found = ben.get("/metadata/lists?text=SUBJ").text
+    assert "Subject 69 entries" in text_of(found)
+    assert found.count('scope="row"') < 6
+    assert "Colours" in text_of(found)  # the own ones are few
+    assert 'href="/metadata/lists#builtin"' in found  # to all of them
+    assert "No list fits." in text_of(ben.get("/metadata/lists?text=xyz").text)
+    assert "&lt;b&gt;" in ben.get("/metadata/lists?text=<b>").text
+
+    chosen = ben.get("/metadata/lists?rows=50&text=e")
+    assert chosen.headers["location"] == "/metadata/lists?text=e"
+    assert ben.get("/metadata/lists").text.count('scope="row"') == 50 + 1
 
 
 def test_search_and_pages(app: FastAPI, ben: TestClient) -> None:
