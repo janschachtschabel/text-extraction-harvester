@@ -43,7 +43,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
 from harvester.accounts.models import User
-from harvester.db import Database, contains
+from harvester.db import Database, contains, in_address
 from harvester.feeds.models import Feed
 from harvester.llm.errors import ProfileNotFoundError
 from harvester.llm.models import LlmJob, LlmProfile
@@ -1602,7 +1602,7 @@ def _matching(source_id: int, filter: PageFilter) -> list[ColumnElement[bool]]:
     elif filter.read_state is not None:
         wanted.append(Page.read_state == filter.read_state)
     if filter.text:
-        wanted.append(or_(contains(Page.url, filter.text), contains(shown_title(), filter.text)))
+        wanted.append(or_(in_address(Page.url, filter.text), contains(shown_title(), filter.text)))
     if filter.gone is not None:
         wanted.append(Page.gone_at.is_not(None) if filter.gone else Page.gone_at.is_(None))
     if filter.is_news:

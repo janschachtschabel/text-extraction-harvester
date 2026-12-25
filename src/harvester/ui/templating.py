@@ -13,6 +13,8 @@ can be shown), ``is_picture`` (whether a text is the address of a screenshot her
 None). A page may set ``return_to`` when ``here`` is not enough, since it lacks the query.
 """
 
+import re
+import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -64,6 +66,10 @@ _GUIDE: Final = (
     "https://github.com/janschachtschabel/text-extraction-harvester/blob/main/docs/user-guide"
 )
 _LONGEST_SHOWN: Final = 90  # letters of an address
+_HOST: Final = re.compile(r"https?://[^/?#]*", re.IGNORECASE)
+_ENCODED: Final = re.compile(r"(?:%[89a-f][0-9a-f])+", re.IGNORECASE)  # without any ASCII
+# Letters that nobody sees, or that look like a sign of an address.
+_TRICKY: Final = re.compile(r"^COMBINING|^MODIFIER LETTER|FILLER|VARIATION|INHERENT|CLICK")
 
 # StrictUndefined: a misspelt name in a template is an error, not an empty text.
 _ENVIRONMENT: Final = Environment(
@@ -201,9 +207,41 @@ def error_text(language: Language, code: str, part: Literal["what", "do"]) -> st
 class Address:
     """An address of a page, which may be any text, as it can be shown."""
 
-    text: str  # shortened in the middle
+    text: str  # readable, and shortened in the middle
     link: str | None  # None: nothing that a browser should open
     shortened: bool
+
+
+def _is_plain(char: str, before: str) -> bool:
+    """Whether a letter, a digit or an emoji can stand in an address and be read as what it is.
+    No to blanks, controls and whatever is invisible, to what looks like another sign or like a
+    letter with an accent that is one sign usually, and to writing from right to left, which would
+    change the order of the parts around it."""
+    kind = unicodedata.category(char)
+    if kind == "So":
+        return 0x2600 <= ord(char) <= 0x27BF or 0x1F300 <= ord(char) <= 0x1FAFF
+    return (
+        (kind[0] == "L" or kind == "Nd" or (kind in ("Mn", "Mc") and before.isalpha()))
+        and unicodedata.bidirectional(char) in ("L", "NSM", "ON")
+        and unicodedata.is_normalized("NFKC", before + char)
+        and not _TRICKY.search(unicodedata.name(char, ""))
+    )
+
+
+def _decoded(run: re.Match[str]) -> str:
+    raw, shown, at = run[0], "", 0
+    for char in bytes.fromhex(raw.replace("%", "")).decode("utf-8", "surrogateescape"):
+        end = at + 3 * len(char.encode("utf-8", "surrogateescape"))
+        shown += char if _is_plain(char, shown[-1:]) else raw[at:end]
+        at = end
+    return shown
+
+
+def readable_address(url: str) -> str:
+    """An address with its words as words: "/über-uns" and not "/%C3%BCber-uns". Only to look at:
+    links and files keep the address as it is."""
+    host = _HOST.match(url)
+    return url if host is None else host[0] + _ENCODED.sub(_decoded, url[host.end() :])
 
 
 def address_of(url: str) -> Address:
@@ -212,11 +250,12 @@ def address_of(url: str) -> Address:
         safe = parts.scheme in ("http", "https") and bool(parts.hostname)
     except ValueError:
         safe = False
-    short = url
-    if len(url) > _LONGEST_SHOWN:
+    text = readable_address(url) if safe else url
+    is_long = len(text) > _LONGEST_SHOWN
+    if is_long:
         half = _LONGEST_SHOWN // 2
-        short = f"{url[: half + 10]}…{url[-(half - 10) :]}"
-    return Address(short, url if safe else None, short != url)
+        text = f"{text[: half + 10]}…{text[-(half - 10) :]}"
+    return Address(text, url if safe else None, is_long)
 
 
 def size_text(language: Language, size: int) -> str:
