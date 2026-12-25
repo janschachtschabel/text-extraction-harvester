@@ -36,6 +36,7 @@ type FileProblem = Literal[
     "takes_too_long",
     "unknown_format",
     "unreadable",
+    "list_misplaced",  # in a JSON file
     "no_rows",
     "disk_full",
 ]

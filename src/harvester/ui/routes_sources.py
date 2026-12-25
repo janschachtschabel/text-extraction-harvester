@@ -63,7 +63,7 @@ from harvester.ui.llm_words import job_values, offer_of
 from harvester.ui.proposal_cards import caller_of
 from harvester.ui.removals import begin_removal
 from harvester.ui.routes_queue import run_cards, runs_of
-from harvester.ui.routes_selection import pages_page
+from harvester.ui.routes_selection import NAMED_ROWS, pages_page
 from harvester.ui.routes_workers import wake_dispatcher
 from harvester.ui.security import is_local_path
 from harvester.ui.sent_forms import SentForms
@@ -490,6 +490,7 @@ def _take_list(request: Request, user: UserView, token: str, form: Form) -> Resp
             "known": added.known,
             "invalid": added.invalid + len(without),
             "over": added.over_limit,
+            "rows": ",".join(map(str, without[:NAMED_ROWS])),
         }
     )
     return see_other(f"/sources/{source_id}?{counts}")

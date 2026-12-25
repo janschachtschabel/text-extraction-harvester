@@ -208,6 +208,10 @@ If you already have the addresses, you need no search.
 All pages of the list are chosen at once. Other columns, for example a subject, are in the finished
 file, too. When you have a new version later, press "Upload a new list" at the source.
 
+Rows without a valid address are left out. The Harvester then names the numbers of the first ten. If a cell of
+Excel shows a word and leads to a page, the address of that page counts. In a JSON file the list has to be at
+the top or one level below, such as in `{"pages": [ … ]}`.
+
 ## Search the whole web
 
 To collect pages on a topic from many websites, make a search. At least one worker needs a search

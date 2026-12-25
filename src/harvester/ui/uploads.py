@@ -146,7 +146,12 @@ class Uploads:
 def _write(path: Path, table: Table) -> None:
     head = [table.columns, table.url_column, table.title_column]
     with path.open("w", encoding="utf-8") as file:
-        for line in chain([head], table.rows):
+        numbers = table.numbers or range(1, len(table.rows) + 1)
+        rows = (
+            [number, row, list(table.links.get(index, {}).items())]
+            for index, (number, row) in enumerate(zip(numbers, table.rows, strict=True))
+        )
+        for line in chain([head], rows):
             file.write(json.dumps(line) + "\n")
 
 
@@ -158,5 +163,11 @@ def _read(path: Path) -> Table:
 
     with path.open(encoding="utf-8") as file:
         columns, url_column, title_column = json.loads(next(file))
-        rows = [[shared(cell) for cell in json.loads(line)] for line in file]
-    return Table(columns, rows, url_column, title_column)
+        rows, numbers, links = [], [], {}
+        for index, line in enumerate(file):
+            number, row, led = json.loads(line)
+            rows.append([shared(cell) for cell in row])
+            numbers.append(number)
+            if led:
+                links[index] = dict(led)
+    return Table(columns, rows, url_column, title_column, numbers, links)

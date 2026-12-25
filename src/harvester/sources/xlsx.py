@@ -12,7 +12,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from io import BytesIO
 from posixpath import join, normpath
-from typing import Final
+from typing import Final, NamedTuple
 from zipfile import ZipFile
 
 from defusedxml.ElementTree import XMLParser
@@ -32,6 +32,8 @@ _READ: Final = 65_536
 _MAX_DEPTH: Final = 100  # of elements within others; the parts that count have less than 10
 _MAX_FORMAT: Final = 255  # characters of a number format, as in Excel
 _LONGEST_TEXT: Final = 1_000_000  # characters that are kept of one; a cell of Excel has 32,767
+_NUMBER: Final = re.compile(r"[0-9]{1,7}")
+_CELL: Final = re.compile(r"[A-Z]{1,3}([0-9]{1,7})")
 _ESCAPE: Final = re.compile(r"_x(00[0-9A-Fa-f]{2})_")  # how a control character is written
 
 # The name of an element without its namespace; its attributes at the start, its text at the end.
@@ -70,6 +72,11 @@ class _Events:
 
     def close(self) -> None:
         """Nothing is left to do."""
+
+
+class Sheet(NamedTuple):
+    rows: Iterator[tuple[int, list[object]]]  # those with a value, and their numbers from 1
+    links: Mapping[tuple[int, int], str]  # by the number of the row and the column, from 0
 
 
 @dataclass
@@ -119,9 +126,13 @@ class Workbook:
             self._read_strings(paths["sharedStrings"]) if "sharedStrings" in paths else []
         )
 
-    def sheets(self) -> Iterator[Iterator[list[object]]]:
-        """The rows with a value of every visible sheet. A cell without one is None."""
-        return (self._rows(sheet.path) for sheet in self._sheets if sheet.visible)
+    def sheets(self) -> Iterator[Sheet]:
+        """Every visible sheet. A cell without a value is None."""
+        return (
+            Sheet(self._rows(sheet.path), self._links(sheet.path))
+            for sheet in self._sheets
+            if sheet.visible
+        )
 
     def _events(self, path: str, most: int = MAX_PART_BYTES) -> Iterator[_Event]:
         if self._archive.getinfo(path).file_size > most:
@@ -141,6 +152,33 @@ class Workbook:
                 yield from events.new
                 events.new.clear()
         parser.close()
+
+    def _links(self, path: str) -> dict[tuple[int, int], str]:
+        """Where the cells of a sheet lead to outside of the file. They stand behind the rows, so
+        this goes through the sheet once more, but only if it has any."""
+        folder, _, name = path.rpartition("/")
+        relations = join(folder, "_rels", f"{name}.rels")
+        if relations not in self._archive.namelist():
+            return {}
+        targets = {
+            attributes["Id"]: attributes.get("Target", "")
+            for _, attributes, _ in self._events(relations, MAX_STRINGS_BYTES)
+            if attributes
+            and attributes.get("TargetMode") == "External"
+            and "Id" in attributes
+            and len(attributes.get("Target", "")) <= self._max_cell
+        }
+        links: dict[tuple[int, int], str] = {}
+        if not targets:
+            return links
+        for name, attributes, _ in self._events(path, MAX_UNPACKED_BYTES):
+            if name != "hyperlink" or not attributes:
+                continue
+            part = next((value for key, value in attributes.items() if key.endswith("}id")), "")
+            place = _CELL.fullmatch(attributes.get("ref", "").partition(":")[0])
+            if place is not None and part in targets:
+                links[int(place[1]), _column(place[0])] = targets[part]
+        return links
 
     def _related(self, path: str) -> dict[str, tuple[str, str]]:
         """Kind and path of the parts that the one at ``path`` refers to, by their id."""
@@ -193,8 +231,9 @@ class Workbook:
         # One that is too long matters only if a cell has it.
         return text if len(text) <= self._max_cell else "x" * (self._max_cell + 1)
 
-    def _rows(self, path: str) -> Iterator[list[object]]:
+    def _rows(self, path: str) -> Iterator[tuple[int, list[object]]]:
         row: dict[int, object] = {}
+        number = 0
         column = -1
         cell: Mapping[str, str] = {}
         value = ""
@@ -206,6 +245,8 @@ class Workbook:
                     column = _column(cell["r"]) if "r" in cell else column + 1
                 elif name == "row":
                     row, column = {}, -1
+                    named = attributes.get("r", "")
+                    number = int(named) if _NUMBER.fullmatch(named) else number + 1
             elif name == "v":
                 value = text
             elif name == "t":
@@ -226,7 +267,7 @@ class Workbook:
                     raise FileError("too_many_columns")
                 row[column] = found
             elif name == "row" and row:
-                yield [row.get(index) for index in range(max(row) + 1)]
+                yield number, [row.get(index) for index in range(max(row) + 1)]
                 row = {}
             elif name == "sheetData":
                 return

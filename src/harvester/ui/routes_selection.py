@@ -309,6 +309,7 @@ def _view_of(request: Request, source_id: int, form: Form) -> View:
 
 
 _COUNTS: Final = ("added", "known", "invalid", "over")
+NAMED_ROWS: Final = 10  # of those that were left out of a list
 
 
 @router.get("/sources/{source_id}")
@@ -317,7 +318,9 @@ def source_pages(request: Request, _user: CurrentUser, source_id: RowId) -> Resp
     list_news = None
     if query.get("list") in ("new", "again"):  # an upload has just been taken in
         counts = {name: whole_number(query.get(name, "")) or 0 for name in _COUNTS}
-        list_news = counts | {"again": query["list"] == "again"}
+        named = [whole_number(one) for one in query.get("rows", "").split(",")[:NAMED_ROWS]]
+        rows = [str(one) for one in named if one]
+        list_news = counts | {"again": query["list"] == "again", "rows": rows}
     return pages_page(request, source_id, list_news=list_news)
 
 

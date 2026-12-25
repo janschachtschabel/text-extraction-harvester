@@ -808,3 +808,39 @@ def test_a_website_that_only_answers_without_encryption(
     assert (source.contract, source.contract_note) == (True, "Ms Sample")
     add_discovery(database, clock, source_id, state="failed", error_code="connection_error")
     assert 'id="search-http"' not in anna.get(path).text
+
+
+def list_with(rows: int) -> dict[str, tuple[str, bytes]]:
+    lines = ["Titel;URL", "a;https://a.example/1", *["b;keine"] * rows]
+    return {"file": ("a.csv", "\n".join(lines).encode())}
+
+
+@pytest.mark.parametrize(
+    ("rows", "words"),
+    [
+        (1, "1 row has no valid address, so it was left out. It is row 3."),
+        (2, "2 rows have no valid address, so they were left out. They are the rows 3, 4."),
+        (12, "The first ones are the rows 3, 4, 5, 6, 7, 8, 9, 10, 11, 12."),
+    ],
+)
+def test_the_rows_that_were_left_out_are_named(ben: TestClient, rows: int, words: str) -> None:
+    path = ben.post("/sources/upload", files=list_with(rows)).headers["location"]
+    data = {"name": "L", "url_column": "1", "title_column": "0", "others": "on"}
+    page = ben.get(ben.post(path, data=data).headers["location"]).text
+    assert words in text_of(page)
+
+
+def test_half_a_character_in_an_upload(ben: TestClient) -> None:
+    content = b'[{"url": "https://a.example/1", "note \\ud83d": "cut \\ud83d"}]'
+    path = ben.post("/sources/upload", files={"file": ("a.json", content)}).headers["location"]
+    assert "cut ?" in text_of(ben.get(path).text)
+    data = {"name": "L", "url_column": "0", "title_column": "", "others": "on"}
+    source = ben.post(path, data=data).headers["location"].partition("?")[0]
+    assert "note ?" in text_of(ben.get(f"{source}/metadata").text)
+
+
+def test_a_list_too_deep_in_a_file(ben: TestClient) -> None:
+    content = b'{"data": {"items": [{"url": "https://a.example/1"}]}}'
+    answer = ben.post("/sources/upload", files={"file": ("a.json", content)})
+    assert answer.status_code == 422
+    assert "at the top of this file or one level below" in text_of(answer.text)

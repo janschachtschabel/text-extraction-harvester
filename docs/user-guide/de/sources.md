@@ -215,6 +215,10 @@ Alle Seiten der Liste sind gleich ausgewählt. Andere Spalten, zum Beispiel ein 
 auch in der fertigen Datei. Hast du später eine neue Fassung, drücke bei der Quelle „Neue Liste
 hochladen“.
 
+Zeilen ohne gültige Adresse fehlen. Der Harvester nennt dann die Nummern der ersten zehn. Zeigt eine Zelle in
+Excel ein Wort und führt zu einer Seite, zählt die Adresse dieser Seite. In einer JSON-Datei muss die Liste
+ganz oben stehen oder eine Ebene darunter, zum Beispiel in `{"seiten": [ … ]}`.
+
 ## Im ganzen Netz suchen
 
 Willst du zu einem Thema Seiten von vielen Websites sammeln, leg eine Suche an. Dafür braucht
