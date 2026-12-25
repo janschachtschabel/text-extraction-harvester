@@ -77,11 +77,11 @@
 {% endmacro %}
 
 {#- A file, with a check of its size before it is sent. -#}
-{% macro file_field(name, label, problem, accept, most, too_large, hint) %}
+{% macro file_field(name, label, problem, accept, most, too_large, hint, multiple=false) %}
 {% set wrong = problem is not none and problem.field == name %}
 <div class="field">
   <label for="{{ name }}">{{ label }}</label>
-  <input id="{{ name }}" name="{{ name }}" type="file" accept="{{ accept }}" data-most-bytes="{{ most }}" data-too-large="{{ too_large }}"{% if wrong %} aria-invalid="true" autofocus{% endif %} aria-describedby="{{ name }}-{{ 'problem' if wrong else 'hint' }}">
+  <input id="{{ name }}" name="{{ name }}" type="file"{% if multiple %} multiple{% endif %} accept="{{ accept }}" data-most-bytes="{{ most }}" data-too-large="{{ too_large }}"{% if wrong %} aria-invalid="true" autofocus{% endif %} aria-describedby="{{ name }}-{{ 'problem' if wrong else 'hint' }}">
   {% if wrong %}<p class="field-problem" id="{{ name }}-problem">{{ problem.text }}</p>{% else %}<p class="hint" id="{{ name }}-hint">{{ hint }}</p>{% endif %}
 </div>
 {% endmacro %}

@@ -1,0 +1,110 @@
+{#- The values of the list that the chosen field has. An own one is changed right here: each button
+    saves what is typed. It is a live part of its own, so that the form of the field stays. -#}
+{% from "fields.html" import text_area, file_field, checkbox %}
+{% if message %}<p class="notice notice-error" role="alert">{{ message }}</p>{% endif %}
+{% if list %}
+{% set base = "/metadata/sets/" ~ set_id ~ "/list" %}
+{% set asked = {"at": at} | urlencode %}
+{% macro turns(as_buttons) %}
+{% if list_pages > 1 %}
+<div class="list-turns">
+  {% for number, key in ((list_page - 1, "pager.previous"), (list_page + 1, "pager.next")) if 1 <= number <= list_pages %}
+  {% if as_buttons %}<button class="secondary small" id="list-page-{{ loop.index }}" name="go" value="{{ number }}">{{ t(key) }}</button>
+  {% else %}{% set address = base ~ "?" ~ ({"at": at, "text": list_text, "page": number} | urlencode) %}<a class="button secondary small" id="list-page-{{ loop.index }}" href="{{ address }}" hx-get="{{ address }}">{{ t(key) }}</a>{% endif %}
+  {% endfor %}
+  <span class="muted">{{ t("field_list.page", page=num(list_page), pages=num(list_pages)) }}</span>
+</div>
+{% endif %}
+{% endmacro %}
+{% macro search() %}
+<div class="field list-search">
+  <label class="visually-hidden" for="list-text">{{ t("lists.search") }}</label>
+  <input id="list-text" name="text" type="search" value="{{ list_text }}" placeholder="{{ t('lists.search') }}" autocomplete="off" autocapitalize="none" spellcheck="false">
+</div>
+{% endmacro %}
+<div class="card-head">
+  <h2 id="list-title">{{ list_name }} <span class="muted">({{ num(list_total) }})</span></h2>
+  <p class="saved" id="list-saved" role="status">{{ list_note }}</p>
+</div>
+{% if list_undo %}
+<form class="list-undo" method="post" action="{{ base }}?{{ asked }}" hx-post="{{ base }}?{{ asked }}">
+  <input type="hidden" name="undo_entry" value="{{ list_undo }}"><input type="hidden" name="text" value="{{ list_text }}"><input type="hidden" name="text_was" value="{{ list_text }}"><input type="hidden" name="page" value="{{ list_page }}">
+  <button class="link" id="list-undo" name="undo" value="yes">{{ t("field_list.undo") }}</button>
+</form>
+{% endif %}
+{% if list_levels %}<p class="notice">{{ t("lists.levels_lost") }}</p>{% endif %}
+{% if editable and (list.builtin or list_shared.sets or list_shared.fields) %}
+<div class="notice list-shared">
+  <p>{% if list.builtin %}{{ t("field_list.builtin") }}{% else %}{% if list_shared.sets %}{{ t("field_list.sets", names=list_shared.sets) }} {% endif %}{% if list_shared.fields %}{{ t("field_list.fields", names=list_shared.fields) }} {% endif %}{{ t("field_list.for_all") }}{% endif %}</p>
+  <form method="post" action="{{ base }}/copy?{{ asked }}" hx-post="{{ base }}/copy?{{ asked }}"><input type="hidden" name="text" value="{{ list_text }}"><input type="hidden" name="page" value="{{ list_page }}"><button class="secondary small" id="list-copy">{{ t("field_list.copy") }}</button></form>
+</div>
+{% endif %}
+{% if list_problem %}<p class="notice notice-error" role="alert">{{ list_problem.text }}</p>{% endif %}
+{% if list_editable %}
+{% if list_total %}
+<form class="list-form" id="list-form" method="post" action="{{ base }}?{{ asked }}" hx-post="{{ base }}?{{ asked }}" data-clears data-guard{% if list_problem %} data-unsaved{% endif %}>
+  <button class="visually-hidden" tabindex="-1" aria-hidden="true">{{ t("worker_form.save") }}</button>
+  <input type="hidden" name="text_was" value="{{ list_text }}"><input type="hidden" name="page" value="{{ list_page }}">
+  {% if list_pages > 1 or list_text %}<div class="list-tools">{{ search() }}<button class="secondary small" id="list-find">{{ t("queue.show") }}</button></div>{% endif %}
+  {% if not list_rows %}<p>{{ t("lists.none_found") }}</p>{% endif %}
+  <ul class="entry-rows">
+    {% for row in list_rows %}
+    {% set word = row.form["label"] %}
+    <li id="{{ row.id }}">
+      <input type="hidden" name="old" value="{{ row.old }}"><input type="hidden" name="seen" value="{{ row.seen }}">
+      <input class="entry-word" id="{{ row.id }}-label" name="label" type="text" value="{{ word }}" autocomplete="off" aria-label="{{ t('entry_form.word') }}" data-keep>
+      <div class="moves">
+        {% if not row.first %}<button class="arrow" id="{{ row.id }}-up" name="up" value="{{ row.old }}"><span aria-hidden="true">↑</span><span class="visually-hidden">{{ t("sets.up", name=word) }}</span></button>{% endif %}
+        {% if not row.last %}<button class="arrow arrow-down" id="{{ row.id }}-down" name="down" value="{{ row.old }}"><span aria-hidden="true">↓</span><span class="visually-hidden">{{ t("sets.down", name=word) }}</span></button>{% endif %}
+      </div>
+      <button class="arrow entry-remove" id="{{ row.id }}-remove" name="remove" value="{{ row.old }}" title="{{ t('sets.remove') }}"><span aria-hidden="true">✕</span><span class="visually-hidden">{{ t("field_list.remove", name=word) }}</span></button>
+      <details class="entry-more" id="{{ row.id }}-more">
+        <summary><span class="entry-more-word">{{ t("sets.more") }}<span class="visually-hidden"> {{ word }}</span></span></summary>
+        <div class="pair">
+          <div class="field"><label for="{{ row.id }}-other">{{ t("field_form.label_" ~ ("en" if lang == "de" else "de")) }}</label>
+            <input id="{{ row.id }}-other" name="other" type="text" value="{{ row.form["other"] }}" autocomplete="off" data-keep></div>
+          <div class="field"><label for="{{ row.id }}-value">{{ t("entry_form.value") }}</label>
+            <input id="{{ row.id }}-value" name="value" type="text" value="{{ row.form["value"] }}" autocomplete="off" autocapitalize="none" spellcheck="false" data-keep></div>
+        </div>
+        <div class="field"><label for="{{ row.id }}-synonyms">{{ t("entry_form.synonyms") }}</label>
+          <textarea id="{{ row.id }}-synonyms" name="synonyms" rows="2" aria-describedby="{{ row.id }}-hint" data-keep>{{ row.form["synonyms"] }}</textarea>
+          <p class="hint" id="{{ row.id }}-hint">{{ t("entry_form.synonyms_hint") }}</p></div>
+      </details>
+    </li>
+    {% endfor %}
+  </ul>
+  <div class="row list-end"><button class="secondary" id="list-save">{{ t("field_list.save") }}</button>{{ turns(true) }}</div>
+</form>
+{% endif %}
+<form class="list-add" id="list-add" method="post" action="{{ base }}/upload?{{ asked }}" enctype="multipart/form-data" hx-post="{{ base }}/upload?{{ asked }}" hx-encoding="multipart/form-data" data-clears data-guard{% if list_add_problem %} data-unsaved{% endif %}>
+  <div class="field">
+    <label for="list-new">{{ t("field_list.add") }}</label>
+    <textarea id="list-new" name="text" rows="3" autocapitalize="none" autocomplete="off" spellcheck="false" data-keep{% if list_add_problem %} aria-invalid="true"{% endif %} aria-describedby="list-new-{{ 'problem' if list_add_problem else 'hint' }}">{{ list_form["text"] }}</textarea>
+    {% if list_add_problem %}<p class="field-problem" id="list-new-problem">{{ list_add_problem.text }}</p>{% else %}<p class="hint" id="list-new-hint">{{ t("field_list.add_hint") }}</p>{% endif %}
+  </div>
+  <details class="more" id="list-file-more">
+    <summary>{{ t("field_list.file") }}</summary>
+    {{ file_field("file", t("set_new.file"), none, ".csv,.tsv,.txt,.json,.jsonld,.xlsx", 5000000, t("metadata_file.too_large"), t("field_list.file_hint")) }}
+    {% if list_total %}{{ checkbox("replace", t("field_list.replace"), list_form["replace"] == "on") }}{% endif %}
+  </details>
+  <button class="secondary" id="list-add-submit">{{ t("sets.add") }}</button>
+</form>
+{% else %}
+{% if list_pages > 1 or list_text %}
+<form class="list-tools" method="get" action="{{ base }}" hx-get="{{ base }}">
+  <input type="hidden" name="at" value="{{ at }}">{{ search() }}<button class="secondary small" id="list-find">{{ t("queue.show") }}</button>
+</form>
+{% endif %}
+<ul class="entry-words">
+  {% for row in list_rows %}<li>{{ row.form["label"] }}</li>{% else %}<li class="muted">{{ t("lists.none_found") if list_text else t("lists.empty") }}</li>{% endfor %}
+</ul>
+{{ turns(false) }}
+{% endif %}
+{% if copied %}
+<input type="hidden" id="field-seen" name="seen" value="{{ seen }}" hx-swap-oob="true">
+<input type="hidden" id="remove-seen" name="seen" value="{{ seen_whole }}" hx-swap-oob="true">
+<div class="only-vocabulary" id="field-list" hx-swap-oob="true">
+{% include "_field_list_choice.html" %}
+</div>
+{% endif %}
+{% endif %}

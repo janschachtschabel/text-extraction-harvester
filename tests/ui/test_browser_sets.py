@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 from fastapi import FastAPI
-from playwright.sync_api import Browser, Dialog, Page, expect
+from playwright.sync_api import Browser, Dialog, FilePayload, Page, expect
 
 from conftest import Clock
 from harvester.accounts.service import Language
@@ -14,6 +14,7 @@ from harvester.db import Database
 from harvester.llm.profiles import CheckResult, ProfileData
 from harvester.sources.models import Source
 from harvester.ui.i18n import translate
+from metadata.schemata_files import FOLDER, export
 from ui.source_data import add_list
 from ui.test_browser import browsing, chromium, clock, enter, look, sets
 
@@ -244,3 +245,190 @@ def test_the_editor_without_a_script(chromium: Browser, filled: tuple[FastAPI, s
         page.fill("#name", "Kochen")
         page.locator("#name-save").click()
         expect(page.locator("#name")).to_have_value("Kochen")
+
+
+@pytest.mark.parametrize(("size", "language"), SIZES)
+def test_the_list_and_the_groups_beside_the_field(
+    chromium: Browser,
+    filled: tuple[FastAPI, str, int],
+    size: tuple[int, int],
+    language: Language,
+) -> None:
+    """What is typed at the field stays while its list and the groups are changed."""
+    app, origin, recipes = filled
+    service = app.state.metadata
+    app.state.accounts.set_language(1, language)
+    is_phone = size[0] < 720
+
+    def text(key: str, **params: object) -> str:
+        return translate(language, key, **params)
+
+    with browsing(chromium, language, size[0]) as page:
+        page.set_viewport_size({"width": size[0], "height": size[1]})
+        enter(page, app, origin)
+        page.goto(f"{origin}/metadata/sets/{recipes}")
+        page.fill("#add---label", "Schwierigkeit")
+        page.select_option("#add---type", "vocabulary")
+        expect(page.locator("#add---values")).to_be_hidden()
+        page.select_option("#add---vocabulary", "+new")
+        page.fill("#add---values", "leicht\nmittel\nschwer")
+        look(page, "set-new-list")
+        page.locator("#add---submit").click()
+        expect(page.locator("#list-title")).to_contain_text("(3)")
+        look(page, "set-list")
+
+        page.fill(f"#label_{language}", "Wie schwer?")
+        words = page.locator(".entry-word")
+        words.nth(1).fill("geht so")
+        words.nth(1).press("Enter")
+        expect(page.locator("#list-saved")).to_have_text(text("sets.note.saved"))
+        expect(words.nth(1)).to_have_value("geht so")
+        page.locator(".entry-rows > li").nth(2).locator("[name=up]").click()
+        expect(words.nth(1)).to_have_value("schwer")
+        page.locator(".entry-remove").first.click()
+        expect(words).to_have_count(2)
+        page.locator("#list-undo").click()
+        expect(words).to_have_count(3)
+        page.fill("#list-new", "sehr schwer\nfür Profis")
+        words.nth(0).fill("ganz leicht")
+        page.locator("#list-add-submit").click()  # which saves the other one, too
+        expect(words).to_have_count(5)
+        expect(words.nth(0)).to_have_value("ganz leicht")
+        expect(page.locator("#list-new")).to_have_value("")
+        page.locator(".entry-more > summary").nth(0).click()
+        look(page, "set-list-open")
+        # What stands at the field was not meant with any of that.
+        expect(page.locator(f"#label_{language}")).to_have_value("Wie schwer?")
+        assert service.get_set(recipes).definition.fields[-1].label.get(language) == "Schwierigkeit"
+
+        if is_phone:
+            page.evaluate("document.querySelector('.panes').classList.remove('is-chosen')")
+        page.select_option(".put-in select", "+new")
+        page.fill("#put-in-new", "Für die Küche")
+        page.locator("#put-in-submit").click()
+        chosen = page.locator(".put-in option:checked")
+        expect(chosen).to_have_text("Für die Küche")
+        [group] = service.get_set(recipes).definition.groups[-1:]
+        change = page.locator(f'[id="group-field---{group.id}-edit"]')
+        change.locator("> summary").click()
+        expect(change.locator("[name=remove]")).to_be_in_viewport()
+        look(page, "set-group")
+        change.locator("[name=up]").click()
+        expect(change.locator("[name=down]")).to_be_visible()
+        change.locator(f"[name=group_{language}]").fill("Kochen")
+        change.locator("[name=rename]").click()
+        expect(change.locator("h3")).to_have_text("Kochen")
+        page.locator("#group-new > summary").click()
+        page.fill("#group-new-name", "Leer")
+        page.locator("#group-new-submit").click()
+        expect(page.locator(".group-empty")).to_be_visible()
+        if is_phone:
+            page.evaluate("document.querySelector('.panes').classList.add('is-chosen')")
+
+        # The form beside it knows the new groups, and still has what was typed.
+        expect(page.locator(f"#label_{language}")).to_have_value("Wie schwer?")
+        expect(page.locator("#group")).to_have_value(group.id)
+        page.locator("#save").click()
+        expect(page.locator("#field-title")).to_have_text("Wie schwer?")
+        field = service.get_set(recipes).definition.fields[-1]
+        assert (field.label.get(language), field.group) == ("Wie schwer?", group.id)
+
+        # A list of a template first becomes an own one.
+        page.goto(f"{origin}/metadata/sets/{recipes}?at=-/ccm:taxonid")
+        look(page, "set-list-template")
+        page.fill(f"#label_{language}", "Schulfach")
+        page.locator("#list-copy").click()
+        expect(page.locator("#list-saved")).to_have_text(text("field_list.copied"))
+        page.locator(".entry-word").first.fill("Alles")
+        # Both are saved with one click.
+        page.locator("#save").click()
+        expect(page.locator("#field-title")).to_have_text("Schulfach")
+        expect(page.locator(".entry-word").first).to_have_value("Alles")
+
+
+def test_typed_values_are_not_lost_without_a_question(
+    chromium: Browser, filled: tuple[FastAPI, str, int]
+) -> None:
+    app, origin, recipes = filled
+    with browsing(chromium, "de") as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/metadata/sets/{recipes}?at=-/ccm:taxonid")
+        page.locator("#list-copy").click()
+        words, title = page.locator(".entry-word"), page.locator("#field-title")
+        words.first.fill("Alles")
+        page.fill("#list-new", "Kochen")
+        page.fill("#label_de", "Schulfach")
+        page.locator(link("cclom:title")).click()
+        page.locator("#unsaved-save").click()
+        expect(title).to_have_text("Titel")
+        page.locator(link("ccm:taxonid")).click()
+        expect(title).to_have_text("Schulfach")
+        expect(words.first).to_have_value("Alles")
+        found = app.state.metadata.list_vocabularies()
+        new = next(one.vocabulary for one in found if one.vocabulary.name.de == "Fach (Kopie)")
+        assert new.entries[-1].label.de == "Kochen"
+        # A mistake in the list stops the way, too.
+        page.locator(".entry-more > summary").first.click()
+        page.locator(".entry-more [name=other]").first.fill("")
+        words.first.fill("")
+        page.locator(link("cclom:title")).click()
+        page.locator("#unsaved-save").click()
+        expect(page.locator("#live-list .notice-error")).to_be_visible()
+        expect(title).to_have_text("Schulfach")
+
+
+@pytest.mark.parametrize(("size", "language"), SIZES)
+def test_an_export_of_the_schemata_editor(
+    chromium: Browser,
+    filled: tuple[FastAPI, str, int],
+    size: tuple[int, int],
+    language: Language,
+) -> None:
+    app, origin, _ = filled
+    app.state.accounts.set_language(1, language)
+    with browsing(chromium, language, size[0]) as page:
+        page.set_viewport_size({"width": size[0], "height": size[1]})
+        enter(page, app, origin)
+        page.goto(f"{origin}/metadata/new")
+        file: FilePayload = {
+            "name": "schemata.zip",
+            "mimeType": "application/zip",
+            "buffer": export(),
+        }
+        page.locator("#file").set_input_files(file)
+        page.locator("form:has(#file) button").click()
+        expect(page.locator("[name=version]").first).to_be_checked()
+        look(page, "set-import")
+        page.locator("main .card button").click()
+        expect(page.locator("#left-out")).to_be_visible()
+        look(page, "set-imported")
+        page.goto(f"{origin}/metadata/new")
+        page.locator("#file").set_input_files([FOLDER / "core.json", FOLDER / "event.json"])
+        page.locator("form:has(#file) button").click()
+        expect(page.locator("#extension-event")).to_be_visible()
+
+
+def test_lists_and_groups_without_a_script(
+    chromium: Browser, filled: tuple[FastAPI, str, int]
+) -> None:
+    app, origin, recipes = filled
+    with browsing(chromium, "de", java_script_enabled=False) as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/metadata/sets/{recipes}?at=-/ccm:taxonid")
+        page.locator("#list-copy").click()
+        words = page.locator(".entry-word")
+        words.first.fill("Alles")
+        words.first.press("Enter")
+        expect(words.first).to_have_value("Alles")
+        page.locator(".entry-remove").first.click()
+        expect(words.first).not_to_have_value("Alles")
+        page.locator("#list-undo").click()
+        expect(words.first).to_have_value("Alles")
+        page.locator("#group-new > summary").click()
+        page.fill("#group-new-name", "Küche")
+        page.locator("#group-new-submit").click()
+        page.select_option(".put-in select", label="Küche")
+        page.locator("#put-in-submit").click()
+        expect(page.locator("#field-title")).to_have_text("Fach")
+        [group] = app.state.metadata.get_set(recipes).definition.groups[-1:]
+        assert group.label.de == "Küche"

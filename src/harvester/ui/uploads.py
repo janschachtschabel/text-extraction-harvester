@@ -140,6 +140,59 @@ class Uploads:
         return self._folder / f"{token}.json"
 
 
+class KeptFile:
+    """The last file of each user that waits for a choice, for an hour at most. Safe to use from
+    several threads. Its folder is that of `Uploads`, which empties it at the start."""
+
+    def __init__(self, data_dir: Path) -> None:
+        self._folder = data_dir / _FOLDER
+        self._lock = threading.Lock()
+        self._tokens: dict[int, str] = {}  # by the user
+
+    def keep(self, user_id: int, content: bytes) -> str:
+        """Returns the token for `read`. `FileError` when the disk is full."""
+        token = secrets.token_hex(16)
+        path = self._path(token)
+        try:
+            self._folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if disk.is_full(self._folder):
+                raise disk.full_error()
+            path.write_bytes(content)
+        except OSError as error:
+            path.unlink(missing_ok=True)
+            if disk.is_full_error(error):
+                raise FileError("disk_full") from None
+            raise
+        timer = threading.Timer(LIFETIME, self.drop, [user_id, token])
+        timer.daemon = True
+        timer.start()
+        with self._lock:
+            old = self._tokens.get(user_id)
+            self._tokens[user_id] = token
+        if old is not None:
+            self._path(old).unlink(missing_ok=True)
+        return token
+
+    def read(self, user_id: int, token: str) -> bytes | None:
+        """None: it is not there any more, or it is somebody else's."""
+        if not token or self._tokens.get(user_id) != token:
+            return None
+        try:
+            return self._path(token).read_bytes()
+        except FileNotFoundError:
+            return None
+
+    def drop(self, user_id: int, token: str) -> None:
+        with self._lock:
+            if self._tokens.get(user_id) != token:
+                return
+            del self._tokens[user_id]
+        self._path(token).unlink(missing_ok=True)
+
+    def _path(self, token: str) -> Path:
+        return self._folder / f"{token}.zip"
+
+
 # Row by row, since one text for all of them would be several times as large as the list.
 
 

@@ -17,8 +17,9 @@ Worker.
   beim Aussortieren und ändert nichts, bevor du zustimmst. Der Chat bleibt auf jeder Seite neben deiner Arbeit stehen.
   Jeder Schritt geht auch von Hand.
 - **Metadaten, wie du sie brauchst.** Titel, Beschreibung, Schlagwörter, Fach, Bildungsstufe, Autor, Lizenz, Vorschaubild
-  und mehr. Vorlagen für Lernmaterial, Veranstaltungen, Organisationen und anderes sind dabei. Im Editor änderst du sie
-  und legst eigene Felder und Wertelisten an.
+  und mehr. Vorlagen für Lernmaterial, Veranstaltungen, Organisationen und anderes sind dabei. Im Editor änderst du sie,
+  ordnest die Felder in Gruppen und bearbeitest die Werte einer Liste gleich beim Feld. Schemas aus dem Schemata-Editor
+  und Listen von SkoHub lassen sich übernehmen.
 - **Jeder Wert zeigt seine Herkunft:** die Seite selbst, deine Liste, ein fester Wert, die KI oder ein Mensch. Für eine
   Lizenz und einen Autor muss die KI die Seite zitieren.
 - **Jede KI mit einer Schnittstelle wie der von OpenAI.** Adresse und Modell sind frei, voreingestellt ist `gpt-6-luna`.

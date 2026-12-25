@@ -163,8 +163,8 @@ def test_editing_a_template_makes_one_copy(app: FastAPI, anna: TestClient, ben: 
     # One with another name is something of its own by now.
     for view in service_of(app).list_sets():
         if not view.builtin_key:
-            more = {"expected_edits": view.edits}
-            service_of(app).save(view.id, view.definition, f"Mine {view.id}", "", **more)
+            name = f"Mine {view.id}"
+            service_of(app).save(view.id, view.definition, name, "", expected_edits=view.edits)
     ben.post("/metadata/sets/2/edit")
     assert len(service_of(app).list_sets()) == 7
 
@@ -206,13 +206,18 @@ def test_a_template_is_read_only(app: FastAPI, ben: TestClient) -> None:
     page = ben.get("/metadata/sets/2?at=-/ccm:taxonid").text
     assert "<textarea" not in page
     assert "Choice from a list" in text_of(page)
-    assert re.search(r'<a href="/metadata/lists/\d+">Subject</a>', page)
+    assert "Subject (" in text_of(page)  # its list, to read
+    assert 'class="entry-words"' in page
+    assert "French" in text_of(page)
     for answer in (
         ben.post("/metadata/sets/2/fields", data={"shown": "-", "off": "-/ccm:taxonid"}),
         ben.post("/metadata/sets/2/field?in=-", data={"label_de": "x", "type": "text"}),
         ben.post("/metadata/sets/2/settings", data={"name": "x"}),
         ben.post("/metadata/sets/2/remove", data={"sure": "yes"}),
         ben.post("/metadata/sets/2/field/remove?at=-/ccm:taxonid", data={"sure": "yes"}),
+        ben.post("/metadata/sets/2/groups", data={"shown": "-", "add": "yes", "new_group": "x"}),
+        ben.post("/metadata/sets/2/list?at=-/ccm:taxonid", data={"page": "1"}),
+        ben.post("/metadata/sets/2/list/copy?at=-/ccm:taxonid"),
     ):
         assert answer.status_code == 403
         assert "Copy it, and you can change the copy" in text_of(answer.text)
@@ -274,11 +279,18 @@ def test_foreign_files(app: FastAPI, ben: TestClient) -> None:
 
 
 def test_the_limits_of_an_upload(ben: TestClient) -> None:
-    for path in ("/metadata/upload", "/metadata/lists/upload", "/metadata/lists/7/upload"):
+    lists = ("/metadata/lists/upload", "/metadata/lists/7/upload")
+    for path in (*lists, "/metadata/sets/7/list/upload?at=-/a"):
         assert ben.post(path, content=multipart(5_000_000), headers=KIND).status_code != 413
         answer = ben.post(path, content=multipart(5_100_000), headers=KIND)
         assert answer.status_code == 413
         assert "at most 5 MB" in text_of(answer.text)
+    # The whole export of the schemata editor is not compressed.
+    path = "/metadata/upload"
+    assert ben.post(path, content=multipart(20_000_000), headers=KIND).status_code != 413
+    answer = ben.post(path, content=multipart(20_200_000), headers=KIND)
+    assert answer.status_code == 413
+    assert "at most 20 MB" in text_of(answer.text)
     assert ben.post("/metadata/new", content=multipart(70_000), headers=KIND).status_code == 413
 
 
@@ -337,8 +349,8 @@ def test_a_group_that_is_off_is_folded(app: FastAPI, ben: TestClient) -> None:
     base = f"/metadata/sets/{set_id}"
     page = ben.get(base).text
     assert page.count('class="fold') == 1
-    fold = page[page.index('<details class="fold') :].partition("</details>")[0]
-    assert "TWO 2 fields, all off" in text_of(fold)
+    fold = page[page.index('<details class="fold') :].partition("</ul>")[0]
+    assert text_of(fold).startswith("TWO 2 fields, all off")
     assert 'id="field---b-tick"' in fold
     assert " open>" not in fold.partition("<summary")[0]
 

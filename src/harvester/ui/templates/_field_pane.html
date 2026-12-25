@@ -25,12 +25,12 @@
   <dl class="facts">
     {% set skipped = ["label_" ~ lang, "label_" ~ other, "instruction_" ~ other, "parts"] %}
     {% for one in facts if one.value and one.name not in skipped and not (is_part and one.name in ("origins", "page_sources")) %}
-    <div><dt>{{ t("field_form." ~ one.name) }}</dt><dd>{% if one.name == "vocabulary" and known_list %}<a href="/metadata/lists/{{ known_list.id }}">{{ one.value }}</a>{% else %}{{ one.value }}{% endif %}</dd></div>
+    <div><dt>{{ t("field_form." ~ one.name) }}</dt><dd>{{ one.value }}</dd></div>
     {% endfor %}
   </dl>
   {% else %}
   <form class="field-form" id="field-form" method="post" action="{{ action }}" hx-post="{{ action }}" hx-target="#set-editor" data-guard{% if is_unsaved %} data-unsaved{% endif %}>
-    <input type="hidden" name="seen" value="{{ seen }}">
+    <input type="hidden" id="field-seen" name="seen" value="{{ seen }}">
     <input type="hidden" name="seen_parts" value="{{ seen_parts }}">
     <input type="hidden" name="open" value="{{ spot.open }}">
     {% set options = namespace(all=[]) %}
@@ -39,11 +39,11 @@
       {% for one in types %}{% set options.all = options.all + [(one, t("field_type." ~ one))] %}{% endfor %}
       {{ select("type", t("field_form.type"), options.all, form["type"], wrong, hint=t("field_form.type_chooses") if chooses else t("field_form.type_parts") if field.type == "object" else "") }}
     </div>
-    <div class="only-vocabulary">
-      {{ select("vocabulary", t("field_form.vocabulary"), vocabularies, form["vocabulary"], wrong, empty=t("source_columns.choose")) }}
-      <p class="hint under">{% if known_list %}<a href="/metadata/lists/{{ known_list.id }}">{{ t("field_form.show_list") }}</a> · {% endif %}<a href="/metadata/lists/new">{{ t("lists.new") }}</a></p>
+    <div class="only-vocabulary" id="field-list">
+    {% include "_field_list_choice.html" %}
     </div>
     {{ text_area("instruction_" ~ lang, t("field_form.instruction"), wrong, value=form["instruction_" ~ lang], hint=t("field_form.instruction_hint"), rows=4) }}
+    {{ text_area("examples", t("field_form.examples"), wrong, value=form["examples"], hint=t("field_form.examples_hint"), rows=2) }}
     <div class="pair">
       {{ checkbox("multiple", t("field_form.multiple"), form["multiple"] == "on", t("field_form.multiple_hint")) }}
       {{ checkbox("required", t("field_form.required"), form["required"] == "on", t("field_form.required_hint")) }}
@@ -92,11 +92,8 @@
     <details class="more" id="more"{% if form["new_group"] or wrong_at in ("key", "pattern", "max_length", "group", "new_group") %} open{% endif %}>
       <summary>{{ t("worker_form.more") }}</summary>
       {% if not is_part %}
-      <div class="pair">
-        {% set options.all = [] %}
-        {% for one in choices %}{% set options.all = options.all + [(one.id, one.label.get(lang))] %}{% endfor %}
-        {{ select("group", t("field_form.group"), options.all, form["group"], wrong, hint=t("field_form.group_hint"), empty=t("sets.no_group")) }}
-        {{ text_field("new_group", t("field_form.new_group"), wrong, value=form["new_group"], required=false) }}
+      <div class="pair" id="field-group">
+      {% include "_field_group.html" %}
       </div>
       {% endif %}
       {{ text_field("key", t("field_form.key"), wrong, value=form["key"], hint=(t("field_form.key_change_hint") ~ " " ~ users) | trim, required=false) }}
@@ -115,11 +112,18 @@
   {% if not chooses %}
   <form id="remove-form" method="post" action="{{ remove_action }}" data-drops-unsaved data-confirm-title="{{ t('source.remove_title', name=field.label.get(lang)) }}" data-confirm-text="{{ remove_text }}" data-confirm-yes="{{ t('field_form.remove') }}">
     <input type="hidden" name="sure" value="">
-    <input type="hidden" name="seen" value="{{ seen_whole }}">
+    <input type="hidden" id="remove-seen" name="seen" value="{{ seen_whole }}">
   </form>
   {% endif %}
   {% endif %}
 </section>
+{% if field.type == "vocabulary" and list %}
+<section class="card" id="list" aria-labelledby="list-title">
+  <div class="live" id="live-list" tabindex="-1" data-live hx-target="#live-list" hx-swap="innerHTML" hx-sync="#set-editor:queue all">
+  {% include "_set_list.html" %}
+  </div>
+</section>
+{% endif %}
 {% if field.type == "object" %}
 <section class="card" id="parts" aria-labelledby="parts-title">
   <h2 id="parts-title">{{ t("field_form.parts") }}</h2>

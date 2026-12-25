@@ -11,7 +11,7 @@ from harvester.exports.service import ExportProblem
 from harvester.jobs.kinds import JobKind
 from harvester.jobs.views import JobState
 from harvester.llm.errors import AskReason
-from harvester.metadata import definition
+from harvester.metadata import definition, schema_files
 from harvester.metadata import errors as metadata_errors
 from harvester.proposals.errors import ProposalProblem, ProposalState
 from harvester.proposals.kinds import Kind, LineNote
@@ -104,6 +104,7 @@ def test_every_word_of_the_metadata_has_a_text(language: Language) -> None:
         "metadata_input": metadata_errors.InputProblem,
         "metadata_file": metadata_errors.FileProblem,
         "field_type": definition.FieldType,
+        "schema_left": schema_files.LeftKind,
         "origin": definition.Origin,
         "page_source": definition.PageSource,
     }

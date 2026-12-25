@@ -1,5 +1,6 @@
 """The lists of values: new ones, their entries, and what a template brings."""
 
+import json
 from typing import Any
 
 import pytest
@@ -8,6 +9,7 @@ from starlette.testclient import TestClient
 
 from harvester.metadata.definition import Label, parse_definition
 from harvester.metadata.vocabulary import Entry, Vocabulary
+from metadata.test_skos import TREE
 from ui.conftest import error_at, sheet_of, text_of
 from ui.test_sets import form_in, service_of
 from ui.test_sources import german, go
@@ -160,6 +162,24 @@ def test_lists_that_do_not_work(
     assert answer.status_code == 422
     assert message in error_at(answer.text, field)
     assert len(service_of(app).list_vocabularies()) == before
+
+
+def test_lists_of_skohub(app: FastAPI, ben: TestClient) -> None:
+    """As a file or pasted, with the name, the other words and the order that they have there."""
+    content = json.dumps(TREE)
+    for form, file in (({}, ("subjects.json", content.encode())), ({"text": content}, ("", b""))):
+        page = go(ben, send(ben, "/metadata/lists/upload", file, **form))
+        assert "The list had levels." in text_of(page)
+        found = service_of(app).list_vocabularies()
+        new = max(found, key=lambda one: one.id)
+        assert new.vocabulary.name == Label(de="Fächer", en="Subjects")
+        assert [one.label.de for one in new.vocabulary.entries] == ["Physik", "Optik", "Kunst"]
+    list_id = add(app, "Rot")
+    mark = seen(ben, f"/metadata/lists/{list_id}/upload")
+    path = f"/metadata/lists/{list_id}/upload"
+    page = go(ben, send(ben, path, text=content, how="add", seen=mark))
+    assert "3 entries taken." in text_of(page)
+    assert "The list had levels." in text_of(page)
 
 
 def test_more_entries(app: FastAPI, ben: TestClient) -> None:

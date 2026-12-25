@@ -103,7 +103,8 @@ document.addEventListener("submit", (event) => {
 document.addEventListener("change", (event) => {
   const field = event.target;
   if (field.dataset?.mostBytes) {
-    const tooLarge = field.files[0]?.size > Number(field.dataset.mostBytes);
+    const size = [...field.files].reduce((sum, one) => sum + one.size, 0);
+    const tooLarge = size > Number(field.dataset.mostBytes);
     field.setCustomValidity(tooLarge ? field.dataset.tooLarge : "");
     field.reportValidity();
   }
@@ -142,7 +143,7 @@ function unsent(part, asking) {
   const sent = asking.matches("[data-clears]") ? asking : null;
   return [...part.querySelectorAll("[data-keep]")]
     .filter((one) => !sent?.contains(one))
-    .filter((one) => one.value !== one.defaultValue || one.checked !== one.defaultChecked)
+    .filter(isChanged)
     .map(({ id, value, checked }) => ({ id, value, checked }));
 }
 
@@ -316,7 +317,11 @@ document.addEventListener("htmx:afterSettle", (event) => {
 // without a question: of this page for another field, of the browser for another page.
 const unsavedDialog = () => document.getElementById("unsaved"); // only that page has it
 let next = null; // what the reader wants to do then
-let isSaving = false; // and first the field is saved
+let isSaving = false; // and first everything is saved
+// The forms of the field and of its list. The answer to the first one has the others anew, so it is
+// saved last; and so are more entries, whose answer shows the end of the list.
+const guarded = () => ["list-form", "list-add", "field-form"].map((id) => document.getElementById(id));
+const unsavedForm = () => guarded().find((one) => one && isUnsaved(one));
 
 function isChanged(field) {
   if (field.matches("select")) {
@@ -331,9 +336,16 @@ function isUnsaved(form) {
   return form.dataset.unsaved !== undefined || [...fields].some(isChanged);
 }
 
+function save(form) {
+  isSaving = form.reportValidity();
+  if (isSaving) {
+    form.requestSubmit();
+  }
+}
+
 function asksFirst(action) {
-  const form = document.getElementById("field-form"), unsaved = unsavedDialog();
-  if (!unsaved || !form || !isUnsaved(form)) {
+  const unsaved = unsavedDialog();
+  if (!unsaved || !unsavedForm()) {
     return false;
   }
   next = action;
@@ -357,7 +369,18 @@ function holdsBack(wanted) {
 
 document.addEventListener("htmx:confirm", (event) => {
   const { elt, target, issueRequest } = event.detail;
-  if (target?.id !== "set-editor" || elt.id === "field-form") {
+  if (["list-add", "field-form"].includes(elt.id)) {
+    const first = unsavedForm();
+    if (first && guarded().indexOf(first) < guarded().indexOf(elt)) {
+      event.preventDefault();
+      if (!isSaving) {
+        next = { afterSaving: () => {}, last: elt.id }; // what is behind it was not meant
+      }
+      save(first);
+    }
+    return;
+  }
+  if (target?.id !== "set-editor") {
     return;
   }
   const again = () => {
@@ -381,8 +404,7 @@ document.addEventListener("close", (event) => {
   if (unsaved.returnValue === "drop") {
     next.now();
   } else if (unsaved.returnValue === "save") {
-    isSaving = true;
-    document.getElementById("field-form").requestSubmit();
+    save(unsavedForm());
   }
 }, true); // this event does not bubble
 
@@ -404,6 +426,13 @@ addEventListener("beforeunload", (event) => {
 document.addEventListener("input", (event) => {
   event.target.closest("form[data-guard]")?.querySelector(".saved")?.remove();
 });
+
+// What opens in the list of fields is in sight, also at its end.
+document.addEventListener("toggle", (event) => {
+  if (event.target.open && event.target.matches(".group-edit, .group-new")) {
+    event.target.scrollIntoView({ block: "nearest" });
+  }
+}, true); // this event does not bubble
 
 // The chosen field is in sight in its list, which scrolls by itself.
 function showCurrentField() {
@@ -448,18 +477,38 @@ openFiles();
 addEventListener("hashchange", openFiles);
 
 document.addEventListener("htmx:afterSettle", (event) => {
-  if (event.detail.target.id !== "set-editor") {
+  const { id } = event.detail.target;
+  if (id !== "set-editor" && id !== "live-list") {
     return;
   }
   if (event.detail.requestConfig.elt.matches("[data-step]")) {
     showCurrentField();
   }
-  const said = document.getElementById("saved")?.textContent ?? "";
+  const note = document.getElementById(id === "live-list" ? "list-saved" : "saved");
+  const said = note?.textContent ?? "";
   document.getElementById("editor-status").textContent = said;
   if (isSaving) {
     isSaving = false;
     if (said) { // else there was a mistake, which is on the page now
-      next.afterSaving();
+      const more = unsavedForm();
+      const order = guarded().map((one) => one?.id);
+      if (more && !(order.indexOf(more.id) > order.indexOf(next.last ?? "field-form"))) {
+        save(more);
+      } else {
+        next.afterSaving();
+      }
+    }
+  }
+});
+
+// The groups and lists to choose from are new after a change beside the form of the field; what
+// somebody has chosen there and not saved yet stays.
+document.addEventListener("htmx:oobBeforeSwap", (event) => {
+  const old = [...event.detail.target.querySelectorAll("select, input:not([type=hidden]), textarea")];
+  for (const { id, value } of event.detail.target.id === "field-group" ? old.filter(isChanged) : []) {
+    const field = event.detail.fragment.querySelector(`#${id}`);
+    if (field && (!field.matches("select") || [...field.options].some((one) => one.value === value))) {
+      field.value = value;
     }
   }
 });

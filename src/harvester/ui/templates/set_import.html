@@ -1,0 +1,16 @@
+{#- Which version of a ZIP file of the schemata editor becomes the new set. -#}
+{% extends "frame.html" %}
+{% from "fields.html" import radios, form_problem %}
+{% block title %}{{ t("set_import.title") }}{% endblock %}
+{% block heading %}{{ t("set_import.title") }}{% endblock %}
+{% block content %}
+<p class="lead"><a href="/metadata/new">{{ t("set_new.title") }}</a></p>
+{{ form_problem(problem) }}
+<section class="card">
+  <form method="post" action="/metadata/import">
+    <input type="hidden" name="token" value="{{ token }}">
+    {{ radios("version", t("set_import.legend"), options, options[0][0]) }}
+    <button>{{ t("set_new.import_submit") }}</button>
+  </form>
+</section>
+{% endblock %}

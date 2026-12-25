@@ -55,7 +55,9 @@ type PageSource = Literal[
 MAX_FIELDS: Final = 200  # that one record can have: those of the set and of one extension
 MAX_ALL_FIELDS: Final = 1000  # of a set with all extensions and sub-fields
 MAX_EXTENSIONS: Final = 50
+MAX_LABEL: Final = 300
 MAX_INSTRUCTION: Final = 4000
+MAX_EXAMPLES: Final = 10
 MAX_LEVELS: Final = 2  # of sub-fields
 ORIGINS: Final[tuple[Origin, ...]] = get_args(Origin.__value__)
 _PROVEN: Final = ("license", "license_version", "custom_license", "authors")
@@ -79,6 +81,7 @@ _CODES: Final[dict[str, ProblemCode]] = {
 }
 
 type Key = Annotated[str, StringConstraints(max_length=100, pattern=KEY)]
+type Example = Annotated[str, StringConstraints(min_length=1, max_length=MAX_LABEL)]
 
 
 class Strict(BaseModel):
@@ -100,8 +103,8 @@ class _InLanguages(Strict):
 
 
 class Label(_InLanguages):
-    de: str = Field(default="", max_length=300)
-    en: str = Field(default="", max_length=300)
+    de: str = Field(default="", max_length=MAX_LABEL)
+    en: str = Field(default="", max_length=MAX_LABEL)
 
 
 class Instruction(_InLanguages):
@@ -126,6 +129,7 @@ class FieldDef(Strict):
     active: bool = True  # else it is only kept in the set
     vocabulary: str | None = None  # the key of the list, for the type of this name
     instruction: Instruction = Instruction()  # what belongs here, for people and the LLM
+    examples: tuple[Example, ...] = Field(default=(), max_length=MAX_EXAMPLES)  # of good values
     origins: tuple[Origin, ...] = Field(default=ORIGINS, max_length=len(ORIGINS))
     page_sources: tuple[PageSource, ...] = Field(default=(), max_length=20)  # the first one wins
     quote: bool = False  # a value of the LLM needs a verbatim quote from the page

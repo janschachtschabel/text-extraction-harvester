@@ -1,0 +1,4 @@
+{#- Which list a field has, or a new one of its own with the values that belong into it. -#}
+{% from "fields.html" import select, text_area %}
+{{ select("vocabulary", t("field_form.vocabulary"), vocabularies, form["vocabulary"], wrong, empty=t("source_columns.choose")) }}
+<div class="new-values">{{ text_area("new_values", t("field_form.new_values"), wrong, value=form["new_values"], hint=t("field_form.new_values_hint"), rows=4) }}</div>

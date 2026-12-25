@@ -23,6 +23,7 @@
 <p class="lead"><a href="/metadata">{{ t("sets.back") }}</a></p>
 {% if page_note %}<div class="notice notice-good" role="status"><p>{{ t("sets.note." ~ page_note) }}</p>{% if template %}
   <form method="post" action="/metadata/sets/{{ template }}/copy"><button class="link" id="another-copy">{{ t("sets.another_copy") }}</button></form>{% endif %}</div>{% endif %}
+{% if left_out %}<p class="notice" id="left-out">{{ left_out }}</p>{% endif %}
 <div id="set-head">
 {% include "_set_head.html" %}
 </div>
