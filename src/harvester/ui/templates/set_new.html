@@ -2,10 +2,10 @@
 {% from "fields.html" import field, text_area, file_field, form_problem %}
 {% block title %}{{ t("set_new.title") }}{% endblock %}
 {% block heading %}{{ t("set_new.title") }}{% endblock %}
-{% block width %}column medium{% endblock %}
 {% block content %}
 <p class="lead">{{ t("set_new.text") }} <a href="/metadata">{{ t("set_new.to_templates") }}</a></p>
 {{ form_problem(problem) }}
+<div class="form-grid">
 <section class="card" aria-labelledby="empty-title">
   <h2 id="empty-title">{{ t("sets.new") }}</h2>
   <form method="post" action="/metadata/new">
@@ -21,4 +21,5 @@
     <button>{{ t("set_new.import_submit") }}</button>
   </form>
 </section>
+</div>
 {% endblock %}

@@ -2,12 +2,13 @@
 {% from "fields.html" import field, form_problem %}
 {% from "worker_facts.html" import feature_list, limits_of_key %}
 {% set headline = t("worker_form.edit_title", name=worker.name) if worker else t("worker_form.new_title") %}
+{% set user_title = true %}
 {% block title %}{{ headline }}{% endblock %}
 {% block heading %}{{ headline }}{% endblock %}
-{% block width %}column medium{% endblock %}
 {% block content %}
 {% if not worker %}<p class="lead">{{ t("worker_form.intro") }} {{ t("workers.where") }} <a href="{{ guide('workers') }}" target="_blank" rel="noopener noreferrer">{{ t("workers.guide") }}</a></p>{% endif %}
 {{ form_problem(problem) }}
+<div class="form-grid">
 {% if checked %}
 <section class="card check-result" id="result" role="status">
   {% if failure %}
@@ -38,13 +39,17 @@
 <section class="card">
   <form id="worker" method="post" action="/workers{{ '/' ~ worker.id if worker }}">
     <input type="hidden" name="kept" value="{{ kept }}">
+    <div class="form-columns">
     {{ field("name", t("field.name"), problem, value=form["name"], hint=t("worker_form.name_hint"), required=false) }}
     {{ field("base_url", t("worker_form.url"), problem, value=form["base_url"], hint=t("worker_form.url_hint"), required=false) }}
     {{ field("key", t("worker_form.key"), problem, type="password", autocomplete="new-password", hint=t("worker_form.key_kept") if key_kept else t("worker_form.key_stored") if worker else t("worker_form.key_hint"), required=false) }}
+    </div>
     <details class="more" id="more"{% if worker or (problem is not none and problem.field in ("max_pages", "ip_group")) %} open{% endif %}>
       <summary>{{ t("worker_form.more") }}</summary>
+      <div class="form-columns">
       {{ field("max_pages", t("worker_form.max_pages"), problem, value=form["max_pages"], hint=t("worker_form.max_pages_hint", max=most_pages), required=false) }}
       {{ field("ip_group", t("worker_form.group"), problem, value=form["ip_group"], hint=t("worker_form.group_hint"), required=false) }}
+      </div>
     </details>
     {# The first button is what the Enter key does. #}
     <div class="row">
@@ -59,4 +64,5 @@
     </div>
   </form>
 </section>
+</div>
 {% endblock %}

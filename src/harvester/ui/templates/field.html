@@ -2,6 +2,7 @@
 {% extends "frame.html" %}
 {% from "fields.html" import field as text_field, text_area, select, checkbox, form_problem %}
 {% set headline = field.label.get(lang) if field else (t("field_form.new_part") if is_part else t("field_form.new")) %}
+{% set user_title = true %}
 {% block title %}{{ headline }}{% endblock %}
 {% block heading %}{{ headline }}{% endblock %}
 {% block content %}
@@ -9,7 +10,7 @@
 {% if note %}<p class="notice notice-good" role="status">{{ t("sets.note." ~ note) }}</p>{% endif %}
 {{ form_problem(problem) }}
 {% if changed %}
-<section class="card form-card" id="changed" aria-labelledby="changed-title">
+<section class="card" id="changed" aria-labelledby="changed-title">
   <h2 id="changed-title">{{ t("field_form.now_stored") }}</h2>
   <dl class="facts">
     {% for one in changed %}
@@ -19,7 +20,7 @@
 </section>
 {% endif %}
 {% if view.builtin_key %}
-<section class="card form-card">
+<section class="card">
   <p>{{ t("sets.is_template") }}</p>
   <dl class="facts">
     {% set skipped = ["label_" ~ lang, "label_" ~ ("en" if lang == "de" else "de"), "instruction_" ~ ("en" if lang == "de" else "de")] %}
@@ -29,10 +30,12 @@
   </dl>
 </section>
 {% else %}
-<section class="card form-card">
+<section class="card">
   <form class="field-form" method="post" action="{{ action }}">
     <input type="hidden" name="seen" value="{{ seen }}">
     <input type="hidden" name="seen_parts" value="{{ seen_parts }}">
+    <div class="split">
+    <div>
     <div class="pair">
       {{ text_field("label_de", t("field_form.label_de"), problem, value=form["label_de"], required=false) }}
       {{ text_field("label_en", t("field_form.label_en"), problem, value=form["label_en"], hint=t("field_form.label_en_hint"), required=false) }}
@@ -52,6 +55,8 @@
       {{ text_area("instruction_de", t("field_form.instruction_de"), problem, value=form["instruction_de"], hint=t("field_form.instruction_hint"), rows=5) }}
       {{ text_area("instruction_en", t("field_form.instruction_en"), problem, value=form["instruction_en"], rows=5) }}
     </div>
+    </div>
+    <div>
     {% if not is_part %}
     <fieldset class="field">
       <legend class="label">{{ t("field_form.origins") }}</legend>
@@ -101,6 +106,8 @@
       </div>
       {{ checkbox("quote", t("field_form.quote"), form["quote"] == "on", t("field_form.quote_hint")) }}
     </details>
+    </div>
+    </div>
     <div class="row">
       <button id="save">{{ t("worker_form.save") }}</button>
       <a class="button secondary" href="{{ back }}">{{ t("confirm.no") }}</a>
@@ -112,7 +119,7 @@
 {% include "_live_fields.html" %}
 {% endif %}
 {% if field and not view.builtin_key and not chooses %}
-<section class="card form-card" aria-labelledby="remove-title">
+<section class="card" aria-labelledby="remove-title">
   <h2 id="remove-title">{{ t("field_form.remove") }}</h2>
   <p>{{ remove_text }}</p>
   <form method="post" action="{{ remove_action }}" data-confirm-title="{{ t('source.remove_title', name=headline) }}" data-confirm-text="{{ remove_text }}" data-confirm-yes="{{ t('field_form.remove') }}">

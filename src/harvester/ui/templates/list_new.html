@@ -2,18 +2,23 @@
 {% from "fields.html" import field, radios, form_problem %}
 {% block title %}{{ t("lists.new") }}{% endblock %}
 {% block heading %}{{ t("lists.new") }}{% endblock %}
-{% block width %}column medium{% endblock %}
 {% block content %}
 <p class="lead"><a href="/metadata/lists">{{ t("lists.back") }}</a></p>
 {{ form_problem(problem) }}
 <section class="card">
   <form method="post" action="/metadata/lists/upload" enctype="multipart/form-data">
+    <div class="split">
+    <div>
     {{ field("name", t("field.name"), problem, value=form["name"], hint=t("list_form.name_hint"), required=false) }}
-    {% include "_entries_fields.html" %}
     {{ radios("closed", t("list_form.closed_title"), [
       ("yes", t("list_form.closed"), t("list_form.closed_hint")),
       ("no", t("list_form.open"), t("list_form.open_hint")),
     ], form["closed"] or "yes") }}
+    </div>
+    <div>
+    {% include "_entries_fields.html" %}
+    </div>
+    </div>
     <button>{{ t("list_form.submit") }}</button>
   </form>
 </section>

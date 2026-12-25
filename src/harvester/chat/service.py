@@ -207,6 +207,12 @@ class _ChangedError(Exception):
     """Another number was given in between, so the tool has to look again."""
 
 
+def _title_of(text: str) -> str:
+    """One line with the beginning of a message. It says so when it is not all."""
+    line = " ".join(text.split())
+    return line if len(line) <= _MAX_TITLE else f"{line[: _MAX_TITLE - 1].rstrip()}…"
+
+
 class ChatService:
     def __init__(
         self,
@@ -329,7 +335,7 @@ class ChatService:
         self, session: Session, chat: Chat, text: str, more: Mapping[str, Any], once: str
     ) -> None:
         self._add(session, chat, "user", text, more, once=once)
-        chat.title = chat.title or " ".join(text.split())[:_MAX_TITLE]
+        chat.title = chat.title or _title_of(text)
         chat.state, chat.tries = "working", 0
 
     def get(self, chat_id: int, user_id: int) -> ChatView:

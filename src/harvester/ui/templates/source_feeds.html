@@ -1,5 +1,6 @@
 {#- The stable links of a source. Their addresses are not here: nobody can read them again. -#}
 {% from "fields.html" import checkbox, field, select %}
+<div class="form-grid">
 <section class="card" id="feeds" aria-labelledby="feeds-title">
   <h2 id="feeds-title">{{ t("feeds.title") }}</h2>
   <p>{{ t("feeds.text") }}</p>
@@ -34,7 +35,7 @@
   {% elif feeds | length >= most %}<p class="notice notice-warn">{{ t("feeds.full", count=most) }}</p>{% endif %}
 </section>
 {% if may_change and feeds | length < most %}
-<section class="card form-card" aria-labelledby="new-feed-title">
+<section class="card" id="new-feed" aria-labelledby="new-feed-title">
   <h2 id="new-feed-title">{{ t("feeds.new") }}</h2>
   <form method="post" action="/sources/{{ source.id }}/feeds">
     <div class="pair">
@@ -43,11 +44,14 @@
     </div>
     <details class="more" id="file-options">
       <summary>{{ t("worker_form.more") }}</summary>
+      <div class="form-columns">
       {{ checkbox("content", t("files.content"), true) }}
       {% with for_people = false %}{% include "_file_options.html" %}{% endwith %}
+      </div>
     </details>
     <button>{{ t("feeds.create") }}</button>
   </form>
 </section>
 {% endif %}
+</div>
 <p><a href="/sources/{{ source.id }}/results">{{ t("feeds.to_results") }}</a></p>

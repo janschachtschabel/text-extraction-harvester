@@ -39,6 +39,7 @@ from harvester.ui.templating import render
 router = APIRouter()
 
 _END: Final = "#chat-end"
+_OTHERS: Final = 12  # chats that stand beside an open one
 
 
 def _number(request: Request, name: str) -> int | None:
@@ -97,6 +98,7 @@ def _chat_page(
             chat_problem=problem.text if problem else "",
             is_past=before is not None,
         ),
+        others=chats_of(request).list(user.id).items[:_OTHERS],
     )
 
 

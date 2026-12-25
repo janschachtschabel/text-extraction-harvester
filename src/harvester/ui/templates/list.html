@@ -2,6 +2,7 @@
 {% extends "frame.html" %}
 {% from "_list.html" import both_ends, rows_box %}
 {% from "_pager.html" import pager_bar %}
+{% set user_title = true %}
 {% block title %}{{ row.name }}{% endblock %}
 {% block heading %}{{ row.name }}{% endblock %}
 {% block content %}
@@ -34,7 +35,7 @@
     {% endif %}
   </div>
   {% if row.entries %}
-  <form class="page-filter list-filter" method="get" action="/metadata/lists/{{ row.id }}#entries">
+  <form class="page-filter" method="get" action="/metadata/lists/{{ row.id }}#entries">
     <div class="field">
       <label for="filter-text">{{ t("lists.search") }}</label>
       <input id="filter-text" name="text" type="search" value="{{ text }}" autocomplete="off" autocapitalize="none" spellcheck="false">

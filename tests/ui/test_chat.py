@@ -298,7 +298,7 @@ def test_the_own_chats_are_listed_and_removed(
         new_chat(app)
         clock.advance(seconds=1)
     first, second = anna.get("/chats").text, anna.get("/chats?page=2").text
-    rows = [re.findall(r'<a href="/chats/(\d+)"', page) for page in (first, second)]
+    rows = [re.findall(r'<a [^>]*href="/chats/(\d+)"', page) for page in (first, second)]
     assert [len(one) for one in rows] == [25, 2]
     assert rows[0][0] == "27"
 

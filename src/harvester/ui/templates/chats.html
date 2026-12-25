@@ -3,8 +3,8 @@
 {% from "_pager.html" import pager_bar %}
 {% block title %}{{ t("nav.chats") }}{% endblock %}
 {% block heading %}{{ t("nav.chats") }}{% endblock %}
-{% block width %}column medium{% endblock %}
 {% block content %}
+<div class="form-grid">
 {% if talk.state.problem == "no_profile" and not found.total %}
 <section class="card">
   <p>{{ t("chat.what_it_is") }}</p>
@@ -24,7 +24,7 @@
   <ul class="plain-list chat-list">
     {% for one in found.items %}
     <li>
-      <div><a href="/chats/{{ one.id }}">{{ one.title or t("chat.title") }}</a>
+      <div><a class="one-line" href="/chats/{{ one.id }}">{{ one.title or t("chat.title") }}</a>
         <span class="aside-line">{% if one.source_name %}{{ one.source_name }} · {% endif %}{{ when(one.active_at) }}</span></div>
       <form method="post" action="/chats/{{ one.id }}/remove" data-confirm-title="{{ t('chat.remove_title') }}" data-confirm-text="{{ t('chat.remove_text') }}" data-confirm-yes="{{ t('chat.remove_yes') }}"><input type="hidden" name="sure" value=""><button class="secondary small" id="chat-{{ one.id }}-remove">{{ t("chat.remove") }}<span class="visually-hidden"> {{ one.title }}</span></button></form>
     </li>
@@ -33,5 +33,6 @@
   {{ pager_bar(t, num, pager) }}
 </section>
 {% endif %}
+</div>
 {% include "_confirm.html" %}
 {% endblock %}

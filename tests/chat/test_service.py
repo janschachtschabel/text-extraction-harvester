@@ -340,6 +340,7 @@ def test_the_list(stage: Stage) -> None:
     assert stage.chats.list(BEN, page=9).page == 2
     stage.chats.send(stage.chat_id, BEN, "  Eine\nFrage " + "x" * 100, "a")
     assert stage.chats.list(BEN).items[0].title.startswith("Eine Frage xxx")
+    assert stage.chats.list(BEN).items[0].title.endswith("x…")
 
 
 def test_role_lost(stage: Stage) -> None:

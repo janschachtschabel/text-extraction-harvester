@@ -3,10 +3,10 @@
 {% from "_steps.html" import steps %}
 {% block title %}{{ t("source_columns.title") }}{% endblock %}
 {% block heading %}{{ t("source_columns.title") }}{% endblock %}
-{% block width %}column medium{% endblock %}
 {% block content %}
 {% if waiting.source_id is none %}{{ steps(t, 1) }}{% endif %}
 {{ form_problem(problem) }}
+<div class="form-grid">
 <section class="card">
   <h2 id="preview-title">{{ tn("source_columns.rows", waiting.rows) }}</h2>
   <p class="muted">{{ t("source_columns.preview") }}</p>
@@ -59,4 +59,5 @@
     </div>
   </form>
 </section>
+</div>
 {% endblock %}

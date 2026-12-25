@@ -1,12 +1,13 @@
 {#- The name and the description of a set, and its end. -#}
 {% extends "frame.html" %}
 {% from "fields.html" import field, text_area, form_problem %}
+{% set user_title = true %}
 {% block title %}{{ t("sets.settings") }}{% endblock %}
 {% block heading %}{{ view.name }}{% endblock %}
-{% block width %}column medium{% endblock %}
 {% block content %}
 <p class="lead"><a href="/metadata/sets/{{ view.id }}">{{ t("sets.back_to_set") }}</a></p>
 {{ form_problem(problem) }}
+<div class="form-grid">
 <section class="card">
   <h2>{{ t("sets.settings") }}</h2>
   <form method="post" action="/metadata/sets/{{ view.id }}/settings">
@@ -31,5 +32,6 @@
   </form>
   {% endif %}
 </section>
+</div>
 {% include "_confirm.html" %}
 {% endblock %}

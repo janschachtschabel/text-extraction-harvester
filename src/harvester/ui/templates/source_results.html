@@ -103,6 +103,7 @@
   {% include "_records.html" %}
   </div>
 </section>
+<div class="form-grid">
 <section class="card" id="files" aria-labelledby="files-title">
   <h2 id="files-title">{{ t("files.title") }}</h2>
   <form class="order" method="post" action="/sources/{{ source.id }}/files">
@@ -117,6 +118,7 @@
     <button>{{ t("files.order") }}</button>
     <details class="more" id="file-options">
       <summary>{{ t("worker_form.more") }}</summary>
+      <div class="form-columns">
       <div class="field changes">
         <label for="changes">{{ t("files.changes") }}</label>
         <select id="changes" name="changes">
@@ -131,6 +133,7 @@
         <p class="hint" id="since-hint">{{ t("files.since_hint") }}</p>
       </div>
       {% with for_people = true %}{% include "_file_options.html" %}{% endwith %}
+      </div>
     </details>
   </form>
   <div class="live" id="live-files" tabindex="-1" data-live>
@@ -146,6 +149,7 @@
   </div>
 </section>
 {% endif %}
+</div>
 {% else %}
 {% if reading %}
 {# The first page that is read brings all of this template. #}

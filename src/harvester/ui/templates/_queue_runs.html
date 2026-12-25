@@ -89,9 +89,11 @@
 {% if more_runs %}
 <details class="older" id="more-runs">
   <summary id="more-runs-summary">{{ tn("queue.more_open", more_runs | length) }}</summary>
+  <div class="form-grid">
   {% for run in more_runs %}
   {{ run_card(run) }}
   {% endfor %}
+  </div>
 </details>
 {% endif %}
 {% for run in ended_runs %}
@@ -103,8 +105,10 @@
 {% if older_runs %}
 <details class="older" id="older-runs">
   <summary id="older-runs-summary">{{ tn("queue.older", older_runs | length) }}</summary>
+  <div class="form-grid">
   {% for run in older_runs %}
   {{ run_card(run) }}
   {% endfor %}
+  </div>
 </details>
 {% endif %}

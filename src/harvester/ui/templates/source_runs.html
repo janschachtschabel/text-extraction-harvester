@@ -3,14 +3,14 @@
 {% macro ai_part() %}
 <div id="ai">
 {% if jobs or older_jobs or llm_on %}
-<div class="live" id="live-ai" tabindex="-1" data-live>
+<div class="live form-grid" id="live-ai" tabindex="-1" data-live>
 {% include "_llm_jobs.html" %}
 </div>
 {% endif %}
 </div>
 {% endmacro %}
 {% macro run_part() %}
-<div class="live" id="live-runs" tabindex="-1" data-live hx-get="/sources/{{ source.id }}/runs/live" hx-trigger="every 5s, refresh" hx-swap="innerHTML">
+<div class="live form-grid" id="live-runs" tabindex="-1" data-live hx-get="/sources/{{ source.id }}/runs/live" hx-trigger="every 5s, refresh" hx-swap="innerHTML">
 {% include "_queue_runs.html" %}
 </div>
 {% include "_search_result.html" %}
@@ -18,7 +18,7 @@
 {% if reading_already %}<p class="notice notice-good" role="status">{{ t("source.reading_already") }}</p>{% endif %}
 {% if asked_already %}<p class="notice notice-good" role="status">{{ t("llm_job.asked_already") }}</p>{% endif %}
 {% if newest %}
-<div class="live" id="live-updates" tabindex="-1" data-live>
+<div class="live form-grid" id="live-updates" tabindex="-1" data-live>
 {% include "_updates.html" %}
 </div>
 {% set ai_waits = jobs | selectattr("job.state", "equalto", "paused") | list %}

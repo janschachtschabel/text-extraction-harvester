@@ -1,6 +1,7 @@
 {#- One metadata set. -#}
 {% extends "frame.html" %}
 {% from "fields.html" import form_problem %}
+{% set user_title = true %}
 {% block title %}{{ card.name }}{% endblock %}
 {% block heading %}{{ card.name }}{% endblock %}
 {% block content %}

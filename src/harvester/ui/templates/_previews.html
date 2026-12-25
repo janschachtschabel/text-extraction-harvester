@@ -3,7 +3,7 @@
 <div hidden data-poll hx-get="/sources/{{ source.id }}/previews" hx-target="#live-previews" hx-trigger="every 5s, refresh"></div>
 {% endif %}
 <p>{{ tn("previews.pictures", previews.counts.pictures) }}{% if previews.counts.bytes %} · {{ size(previews.counts.bytes) }}{% endif %}{% if previews.waiting %} · <span role="status">{{ tn("previews.waiting", previews.waiting) }}</span>{% endif %}{% if previews.missing %} · {{ tn("previews.missing", previews.missing) }}{% endif %}</p>
-{% if previews.waiting and previews.obstacle == "reading" %}<p class="hint">{{ t("previews.reading") }} <a href="/queue">{{ t("nav.queue") }}</a></p>
+{% if previews.waiting and previews.obstacle == "reading" %}<p class="hint">{{ t("previews.reading") }} <a href="/queue">{{ t("nav.jobs") }}</a></p>
 {% elif previews.waiting and previews.obstacle %}<p class="notice notice-warn">{{ t("previews." ~ previews.obstacle) if previews.obstacle in ("disk_full", "worker_trouble") else wait(previews.obstacle) }}</p>{% endif %}
 {% if previews.failed %}<p class="field-problem">{{ tn("previews.failed", previews.failed) }} {{ previews.reason }}{% if previews.wanted %} {{ t("previews.try_again") }}{% endif %}</p>{% endif %}
 {% if previews.wanted %}

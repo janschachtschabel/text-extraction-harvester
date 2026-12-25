@@ -1,14 +1,16 @@
 {% extends "frame.html" %}
 {% from "fields.html" import form_problem %}
+{% set user_title = true %}
 {% block title %}{{ t("source_list.title", name=source.name) }}{% endblock %}
 {% block heading %}{{ t("source_list.title", name=source.name) }}{% endblock %}
-{% block width %}column medium{% endblock %}
 {% block content %}
 <p class="lead">{{ t("source_list.text") }}</p>
 {{ form_problem(problem) }}
 <section class="card">
   <form method="post" action="/sources/{{ source.id }}/upload" enctype="multipart/form-data">
+    <div class="form-columns">
     {% include "_list_fields.html" %}
+    </div>
     <div class="row">
       <button>{{ t("source_new.list_submit") }}</button>
       <a class="button secondary" href="/sources/{{ source.id }}">{{ t("confirm.no") }}</a>

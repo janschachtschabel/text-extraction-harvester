@@ -1,8 +1,8 @@
 {#- What queue.html shows once there is a run. In an empty queue htmx brings it all at once. -#}
 {% from "_list.html" import filter_fold %}
 <section aria-labelledby="runs-title">
-  <h2 id="runs-title">{{ t("queue.runs_title") }}</h2>
-  <div class="live" id="live-runs" tabindex="-1" data-live hx-get="{{ runs_part }}" hx-trigger="every 5s, refresh" hx-swap="innerHTML">
+  <h2 class="visually-hidden" id="runs-title">{{ t("queue.runs_title") }}</h2>
+  <div class="live form-grid" id="live-runs" tabindex="-1" data-live hx-get="{{ runs_part }}" hx-trigger="every 5s, refresh" hx-swap="innerHTML">
   {% include "_queue_runs.html" %}
   </div>
 </section>

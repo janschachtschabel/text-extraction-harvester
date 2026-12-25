@@ -4,7 +4,8 @@
 {% if source.contract and user.role != "admin" %}
 <p class="notice notice-warn">{{ t("source_settings.contract") }}</p>
 {% else %}
-<section class="card settings-card" id="schedule" aria-labelledby="schedule-title">
+<div class="settings-page">
+<section class="card" id="schedule" aria-labelledby="schedule-title">
   <h2 id="schedule-title">{{ t("schedule.title") }}</h2>
   <p>{{ t("schedule.text_list") if source.kind == "list" else t("schedule.text") }}</p>
   <form id="schedule-form" method="post" action="/sources/{{ source.id }}/schedule">
@@ -33,12 +34,20 @@
     <button id="schedule-save">{{ t("schedule.save") }}</button>
   </form>
 </section>
-<section class="card settings-card">
+<section class="card settings-main">
   <form method="post" action="/sources/{{ source.id }}/settings">
+    <div class="split">
+    <div>
     <h2>{{ t("source_settings.source") }}</h2>
     {{ field("name", t("field.name"), problem, value=form["name"], required=false) }}
     {% if source.kind == "website" %}
     {{ field("start_url", t("source_new.address"), problem, value=form["start_url"], hint=t("source_new.address_hint"), required=false) }}
+    {% endif %}
+    <h2>{{ t("source_settings.reading") }}</h2>
+    {% include "_reading_fields.html" %}
+    </div>
+    {% if source.kind == "website" %}
+    <div>
     <h2>{{ t("source_settings.search") }}</h2>
     <p class="muted">{{ t("source_settings.search_hint") }}</p>
     {{ text_area("overview_urls", t("source_settings.overview"), problem, value=form["overview_urls"], hint=t("source_settings.overview_hint", most=limits.most_overview), rows=3) }}
@@ -48,19 +57,19 @@
       ("host", t("source_settings.scope.host"), ""),
       ("path", t("source_settings.scope.path"), t("source_settings.scope.path_hint")),
     ], form["scope"]) }}
+    </div>
     {% elif source.kind == "search" %}
+    <div>
     <h2>{{ t("sources.is_search") }}</h2>
     <p class="muted">{{ t("source_settings.search_hint") }}</p>
     {% include "_search_fields.html" %}
+    </div>
     {% endif %}
-    <h2>{{ t("source_settings.reading") }}</h2>
-    {% include "_reading_fields.html" %}
+    </div>
     <button>{{ t("worker_form.save") }}</button>
   </form>
 </section>
-{% endif %}
-{% if user.role == "admin" or not source.contract %}
-<section class="card settings-card" aria-labelledby="remove-title">
+<section class="card settings-end" aria-labelledby="remove-title">
   <h2 id="remove-title">{{ t("source.remove") }}</h2>
   <p>{{ t("source.remove_text") }}</p>
   <form method="post" action="/sources/{{ source.id }}/remove" data-confirm-title="{{ t('source.remove_title', name=source.name) }}" data-confirm-text="{{ t('source.remove_text') }}" data-confirm-yes="{{ t('source.remove_yes') }}">
@@ -68,4 +77,5 @@
     <button class="secondary" id="remove">{{ t("source.remove") }}</button>
   </form>
 </section>
+</div>
 {% endif %}

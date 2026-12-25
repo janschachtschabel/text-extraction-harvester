@@ -26,6 +26,8 @@
   <section class="card" aria-labelledby="set-title">
     <h2 id="set-title">{{ t("source_metadata.title") }}</h2>
     <p class="muted">{{ t("source_metadata.intro") }}</p>
+    <div class="split">
+    <div>
     <fieldset class="field set-choices" hx-post="/sources/{{ source.id }}/metadata" hx-trigger="change" hx-vals='{"action": "show"}' hx-target="#live-fields" hx-swap="innerHTML" hx-sync="#live-fields:queue all">
       <legend class="visually-hidden">{{ t("source_metadata.set") }}</legend>
       {% for one in sets %}{{ choice(one) }}{% endfor %}
@@ -38,8 +40,10 @@
     </fieldset>
     <p data-without-script><button class="secondary" name="action" value="show">{{ t("source_metadata.show_fields") }}</button></p>
     <p class="muted"><a href="/metadata">{{ t("source_metadata.to_sets") }}</a></p>
+    </div>
     <div class="live" id="live-fields" tabindex="-1" data-live hx-target="#live-fields" hx-swap="innerHTML" hx-sync="#live-fields:queue all">
     {% include "_source_metadata_fields.html" %}
+    </div>
     </div>
     <div class="row form-end">
       <button id="metadata-save" name="action" value="save">{{ t("source_metadata.next") if step else t("worker_form.save") }}</button>

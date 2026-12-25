@@ -3,10 +3,10 @@
 {% from "_steps.html" import steps %}
 {% block title %}{{ t("sources.new") }}{% endblock %}
 {% block heading %}{{ t("sources.new") }}{% endblock %}
-{% block width %}column medium{% endblock %}
 {% block content %}
 {{ steps(t, 1) }}
 {{ form_problem(problem) }}
+<div class="form-grid">
 <section class="card first-step" aria-labelledby="website-title">
   <h2 id="website-title">{{ t("source_new.website_title") }}</h2>
   <p>{{ t("source_new.website_text") }}</p>
@@ -51,4 +51,5 @@
     {% endif %}
   </details>
 </section>
+</div>
 {% endblock %}

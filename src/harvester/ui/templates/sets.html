@@ -27,6 +27,12 @@
 {% endif %}
 {% endif %}
 {% endmacro %}
+{% block actions %}
+<div class="row page-actions">
+  <a class="button" id="new-set" href="/metadata/new">{{ t("sets.new") }}</a>
+  <a class="button secondary" id="import-set" href="/metadata/new#import">{{ t("sets.import") }}</a>
+</div>
+{% endblock %}
 {% block content %}
 <p class="lead">{{ t("sets.intro") }}</p>
 {{ metadata_tabs(t, "sets") }}
@@ -70,10 +76,5 @@
     </div>
   </article>
   {% endfor %}
-</div>
-<h2 class="part">{{ t("sets.other_ways") }}</h2>
-<div class="row">
-  <a class="button secondary" id="new-set" href="/metadata/new">{{ t("sets.new") }}</a>
-  <a class="button secondary" id="import-set" href="/metadata/new#import">{{ t("sets.import") }}</a>
 </div>
 {% endblock %}

@@ -2,9 +2,9 @@
 {% extends "frame.html" %}
 {% from "fields.html" import form_problem %}
 {% from "_steps.html" import steps %}
+{% set user_title = true %}
 {% block title %}{{ source.name }}{% endblock %}
 {% block heading %}{{ source.name }}{% endblock %}
-{% block width %}column{{ " wide-column" if part == "source_chat.html" }}{% endblock %}
 {% block content %}
 {% if source.start_url and address(source.start_url).link %}
 <p class="lead"><a href="{{ source.start_url }}" target="_blank" rel="noopener noreferrer">{{ address(source.start_url).text }}</a></p>

@@ -1,5 +1,9 @@
-{#- The frame of every page: header, navigation (only what the visitor can open) and one column.
-    Later packages extend it and fill `title`, `heading` and `content`. -#}
+{#- The frame of every page: header, navigation (only what the visitor can open), content, footer,
+    all of one width. A page fills `title`, `heading` and `content`, and may fill `actions`: what
+    stands beside its title. With `user_title` set the heading is the text of a user, which may be
+    long: it takes one line. No page has a width of its own; only the few before somebody has
+    signed in set `small`. The columns in `main` depend on the width of `main`, so that something
+    can stand beside it in the workspace. -#}
 {% extends "base.html" %}
 {% block body %}
 <header class="masthead">
@@ -16,7 +20,7 @@
     </details>
     <nav class="navigation" aria-label="{{ t('page.navigation') }}">
       {% for item in entries %}
-      <a href="{{ item.path }}"{% if here == item.path %} aria-current="page"{% elif here.startswith(item.path ~ "/") %} aria-current="true"{% endif %}>{{ t("nav." ~ item.key) }}</a>
+      <a{% if item.is_apart %} class="apart"{% endif %} href="{{ item.path }}"{% if here == item.path %} aria-current="page"{% elif here.startswith(item.path ~ "/") %} aria-current="true"{% endif %}>{{ t("nav." ~ item.key) }}</a>
       {% endfor %}
     </nav>
     {% endif %}
@@ -37,10 +41,16 @@
     {% endif %}
   </div>
 </header>
-<main id="main" class="{% block width %}column{% endblock %}" tabindex="-1">
-  <h1>{% block heading %}{% endblock %}</h1>
+<div class="workspace{{ ' small' if small is defined and small }}">
+<main id="main" class="column" tabindex="-1">
+  <div class="page-head">
+    <h1{% if user_title is defined %} class="one-line" title="{{ self.heading() }}"{% endif %}>{% block heading %}{% endblock %}</h1>
+    {% block actions %}{% endblock %}
+
+  </div>
   {% block content %}{% endblock %}
 </main>
+</div>
 {% if user %}
 <footer class="footer"><a href="{{ guide() }}" target="_blank" rel="noopener noreferrer">{{ t("page.guide") }}</a> · Harvester {{ version }}</footer>
 {% endif %}

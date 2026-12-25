@@ -44,20 +44,22 @@ from harvester.version import build
 
 @dataclass(frozen=True)
 class NavigationItem:
-    """An entry of the navigation; its text is ``nav.<key>``."""
+    """An entry of the navigation; its text is ``nav.<key>``. ``is_apart``: a line stands before
+    it."""
 
     key: str
     path: str
     admin_only: bool = False
+    is_apart: bool = False
 
 
 NAVIGATION: Final = (
     NavigationItem("start", "/"),
     NavigationItem("chats", "/chats"),
     NavigationItem("sources", "/sources"),
+    NavigationItem("jobs", "/queue"),
     NavigationItem("metadata", "/metadata"),
-    NavigationItem("queue", "/queue"),
-    NavigationItem("workers", "/workers", admin_only=True),
+    NavigationItem("workers", "/workers", admin_only=True, is_apart=True),
     NavigationItem("llm", "/llm", admin_only=True),
     NavigationItem("users", "/users", admin_only=True),
 )

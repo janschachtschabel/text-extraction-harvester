@@ -1,12 +1,13 @@
 {#- The name of a list, whether it is a closed one, and its end. -#}
 {% extends "frame.html" %}
 {% from "fields.html" import field, radios, form_problem %}
+{% set user_title = true %}
 {% block title %}{{ row.name }}{% endblock %}
 {% block heading %}{{ row.name }}{% endblock %}
-{% block width %}column medium{% endblock %}
 {% block content %}
 <p class="lead"><a href="/metadata/lists/{{ row.id }}">{{ t("lists.back_to_list") }}</a></p>
 {{ form_problem(problem) }}
+<div class="form-grid">
 <section class="card">
   <h2>{{ t("source_tab.settings") }}</h2>
   <form method="post" action="/metadata/lists/{{ row.id }}/settings">
@@ -34,5 +35,6 @@
   </form>
   {% endif %}
 </section>
+</div>
 {% include "_confirm.html" %}
 {% endblock %}

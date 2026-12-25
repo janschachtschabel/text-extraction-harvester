@@ -1,8 +1,8 @@
 {% extends "frame.html" %}
 {% from "fields.html" import form_problem %}
 {% from "_llm_open.html" import llm_working %}
-{% block title %}{{ t("nav.queue") }}{% endblock %}
-{% block heading %}{{ t("nav.queue") }}{% endblock %}
+{% block title %}{{ t("nav.jobs") }}{% endblock %}
+{% block heading %}{{ t("nav.jobs") }}{% endblock %}
 {% block content %}
 {% if nothing_retried %}<p class="notice notice-warn" role="status">{{ t("queue.no_retry") }}</p>{% endif %}
 {{ form_problem(problem) }}

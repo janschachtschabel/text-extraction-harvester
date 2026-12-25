@@ -3,9 +3,9 @@
 {% from "fields.html" import field, select, checkbox %}
 {% block title %}{{ t("check.title") }}{% endblock %}
 {% block heading %}{{ t("check.title") }}{% endblock %}
-{% block width %}column medium{% endblock %}
 {% block content %}
 <p class="lead">{{ t("check.intro") }}</p>
+<div class="form-grid">
 {% if not sources %}
 <section class="card"><p>{{ t("check.no_source") }}</p></section>
 {% else %}
@@ -38,4 +38,5 @@
   <pre class="report" tabindex="0" role="region" aria-labelledby="report-title">{{ report }}</pre>
 </section>
 {% endif %}
+</div>
 {% endblock %}

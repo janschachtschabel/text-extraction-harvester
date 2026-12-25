@@ -13,6 +13,7 @@ from starlette.testclient import TestClient
 
 from conftest import Clock
 from harvester.db import Database
+from harvester.llm.profiles import CheckResult, ProfileData
 from harvester.ui.i18n import LANGUAGES
 from harvester.ui.templating import guide_address
 from ui.conftest import browse, text_of
@@ -105,6 +106,22 @@ def test_the_menu_and_the_guide(app: FastAPI, anna: TestClient) -> None:
             path = address.partition("/docs/user-guide/")[2]
             assert path == f"{language}/{name}.md"
             assert (_GUIDE / path).is_file()
+
+
+def test_the_order_of_the_menu(app: FastAPI, anna: TestClient, ben: TestClient) -> None:
+    """What only admins see stands at the end, set apart."""
+    app.state.llm_profiles.create(ProfileData("Luna"), "sk-made-up")
+    profiles = app.state.llm_profiles
+    checked = CheckResult(mode="schema", seconds=1, tools="native")
+    profiles.record_check(1, checked, profiles.get(1))
+    menu = anna.get("/").text.partition("<nav")[2].partition("</nav>")[0]
+    names = ["Start", "Chat", "Sources", "Jobs", "Metadata", "Workers", "AI", "Users"]
+    assert re.findall(r"<a [^>]*>(.*?)</a>", menu) == names
+    assert re.findall(r'<a class="apart" [^>]*>(.*?)</a>', menu) == ["Workers"]
+    assert '<a href="/queue">Jobs</a>' in menu
+    menu = ben.get("/").text.partition("<nav")[2].partition("</nav>")[0]
+    assert re.findall(r"<a [^>]*>(.*?)</a>", menu) == names[:5]
+    assert "apart" not in menu
 
 
 @pytest.mark.parametrize("path", ["/", "/workers/new"])
