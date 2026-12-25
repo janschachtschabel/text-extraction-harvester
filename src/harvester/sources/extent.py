@@ -36,7 +36,8 @@ def terms_in(text: str) -> tuple[str, ...]:
 
 def draft_for(extent: Extent, address: str, words: str) -> SourceDraft:
     """The new source; `SourceInputError`. Pages on a topic are the hits of a search in this
-    website alone, so that nobody has to go through all of it."""
+    website alone, so that nobody has to go through all of it. They are what the user has asked for,
+    so they are selected as soon as they are found; a search of the whole web is looked through."""
     address = address.strip()
     if extent == "whole":
         return SourceDraft("website", start_url=address)
@@ -56,4 +57,4 @@ def draft_for(extent: Extent, address: str, words: str) -> SourceDraft:
     terms = terms_in(words)
     if not terms:
         raise SourceInputError("terms_missing")
-    return SourceDraft("search", search=SearchOrder(terms, allowed=(domain,)))
+    return SourceDraft("search", search=SearchOrder(terms, allowed=(domain,), take="all"))

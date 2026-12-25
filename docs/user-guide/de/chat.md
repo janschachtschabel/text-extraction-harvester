@@ -18,7 +18,8 @@ Zum Lesen braucht er auch einen [Worker](workers.md). Geht etwas nicht weiter, s
    Bereich oder einzelne Seiten zu einem Thema. Das kannst du auf der Karte ändern. Hast du nur eine Adresse
    genannt, fragt dich die KI einmal, was du möchtest. Stimmt alles? Dann drücke „Quelle anlegen“.
 3. Der Harvester sucht die Seiten, und die KI prüft, welche davon passen. Das kann ein paar Minuten dauern.
-   Du musst nicht warten: Es geht auch weiter, wenn du die Seite verlässt.
+   Du musst nicht warten: Es geht auch weiter, wenn du die Seite verlässt. Seiten zu einem Thema sind gleich
+   ausgewählt, dann fällt Schritt 4 weg.
 4. Eine Karte sagt, wie viele Seiten passen. Neben dem Chat siehst du sie als Baum mit Haken und Gründen, und was
    unsicher ist, steht oben. Ändere, was nicht stimmt, und drücke „Auswahl übernehmen“.
 5. Schreib „Fang an“. Du bekommst eine Karte, die das Lesen startet. Die Quelle hat das Standard-Set für die
@@ -26,8 +27,9 @@ Zum Lesen braucht er auch einen [Worker](workers.md). Geht etwas nicht weiter, s
    Karte für die Metadaten.
 6. Ist alles gelesen, sagt es der Chat. Drücke „Ergebnisse ansehen“. Dort findest du die Texte und kannst sie als
    Datei herunterladen. Hast du vorher gesagt, welche Datei du willst, etwa „und danach als Tabelle für Excel“?
-   Dann steht gleich eine Karte da, die sie erstellt, und du lädst sie auf der Karte herunter. Es gibt Tabellen (CSV), Daten für Programme (JSON) und eine
-   Textdatei pro Seite (ZIP), aber kein Word und kein PDF.
+   Dann entsteht sie von selbst, sobald auch die KI die Felder gefüllt hat, und du drückst auf der Karte
+   „Herunterladen“. Es gibt Tabellen (CSV), Daten für Programme (JSON) und eine Textdatei pro Seite (ZIP), aber kein
+   Word und kein PDF.
 
 ![Links der Chat mit dem Wunsch nach allen Rezepten und einer Karte mit dem Knopf Auswahl übernehmen, rechts die vorgeschlagenen Seiten als Baum mit Haken und Gründen](../images/de/chat.webp)
 

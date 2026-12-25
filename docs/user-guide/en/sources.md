@@ -47,6 +47,9 @@ leave the page. You can also begin to choose while it is running, or press "Stop
 This is good if you need only a few pages of a large website. Under "On which topic?" write one or more keywords, with
 commas between them. At least one worker needs a search engine for it. If none has one, it says so there.
 
+What it finds is selected at once, and you can begin to read. Take out again what does not fit. If the source is
+updated later, new pages on the topic are read without a question, too.
+
 Did it find too little? Above the pages you see the keywords. Change them and press "Search", or press "The whole
 website after all". That makes a new source with all pages, and the one with the topic stays. A search engine does not know
 every page. If you need all of them, take the whole website or one area.

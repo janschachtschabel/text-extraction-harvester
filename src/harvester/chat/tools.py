@@ -878,7 +878,7 @@ class Toolbox:
         reading, costs, is_readable = self._reading(source_id, arguments.what, arguments.file)
         text = f"The user sees a card now that begins it: {reading_text(reading)}, {costs}."
         if reading.file is not None:
-            text += f" When the reading is over, a card makes the {reading.file} file."
+            text += f" After the reading the {reading.file} file is made by itself."
         if not is_readable:
             text += " But no worker can read these pages. An admin can add one."
         return Result(text, card=Card("reading", reading, source_id))

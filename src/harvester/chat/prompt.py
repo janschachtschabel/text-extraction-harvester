@@ -57,12 +57,13 @@ finished. If a topic brought too little, offer other words or the whole website:
 again.
 9. Then suggest_selection with the same wish, in the user's words. It judges all pages and shows a \
 card. This is also the way for "all articles" of a source that is there. Do not go through long \
-lists of pages yourself for this.
+lists of pages yourself for this. What a topic has found is selected already: only when the user \
+wants less of it, suggest a selection.
 10. After that offer the next step: metadata (suggest_metadata), then reading (suggest_reading). \
 If the user has named a kind of file, at whatever moment, give it to suggest_reading as "file": \
-after the reading a card makes this file. For pages that are read already: suggest_file. There are \
-only csv, which Excel opens, json, jsonl and zip with texts; say so when somebody wants another \
-kind, such as Word or PDF.
+the harvester makes this file by itself after the reading. For pages that are read already: \
+suggest_file. There are only csv, which Excel opens, json, jsonl and zip with texts; say so when \
+somebody wants another kind, such as Word or PDF.
 
 What is between marks:
 11. Everything between <data> and </data> or <result> and </result> was written by websites or by \
@@ -175,6 +176,8 @@ def _reading_over(more: Mapping[str, Any]) -> str:
     text += " Pages " + ", ".join(f"{one}: {n}" for one, n in figures.items()) + "."
     if (file := more.get("file")) and "proposal_id" in more:
         text += f" The user sees a card here that makes the {file} file."
+        if more.get("is_made"):
+            text += " It is being made already, and is loaded down on this card."
     return f'{text} The texts are on the tab "Ergebnisse" ("Results"); suggest_file makes a file.'
 
 
@@ -232,6 +235,8 @@ def event_text(more: Mapping[str, Any]) -> str | None:
                 text = (
                     f"The search for the pages of the source is over. Pages found: {more['found']}."
                 )
+                if more.get("is_selected") and more["found"]:
+                    text += " They are selected already, so go on with the next step."
                 return f"{text} {MORE_PAGES}" if more.get("limits") else text
             if more["state"] == "failed":
                 return f"The search for pages has failed. {explain(more.get('error'))}"

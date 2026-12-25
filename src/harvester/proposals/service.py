@@ -9,7 +9,7 @@ as if the user had used the page for it.
 """
 
 from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from typing import Any, Final, NoReturn, Protocol, assert_never, cast
 
@@ -143,6 +143,7 @@ class Outcome:
     # were not over yet. With "file": the id of the "export".
     figures: Mapping[str, int] = field(default_factory=dict)
     reads: Mapping[str, int] = field(default_factory=dict)  # what has begun: "run" or "update"
+    file: ExportOptions | None = None  # of the one to be made when the reading is over
 
 
 class Steered(Protocol):
@@ -243,6 +244,39 @@ class ProposalService:
         session.flush()
         _log.info("proposal_added", proposal_id=row.id, kind=kind, source_id=source_id)
         return row.id
+
+    def order_file(
+        self, source_id: int, format: ExportFormat, options: Mapping[str, Any], by: int
+    ) -> int | None:
+        """Have the file made that a confirmed reading has asked for. ``options``: as its result
+        has them. None: the source has gone. In a transaction of its own; the same order twice, as
+        after a restart, is one while its file is not ready."""
+        if self.exports is None:
+            raise RuntimeError("nobody has said who makes the files")
+        try:
+            return self.exports.begin(source_id, format, ExportOptions(**options), by)
+        except SourceNotFoundError:
+            return None
+
+    def add_file(
+        self,
+        session: Session,
+        format: ExportFormat,
+        export_id: int | None,
+        *,
+        source_id: int,
+        chat_id: int,
+        by: int | None,
+    ) -> int:
+        """The card of a file from `order_file`, on which nobody has to press anything before the
+        file is there. Without one it is open, and its button makes the file."""
+        about = {"format": format}
+        proposal_id = self.add(session, "file", about, source_id=source_id, chat_id=chat_id, by=by)
+        if export_id is not None:
+            row = session.get_one(Proposal, proposal_id)
+            row.state, row.decided_by, row.decided_at = "accepted", by, self._now()
+            row.result = _file_result(export_id)
+        return proposal_id
 
     def _completed(self, session: Session, payload: Payload, source_id: int | None) -> Payload:
         """With what only the server knows, after the checks that need the database."""
@@ -624,6 +658,8 @@ class ProposalService:
             }
             if outcome.reads:  # until its chat has told how it has ended
                 row.result |= {"reads": dict(outcome.reads)}
+            if outcome.file is not None:
+                row.result |= {"file": asdict(outcome.file)}
             view = self._view(row)
         _log.info(
             "proposal_decided",
@@ -696,12 +732,17 @@ class ProposalService:
                 else:
                     read_all = payload.what == "update_all"
                     reads = {"update": self._updates.begin(source_id, by, read_all=read_all)}
-                return Outcome(source_id, f"{page}/runs", "reading", reads=reads)
+                # The page knows them only now, and nobody is there at the end.
+                file = None
+                if payload.file is not None and options is not None:
+                    file = options(payload.file)
+                return Outcome(source_id, f"{page}/runs", "reading", reads=reads, file=file)
             case FileOrder():
                 if self.exports is None or options is None:
                     raise ValueError("a file needs its options and somebody who makes it")
                 made = self.exports.begin(source_id, payload.format, options(payload.format), by)
-                return Outcome(source_id, f"/exports/{made}/file", "file", {"export": made})
+                known = _file_result(made)
+                return Outcome(source_id, known["link"], known["words"], known["figures"])
             case _:
                 assert_never(payload)
 
@@ -849,6 +890,11 @@ def _mark(session: Session, kind: Kind, source_id: int | None) -> str | None:
             return f"{selection_mark(session, source_id)} {metadata_mark(session, source_id)}"
         case _:
             return None
+
+
+def _file_result(export_id: int) -> dict[str, Any]:
+    figures = {"export": export_id}
+    return {"words": "file", "link": f"/exports/{export_id}/file", "figures": figures}
 
 
 def _problem_of(error: Exception) -> ProposalProblem:

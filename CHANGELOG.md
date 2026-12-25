@@ -16,8 +16,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - An admin can choose which workers find and read the pages of a source, at the job or in the settings of the
   source. If none of them can, the job waits and says so.
 - "New source" asks first what you want: a whole website, one area, single pages on a topic, or a list of
-  addresses. For a topic only this website is searched, and nothing else is read; a click takes the whole website
-  after all. The chat asks the same if you name only an address, and its card can be switched.
+  addresses. For a topic only this website is searched, what is found is selected at once, and nothing else is
+  read; a click takes the whole website after all. The chat asks the same if you name only an address, and its card
+  can be switched.
 - The tree of the pages has "Choose all", "Choose none" and "Only this", and says how many pages are chosen. A
   suggestion of the AI is the same tree, with the reasons and with what is not clear at the top. Parts that were
   found by a sitemap or an interface have names for people, such as "Posts".
@@ -44,7 +45,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - While it reads for the fields, the AI can check whether each page fits. What may not fit stays out of the
   results until you decide.
 - When everything is read, the chat says so, with the figures and a link to the results. If you have named a kind
-  of file in the chat, such as a table for Excel, a button there makes it.
+  of file in the chat, such as a table for Excel, it is made by itself and waits there with "Download".
 - The table for Excel has only what a person reads: the address, the title, the metadata, and in words what has
   changed. The text of the pages and the origin of each value are one tick away, and "Technical names" brings back
   every column. Stable links stay as they are.

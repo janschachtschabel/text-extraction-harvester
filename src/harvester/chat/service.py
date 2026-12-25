@@ -32,7 +32,7 @@ from typing import Any, Final, Literal, cast
 from uuid import uuid4
 
 import structlog
-from sqlalchemy import delete, exists, func, select, update
+from sqlalchemy import delete, exists, func, or_, select, update
 from sqlalchemy.orm import Session
 
 from harvester import disk
@@ -55,10 +55,12 @@ from harvester.chat.tools import (
     reading_text,
 )
 from harvester.db import Database
+from harvester.exports.service import ExportFormat
 from harvester.jobs.service import JobsService
 from harvester.llm.caller import Caller, Used
 from harvester.llm.errors import AskError
 from harvester.llm.estimate import Estimator
+from harvester.llm.models import LlmJob
 from harvester.logging import place_of
 from harvester.metadata.service import MetadataService
 from harvester.proposals.errors import ProposalNotFoundError
@@ -89,10 +91,11 @@ type EventCode = Literal[
     "proposal_expired",
     "proposal_added",  # a judgement that a user had go on has made it; "proposal_id" is the card
     "judging_stopped",  # one that a user had go on could ask nothing: the card from before stays
-    "search_over",  # for the pages of a source: "state", "found", "error", "limits"
+    "search_over",  # for the pages of a source: "state", "found", "error", "limits", and
+    # with "is_selected" nobody has to choose what was found
     # What a card has had read: "what" (a run or an update), "state", "source_id", "read" and
     # "failed"; of an update "figures" and "error", too. With a "file" that the user has asked for
-    # the card for it: "proposal_id".
+    # its card: "proposal_id"; "is_made": the harvester makes it already.
     "reading_over",
     "source_removed",  # while the chat waited for this search
     "stopped",  # by the user
@@ -684,33 +687,52 @@ class ChatService:
         """Tell the chats what has been read to its end."""
         query = select(Proposal).where(Proposal.chat_id.is_not(None), *_READS)
         with self._database.read() as session:
-            begun = {row.id: (row.result or {})["reads"] for row in session.scalars(query)}
-        for proposal_id, reads in begun.items():
+            begun = session.scalars(query).all()
+        for card in begun:
+            reads, options = (card.result or {})["reads"], (card.result or {}).get("file")
             what: Literal["run", "update"] = "run" if "run" in reads else "update"
             end = self._end_of_run(reads["run"]) if what == "run" else self._end_of_update(reads)
             if end is None:
                 continue
+            source_id, by, export_id = card.source_id, card.decided_by, None
+            file = cast(ExportFormat | None, card.payload.get("file"))
+            has_read = end and end["state"] != "failed" and (what == "update" or end["read"])
+            if file and has_read and options and source_id is not None and by is not None:
+                if what == "run" and self._is_described(reads["run"]):
+                    continue  # the AI still fills what the file is to hold
+                export_id = self._proposals.order_file(source_id, file, options, by)
             with self._database.write() as session:
-                row = session.get(Proposal, proposal_id)
+                row = session.get(Proposal, card.id)
                 chat = None if row is None else session.get(Chat, row.chat_id)
                 result = {} if row is None else dict(row.result or {})
                 if row is None or chat is None or result.pop("reads", None) is None:
                     continue
+                result.pop("file", None)
                 row.result = result
-                if end and row.source_id is not None:  # else it has gone with its source
-                    more = {"what": what, "source_id": row.source_id, **end}
-                    if file := row.payload.get("file"):
-                        more["file"] = file
-                        if end["state"] != "failed" and (what == "update" or end["read"]):
-                            more["proposal_id"] = self._proposals.add(
-                                session,
-                                "file",
-                                {"format": file},
-                                source_id=row.source_id,
-                                chat_id=chat.id,
-                                by=row.decided_by,
-                            )
-                    self._event(session, chat, "reading_over", **more)
+                if not end or row.source_id is None:
+                    continue  # it has gone with its source
+                more = {"what": what, "source_id": row.source_id, **end}
+                if file:
+                    more["file"] = file
+                if file and has_read:
+                    more["proposal_id"] = self._proposals.add_file(
+                        *(session, file, export_id),
+                        source_id=row.source_id,
+                        chat_id=chat.id,
+                        by=row.decided_by,
+                    )
+                    more["is_made"] = export_id is not None
+                self._event(session, chat, "reading_over", **more)
+
+    def _is_described(self, run_id: int) -> bool:
+        """Whether an AI is asked about the pages of this run, now or once a user has it go on.
+        For anything else that it waits for nobody knows how long that takes."""
+        is_asked = LlmJob.reason.in_(("user", "filling"))
+        query = select(LlmJob.id).where(
+            LlmJob.run_id == run_id, or_(LlmJob.state == "active", is_asked)
+        )
+        with self._database.read() as session:
+            return session.scalar(query.limit(1)) is not None
 
     def _end_of_run(self, run_id: int) -> dict[str, Any] | None:
         """For the event; empty: it is not there any more. None: it is not over."""
@@ -1040,6 +1062,9 @@ class ChatService:
             if search is not None:
                 more = {"state": search.state, "found": search.found, "error": search.error_code}
                 limits = [one for one in search.warnings if one in SEARCH_LIMITS]
+                source = session.get(Source, search.source_id)
+                order = {} if source is None else source.search or {}
+                more["is_selected"] = order.get("take") == "all"
                 self._event(session, chat, "search_over", **more, limits=limits)
             elif "discovery" in waits:
                 self._event(session, chat, "source_removed")

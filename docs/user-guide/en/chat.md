@@ -18,15 +18,15 @@ Reading also takes a [worker](workers.md). If something does not go on, look int
    pages on a topic. You can change that on the card. If you have named only an address, the AI asks you once what
    you want. Is all of it right? Then press "Create the source".
 3. The harvester looks for the pages, and the AI checks which of them fit. This can take a few minutes.
-   You need not wait: it goes on when you leave the page.
+   You need not wait: it goes on when you leave the page. Pages on a topic are selected at once, so step 4 is left out.
 4. A card says how many pages fit. Beside the chat you see them as a tree with ticks and reasons, and what is
    not clear stands at the top. Change what is not right, and press "Use this selection".
 5. Write "Begin". You get a card that starts the reading. The source has the default metadata set; for another
    one name it, for example "Use the set Recipes and begin". Then a card for the metadata comes first.
 6. When everything is read, the chat says so. Press "Show the results". There you find the texts and can
    download them as a file. Have you said before which file you want, such as "and then as a table for Excel"?
-   Then a card is right there that makes this file, and you download it on the card. There are tables (CSV), data
-   for programs (JSON) and one text file per page (ZIP), but no Word and no PDF.
+   Then it is made by itself, as soon as the AI has filled the fields, too, and you press "Download" on the card.
+   There are tables (CSV), data for programs (JSON) and one text file per page (ZIP), but no Word and no PDF.
 
 ![On the left the chat with the wish to get all recipes and a card with the button Use this selection, on the right the proposed pages as a tree with ticks and reasons](../images/en/chat.webp)
 

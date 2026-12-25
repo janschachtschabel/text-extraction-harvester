@@ -471,7 +471,7 @@ def test_only_the_area_or_the_topic(stage: Stage) -> None:
     area, topic = (one.payload for one in stage.cards())
     assert (area.extent, area.start_url, area.scope) == ("area", "https://a.example/blog/", "path")
     assert (topic.extent, topic.kind, topic.start_url) == ("topic", "search", None)
-    assert topic.search == Search(terms=("Optik", "Linsen"), allowed=("a.example",))
+    assert topic.search == Search(terms=("Optik", "Linsen"), allowed=("a.example",), take="all")
     assert not any(one.foreign_address for one in stage.messages())
 
 

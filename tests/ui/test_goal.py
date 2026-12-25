@@ -8,7 +8,9 @@ from starlette.testclient import TestClient
 
 from fakes.llm import FakeLlm
 from harvester.db import Database
+from harvester.sources.hits import Hits
 from harvester.sources.search import SearchOrder
+from harvester.workers.client import SearchHit
 from queue_tools import ready_worker
 from ui.conftest import error_at, text_of
 from ui.judging import connect
@@ -65,8 +67,15 @@ def test_pages_on_a_topic(app: FastAPI, ben: TestClient) -> None:
     page = go(ben, ben.post("/sources", data=TOPIC))
     source = sources_of(app).get(1)
     assert (source.kind, source.name) == ("search", "Optik · a.example")
-    assert source.search == SearchOrder(("Optik", "Linsen"), allowed=("a.example",))
+    assert source.search == SearchOrder(("Optik", "Linsen"), allowed=("a.example",), take="all")
     assert "Search on a.example: Optik, Linsen" in text_of(page)
+
+    hits = Hits(source.search, app.state.now())
+    found = [SearchHit(title="Linsen", url="https://a.example/linsen")]
+    with app.state.database.write() as session:
+        sources_of(app).add_hits(session, 1, hits.take([("Optik", found)]), 100)
+    # They were asked for just now, so nobody has to choose them once more.
+    assert sources_of(app).card(1).selected == 1
 
     answer = ben.post("/sources", data=TOPIC | {"topic": ""})
     assert answer.status_code == 422

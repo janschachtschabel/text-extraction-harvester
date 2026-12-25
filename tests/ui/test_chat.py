@@ -21,6 +21,7 @@ from harvester.chat.service import EventCode
 from harvester.chat.specs import BY_NAME
 from harvester.db import Database
 from harvester.llm.caller import Cap
+from harvester.llm.models import LlmJob
 from harvester.metadata.definition import SetDefinition, parse_definition
 from harvester.proposals.kinds import Kind
 from harvester.proposals.models import Proposal
@@ -875,14 +876,28 @@ def test_the_end_of_the_reading_leads_to_the_file(
     assert not llm.bodies  # it has cost nothing
 
 
+def _with_file(app: FastAPI, client: TestClient, card: int) -> str:
+    """The card once its file is made."""
+    exports = app.state.exports
+    exports.start()
+    try:
+        until = time.monotonic() + 20
+        while "/file" not in (part := client.get(f"/proposals/{card}", headers=HTMX).text):
+            assert time.monotonic() < until
+            time.sleep(0.05)
+    finally:
+        exports.stop()
+    return part
+
+
 @pytest.mark.parametrize(
     ("file", "name"),
     [("csv", "Tabelle für Excel (CSV)"), ("json", "Daten für Programme (JSON)"), (None, "")],
 )
-def test_the_file_that_was_asked_for_is_one_click_away(
+def test_the_file_that_was_asked_for_is_made_by_itself(
     app: FastAPI, database: Database, llm: FakeLlm, german: TestClient, file: str | None, name: str
 ) -> None:
-    """The model has only passed on the kind; the harvester makes the file after the click."""
+    """The model has only passed on the kind; the harvester makes the file after the reading."""
     source_id = add_website(app, database)
     sources_of(app).decide_node(source_id, "school.example/articles/old/", "", True)
     chat_id = new_chat(app, source_id=source_id)
@@ -896,19 +911,33 @@ def test_the_file_that_was_asked_for_is_one_click_away(
     with database.write() as session:
         session.execute(update(Task).values(state="done", finished_at=app.state.now()))
         finish_idle_runs(session, [1], app.state.now())
+        # The AI still fills the fields, and an unfinished table helps nobody.
+        job = {"source_id": source_id, "run_id": 1, "kind": "run", "records": 5}
+        session.add(LlmJob(**job, state="active", created_at=app.state.now()))
+    if file is not None:
+        chats_of(app).tell_readings()
+        assert "Das Lesen ist fertig" not in german.get(f"/chats/{chat_id}").text
+        assert app.state.exports.list_exports(source_id) == []
+    with database.write() as session:
+        session.execute(update(LlmJob).values(state="paused", reason="cap"))  # nobody waits for it
     chats_of(app).tell_readings()
 
     page = german.get(f"/chats/{chat_id}").text
+    assert "Datei erstellen" not in page  # no more click
     if file is None:
-        assert "Datei erstellen" not in page
+        assert app.state.exports.list_exports(source_id) == []
         return
-    order = card + 1  # a card of its own, so that nobody has to leave the chat
-    assert f'action="/proposals/{order}/confirm"' in page
-    answer = german.post(f"/proposals/{order}/confirm", data={"next": f"/chats/{chat_id}"})
-    assert answer.headers["location"] == f"/chats/{chat_id}#chat-proposal-{order}"
+    # On a card of its own, so that nobody has to leave the chat.
+    end = page[page.index("Das Lesen ist fertig") :]
+    assert f'id="chat-proposal-{card + 1}"' in end
+    assert "<progress" in end
     (made,) = app.state.exports.list_exports(source_id)
     assert (made.format, made.options.language) == (file, "de")
     assert made.options.content == (file == "json")  # the table is for people
+    part = _with_file(app, german, card + 1)
+    assert f'href="/exports/{made.id}/file" download' in part
+    chats_of(app).tell_readings()
+    assert len(app.state.exports.list_exports(source_id)) == 1
     assert not llm.bodies  # it has cost nothing
 
 
@@ -1058,15 +1087,8 @@ def test_a_file_is_loaded_down_in_the_chat(
     part = german.post(f"/proposals/{card}/confirm", headers=HTMX).text
     assert "gleich geht es los" in text_of(part)
     assert f'hx-get="/proposals/{card}"' in part  # until it is ready
+    part = _with_file(app, german, card)
     exports = app.state.exports
-    exports.start()
-    try:
-        until = time.monotonic() + 20
-        while "/file" not in (part := german.get(f"/proposals/{card}", headers=HTMX).text):
-            assert time.monotonic() < until
-            time.sleep(0.05)
-    finally:
-        exports.stop()
     (made,) = exports.list_exports(source_id)
     assert f'href="/exports/{made.id}/file" download' in part
     assert made.file_name in part

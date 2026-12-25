@@ -49,6 +49,9 @@ Das ist gut, wenn du von einer großen Website nur wenige Seiten brauchst. Schre
 mehrere Stichwörter, mit Komma dazwischen. Dafür braucht mindestens ein Worker eine Suchmaschine. Fehlt sie, steht
 das dort.
 
+Was sie findet, ist gleich ausgewählt, und du kannst mit dem Lesen anfangen. Nimm wieder heraus, was nicht passt. Wird
+die Quelle später aktualisiert, werden auch neue Seiten zum Thema ohne Frage gelesen.
+
 Ist zu wenig dabei? Über den Seiten stehen die Stichwörter. Ändere sie und drücke „Suchen“, oder drücke „Doch die ganze
 Website“. Dann entsteht eine neue Quelle mit allen Seiten, und die mit dem Thema bleibt. Eine Suchmaschine kennt nicht
 jede Seite. Brauchst du alle, nimm die ganze Website oder einen Bereich.

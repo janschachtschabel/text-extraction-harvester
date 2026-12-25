@@ -38,6 +38,7 @@ from harvester.proposals.kinds import Selection
 from harvester.proposals.models import Proposal
 from harvester.selection.models import Judgement
 from harvester.sources.models import Discovery, Page, Source
+from harvester.sources.search import SearchOrder
 from harvester.ui.proposal_words import ask_error_text
 from harvester.updates.models import Update
 from speed import WAIT
@@ -838,6 +839,28 @@ def test_the_end_of_an_update_is_told(stage: Stage) -> None:
     (told,) = [one for one in stage.messages() if one.event == "reading_over"]
     assert (told.values["state"], told.values["figures"]["new"]) == ("done", 2)
     assert told.values["source_id"] == stage.source_id
+
+
+def test_the_hits_on_a_topic_need_no_selection(stage: Stage) -> None:
+    order = SearchOrder(("Optik",), allowed=("a.example",), take="all")
+    with stage.database.write() as session:
+        session.get_one(Source, stage.source_id).search = order.stored()
+        search = Discovery(
+            **{"source_id": stage.source_id, "state": "finished", "found": 3, "warnings": []},
+            **{"created_at": stage.clock(), "finished_at": stage.clock()},
+        )
+        session.add(search)
+        session.flush()
+        chat = session.get_one(Chat, stage.chat_id)
+        chat.state, chat.waits_for = "waiting", {"discovery": search.id}
+    stage.play(say("Gut.", lambda sent: _has(sent, "Pages found: 3. They are selected already")))
+
+    async def test() -> None:
+        async with stage.running():
+            await stage.idle()
+
+    run(test())
+    stage.script.done()
 
 
 def test_a_search_at_its_limit_is_told_to_the_model(stage: Stage) -> None:

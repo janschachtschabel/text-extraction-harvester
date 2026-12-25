@@ -111,7 +111,8 @@ class Selection(Strict):
 
 
 class Search(Strict):
-    """A `SearchOrder` that reads nothing which nobody has looked at."""
+    """A `SearchOrder`. Its hits are looked through before they are read, unless they are those on a
+    topic in one website."""
 
     terms: tuple[str, ...]
     language: str | None = None
@@ -119,7 +120,7 @@ class Search(Strict):
     allowed: tuple[str, ...] = ()
     blocked: tuple[str, ...] = ()
     most_new: int = 50
-    take: Literal["review"] = "review"
+    take: Literal["review", "all"] = "review"
 
 
 class NewSource(Strict):
@@ -148,6 +149,8 @@ class NewSource(Strict):
             raise ValueError("a search order needs its terms, and only this one")
         if self.kind == "search" and self.start_url is not None:
             raise ValueError("a search order has no address")
+        if self.search is not None and self.search.take == "all" and not self.address:
+            raise ValueError("the hits of the whole web are looked through")
         return self
 
     @classmethod
@@ -156,7 +159,7 @@ class NewSource(Strict):
         draft = draft_for(extent, address, ",".join(words))
         order, search = draft.search, None
         if order is not None:
-            search = Search(terms=tuple(order.terms), allowed=tuple(order.allowed))
+            search = Search(terms=tuple(order.terms), allowed=tuple(order.allowed), take="all")
         return cls(
             kind="website" if order is None else "search",
             start_url=draft.start_url,

@@ -111,7 +111,8 @@ class SuggestSource(Arguments):
     extent: Extent | None = Field(
         description="How much of the website, and null for a search. whole: find all its pages. "
         "area: only what lies below the address, such as a.org/blog/. topic: only the pages that a "
-        "search engine finds in it for the terms; quick, and right when few pages are wanted"
+        "search engine finds in it for the terms, selected at once; quick, and right when few "
+        "pages are wanted"
     )
     terms: list[str] | None = Field(
         description="For a search and for a topic: 1 to 5 short searches, a few words each"
@@ -182,7 +183,7 @@ class SuggestReading(Arguments):
         "read new and changed ones; update_all: read all again"
     )
     file: ExportFormat | None = Field(
-        description="The kind of file that the user has named, whose card comes at the end. csv: "
+        description="The kind of file that the user has named, made by itself at the end. csv: "
         "a table, as for Excel; json, or jsonl with one line per page: for programs; zip: one text "
         "file per page. null: none was named"
     )
