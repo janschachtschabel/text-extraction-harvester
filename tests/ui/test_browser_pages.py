@@ -1,10 +1,11 @@
 """What holds for all pages and depends on the browser: the menu of a phone, a label that ticks
 its own box, high contrast, and long lists."""
 
+import re
 
 import pytest
 from fastapi import FastAPI
-from playwright.sync_api import Browser, Page, expect
+from playwright.sync_api import Browser, Page, Route, expect
 from sqlalchemy import update
 
 from conftest import Clock
@@ -254,6 +255,72 @@ def test_a_very_long_title_is_cut_in_lists(
         assert link.text_content() == long  # for a screen reader
         link.click()
         assert page.locator("h1").inner_text() == long.strip()
+
+
+def test_back_leads_to_the_list_before_the_filter(
+    chromium: Browser, school: tuple[FastAPI, str, int], database: Database, clock: Clock
+) -> None:
+    app, origin, source_id = school
+    base = f"{origin}/sources/{source_id}"
+    with browsing(chromium, "de") as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/sources")
+        page.locator(f"#source-{source_id}-link").click()
+        title, found = page.locator("#pages-title"), page.locator("#pages .found-count")
+        everything = found.inner_text()
+        page.fill("#filter-text", "old")
+        page.locator("#filter-submit").click()
+        expect(found).to_have_text("5 Seiten")
+        # A tick and a refresh are no steps to go back to.
+        page.locator(".page-table .tick").first.click()
+        expect(page.locator(".page-table .tick[aria-checked=true]")).to_have_count(1)
+        page.locator("#pages-all").click()
+        expect(found).to_have_text(everything)
+        page.go_back()
+        expect(found).to_have_text("5 Seiten")
+        expect(page.locator("#filter-text")).to_have_value("old")
+        page.go_back()
+        expect(found).to_have_text(everything)
+        expect(title).to_have_text("Alle Seiten")
+        assert page.url == base
+        page.go_forward()
+        expect(found).to_have_text("5 Seiten")
+        page.go_back()
+        expect(found).to_have_text(everything)
+        page.go_back()
+        expect(page).to_have_url(f"{origin}/sources")
+
+        # Back once more, before the page made again has its script.
+        page.goto(base)
+        page.fill("#filter-text", "old")
+        page.locator("#filter-submit").click()
+        expect(found).to_have_text("5 Seiten")
+        page.goto(f"{origin}/sources")
+        page.go_back()
+        expect(found).to_have_text("5 Seiten")
+        scripts: list[Route] = []
+        page.route(re.compile(r"/static/ui\.js"), lambda route: scripts.append(route), times=1)
+        page.reload(wait_until="commit")
+        expect(found).to_have_text("5 Seiten")
+        page.evaluate("history.back()")
+        expect(page).to_have_url(base)
+        scripts[0].continue_()
+        expect(found).to_have_text(everything)
+
+        # A list that is live keeps its place in the history.
+        add_discovery(database, clock, source_id, state="running", finished_at=None, found=67)
+        page.goto(base)
+        page.fill("#filter-text", "old")
+        page.locator("#filter-submit").click()
+        expect(found).to_have_text("5 Seiten")
+        with page.expect_response(re.compile("/view$")):
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        page.go_back()
+        expect(found).to_have_text(everything)
+        with page.expect_response(re.compile("/view$")):
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+        expect(found).to_have_text(everything)
+        assert page.url == base
 
 
 @pytest.mark.parametrize("script", [True, False])

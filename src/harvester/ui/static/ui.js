@@ -154,9 +154,37 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 
+// Another list of pages is a step to go back to. Its address is all that is kept of it: the server
+// makes the page again.
+const address = () => location.pathname + location.search;
+let shownAt = address();
+let isLeaving = false;
+
+addEventListener("popstate", () => {
+  if (isLeaving || address() !== shownAt) { // else only another place on the same page
+    isLeaving = true;
+    location.reload();
+  }
+});
+
+// Somebody was quicker with a second step than this script, and the page is that of the first one.
+const [loaded] = performance.getEntriesByType("navigation");
+if (loaded?.type === "reload" && history.state !== "again") {
+  const { pathname, search } = new URL(loaded.name);
+  if (pathname + search !== shownAt) {
+    isLeaving = true;
+    history.replaceState("again", ""); // once is enough, whatever a browser says of the address
+    location.reload();
+  }
+}
+
 document.addEventListener("htmx:beforeSwap", (event) => {
   const part = event.detail.target;
   if (!part.matches("[data-live]") || !event.detail.shouldSwap) {
+    return;
+  }
+  if (isLeaving) {
+    event.detail.shouldSwap = false; // it belongs to the page before
     return;
   }
   const answer = event.detail.serverResponse;
@@ -230,7 +258,11 @@ document.addEventListener("htmx:afterSwap", (event) => {
   }
   const path = part.querySelector("#view-path");
   if (path && !part.matches("[data-beside]")) {
-    history.replaceState(null, "", path.value); // so that a reload shows the same
+    // So that a reload shows the same. A refresh or a tick is no step.
+    const { elt, path: asked } = event.detail.requestConfig;
+    const isStep = asked.endsWith("/view") && !elt.matches(ASKING) && path.value !== shownAt;
+    history[isStep ? "pushState" : "replaceState"](null, "", path.value);
+    shownAt = address();
   }
   localTimes(part);
   const news = newlyFinished(part);
