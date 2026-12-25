@@ -18,6 +18,7 @@ from harvester.sources.service import FoundPage, SourceDraft, SourceMetadata
 from harvester.ui.i18n import CATALOGUES
 from harvester.workers.client import Selector
 from harvester.workers.errors import WorkerError
+from queue_tools import ready_worker
 from ui.conftest import browse, error_at, text_of
 from ui.source_data import HTMX, SITE, StubDispatcher, add_records, add_website, sources_of
 
@@ -105,9 +106,18 @@ def test_the_way_to_a_new_source(
 def test_nothing_is_chosen_yet(
     ben: TestClient, app: FastAPI, database: Database, sets: Any
 ) -> None:
+    """The set can be chosen before the pages."""
     source_id = add_website(app, database)
-    answer = ben.get(f"/sources/{source_id}/metadata")
-    assert answer.headers["location"] == f"/sources/{source_id}"
+    base = f"/sources/{source_id}"
+    answer = ben.get(f"{base}/metadata")
+    assert answer.status_code == 200
+    form = form_of(answer.text) | {"set": [str(sets["wlo_base"])], "action": "save"}
+    answer = ben.post(f"{base}/metadata", data=form)
+    assert answer.headers["location"] == f"{base}?note=choose"
+    assert sources_of(app).get(source_id).metadata_set_id == sets["wlo_base"]
+    words = "Saved. Choose which pages are read."
+    assert words in text_of(ben.get(f"{base}?note=choose").text)
+    assert words not in text_of(ben.get(base).text)
 
 
 def test_another_set_brings_its_fields(
@@ -175,7 +185,7 @@ def test_a_value_for_all_pages(
     assert sources_of(app).get(old).fixed_values == known
     page = ben.get(f"{path}?saved=1").text
     assert "Saved" in text_of(page)
-    assert re.search(rf'value="{SUBJECT}" selected', page)
+    assert re.search(r'name="fixed/ccm:taxonid" type="text" value="Mathematics"', page)
 
     page = ben.post(path, data=form_of(page) | {"action": "drop_fixed:ccm:taxonid"}).text
     ben.post(path, data=form_of(page) | {"action": "save"})
@@ -305,6 +315,7 @@ def test_a_place_on_the_page(ben: TestClient, app: FastAPI, old: int, sets: dict
     assert "Found: Ada Emmy" in words
     ((url, options),) = stub.asked
     assert url == URLS[0]
+    assert stub.needs[-1].workers is None
     assert options.selectors == {
         "f1": Selector(css=".subject"),
         "f2": Selector(css=".by", all=True),
@@ -312,8 +323,11 @@ def test_a_place_on_the_page(ben: TestClient, app: FastAPI, old: int, sets: dict
     assert sources_of(app).get(old).selectors == {}
 
     stub.values = {}
+    chosen = ready_worker(app.state.workers).id
+    sources_of(app).set_workers(old, [chosen])
     test = form | {"action": "test", "test_url": URLS[0]}
     assert "Nothing was found here" in ben.post(path, data=test).text
+    assert stub.needs[-1].workers == frozenset({chosen})
     for error, text in (
         (NoWorkerError("no_worker"), CATALOGUES["en"]["wait.no_worker"]),
         (TimeoutError(), "took too long"),

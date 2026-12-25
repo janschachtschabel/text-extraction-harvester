@@ -117,6 +117,29 @@ def test_a_contract_source_and_the_workers_that_can(previews: Previews) -> None:
     run(test)
 
 
+def test_only_the_chosen_workers_take_pictures(previews: Previews) -> None:
+    """Of two sources with the same website each has a choice of its own."""
+    setting = previews.setting
+
+    async def test() -> None:
+        with previews.fake() as first, previews.fake() as second:
+            first_id = previews.register(first, "One")
+            second_id = previews.register(second, "Two")
+            stuck, able = setting.add(2), setting.add(2, site=f"{SITE}other/")
+            setting.sources.set_workers(stuck, [first_id])
+            setting.sources.set_workers(able, [second_id])
+            previews.workers.remove(first_id)
+            async with previews.running():
+                await previews.simulate_until(lambda: setting.states().count("done") == 2, 60)
+                await previews.passes(10)
+                assert setting.states() == ["waiting", "waiting", "done", "done"]
+                setting.sources.set_workers(stuck, None)
+                await previews.all_done()
+            assert (len(first.shots), len(second.shots)) == (0, 4)
+
+    run(test)
+
+
 def test_an_agreement_that_ends_before_a_screenshot(
     previews: Previews, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -1,0 +1,107 @@
+{#- Jobs with their buttons, see job_rows.py: a table where there is room, else each one a card.
+    Import it "with context". The first cell and the last ones are the same everywhere, so that
+    whoever knows one place knows all of them. Every control has an id, by which the focus and what
+    is open survive when the part is loaded again. -#}
+{% macro button(table, row, action, text, class, asks=false) %}
+{% set job = row.job %}
+{# What asks first is sent by ui.js. #}
+<form class="job-{{ action }}" method="post" action="/jobs/{{ job.kind }}/{{ job.id }}/{{ action }}" hx-post="/jobs/{{ job.kind }}/{{ job.id }}/{{ action }}"{% if asks %} hx-trigger="confirmed"{% endif %} hx-swap="none" hx-include="unset" hx-sync="unset"{% if asks %} data-confirm-title="{{ t('jobs.stop_title', kind=row.kind, name=row.source) }}" data-confirm-text="{{ t('jobs.stop_text.' ~ job.kind) }}" data-confirm-yes="{{ t('jobs.stop') }}"{% endif %}>
+  <input type="hidden" name="next" value="{{ table.return_to }}">
+  {% if asks %}<input type="hidden" name="sure" value="">{% endif %}
+  <button class="{{ class }}" id="{{ row.name }}-{{ action }}">{{ text }}<span class="visually-hidden"> {{ row.kind }}, {{ row.source }}</span></button>
+</form>
+{% endmacro %}
+{#- ``name`` begins the ids of its fields. -#}
+{% macro worker_fields(choice, name) %}
+<div class="choice"><input type="radio" id="{{ name }}-all" name="which" value="all"{% if choice.is_all %} checked{% endif %} data-keep><label for="{{ name }}-all">{{ t("jobs.all_workers") }}</label></div>
+<div class="choice"><input type="radio" id="{{ name }}-some" name="which" value="some"{% if not choice.is_all %} checked{% endif %} data-keep><label for="{{ name }}-some">{{ t("jobs.some_workers") }}</label></div>
+<div class="worker-names">
+  {% for id, worker, is_chosen in choice.workers %}
+  <div class="choice"><input type="checkbox" id="{{ name }}-{{ id }}" name="workers" value="{{ id }}"{% if is_chosen %} checked{% endif %} data-keep><label for="{{ name }}-{{ id }}">{{ worker }}</label></div>
+  {% endfor %}
+</div>
+{% endmacro %}
+{% macro job_row(table, row) %}
+{% set job = row.job %}
+<tr role="row" id="{{ row.name }}" class="job job-{{ job.state }}"{% if row.news %} data-finished="{{ row.news }}"{% endif %}>
+  {% if table.with_source %}
+  <th role="rowheader" scope="row" class="job-source">{% if job.source_id is not none %}<a id="{{ row.name }}-source" class="one-line" href="/sources/{{ job.source_id }}" title="{{ row.source }}">{{ row.source }}</a>{% else %}<span class="one-line" title="{{ row.source }}">{{ row.source }}</span>{% endif %}</th>
+  <td role="cell" class="job-kind">{{ row.kind }}</td>
+  {% else %}
+  <th role="rowheader" scope="row" class="job-kind">{{ row.kind }}</th>
+  {% endif %}
+  <td role="cell" class="job-state">
+    <div class="job-progress">
+      <span class="pill {{ row.pill }}">{{ t("job_state." ~ job.state) }}</span>
+      <span class="job-words">{{ row.progress }}{% if row.failed %}{{ " · " if row.progress }}<span class="count-failed">{{ t("queue.count.failed", count=num(row.failed)) }}</span>{% endif %}</span>
+    </div>
+    {% if row.has_bar %}<progress aria-label="{{ row.kind }}, {{ row.source }}" max="{{ job.total }}" value="{{ job.done }}"></progress>{% endif %}
+    {% if row.note %}<p class="job-note">{{ row.note }}{% if row.goes_on %} {{ t("queue.goes_on") }} {{ when(row.goes_on) }}.{% endif %}{% if row.note_link %} <a id="{{ row.name }}-help" href="{{ row.note_link.path }}">{{ row.note_link.text }}</a>{% endif %}</p>{% endif %}
+  </td>
+  {% if table.with_workers %}
+  <td role="cell" class="job-worker{{ ' is-empty' if not (row.workers or row.choice) }}">{% if row.choice %}
+    <details id="{{ row.name }}-workers">
+      <summary id="{{ row.name }}-workers-summary"><span class="visually-hidden">{{ t("jobs.workers") }}: </span>{{ row.workers }}</summary>
+      <form method="post" action="/sources/{{ row.choice.source_id }}/workers">
+        <input type="hidden" name="next" value="{{ table.return_to }}">
+        {{ worker_fields(row.choice, row.name ~ "-worker") }}
+        <button class="secondary small" id="{{ row.name }}-workers-save">{{ t("jobs.save_workers") }}</button>
+      </form>
+    </details>{% else %}{{ row.workers }}{% endif %}</td>
+  {% endif %}
+  <td role="cell" class="job-time">{% if job.finished_at %}{{ t("jobs.ended") }} {{ when(job.finished_at) }}{% else %}<span class="job-begun">{{ t("jobs.begun") }} </span>{{ when(job.begun_at) }}{% endif %}</td>
+  <td role="cell" class="job-actions">
+    <div class="row">
+      {% if job.can_pause %}{{ button(table, row, "pause", t("queue.pause"), "secondary small") }}{% endif %}
+      {% if job.can_resume %}{{ button(table, row, "resume", t("queue.resume"), "small") }}{% endif %}
+      {% if job.can_stop %}{{ button(table, row, "stop", t("jobs.stop"), "secondary small", asks=row.asks) }}{% endif %}
+      {% if row.details and table.with_details %}<a class="job-details" id="{{ row.name }}-details" href="{{ row.details }}">{{ t("queue.details") }}<span class="visually-hidden"> {{ row.kind }}, {{ row.source }}</span></a>{% endif %}
+    </div>
+  </td>
+</tr>
+{% endmacro %}
+{#- The first job alone in one line, where a page beside it has all of them. What is stopped is
+    all that runs for the source. -#}
+{% macro job_line(table) %}
+{% set row = table.rows[0] %}
+{% set job = row.job %}
+<div class="job-line" id="{{ row.name }}"{% if row.news %} data-finished="{{ row.news }}"{% endif %}>
+  <p class="one-line" title="{{ row.kind }}{{ ' · ' if row.progress }}{{ row.progress }}"><strong>{{ row.kind }}</strong> {{ t("jobs.of", done=num(job.done), total=num(job.total)) if job.total else t("job_state." ~ job.state) }}{% if job.state == "paused" and job.total %} · {{ t("job_state.paused") }}{% endif %}</p>
+  {% if job.can_pause %}{{ button(table, row, "pause", t("queue.pause"), "secondary small") }}{% endif %}
+  {% if job.can_resume %}{{ button(table, row, "resume", t("queue.resume"), "small") }}{% endif %}
+  {% if table.open > 1 %}{{ stop_all(table.open, table.return_to, job.source_id, "chat-stop-all", t("jobs.stop")) }}
+  {% elif job.can_stop %}{{ button(table, row, "stop", t("jobs.stop"), "secondary small", asks=row.asks) }}{% endif %}
+</div>
+{% endmacro %}
+{% macro job_table(table) %}
+<div class="jobs">
+<table role="table" aria-label="{{ t('nav.jobs') }}"{% if not table.with_source %} class="of-source"{% endif %}>
+  <thead role="rowgroup">
+    <tr role="row">
+      {% if table.with_source %}<th role="columnheader" scope="col">{{ t("sources.source") }}</th>{% endif %}
+      <th role="columnheader" scope="col">{{ t("jobs.what") }}</th>
+      <th role="columnheader" scope="col">{{ t("users.state") }}</th>
+      {% if table.with_workers %}<th role="columnheader" scope="col">{{ t("queue.worker") }}</th>{% endif %}
+      <th role="columnheader" scope="col">{{ t("jobs.when") }}</th>
+      <th role="columnheader" scope="col"><span class="visually-hidden">{{ t("jobs.actions") }}</span></th>
+    </tr>
+  </thead>
+  <tbody role="rowgroup">
+    {% for row in table.rows %}{{ job_row(table, row) }}{% endfor %}
+
+  </tbody>
+</table>
+</div>
+{% endmacro %}
+{#- Only where there is more than one: a single one has its own button. ``source_id``: of this
+    source only. -#}
+{% macro stop_all(count, return_to, source_id=none, id="stop-all", text="") %}
+{% if count > 1 %}
+<form method="post" action="/jobs/stop" data-confirm-title="{{ tn('jobs.stop_all_title', count) }}" data-confirm-text="{{ t('jobs.stop_all_text') }}" data-confirm-yes="{{ t('jobs.stop_all') }}">
+  <input type="hidden" name="next" value="{{ return_to }}">
+  <input type="hidden" name="sure" value="">
+  {% if source_id is not none %}<input type="hidden" name="source" value="{{ source_id }}">{% endif %}
+  <button class="secondary small" id="{{ id }}">{{ text or t("jobs.stop_all") }}</button>
+</form>
+{% endif %}
+{% endmacro %}

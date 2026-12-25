@@ -28,9 +28,11 @@ from harvester.chat.prompt import MORE_PAGES, explain, line
 from harvester.chat.specs import (
     BY_NAME,
     MAX_SEARCH,
+    ChangedField,
     DraftField,
     DraftSet,
     ListGroups,
+    ListJobs,
     ListPages,
     ListSets,
     ListSources,
@@ -39,18 +41,25 @@ from harvester.chat.specs import (
     SearchWeb,
     Show,
     ShowSource,
+    SuggestFile,
     SuggestMetadata,
     SuggestReading,
     SuggestSelection,
+    SuggestSetChange,
     SuggestSettings,
     SuggestSource,
+    SuggestStop,
 )
 from harvester.db import Database
 from harvester.exports.service import ExportFormat
+from harvester.jobs.kinds import JobKind
+from harvester.jobs.service import JobsService
+from harvester.jobs.views import Job
 from harvester.llm.answer import is_image_license
 from harvester.llm.errors import NoProfileError
 from harvester.llm.estimate import Estimator
 from harvester.metadata.definition import FieldDef, Instruction, Label, SetDefinition, make_key
+from harvester.metadata.editing import BASE, PlaceGoneError, taken_keys
 from harvester.metadata.engine import LICENSE_PARTS, role_of
 from harvester.metadata.errors import (
     DefinitionError,
@@ -64,15 +73,20 @@ from harvester.metadata.service import MetadataService, SetView, offered
 from harvester.proposals.kinds import (
     MAX_WISH,
     Among,
+    FieldChange,
+    FileOrder,
     Kind,
     MetadataChange,
+    NamedJob,
     NewSet,
     NewSource,
     Reading,
     ReadingKind,
     ScheduleValues,
     Search,
+    SetChange,
     SettingsChange,
+    Stop,
 )
 from harvester.queue.dispatcher import (
     Dispatcher,
@@ -92,7 +106,13 @@ from harvester.records.service import RecordService
 from harvester.selection.errors import JudgementOpenError
 from harvester.selection.models import Judgement
 from harvester.sources.discovery import PAGE_LIMIT, DiscoveryService
-from harvester.sources.errors import SourceBusyError, SourceInputError, SourceNotFoundError
+from harvester.sources.errors import (
+    InputProblem,
+    SourceBusyError,
+    SourceInputError,
+    SourceNotFoundError,
+)
+from harvester.sources.extent import Extent
 from harvester.sources.hits import is_public
 from harvester.sources.models import Page, Source
 from harvester.sources.reading import least_minutes
@@ -122,12 +142,29 @@ _MOST_FIELDS: Final = 50
 SEARCH_LIMITS: Final = ("max_pages_reached", PAGE_LIMIT)  # so there may be more pages
 _MOST_ERRORS: Final = 8
 _PATIENCE: Final = timedelta(seconds=30)  # with a website or a worker that is busy
+_EXTENTS: Final[Mapping[Extent, str]] = {
+    "whole": "the whole website",
+    "area": "one area of the website",
+    "topic": "single pages on a topic, of this website alone",
+}
+_NO_EXTENT: Final[Mapping[InputProblem, str]] = {  # why there is no card
+    "area_missing": "There is no card: this address is that of the whole website and names no "
+    "area. Use the address of the area, or ask the user for it.",
+    "terms_missing": "There is no card: a topic needs terms for the search.",
+}
+_JOBS: Final[Mapping[JobKind, str]] = {
+    "search": "looking for pages",
+    "reading": "reading pages",
+    "update": "updating",
+    "choosing": "choosing the right pages",
+    "describing": "an AI fills fields",
+}
 _USUAL_CAP: Final = Decimal(5)  # USD, for a source without one, as its page suggests
 _OPEN: Final = ("waiting", "running")
 # What stands between spaces, brackets and quotation marks.
 _ADDRESS: Final = re.compile("[^\\s<>\"'\u201e\u201c\u201d\u201a\u2018\u2019\u00bb\u00ab()\\[\\]]+")
 
-type NumberKind = Literal["source", "group", "page", "set"]
+type NumberKind = Literal["source", "group", "page", "set", "job"]
 type Ref = tuple[Any, ...]
 
 
@@ -239,7 +276,12 @@ class Result:
 
 
 class RefusalError(Exception):
-    """A tool cannot do this; the sentence says why, and is for the model."""
+    """A tool cannot do this; the sentence says why, and is for the model. ``data`` is what others
+    have written."""
+
+    def __init__(self, text: str, data: str = "") -> None:
+        super().__init__(text)
+        self.data = data
 
 
 class _Lines:
@@ -282,7 +324,9 @@ def problem_of(error: Exception) -> str | None:
             what = "; ".join(f"{one.path}: {one.code}" for one in error.problems[:10])
         case SourceInputError() | MetadataInputError() | ScheduleInputError():
             what = error.problem
-        case SetNotFoundError() | ExtensionNotFoundError() | SourceNotFoundError():
+        case (
+            SetNotFoundError() | ExtensionNotFoundError() | SourceNotFoundError() | PlaceGoneError()
+        ):
             what = str(error)
         case _:
             return None
@@ -306,6 +350,7 @@ class Toolbox:
         dispatcher: Dispatcher,
         estimates: Estimator,
         workers: WorkerService,
+        jobs: JobsService,
         groups: ListedGroups,
         now: Callable[[], datetime],
         sleep: Sleep,
@@ -321,6 +366,7 @@ class Toolbox:
         self._dispatcher = dispatcher
         self._estimates = estimates
         self._workers = workers
+        self._jobs = jobs
         self._groups = groups
         self._now = now
         self._sleep = sleep
@@ -342,6 +388,10 @@ class Toolbox:
             "suggest_settings": self._suggest_settings,
             "draft_set": self._draft_set,
             "suggest_reading": self._suggest_reading,
+            "list_jobs": self._list_jobs,
+            "suggest_stop": self._suggest_stop,
+            "suggest_set_change": self._suggest_set_change,
+            "suggest_file": self._suggest_file,
         }
 
     async def run(
@@ -365,7 +415,7 @@ class Toolbox:
                 return await self._waiting[name](given, context)
             return await in_thread(partial(self._blocking[name], given, context))
         except RefusalError as refusal:
-            return Result(str(refusal))
+            return Result(str(refusal), refusal.data)
         except (SourceNotFoundError, SourceBusyError):  # it was there a moment ago
             return Result("This source is not there any more, or is being removed.")
         except (ValidationError, MetadataError) as error:  # of a card
@@ -582,7 +632,11 @@ class Toolbox:
             languages=tuple(source.languages),
             contract=source.contract,
         )
-        needs = Needs(contract=source.contract, browser=source.mode == "browser")
+        needs = Needs(
+            contract=source.contract,
+            browser=source.mode == "browser",
+            workers=source.workers,
+        )
         site = SiteVisit(host, SiteLimit(source.pages_per_minute, source.pages_at_once))
         until = self._now() + _PATIENCE
         while True:
@@ -727,16 +781,39 @@ class Toolbox:
             raise RefusalError(
                 "There is no card: this is no address of a website. Ask the user for it."
             )
-        source = NewSource(kind="website", start_url=address, wish=wish)
+        if arguments.extent is None:
+            raise RefusalError(
+                "There is no card: say with extent how much of the website the user wants, or ask."
+            )
+        if arguments.extent == "topic" and not self._can_search():
+            raise RefusalError(
+                "There is no card: No worker can search the web now, so there is no topic. Suggest "
+                "the whole website or an area, and tell the user why."
+            )
+        try:
+            source = NewSource.about(arguments.extent, address, arguments.terms or (), wish)
+        except SourceInputError as error:
+            raise RefusalError(_NO_EXTENT.get(error.problem, "There is no card.")) from None
         is_foreign = url_key(address) not in _addresses_of_user(context.messages)
-        text = "The user sees a card for the new source now, with its address."
+        text = (
+            f"The user sees a card for the new source now: {_EXTENTS[arguments.extent]}. With it "
+            "the user can also switch to another extent."
+        )
         if is_foreign:
             text += " It says that the address did not come from the user, who has to check it."
         with self._database.read() as session:
             query = select(Source.start_url).where(Source.start_url.is_not(None))
-            if any(url_key(one or "") == url_key(address) for one in session.scalars(query)):
+            known = source.start_url
+            if known and any(
+                url_key(one or "") == url_key(known) for one in session.scalars(query)
+            ):
                 text += " There is a source with this address already; list_sources finds it."
         return Result(text, card=Card("source", source), foreign_address=is_foreign)
+
+    def _can_search(self) -> bool:
+        """Of a worker without a good check yet nobody knows."""
+        workers = self._workers.list_workers()
+        return any(one.enabled and (one.version is None or one.features.search) for one in workers)
 
     def _suggest_metadata(self, arguments: SuggestMetadata, context: Context) -> Result:
         source = self._changeable(context).source
@@ -791,8 +868,8 @@ class Toolbox:
             fields[key] = _field(key, one, context.language)
         definition = SetDefinition(fields=tuple(fields.values()))
         return Result(
-            "The user sees a card for the new metadata set now. After the click it can be "
-            "changed in the editor, and suggest_metadata can choose it for a source.",
+            "The user sees a card for the new metadata set now. Once it is made, "
+            "suggest_set_change changes it, and suggest_metadata chooses it for a source.",
             card=Card("set", NewSet(name=arguments.name, definition=definition)),
         )
 
@@ -801,7 +878,7 @@ class Toolbox:
         reading, costs, is_readable = self._reading(source_id, arguments.what, arguments.file)
         text = f"The user sees a card now that begins it: {reading_text(reading)}, {costs}."
         if reading.file is not None:
-            text += f" When the reading is over, a button makes the {reading.file} file."
+            text += f" After the reading the {reading.file} file is made by itself."
         if not is_readable:
             text += " But no worker can read these pages. An admin can add one."
         return Result(text, card=Card("reading", reading, source_id))
@@ -848,6 +925,158 @@ class Toolbox:
                 costs = "no AI is ready for the metadata"
         reading = Reading(what=what, pages=pages, minutes=minutes, cost=cost, file=file)
         return reading, costs, bool(workers)
+
+    def _list_jobs(self, arguments: ListJobs, context: Context) -> Result:
+        source_id = None if arguments.everywhere else self._subject(context)
+        numbers, lines = Numbers(context.messages), _Lines()
+        for one in self._jobs.list(source_id=source_id, is_open=True).items:
+            lines.number(numbers, "job", (one.kind, one.id), _job_text(one))
+        if not lines.lines:
+            return Result("Nothing is running or waiting now.")
+        return Result("What runs or waits now:" + lines.note("jobs"), str(lines), numbers.new)
+
+    def _suggest_stop(self, arguments: SuggestStop, context: Context) -> Result:
+        found: list[Job | None] = []
+        if arguments.jobs is None:
+            found += self._jobs.list(source_id=self._subject(context), is_open=True).items
+        else:
+            numbers = Numbers(context.messages)
+            refs = [numbers.find("job", number) for number in dict.fromkeys(arguments.jobs)]
+            found += [self._jobs.get(kind, id) for kind, id in refs]
+        jobs = [one for one in found if one is not None and one.can_stop]
+        if not jobs:
+            raise RefusalError("Nothing is running that could be stopped; it is over already.")
+        if arguments.pause:
+            jobs = [one for one in jobs if one.can_pause]
+            if not jobs:
+                raise RefusalError(
+                    "There is no card: this cannot pause, or it is paused already. It can only be "
+                    "stopped for good. Offer that."
+                )
+        text = "The user sees a card now that "
+        text += "pauses it; the user can have it go on." if arguments.pause else "stops it."
+        named = tuple(NamedJob(kind=one.kind, id=one.id, name=one.source_name) for one in jobs)
+        stop = Stop(jobs=named, pauses=arguments.pause)
+        return Result(f"{text} What was read stays.", card=Card("stop", stop))
+
+    def _suggest_set_change(self, arguments: SuggestSetChange, context: Context) -> Result:
+        (set_id,) = Numbers(context.messages).find("set", arguments.set)
+        view = self._metadata.get_set(set_id)
+        definition, changes = view.definition, list[FieldChange]()
+        for gone in arguments.remove or ():
+            place, one = _named_field(definition, gone, context.language)
+            changes.append(FieldChange(place=place, key=one.key))
+        for wanted in arguments.change or ():
+            place, one = _named_field(definition, wanted.field, context.language)
+            field = _changed_field(one, wanted, context.language)
+            if field == one:
+                raise RefusalError("There is no card: one of the fields would not change.")
+            changes.append(FieldChange(place=place, key=one.key, field=field))
+        taken = taken_keys(definition, (BASE,))
+        for new in arguments.add or ():
+            key = make_key(new.label_de or new.label_en, taken)
+            taken.add(key)
+            changes.append(FieldChange(key=key, field=_field(key, new, context.language)))
+        if not changes and not arguments.name:
+            raise RefusalError("There is no card. Name what to add, to change or to remove.")
+        if len({(one.place, one.key) for one in changes}) < len(changes):
+            raise RefusalError("There is no card: name each field only once.")
+        is_copy = view.builtin_key is not None
+        name: str | None = arguments.name or None
+        text = "The user sees a card now with what is added, changed and removed."
+        if is_copy:
+            name = name or self._copy_name(view, context.language)
+            text += (
+                " This is a template, which nobody can change, so the card makes a copy of it with "
+                "the changes, as a set of its own."
+            )
+        change = SetChange(set_id=set_id, name=name, changes=tuple(changes))
+        return Result(text, card=Card("set_change", change))
+
+    def _copy_name(self, view: SetView, language: Literal["de", "en"]) -> str:
+        """As the page of the sets would call it."""
+        taken = {one.name for one in self._metadata.list_sets()}
+        first = prompt.ui_text(language, f"set_template.{view.builtin_key}.name")
+        name, number = prompt.ui_text(language, "sets.copy_name").format(name=first), 2
+        while name in taken:
+            again = prompt.ui_text(language, "sets.copy_name_again")
+            name, number = again.format(name=first, number=number), number + 1
+        return name
+
+    def _suggest_file(self, arguments: SuggestFile, context: Context) -> Result:
+        source_id = self._subject(context)
+        if not self._records.counts(source_id).total:
+            raise RefusalError(
+                "There is no card: Nothing of this source was read yet, so there is nothing for a "
+                "file. suggest_reading takes the kind of file, too."
+            )
+        return Result(
+            f"The user sees a card now that makes the {arguments.format} file. It can be loaded "
+            "down there as soon as it is ready.",
+            card=Card("file", FileOrder(format=arguments.format), source_id),
+        )
+
+
+def _job_text(job: Job) -> str:
+    text = f'{_JOBS[job.kind]}, source "{line(job.source_name, 100)}": {job.state}'
+    if job.total is not None:
+        return f"{text}, {job.done} of {job.total}"
+    return f"{text}, {job.done} pages so far" if job.kind == "search" else text
+
+
+def _named_field(
+    definition: SetDefinition, name: str, language: Literal["de", "en"]
+) -> tuple[str, FieldDef]:
+    """A field, and the type of content that it belongs to."""
+    fields = [(BASE, one) for one in definition.fields]
+    fields += [
+        (extension.key, one) for extension in definition.extensions for one in extension.fields
+    ]
+    wanted = " ".join(name.split()).casefold()
+    found = [(place, one) for place, one in fields if one.key == wanted]
+    found = found or [
+        (place, one)
+        for place, one in fields
+        if wanted in (one.label.de.casefold(), one.label.en.casefold())
+    ]
+    if len(found) == 1:
+        return found[0]
+    lines = _Lines()
+    for _, one in found or fields:
+        lines.add(f"{one.key} = {line(one.label.get(language), 60)}")
+    why = "There are several fields" if found else "The set has no field"
+    raise RefusalError(
+        f"There is no card. {why} with one of the names. Use a key of these:", str(lines)
+    )
+
+
+def _changed_field(
+    field: FieldDef, wanted: ChangedField, language: Literal["de", "en"]
+) -> FieldDef:
+    """What the tool cannot say, such as the group, stays as it is."""
+    values: dict[str, Any] = {
+        "label": Label(de=wanted.label_de or field.label.de, en=wanted.label_en or field.label.en)
+    }
+    if wanted.type is not None and wanted.type != field.type:
+        if field.fields:
+            raise RefusalError(
+                "There is no card: this field has parts, so its type can only be changed in the "
+                "editor of the set."
+            )
+        values |= {"type": wanted.type, "pattern": None, "max_length": None, "vocabulary": None}
+    if wanted.vocabulary:
+        values["vocabulary"] = wanted.vocabulary
+    if wanted.several is not None:
+        values["multiple"] = wanted.several
+    if wanted.required is not None:
+        values["required"] = wanted.required
+    if wanted.instruction is not None:
+        new: dict[str, Any] = {language: wanted.instruction}
+        values["instruction"] = field.instruction.model_copy(update=new)
+    if wanted.page_source is not None:
+        others = (one for one in field.page_sources if one != wanted.page_source)
+        values["page_sources"] = (wanted.page_source, *others)
+    return field.model_copy(update=values)
 
 
 def reading_text(reading: Reading) -> str:
@@ -1006,12 +1235,13 @@ def _usd(amount: float) -> Decimal:
 
 
 def _able(workers: Sequence[WorkerView], source: SourceView) -> list[WorkerView]:
-    """The workers that can read the pages of the source; what one can do is not known before its
-    first good check."""
+    """The workers that can read the pages of the source and may; what one can do is not known
+    before its first good check."""
     return [
         one
         for one in workers
         if one.enabled
+        and (source.worker_ids is None or one.id in source.worker_ids)
         and (
             one.version is None
             or (

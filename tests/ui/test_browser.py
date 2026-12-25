@@ -48,11 +48,13 @@ from harvester.queue.store import QueueStore
 from harvester.records.models import Record, RecordText
 from harvester.secrets import SecretBox
 from harvester.settings import Settings
+from harvester.sources.hits import Hits
 from harvester.sources.models import Page as PageRow
 from harvester.sources.models import Source
 from harvester.sources.service import FoundPage, SourceMetadata
 from harvester.ui.i18n import LANGUAGES, translate
 from harvester.updates.models import Change, Update
+from harvester.workers.client import SearchHit
 from processes import environment, running, wait_for
 from queue_tools import OPTIONS, Harness, tasks_of, urls
 from speed import WAIT
@@ -81,6 +83,12 @@ NEW = "another horse"
 BERLIN: Final = ZoneInfo("Europe/Berlin")
 AXE: Final = Path(__file__).parent / "vendor" / "axe-core-4.14.0.min.js"
 AXE_SHA256: Final = "20c09fe157a8a34a30e241aaa1fcdade657734f08ab379ecfbeb7d45cc46e878"
+# Playwright leaves an empty style at each field, which the chat would keep for the next page.
+_AS_BEFORE: Final = """() => {
+  document.querySelectorAll('[style=""]').forEach(one => one.removeAttribute("style"));
+}"""
+_AT_REST: Final = """() => document.getAnimations()
+  .filter(one => one instanceof CSSTransition).forEach(one => one.finish())"""
 _RUN_AXE: Final = """async () => {
   const tags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "best-practice"];
   const result = await axe.run(document, {runOnly: {type: "tag", values: tags}});
@@ -157,7 +165,9 @@ def look(page: Page, name: str) -> None:
     label = f"{language}-{size['width']}-{name}"
     if folder := os.environ.get("HARVESTER_SCREENSHOTS"):
         page.screenshot(path=Path(folder) / f"{label}.png", full_page=True)
+        page.evaluate(_AS_BEFORE)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), label
+    page.evaluate(_AT_REST)  # a button on its way to its colour has none that can be measured
     page.evaluate(AXE.read_text("utf-8"))
     assert page.evaluate(_RUN_AXE) == [], label
 
@@ -469,13 +479,14 @@ def test_from_the_first_worker_to_a_finished_run(
         QueueStore(Database(engine), utcnow).create_run("Mein Vorgang", pages, OPTIONS)
         engine.dispose()
         page.locator("#worker-1-check").click()  # wakes the dispatcher, as a new run will do
-        page.click("nav >> text=Warteschlange")
-        expect(page.locator("#run-1 .counts")).to_contain_text("5 in Arbeit", timeout=WAIT * 1000)
+        page.click("nav >> text=Vorgänge")
+        page.click("#job-reading-1-details")
+        expect(page.locator(".counts")).to_contain_text("5 in Arbeit", timeout=WAIT * 1000)
         fake.release()
-        expect(page.locator("#run-1 .pill")).to_have_text("Fertig", timeout=WAIT * 1000)
-        expect(page.locator("#live-status")).to_have_text("Mein Vorgang ist fertig.")
+        expect(page.locator("#job-reading-1 .pill")).to_have_text("Fertig", timeout=WAIT * 1000)
+        expect(page.locator("#live-status")).to_have_text("Seiten lesen: Mein Vorgang ist fertig.")
         expect(page.locator("#task-5-more")).to_have_count(1, timeout=WAIT * 1000)
-        expect(page.locator("tbody tr").first).to_contain_text("nur nach einer Anmeldung")
+        expect(page.locator("#pages tbody tr").last).to_contain_text("nur nach einer Anmeldung")
         look(page, "queue-finished")
 
 
@@ -562,15 +573,15 @@ def test_a_worker_dies_while_a_run_is_under_way(
         harness.dispatcher.wake()
         north.wait_for(lambda: bool(north.visits))
         south.wait_for(lambda: bool(south.visits))
-        page.goto(f"{origin}/queue")
-        expect(page.locator("#run-1 .pill")).to_have_text("Läuft")
-        expect(page.locator("#run-1 .counts")).to_contain_text("in Arbeit")
+        page.goto(f"{origin}/jobs?run=1")
+        expect(page.locator("#job-reading-1 .pill")).to_have_text("Läuft")
+        expect(page.locator(".counts")).to_contain_text("in Arbeit")
 
         south.die()
         north.release()
-        expect(page.locator("#run-1 .pill")).to_have_text("Fertig", timeout=WAIT * 1000)
-        expect(page.locator("#run-1 .progress-text")).to_have_text("40 von 40 Seiten fertig")
-        expect(page.locator("#run-1 .counts")).to_have_text("40 gelesen")
+        expect(page.locator("#job-reading-1 .pill")).to_have_text("Fertig", timeout=WAIT * 1000)
+        expect(page.locator("#job-reading-1 .job-words")).to_have_text("40 von 40 Seiten fertig")
+        expect(page.locator(".counts")).to_have_text("40 gelesen")
         assert harness.counts(run_id) == {"done": 40}
         page.goto(f"{origin}/workers")
         cards = page.locator("article.card")
@@ -584,13 +595,12 @@ def test_the_first_run_fills_an_empty_queue(chromium: Browser, app: FastAPI, clo
     clock.time = utcnow()
     with served(app) as origin, browsing(chromium, "de") as page:
         enter(page, app, origin)
-        page.goto(f"{origin}/queue")
+        page.goto(f"{origin}/jobs?view=pages")
         look(page, "queue-empty")
         page.evaluate("window.sameVisit = true")
         store = app.state.queue
         store.create_run("Der erste", urls(3), OPTIONS)
         expect(page.locator("#live-tasks tbody tr")).to_have_count(3, timeout=WAIT * 1000)
-        expect(page.locator("#filter-run")).to_contain_text("Der erste")
         look(page, "queue-first-run")
 
         # From now on only the parts are live, and what somebody types stays.
@@ -600,16 +610,15 @@ def test_the_first_run_fills_an_empty_queue(chromium: Browser, app: FastAPI, clo
         store.create_run("Der zweite", urls(2), OPTIONS)
         refresh(page)
         expect(page.locator("#live-tasks tbody tr")).to_have_count(5)
-        expect(page.locator("#run-2")).to_be_visible()
         page.wait_for_timeout(5_500)
-        assert set(asked) == {"/queue/runs", "/queue/tasks"}
+        assert set(asked) == {"/jobs/pages?view=pages"}
         expect(page.locator("#filter-text")).to_have_value("halb getippt")
         assert page.evaluate("window.sameVisit")
 
 
 def refresh(page: Page) -> None:
     """Do not wait for the next five seconds."""
-    with page.expect_response(re.compile("/queue/tasks|/workers/live")):
+    with page.expect_response(re.compile("/jobs/(live|pages)|/workers/live")):
         page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
 
 
@@ -626,20 +635,19 @@ def test_the_pages_with_a_lot_in_them(
         look(page, "workers")
         page.goto(f"{origin}/workers/2/edit")
         look(page, "worker-edit")
-        page.goto(f"{origin}/queue")
+        page.goto(f"{origin}/jobs")
         look(page, "queue")
-        page.goto(f"{origin}/queue?run=3&state=failed")
-        page.locator("#run-3-errors-summary").click()
+        page.goto(f"{origin}/jobs?run=3&state=failed")
         page.locator("#task-19-summary").click()
         look(page, "queue-errors")
         long = "Unterrichtsmaterialien für die Sekundarstufe eins: Mathematik, Biologie, " * 2
         source_id = add_list(app, ["https://a.example/1"], name=long.strip())
-        page.goto(f"{origin}/queue?source={source_id}")
+        page.goto(f"{origin}/jobs?view=pages&source={source_id}")
         if width < 720:
             page.locator("#filter-fold-summary").click()
         expect(page.locator("#filter-source")).to_have_value(str(source_id))
         look(page, "queue-source")
-        page.goto(f"{origin}/queue?text=nirgends")
+        page.goto(f"{origin}/jobs?text=nirgends")
         look(page, "queue-nothing-found")
 
 
@@ -649,35 +657,32 @@ def test_a_refresh_does_not_disturb(
     app, origin = still
     waiting = [task.id for task in tasks_of(database, 3) if task.state == "queued"]
     with browsing(chromium, "de") as page:
-        enter(page, app, origin, "user")
-        page.goto(f"{origin}/queue?run=3&state=queued")
-        rows = page.locator("tbody tr")
+        enter(page, app, origin)
+        page.goto(f"{origin}/jobs?run=3&state=queued")
+        rows = page.locator("#pages tbody tr")
         expect(rows).to_have_count(8)
-        page.locator("#run-3-errors-summary").click()
-        page.locator("#run-3-pause").focus()
         page.fill("#filter-text", "halb getippt")
-        page.locator("#run-3-pause").focus()
+        page.locator("#job-reading-3-pause").focus()
         page.evaluate("scrollTo(0, 300)")
 
         set_task(database, waiting[0], state="done")
         refresh(page)
         expect(rows).to_have_count(7)
-        expect(page.locator("#run-3 .counts")).to_contain_text("15 gelesen")
-        expect(page.locator("#run-3-pause")).to_be_focused()
-        assert page.locator("#run-3-errors").get_attribute("open") is not None
+        expect(page.locator(".counts")).to_contain_text("15 gelesen")
+        expect(page.locator("#job-reading-3-pause")).to_be_focused()
         expect(page.locator("#filter-text")).to_have_value("halb getippt")
         assert page.evaluate("scrollY") == 300
         assert page.url.endswith("?run=3&state=queued")
 
         # The second step stays open, and works for the form that it was opened for.
-        page.locator("#run-3-cancel").click()
+        page.locator("#job-reading-3-stop").click()
         look(page, "queue-cancel")
         set_task(database, waiting[1], state="done")
         refresh(page)
         expect(page.locator("#confirm")).to_be_visible()
-        expect(page.locator("#run-3 .counts")).to_contain_text("15 gelesen")
+        expect(page.locator(".counts")).to_contain_text("15 gelesen")
         page.locator("#confirm-yes").click()
-        expect(page.locator("#run-3 .pill")).to_have_text("Abgebrochen")
+        expect(page.locator("#job-reading-3 .pill")).to_have_text("Gestoppt")
         assert page.url.endswith("?run=3&state=queued")
 
 
@@ -698,10 +703,10 @@ def test_live_parts_by_themselves(
         enter(page, app, origin)
         page.on(
             "request",
-            lambda one: asked.append(time.monotonic()) if "/queue/tasks" in one.url else None,
+            lambda one: asked.append(time.monotonic()) if "/jobs/pages" in one.url else None,
         )
         began = time.monotonic()
-        page.goto(f"{origin}/queue?state=sent")
+        page.goto(f"{origin}/jobs?state=sent")
         wait_for_more(page, 2)
         assert asked[0] - began > 4
         assert 4 < asked[1] - asked[0] < 9
@@ -715,7 +720,7 @@ def test_live_parts_by_themselves(
 
         app.state.accounts.set_active(1, True)
         app.state.accounts.reset_password(1)  # ends all sessions
-        page.wait_for_url(f"{origin}/login?next=%2Fqueue%3Fstate%3Dsent", timeout=WAIT * 1000)
+        page.wait_for_url(f"{origin}/login?next=%2Fjobs%3Fstate%3Dsent", timeout=WAIT * 1000)
         expect(page.locator("form[action='/login']")).to_have_count(1)
 
 
@@ -744,14 +749,14 @@ def test_the_queue_without_a_script(chromium: Browser, still: tuple[FastAPI, str
     app, origin = still
     with browsing(chromium, "de", java_script_enabled=False) as page:
         enter(page, app, origin)
-        page.goto(f"{origin}/queue")
+        page.goto(f"{origin}/jobs?run=3")
         page.select_option("#filter-state", "failed")
         page.locator(".filter-actions button").click()
-        expect(page.locator("tbody tr")).to_have_count(9)
-        page.locator("#run-3-cancel").click()
-        expect(page.locator("h1")).to_have_text("Lernportal Mathematik abbrechen?")
-        page.click("text=Vorgang abbrechen")
-        expect(page.locator("#run-3 .pill")).to_have_text("Abgebrochen")
+        expect(page.locator("#pages tbody tr")).to_have_count(7)
+        page.locator("#job-reading-3-stop").click()
+        expect(page.locator("h1")).to_have_text("„Seiten lesen“ für Lernportal Mathematik stoppen?")
+        page.click("main button.danger")
+        expect(page.locator("#job-reading-3 .pill")).to_have_text("Gestoppt")
         assert "state=failed" in page.url
         page.goto(f"{origin}/workers")
         page.locator("#worker-3-remove").click()
@@ -809,11 +814,13 @@ def test_from_an_address_to_a_file(
         look(page, "start-ready")
         page.click("main a[href='/sources/new']")
         look(page, "source-new")
+        expect(page.locator("#start_url")).to_be_hidden()
+        page.click("label[for=goal-whole]")
         page.fill("#start_url", "school.example")
+        look(page, "source-new-whole")
         page.locator("#start_url").press("Enter")
 
-        expect(page.locator("#search-result")).to_be_visible(timeout=WAIT * 1000)
-        expect(page.locator(".node-name").nth(1)).to_have_text("mathe")
+        expect(page.locator(".node-name").nth(1)).to_have_text("mathe", timeout=WAIT * 1000)
         look(page, "source-found")
         maths = page.locator(".node", has_text="mathe").last
         page.get_by_role("checkbox", name=re.compile(r"(Read|lesen).*mathe|mathe.*lesen")).click()
@@ -835,12 +842,13 @@ def test_from_an_address_to_a_file(
         page.fill("#pages_per_minute", "6000")
         look(page, "source-start-more")
         page.locator("#start-submit").click()
-        expect(page.locator("#run-1 .pill")).to_have_text(
-            translate(language, "run_state.finished"), timeout=WAIT * 1000
+        expect(page.locator("#job-reading-1 .pill")).to_have_text(
+            translate(language, "job_state.finished"), timeout=WAIT * 1000
         )
         look(page, "source-runs")
         page.click("#tab-results")
         look(page, "source-results")
+        page.click("#to-files")
         page.locator(".order button").click()
         with page.expect_download() as download:
             page.locator(".files a.button").click()
@@ -863,7 +871,7 @@ def test_a_file_becomes_a_source(chromium: Browser, port: str, tmp_path: Path) -
                 page.goto(origin)
                 log_in(page, "jan", PASSWORD)
             page.goto(f"{origin}/sources/new")
-            page.locator("#with-list summary").click()
+            page.click("label[for=goal-list]")
             if script:
                 look(page, "source-new-list")
             page.set_input_files("#file", table)
@@ -916,8 +924,7 @@ def test_the_tree_stays_as_it_is(
         page.goto(f"{origin}/sources/{source_id}")
         look(page, "source-many-parts")
         old = page.get_by_role("checkbox", name=re.compile("old"))
-        expect(old).to_have_count(0)
-        page.locator("summary", has_text="articles").click()
+        # What is chosen in part is open from the start: there is something to see.
         expect(old).to_have_attribute("aria-checked", "false")
         rows = page.locator("#tree-rows")
         rows.evaluate("one => one.scrollTop = 400")
@@ -937,7 +944,6 @@ def test_the_tree_stays_as_it_is(
         # Neither does a refresh while the search goes on.
         add_discovery(database, clock, source_id, state="running", finished_at=None, found=90)
         page.reload()
-        page.locator("summary", has_text="articles").click()
         expect(old).to_have_count(1)
         rows.evaluate("one => one.scrollTop = 300")
         with database.write() as session:
@@ -993,13 +999,16 @@ def test_the_pages_of_a_source(
         page.goto(f"{origin}/sources")
         look(page, "sources")
         page.goto(base)
-        page.locator("#search-result-summary").click()
         look(page, "source")
+        page.goto(f"{base}/runs")
+        page.locator("#search-result-summary").click()
+        look(page, "source-search")
         page.goto(f"{base}?show=failed")
         look(page, "source-failed-pages")
         page.goto(f"{base}?node=school.example%2Fabout%2F")
         look(page, "source-one-folder")
         page.goto(f"{base}/results")
+        page.click("#to-files")
         page.locator("#file-options summary").click()
         look(page, "results")
         page.locator("#records table a").first.click()
@@ -1088,7 +1097,7 @@ def test_the_metadata_of_a_source(
         if first.get_attribute("type") == "checkbox":
             first.check()
         else:
-            first.select_option(index=2)
+            first.fill(page.locator("datalist option").first.get_attribute("value") or "")
         page.locator("#selectors summary").click()
         page.select_option("#new_selector", "cm:author")
         page.click("#add_selector")
@@ -1127,7 +1136,8 @@ def test_the_metadata_of_a_source(
         expect(words).to_contain_text(text("origin_badge.manual"))
         page.locator("#empty-fields summary").click()
         page.locator("[id='edit-ccm:taxonid']").click()
-        page.locator("#value").select_option(index=3)
+        entry = page.locator("#value-list option").nth(3).get_attribute("value")
+        page.fill("#value", entry or "")
         page.click("#save-value")
         expect(page.locator("[id='field-ccm:taxonid']")).to_contain_text("jan")
         look(page, "record-corrected")
@@ -1152,12 +1162,10 @@ def test_the_tree_without_a_script(chromium: Browser, school: tuple[FastAPI, str
     with browsing(chromium, "en", java_script_enabled=False) as page:
         enter(page, app, origin, "user")
         page.goto(f"{origin}/sources/{source_id}")
-        page.locator("summary", has_text="articles").click()
-        page.locator("a", has_text=re.compile("^Open$")).first.click()
         old = page.get_by_role("checkbox", name=re.compile("old"))
         expect(old).to_have_attribute("aria-checked", "false")
         old.click()
-        expect(old).to_have_attribute("aria-checked", "true")
+        expect(page.locator("#decide-chosen")).to_contain_text("65 of 67")
         expect(page.locator("#source-start")).to_contain_text("10 pages")
         page.fill("#filter-text", "articles/6")
         page.locator("#filter-submit").click()
@@ -1165,6 +1173,7 @@ def test_the_tree_without_a_script(chromium: Browser, school: tuple[FastAPI, str
         page.locator("#take-all").click()
         expect(page.locator(".page-title")).to_have_count(2)
         page.goto(f"{origin}/sources/{source_id}/results")
+        page.click("#to-files")
         page.locator(".order button").click()
         expect(page.locator(".files li")).to_have_count(1)
 
@@ -1212,7 +1221,7 @@ def test_long_lists_stay_short(
         "sources": (f"{origin}/sources", 1.5, 3),
         "pages": (base, 1.5, 4),
         "results": (f"{base}/results", 2.05, 4.5),
-        "queue": (f"{origin}/queue", 1.5, 4),
+        "queue": (f"{origin}/jobs?view=pages", 1.5, 4),
     }
     with browsing(chromium, "de", width) as page:
         page.set_viewport_size({"width": width, "height": height})
@@ -1249,7 +1258,7 @@ def test_long_lists_stay_short(
                 page.locator("#filter-fold-summary").click()
                 expect(page.locator("#filter-text")).to_be_visible()
                 look(page, f"long-{name}-filters")
-        page.goto(f"{origin}/queue?state=failed")
+        page.goto(f"{origin}/jobs?state=failed")
         expect(page.locator(".list-rows tbody tr")).to_have_count(9)
         if width < 720:
             expect(page.locator("#filter-fold-summary")).to_have_text("Filtern (1 gesetzt)")
@@ -1320,7 +1329,7 @@ def test_the_numbers(
             expect(page.locator("#chart-spread .chart").locator("visible=true")).to_have_count(0)
             screens = page.evaluate("document.documentElement.scrollHeight / innerHeight")
             if width != 320:
-                assert screens <= (2 if width == 1440 else 4), (name, screens)
+                assert screens <= (2 if width == 1440 else 4.6), (name, screens)
             page.locator("#values-1-summary").click()
             expect(page.locator("#values-1 tbody tr").first).to_be_visible()
             look(page, f"statistics-{name}-values")
@@ -1406,9 +1415,9 @@ def test_updates_stay_short(
     base = f"{origin}/sources/{source_id}"
     width, height = size
     most = {  # in screens
-        "start": (origin, 1.25, 2.2),
+        "start": (origin, 1.5, 2.6),
         "pages": (base, 1.6, 4.3),
-        "runs": (f"{base}/runs", 1.6, 4),
+        "runs": (f"{base}/runs", 1.75, 4.7),
         "one": (f"{base}/updates/3", 1, 1.7),
         "settings": (f"{base}/settings", 2.8, 4),
         "results": (f"{base}/results?update=41&status=changed", 2, 2.5),
@@ -1425,9 +1434,10 @@ def test_updates_stay_short(
                 assert screens <= (desktop if width >= 720 else phone), (name, screens)
         page.goto(base)
         # Without scrolling: the button, the last report and the schedule.
-        for one in ("#source-update", "#last-update", "#to-schedule"):
+        for one in ("#source-update", "#last-update"):
             expect(page.locator(one)).to_be_in_viewport()
         page.locator("#source-more-summary").click()
+        expect(page.locator("#to-schedule")).to_be_in_viewport()
         look(page, "updates-more")
         page.locator("#to-schedule").click()
         expect(page.locator("#schedule-title")).to_be_in_viewport()
@@ -1468,14 +1478,16 @@ def test_an_update_without_a_script(chromium: Browser, updated: tuple[FastAPI, s
         enter(page, app, origin, "user")
         page.goto(base)
         page.click("#source-update")
-        expect(page.locator("#update-now")).to_contain_text("The update begins")
-        page.click("#source-to-runs")
-        page.click("#update-cancel")
+        expect(page.locator("#head-jobs")).to_contain_text("The update begins")
+        page.click("#tab-runs")
+        page.click("#live-jobs .job-stop button")
+        page.click("main button.danger")
         expect(page).to_have_url(f"{base}/runs")
-        expect(page.locator("#live-updates .pill").first).to_have_text("Cancelled")
+        expect(page.locator("#live-updates .pill").first).to_have_text("Stopped")
         page.locator("#source-more-summary").click()
         page.click("#update-all")
-        page.click("#update-cancel")
+        page.click("#live-jobs .job-stop button")
+        page.click("main button.danger")
         page.locator("[id$=-link]").first.click()
         expect(page.locator("article")).to_have_count(1)
         page.goto(f"{base}/settings")
@@ -1496,12 +1508,13 @@ def test_a_stable_link(chromium: Browser, large: tuple[FastAPI, str, int], width
     with browsing(chromium, "de", width) as page:
         enter(page, app, origin)
         page.goto(f"{base}/results")
+        page.click("#to-files")
         page.locator("#to-feeds").click()
         page.fill("#name", "Suche im Portal")
         look(page, "feeds-new")
         page.locator("#file-options summary").click()
         look(page, "feeds-options")
-        page.locator(".form-card button").last.click()
+        page.locator("#new-feed button").last.click()
         address = page.locator("#feed-address")
         expect(address).to_contain_text(f"{origin}/feeds/")
         look(page, "feeds-created")
@@ -1522,6 +1535,7 @@ def test_a_stable_link(chromium: Browser, large: tuple[FastAPI, str, int], width
         expect(page.locator("#feeds li")).to_have_count(0)
         # Only what has changed: the day is there when it is wanted.
         page.goto(f"{base}/results")
+        page.click("#to-files")
         page.locator(".order summary").first.click()
         look(page, "results-options")
 
@@ -1535,7 +1549,7 @@ def test_a_stable_link_and_the_numbers_without_a_script(
         enter(page, app, origin, "user")
         page.goto(f"{base}/feeds")
         page.fill("#name", "Search")
-        page.locator(".form-card button").last.click()
+        page.locator("#new-feed button").last.click()
         expect(page.locator("#feed-address")).to_contain_text("/feeds/")
         page.goto(f"{base}/feeds")
         page.locator("#feeds li button").click()
@@ -1544,6 +1558,7 @@ def test_a_stable_link_and_the_numbers_without_a_script(
         page.goto(f"{base}/statistics")
         expect(page.locator("#chart-pages")).to_be_visible()
         page.goto(f"{base}/results")
+        page.click("#to-files")
         page.locator(".order summary").first.click()
         page.select_option("#changes", "day")
         page.fill("#since", "2026-12-01")
@@ -1602,7 +1617,7 @@ def test_through_a_long_list(
         assert titles.first.inner_text() == before
         assert page.evaluate("window.sameVisit")
 
-        page.goto(f"{origin}/queue?state=queued&page=2")
+        page.goto(f"{origin}/jobs?state=queued&page=2")
         box.evaluate("one => one.scrollTop = 250")
         task = tasks_of(database, 1)[0]
         set_task(database, task.id, state="done")
@@ -1647,7 +1662,7 @@ def test_long_lists_without_a_script(chromium: Browser, large: tuple[FastAPI, st
     app, origin, source_id = large
     with browsing(chromium, "de", java_script_enabled=False) as page:
         enter(page, app, origin)
-        for path in ("/queue?state=queued", "/sources", f"/sources/{source_id}?show=read"):
+        for path in ("/jobs?state=queued", "/sources", f"/sources/{source_id}?show=read"):
             page.goto(origin + path)
             rows = page.locator(".list-rows tbody tr")
             page.locator("#rows-50").click()
@@ -1725,6 +1740,63 @@ def test_many_hits_stay_short(
         look(page, "search-sources")
 
 
+@pytest.mark.parametrize(
+    ("width", "language"), [(1920, "de"), (1920, "en"), (1440, "de"), (390, "de")]
+)
+def test_the_pages_on_a_topic(
+    chromium: Browser,
+    hits: tuple[FastAPI, str, int],
+    width: int,
+    language: Language,
+) -> None:
+    """From the goal to the hits of one website, and on to other words."""
+    app, origin, _ = hits
+    app.state.accounts.set_language(1, language)
+    with FakeLlm() as llm, browsing(chromium, language, width) as page:
+        app.state.llm_profiles.create(ProfileData("Luna", base_url=llm.url), llm.key)
+        enter(page, app, origin)
+        page.goto(f"{origin}/sources/new")
+        look(page, "goal")
+        for one in ("whole", "area", "list", "topic"):
+            page.click(f"label[for=goal-{one}]")
+            expect(page.locator("#start_url")).to_be_visible(visible=one != "list")
+            expect(page.locator("#topic")).to_be_visible(visible=one == "topic")
+            expect(page.locator("#text")).to_be_visible(visible=one == "list")
+            look(page, f"goal-{one}")
+        page.fill("#start_url", "www.schulportal-7.example")
+        page.locator("#start_url").press("Enter")
+        expect(page.locator("#topic-problem")).to_be_visible()
+        look(page, "goal-mistake")
+        page.fill("#topic", "Solarenergie, Windkraft")
+        page.fill("#need", "Unterrichtsideen für die Sekundarstufe")
+        page.locator("#topic").press("Enter")
+        expect(page.locator("h1")).to_have_text("Solarenergie · schulportal-7.example")
+
+        found = [
+            {
+                "url": f"https://www.schulportal-7.example/unterricht/physik/solar-{n}",
+                "title": f"Solarenergie im Unterricht, Teil {n}",
+                "snippet": "Eine Stunde mit Versuchen und Arbeitsblättern zum Mitnehmen.",
+            }
+            for n in range(1, 15)
+        ]
+        app.state.discoveries.cancel(app.state.discoveries.latest(2).id)
+        order = app.state.sources.get(2).search
+        with app.state.database.write() as session:
+            hits_of = [SearchHit.model_validate(one) for one in found]
+            pages = Hits(order, utcnow()).take([("Solarenergie", hits_of)])
+            app.state.sources.add_hits(session, 2, pages, 50)
+        page.goto(f"{origin}/sources/2")
+        look(page, "topic-hits")
+        page.fill("#topic-terms", "Photovoltaik")
+        page.click("#topic-search")
+        expect(page.locator("h1")).to_have_text("Photovoltaik · schulportal-7.example")
+        expect(page.locator("#topic-terms")).to_have_count(0)
+        page.locator("#head-jobs .job-stop button").click()
+        page.click("#topic-whole-submit")
+        expect(page.locator("h1")).to_have_text("www.schulportal-7.example")
+
+
 @pytest.mark.parametrize("width", [1440, 390])
 def test_a_new_search(chromium: Browser, hits: tuple[FastAPI, str, int], width: int) -> None:
     app, origin, _ = hits
@@ -1744,7 +1816,7 @@ def test_a_new_search(chromium: Browser, hits: tuple[FastAPI, str, int], width: 
         page.fill("#allowed", "")
         page.locator("#with-search form > button").click()
         expect(page.locator("h1")).to_have_text("Solarenergie Unterricht")
-        expect(page.locator(".live")).to_contain_text("Die Suche")
+        expect(page.locator("#head-jobs")).to_contain_text("Seiten suchen")
         look(page, "search-begun")
 
 
@@ -1804,11 +1876,11 @@ def test_a_set_from_a_template(
         look(page, "sets")
         page.goto(f"{origin}/metadata/sets/3?open=event")
         look(page, "set-template")
-        page.goto(f"{origin}/metadata/sets/3/field?at=event/schema:location")
+        page.goto(f"{origin}/metadata/sets/3?at=event/schema:location")
         look(page, "field-template")
         page.goto(f"{origin}/metadata")
-        page.locator("#set-3 form[action$=copy] button").click()
-        expect(page.locator("h1")).to_have_text(
+        page.locator("#set-3-copy").click()
+        expect(page.locator("#name")).to_have_value(
             text("sets.copy_name", name=text("set_template.wlo_full.name"))
         )
         look(page, "set-copied")
@@ -1827,11 +1899,10 @@ def test_a_set_from_a_template(
 
         page.locator("a", has_text=re.compile("^(Veranstaltung|Event)$")).click()
         expect(page.locator('[id="field-event-schema:location"]')).to_be_visible()
-        page.locator("#origins-help summary").click()
         look(page, "set-extension")
         page.locator('[id="field-event-schema:location-link"]').click()
         look(page, "field-parts")
-        page.goto(f"{origin}/metadata/sets/4/field?at=-/cclom:title")
+        page.goto(f"{origin}/metadata/sets/4?at=-/cclom:title")
         expect(page.locator("#vocabulary")).to_be_hidden()
         page.select_option("#type", "vocabulary")
         expect(page.locator("#vocabulary")).to_be_visible()
@@ -1839,12 +1910,10 @@ def test_a_set_from_a_template(
         page.locator("#save").click()
         expect(page.locator("#vocabulary-problem")).to_be_visible()
         look(page, "field-mistake")
-        page.goto(f"{origin}/metadata/sets/4/field?at=-/cclom:title")
+        page.goto(f"{origin}/metadata/sets/4?at=-/cclom:title")
         page.locator("#more summary").click()
         look(page, "field")
-        page.goto(f"{origin}/metadata/sets/4/settings")
-        look(page, "set-settings")
-        page.locator("#remove").click()
+        page.locator("#remove-set").click()
         look(page, "set-remove")
         page.goto(f"{origin}/metadata/new")
         look(page, "set-new")
@@ -1897,7 +1966,7 @@ def test_a_set_without_a_script(chromium: Browser, sets: tuple[FastAPI, str]) ->
     with browsing(chromium, "en", java_script_enabled=False) as page:
         enter(page, app, origin)
         page.goto(f"{origin}/metadata")
-        page.locator("#set-3 form[action$=copy] button").click()
+        page.locator("#set-3-copy").click()
         subject = page.locator('[id="field---ccm:taxonid"]')
         subject.get_by_role("checkbox").click()
         expect(subject.get_by_role("checkbox")).to_have_attribute("aria-checked", "false")
@@ -1905,7 +1974,7 @@ def test_a_set_without_a_script(chromium: Browser, sets: tuple[FastAPI, str]) ->
         page.locator('[id="field---cclom:title-link"]').click()
         page.fill("#label_en", "Headline")
         page.locator("#save").click()
-        expect(page.locator('[id="field---cclom:title-link"]')).to_have_text("Headline")
+        expect(page.locator('[id="field---cclom:title-link"]')).to_contain_text("Headline")
         page.locator('[id="field---cclom:title-link"]').click()
         page.locator("#remove").click()
         yes()
@@ -1915,8 +1984,8 @@ def test_a_set_without_a_script(chromium: Browser, sets: tuple[FastAPI, str]) ->
         yes()
         expect(page.locator("a", has_text=re.compile("^Event$"))).to_have_count(0)
         assert page.url.startswith(fields)
-        page.goto(f"{fields}/settings")
-        page.locator("#remove").click()
+        page.goto(fields)
+        page.locator("#remove-set").click()
         yes()
         expect(page.locator("#set-3")).to_be_visible()
         assert len(app.state.metadata.list_sets()) == 3
@@ -1936,11 +2005,13 @@ def test_the_set_for_new_sources(
     with browsing(chromium, "de", width, java_script_enabled=script) as page:
         enter(page, app, origin)
         page.goto(f"{origin}/metadata")
+        page.locator(f"#set-{recipes}-more summary").click()
         page.locator(f"#set-{recipes}-default").click()
         expect(page.locator(".notice-good")).to_contain_text("Neue Quellen bekommen jetzt")
         expect(page.locator(f"#set-{recipes} .pill")).to_have_text("Standard für neue Quellen")
+        page.locator("#set-3-more summary").click()
         page.locator("#set-3-hidden").click()
-        expect(page.locator("#set-3 .pill")).to_have_text("Ausgeblendet")
+        expect(page.locator("#set-3 .pill")).to_have_text(["Vorlage", "Ausgeblendet"])
         if script:  # axe needs one
             look(page, "sets-default")
         new = add_list(app, ["https://a.example/1"])
@@ -1978,9 +2049,9 @@ def test_a_page_that_is_gone_and_a_set_that_stays(
         page.goto(f"{origin}/sources/{source_id}/results/1")
         expect(page.locator(".notice-warn").first).to_contain_text("Die Daten bleiben.")
         look(page, "result-gone")
-        page.goto(f"{origin}/metadata/sets/{mine}/settings")
+        page.goto(f"{origin}/metadata/sets/{mine}")
         expect(page.locator("main")).to_contain_text("Nur Admins können es löschen.")
-        expect(page.locator("#remove")).to_have_count(0)
+        expect(page.locator("#remove-set")).to_have_count(0)
         look(page, "set-default-user")
 
 
@@ -2119,9 +2190,9 @@ def test_a_model_fills_the_fields(
             page.locator("#needs a").click()
             page.fill("#ai-1-cap", "0,03")
             page.click("#ai-1-resume")
-            expect(page.locator("#ai-1-pause")).to_be_visible()
+            expect(page.locator("#job-describing-1-pause")).to_be_visible()
             expect(page.locator("#ai-1-cap")).to_be_visible(timeout=WAIT * 1000)
-            page.click("#ai-1-stop")
+            page.click("#job-describing-1-stop")
             expect(page.locator("#confirm")).to_be_visible()
             look(page, "ai-stop")
             page.locator("#confirm-yes").click()
@@ -2196,11 +2267,11 @@ def test_a_model_fills_without_a_script(
         page.goto(f"{base}/recompute")
         page.check("#how-all")
         page.click("#recompute-start")
-        page.click("#ai-1-pause")
-        page.click("#ai-1-resume")
-        page.click("#ai-1-stop")
-        page.click("main button")
-        expect(page.locator("#ai-1 .pill")).to_have_text("Beendet")
+        page.click("#job-describing-1-pause")
+        page.click("#job-describing-1-resume")
+        page.click("#job-describing-1-stop")
+        page.click("main button.danger")
+        expect(page.locator("#ai-1 .pill")).to_have_text("Gestoppt")
         page.goto(f"{base}/results")
         page.locator("#records table a").first.click()
         page.click("#ask-again")

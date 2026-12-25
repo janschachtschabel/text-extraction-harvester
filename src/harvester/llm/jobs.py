@@ -29,6 +29,7 @@ from harvester.llm.errors import (
     PauseReason,
 )
 from harvester.llm.models import LlmJob, LlmProfile, LlmTask
+from harvester.queue.models import Run
 from harvester.records.models import Record
 from harvester.sources.errors import SourceNotFoundError
 from harvester.sources.models import Source
@@ -101,7 +102,8 @@ def add_for_run(
     session: Session, source_id: int, run_id: int, record_id: int, now: datetime
 ) -> None:
     """After a new or changed record was stored: have the model asked about it, in the job of this
-    run, if the source wants it. Without a profile the job waits for one."""
+    run, if the source wants it. Without a profile the job waits for one, and in a paused run it
+    pauses with it."""
     source = session.get_one(Source, source_id)
     if not source.llm_enabled:
         return
@@ -109,6 +111,8 @@ def add_for_run(
     job = session.scalar(select(LlmJob).where(LlmJob.run_id == run_id, LlmJob.kind == "run"))
     if job is None:
         job = _new_job(session, source, now, kind="run", run_id=run_id, cap=source.llm_cap)
+        if job.state == "active" and session.get_one(Run, run_id).state == "paused":
+            job.state, job.reason = "paused", "user"
         session.flush()
         _log.info("llm_job_created", job_id=job.id, source_id=source_id, run_id=run_id)
     elif job.state == "stopped":
@@ -301,32 +305,45 @@ class JobService:
         ``seen``: the ``cap_mark`` that the user had before them; `CapChangedError` if it is
         another one now, unless the job works with just this ``cap``. `CapTooLowError` if it has
         cost that much already, and `NoProfileError` if there still is none. A job that has made no
-        call yet uses the profile that the source has now."""
+        call yet uses the profile that the source has now. Without a ``cap`` the job tells from then
+        on what it lacks."""
         with self._database.write() as session:
-            job = _job(session, job_id)
-            if job.state not in OPEN or job.reason == "filling":
-                return
-            if seen is not None and not (seen and seen == _cap_mark(job)):
-                if job.state == "active" and job.cap == cap:
-                    return  # the second one of two clicks
-                raise CapChangedError
-            new = job.cap if cap is None else cap
-            if new is not None and job.cost is not None and new <= job.cost:
-                raise CapTooLowError
-            if job.state == "paused":
-                if job.calls == 0:
-                    source = session.get_one(Source, job.source_id)
-                    if not _use_profile(session, job, source):
-                        raise NoProfileError
-                session.execute(
-                    update(LlmTask)
-                    .where(LlmTask.job_id == job_id, LlmTask.state == "waiting", _was_tried())
-                    .values(attempts=0, limited=0, next_attempt=_KEPT_BEHIND)
-                )
-                job.state, job.reason = "active", None
-                _log.info("llm_job_resumed", job_id=job_id)
-            job.cap = new
+            lacks = self._resume(session, job_id, cap, seen)
         self._on_change()
+        if lacks is not None:
+            raise lacks
+
+    def _resume(
+        self, session: Session, job_id: int, cap: Decimal | None, seen: str | None
+    ) -> NoProfileError | CapTooLowError | None:
+        """Returned is what the job itself notes, since raised it would undo that."""
+        job = _job(session, job_id)
+        if job.state not in OPEN or job.reason == "filling":
+            return None
+        if seen is not None and not (seen and seen == _cap_mark(job)):
+            if job.state == "active" and job.cap == cap:
+                return None  # the second one of two clicks
+            raise CapChangedError
+        new = job.cap if cap is None else cap
+        if new is not None and job.cost is not None and new <= job.cost:
+            if cap is None and job.state == "paused":
+                job.reason = "cap"
+            return CapTooLowError()
+        if job.state == "paused":
+            if job.calls == 0:
+                source = session.get_one(Source, job.source_id)
+                if not _use_profile(session, job, source):
+                    job.reason = "no_profile"
+                    return NoProfileError()
+            session.execute(
+                update(LlmTask)
+                .where(LlmTask.job_id == job_id, LlmTask.state == "waiting", _was_tried())
+                .values(attempts=0, limited=0, next_attempt=_KEPT_BEHIND)
+            )
+            job.state, job.reason = "active", None
+            _log.info("llm_job_resumed", job_id=job_id)
+        job.cap = new
+        return None
 
     def stop(self, job_id: int) -> None:
         """End the job for good; what it has got stays."""

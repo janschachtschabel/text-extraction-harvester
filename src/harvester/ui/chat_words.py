@@ -1,14 +1,15 @@
 """What the pages say about a chat: its messages, what it does now, what it costs, and the first
-questions. See `_chat.html`.
+questions. See `_chat_column.html`.
 
 A reader sees fewer messages than there are: the steps of an answer are one folded line, and a
 result of a tool is only its card.
 """
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any, Final, Literal, cast
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from starlette.requests import Request
@@ -17,14 +18,18 @@ from harvester.accounts.service import Language, UserView
 from harvester.chat.caps import CAP, CAP_TOKENS
 from harvester.chat.service import ChatView, Doing, EventCode, MessageView
 from harvester.chat.specs import BY_NAME
+from harvester.jobs.views import Job
 from harvester.llm.caller import ChatState
 from harvester.llm.errors import AskReason
 from harvester.proposals.errors import ProposalNotFoundError
+from harvester.proposals.kinds import Kind
 from harvester.selection.service import JudgementView
 from harvester.sources.errors import SourceNotFoundError
 from harvester.sources.service import SourceCard, SourceView
 from harvester.ui.change_cards import chats_of
+from harvester.ui.chat_column import OpenChat, chat_path
 from harvester.ui.i18n import format_number, translate, translate_count
+from harvester.ui.job_rows import JobTable, job_table, jobs_service
 from harvester.ui.judgements import progress_of
 from harvester.ui.llm_words import set_for_ai
 from harvester.ui.metadata_words import metadata_of, set_name
@@ -37,7 +42,13 @@ from harvester.ui.proposal_cards import (
 )
 from harvester.ui.proposal_words import ask_error_text, title_of
 from harvester.ui.session import language_of
-from harvester.ui.source_page import OPEN_DISCOVERY, discoveries_of, may_have_http, sources_of
+from harvester.ui.source_page import (
+    OPEN_DISCOVERY,
+    TABS,
+    discoveries_of,
+    may_have_http,
+    sources_of,
+)
 from harvester.ui.templating import error_text, limit_text, usd_text
 from harvester.ui.update_report import figure_texts
 
@@ -47,6 +58,7 @@ _BEFORE: Final = 60  # messages: more than one answer has
 _MOST_SAID: Final = 300  # characters of an answer for a screen reader
 _MOST_TERMS: Final = 80
 _MOST_QUESTIONS: Final = 3
+_MOST_JOBS: Final = 3
 # What a card says itself, or a button that the user has just pressed.
 SILENT: Final[frozenset[EventCode]] = frozenset(
     {"proposal_accepted", "proposal_declined", "proposal_expired", "again", "cap_raised"}
@@ -56,6 +68,8 @@ WITH_MORE: Final[frozenset[EventCode]] = frozenset(
     {"search_over", "judging_stopped", "reading_over"}
 )
 _GO_ON: Final = ("limit", "stopped")  # there the answer goes on, and does not begin again
+# With this event a card of this kind, which has begun it, says something else.
+_BEGINS: Final[Mapping[str, Kind]] = {"search_over": "source", "reading_over": "reading"}
 _DECIDED: Final = ("proposal_accepted", "proposal_declined", "proposal_expired")
 
 type _Titles = Callable[[int], str]
@@ -97,6 +111,8 @@ class Now:
     problem: str = ""  # of a judgement that was to go on
     total: int = 0  # 0: nobody knows how much there is
     done: int = 0
+    is_job: bool = False  # what stops is the judgement itself
+    waits_for_job: bool = False  # whose line says it all
 
     @property
     def is_at_work(self) -> bool:
@@ -113,10 +129,10 @@ class Question:
 
 @dataclass(frozen=True)
 class Talk:
-    """A chat on its page, or the place for a new one."""
+    """A chat, or the place for a new one."""
 
     chat: ChatView | None
-    beside: int | None  # the source whose pages stand beside it
+    source_id: int | None  # what it is about
     items: Sequence[Item]
     changed: Sequence[ProposalCard]  # cards further up that are over by now
     older: int | None  # the first message that is shown, if there are earlier ones
@@ -129,22 +145,16 @@ class Talk:
     raise_text: str
     once: str  # names the form
     questions: Sequence[Question]
+    jobs: JobTable | None = None  # what runs for its source beside ``now``
+
+    @property
+    def opened(self) -> OpenChat:
+        return OpenChat(None if self.chat is None else self.chat.id, self.source_id)
 
     @property
     def path(self) -> str:
         """The page with this chat."""
-        if self.chat is None:
-            return "/chats"
-        return chat_path(self.chat.id, self.beside)
-
-    @property
-    def is_elsewhere(self) -> bool:
-        """The chat has gone on to another source than the one that it stands beside."""
-        return self.chat is not None and self.chat.source_id != self.beside
-
-
-def chat_path(chat_id: int, beside: int | None = None) -> str:
-    return f"/chats/{chat_id}" if beside is None else f"/sources/{beside}/chat?chat={chat_id}"
+        return self.opened.path
 
 
 def refusal_of(language: Language, state: ChatState) -> str:
@@ -155,13 +165,13 @@ def refusal_of(language: Language, state: ChatState) -> str:
 
 
 def new_talk(
-    request: Request, questions: Sequence[Question] = (), *, beside: int | None = None
+    request: Request, questions: Sequence[Question] = (), source_id: int | None = None
 ) -> Talk:
-    """The place for a chat that begins with what the user sends."""
+    """The place for a chat that begins with what the user sends, about a source or about none."""
     language, state = language_of(request), caller_of(request).state()
     return Talk(
         chat=None,
-        beside=beside,
+        source_id=source_id,
         items=(),
         changed=(),
         older=None,
@@ -182,22 +192,24 @@ def talk_of(
     user: UserView,
     chat_id: int,
     *,
-    beside: int | None = None,
     after: int | None = None,
     before: int | None = None,
+    since: int | None = None,
 ) -> Talk:
-    """The last messages of a chat, or those ``after`` or ``before`` one. `ChatNotFoundError`."""
+    """The last messages of a chat, or those ``after`` or ``before`` one. ``since``: the one that
+    the reader has seen last, which is there again if it is not too far up. `ChatNotFoundError`."""
     language, service = language_of(request), chats_of(request)
     # First the chat: what it says after this look is brought by the next one.
     chat = service.get(chat_id, user.id)
     state = caller_of(request).state()
     older, changed = None, list[ProposalCard]()
-    next = chat_path(chat_id, beside)
+    next = chat_path(chat_id)
     if after is None:
         messages = service.messages(chat_id, user.id, before=before, most=_READ)
         found = list(_items(request, user, chat_id, messages, next))
-        if len(found) > SHOWN or len(messages) == _READ:
-            found = found[-SHOWN:]
+        most = SHOWN if since is None else max(SHOWN, sum(one.id >= since for one in found))
+        if len(found) > most or len(messages) == _READ:
+            found = found[-most:]
             older = found[0].id if found else messages[0].id
         news = messages
     else:
@@ -212,10 +224,15 @@ def talk_of(
             found = [one for one in items if one.id > after]
             changed = _over_now(request, user, messages, news, next)
     answers = [one for one in found if one.kind != "user"]
-    now = _now(request, language, chat, user)
+    jobs = _jobs(request, chat)
+    now = _now(
+        request, language, chat, user, is_searching=any(one.kind == "search" for one in jobs)
+    )
+    if now.is_job:
+        jobs = [one for one in jobs if one.kind != "choosing"]
     return Talk(
         chat=chat,
-        beside=beside,
+        source_id=chat.source_id,
         items=found,
         changed=changed,
         older=older,
@@ -228,7 +245,42 @@ def talk_of(
         raise_text=_raise(language, state),
         once=uuid4().hex,
         questions=(),
+        jobs=_job_rows(request, jobs, next, chat.source_id),
     )
+
+
+def _jobs(request: Request, chat: ChatView) -> Sequence[Job]:
+    if chat.source_id is None:
+        return ()
+    found = jobs_service(request).list(source_id=chat.source_id, is_open=True).items
+    return found[:_MOST_JOBS]
+
+
+def _job_rows(
+    request: Request, jobs: Sequence[Job], next: str, source_id: int | None
+) -> JobTable | None:
+    """One line where the page of the source is beside the chat and tells the rest."""
+    if not jobs:
+        return None
+    is_line = _is_beside(request, source_id)
+    if is_line:  # what somebody waits for: the model follows the reading
+        jobs = sorted(jobs, key=lambda one: one.kind == "describing")
+    table = job_table(
+        request,
+        jobs[:1] if is_line else jobs,
+        next,
+        with_source=False,
+        with_workers=False,
+        prefix="chat",
+    )
+    return replace(table, open=len(jobs) if is_line else 0)
+
+
+def _is_beside(request: Request, source_id: int | None) -> bool:
+    """Whether the head of the source with all that runs is on the page of the chat."""
+    path = urlsplit(request.headers.get("hx-current-url", request.url.path)).path
+    base = f"/sources/{source_id}"
+    return path == base or path in {f"{base}/{one}" for one in (*TABS, "start")}
 
 
 def _items(
@@ -249,7 +301,12 @@ def _items(
             steps = []
             yield Item(one.id, "user", one.text)
         elif one.role == "assistant":
-            steps += [_step(language, step, titles, is_over=True) for step in one.steps]
+            # That it has made a card is seen: the card is there.
+            steps += [
+                _step(language, step, titles, is_over=True)
+                for step in one.steps
+                if not step.tool.startswith("suggest_")
+            ]
             if one.text:
                 led = () if one.steps else tuple(steps)
                 yield Item(one.id, "answer", one.text, led)
@@ -259,9 +316,7 @@ def _items(
             text = event_text(language, one, is_admin=user.role == "admin")
             if text and one.event in WITH_MORE:
                 results, offer = _results(request, one), None
-                if results:
-                    offer = _file_offer(language, one, results)
-                elif one.id == max(searches, default=0):
+                if one.id == max(searches, default=0):
                     offer = _http_offer(request, user, chat_id, one, next)
                 yield Item(one.id, "event", text, results=results, offer=offer)
             elif text:
@@ -283,23 +338,6 @@ def _results(request: Request, one: MessageView) -> str:
     except SourceNotFoundError:
         return ""
     return f"/sources/{source_id}/results"
-
-
-def _file_offer(language: Language, one: MessageView, results: str) -> Offer | None:
-    """The file that the user has wished for in the chat, with all that it can have in it."""
-    values = one.values
-    format = values.get("file")
-    if format is None or values["state"] == "failed":
-        return None
-    if values["what"] == "run" and not values["read"]:
-        return None
-    return Offer(
-        action=f"{results.removesuffix('/results')}/files",
-        fields={"format": format, "content": "on", "origins": "on"},
-        text=translate(
-            language, "chat.make_file", format=translate(language, f"file_format.{format}")
-        ),
-    )
 
 
 def _http_offer(
@@ -331,7 +369,7 @@ def _card(request: Request, user: UserView, proposal_id: int, next: str) -> Prop
         view = proposals_of(request).get(proposal_id, user.id)
     except ProposalNotFoundError:
         return None
-    return card_of(request, view, next, in_chat=True)
+    return card_of(request, view, next, in_chat=True, compact=True)
 
 
 def _over_now(
@@ -348,10 +386,19 @@ def _over_now(
     decided |= {one.values["renewed"] for one in news if "renewed" in one.values}
     new = {one.proposal_id for one in news if one.proposal_id is not None}
     known = {one.proposal_id for one in messages if one.proposal_id is not None} - new
-    wanted = (known if new else set()) | (decided - new)
+    # What a new source or a reading has begun is over.
+    has_ended = {kind for one in news if (kind := _BEGINS.get(one.event or ""))}
+    wanted = (known if new or has_ended else set()) | (decided - new)
     cards = [_card(request, user, one, next) for one in sorted(wanted)]
     return [
-        one for one in cards if one and (one.view.id in decided or one.view.state == "replaced")
+        one
+        for one in cards
+        if one
+        and (
+            one.view.id in decided
+            or one.view.state == "replaced"
+            or (one.view.state == "accepted" and one.view.kind in has_ended)
+        )
     ]
 
 
@@ -469,7 +516,14 @@ def _said(language: Language, one: Item) -> str:
 _NOTHING: Final = Now("", can_stop=False, is_over=False, asks_cap=False)
 
 
-def _now(request: Request, language: Language, chat: ChatView, user: UserView) -> Now:
+def _now(
+    request: Request,
+    language: Language,
+    chat: ChatView,
+    user: UserView,
+    *,
+    is_searching: bool,
+) -> Now:
     judgement = None
     if chat.source_id is not None:
         judgement = judgements_of(request).latest(chat.source_id)
@@ -479,9 +533,9 @@ def _now(request: Request, language: Language, chat: ChatView, user: UserView) -
         if chat.waits == "judgement" and judgement is not None and judgement.finished_at is None:
             return _judging(request, language, judgement)
         text = translate(language, "chat.thinks")
-        if chat.waits == "discovery" and chat.source_id is not None:
-            text = _searching(request, language, chat.source_id) or text
-        elif chat.doing is not None:
+        if chat.waits == "discovery" and is_searching:
+            return replace(_NOTHING, text=text, can_stop=True, waits_for_job=True)
+        if chat.doing is not None:
             text = _step(language, chat.doing, _titles(request, user, chat.id), is_over=False)
             text += " …"
         return Now(text, can_stop=True, is_over=False, asks_cap=False)
@@ -514,16 +568,8 @@ def _judging(request: Request, language: Language, one: JudgementView) -> Now:
         asks_cap=False,
         total=progress.total,
         done=progress.done,
+        is_job=True,
     )
-
-
-def _searching(request: Request, language: Language, source_id: int) -> str:
-    view = discoveries_of(request).latest(source_id)
-    if view is None or view.state not in OPEN_DISCOVERY:
-        return ""
-    if view.waits is not None:
-        return translate(language, f"wait.{view.waits}")
-    return translate_count(language, "chat.searches", view.found)
 
 
 def _cost(language: Language, chat: ChatView, state: ChatState) -> str:
@@ -590,6 +636,6 @@ def _question(language: Language, key: str, **values: str) -> Question:
 
 
 def chat_values(talk: Talk | None, **more: Any) -> dict[str, Any]:
-    """For `_chat.html` and its parts."""
+    """For `_chat_column.html` and its parts."""
     usual = {"text": "", "chat_problem": "", "is_page": True, "sent": False, "is_past": False}
     return {"talk": talk} | usual | more

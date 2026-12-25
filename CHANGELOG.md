@@ -10,6 +10,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- "Jobs" in the menu, in place of the queue: every search for pages, reading, update and work of the AI, of all
+  sources, in one table with "Pause", "Go on" and "Stop". "Stop all" ends everything after a question. The start
+  page, the source and the chat show the same rows with the same buttons. "Pause" at a reading holds the AI that
+  fills its fields, too, and both count the same pages.
+- An admin can choose which workers find and read the pages of a source, at the job or in the settings of the
+  source. If none of them can, the job waits and says so.
+- "New source" asks first what you want: a whole website, one area, single pages on a topic, or a list of
+  addresses. For a topic only this website is searched, what is found is selected at once, and nothing else is
+  read; a click takes the whole website after all. The chat asks the same if you name only an address, and its card
+  can be switched.
+- The tree of the pages has "Choose all", "Choose none" and "Only this", and says how many pages are chosen. A
+  suggestion of the AI is the same tree, with the reasons and with what is not clear at the top. Parts that were
+  found by a sitemap or an interface have names for people, such as "Posts".
+- The chat can stop or pause what is running, change a metadata set (a template becomes a set of your own) and make a
+  file that you download on its card.
+- An editor for metadata sets with the fields on the left and the chosen one on the right. "Edit" at a template
+  makes a copy of your own. It asks before unsaved input is lost. A new set begins from a template, empty, from a
+  file or with a description in words.
 - "Check report" at the statistics, for admins: what a source has done, in numbers alone, for the people who
   build the harvester. The page shows all that the file holds. A [guide](docs/user-guide/en/release-check.md)
   leads through the check with a real AI and three real websites that comes before version 1.0.
@@ -17,8 +35,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   to install and connect one, and "Help" says what to do about what you see. The installation guide shows
   how to go back to the version from before and how much storage 1,000 pages take.
 - Chat: say in one sentence what you want, such as "Get all articles of www.example.org". An AI looks at
-  the website and suggests the next step on a card; nothing changes before you press its button. It works
-  on the start page, under "Chat", and beside the pages of a source. With this, all that v0.3 is to
+  the website and suggests the next step on a card; nothing changes before you press its button. In a wide
+  window it is a column that stays beside every page; in a narrow one it has a page of its own. With this, all that v0.3 is to
   bring is there; it was not tried with a real model yet.
 - Cards for a new source, a selection of pages, metadata, a new metadata set, settings and the start of
   the reading. Each one says what it changes and what it costs, and leads to the page where you can do the
@@ -28,7 +46,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - While it reads for the fields, the AI can check whether each page fits. What may not fit stays out of the
   results until you decide.
 - When everything is read, the chat says so, with the figures and a link to the results. If you have named a kind
-  of file in the chat, such as a table for Excel, a button there makes it.
+  of file in the chat, such as a table for Excel, it is made by itself and waits there with "Download".
 - The table for Excel has only what a person reads: the address, the title, the metadata, and in words what has
   changed. The text of the pages and the origin of each value are one tick away, and "Technical names" brings back
   every column. Stable links stay as they are.
@@ -45,7 +63,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   off until somebody switches it on. If the default is deleted, which only an admin can do, page data only takes its
   place.
 - The statistics show the most frequent values of every field with a list, such as the subjects.
-- The queue can be filtered by source, and the page of a result says since when its page is gone. The start
+- The single pages of all jobs can be filtered by source, and the page of a result says since when its page is gone. The start
   page no longer counts such pages among those that could not be read.
 - The version of the harvester stands at the end of every page for everybody who is logged in, with the
   commit it was built from, such as `0.0.1 (0cc4a20)`: the image `sha-0cc4a20` is this one.
@@ -126,6 +144,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- A source has one slim head on all of its pages, with the same buttons everywhere: what is next, "Update", "More"
+  and "Chat". Until the first reading the four steps lead through it. The tree of the pages begins near the top of
+  the window, and the suggestion of the AI is one line until you open it. "Unsure" has a sign of its own.
+- Results: "Download" opens in place above the list. The list shows as many important fields as there is room for,
+  marks a needed one that is missing, and "Previous" and "Next" lead from page to page with the same filter. The text stays
+  in sight beside the metadata. A value from a long list is typed, with suggestions.
+- Chat: as long as it is about no source it has the wide place. Beside the page of its source one line says what is
+  running. The chosen extent of a new source is marked, and a new set opens beside the chat and can be used for the
+  source with one click.
+- All pages use the whole width of the window, up to 2,560 px, and one frame. The menu is Start, Chat, Sources,
+  Jobs and Metadata, and for admins also Workers, AI and Users. The addresses of the queue lead to the jobs.
+- The tab "Chat" of a source is gone; the button "Chat" opens the chat beside it. The tab "Runs" is now "Jobs".
+- Whoever deletes a chat is asked whether the running jobs of its source should be stopped, too.
 - Before an update changes the database, the harvester writes a backup by itself and keeps the last three of
   these. Without room for it nothing is updated.
 - When the storage runs out, admins see on the start page what takes it and what helps. Below 100 MB reading,

@@ -1,9 +1,9 @@
 {#- Step 4: how to read, and how long it takes. -#}
 {% from "fields.html" import radios %}
 {% set may_change = user.role == "admin" or not source.contract %}
-<section class="card start-card" aria-labelledby="start-title">
-  <h2 id="start-title">{{ t("start_run.title") }}</h2>
-  <form id="start-form" method="post" action="/sources/{{ source.id }}/start">
+<form class="start-form" id="start-form" method="post" action="/sources/{{ source.id }}/start">
+  <section class="card" aria-labelledby="start-title">
+    <h2 id="start-title">{{ t("start_run.title") }}</h2>
     {% if card.unread and card.unread < card.selected %}
     {{ radios("which", t("start_run.which"), [
       ("unread", tn("start_run.unread", card.unread), ""),
@@ -17,6 +17,8 @@
     {% else %}
     <p class="notice notice-warn">{{ t("start_run.contract") }}</p>
     {% endif %}
+  </section>
+  <div class="card start-side">
     <div class="live" id="live-estimate" hx-get="/sources/{{ source.id }}/start" hx-trigger="change from:#start-form" hx-include="#start-form" hx-swap="innerHTML">
       {% include "_estimate.html" %}
     </div>
@@ -25,5 +27,5 @@
       {% if card.last_run is none %}<a class="button secondary" href="/sources/{{ source.id }}/metadata">{{ t("start_run.back_to_metadata") }}</a>
       {% else %}<a class="button secondary" href="/sources/{{ source.id }}">{{ t("start_run.back") }}</a>{% endif %}
     </div>
-  </form>
-</section>
+  </div>
+</form>

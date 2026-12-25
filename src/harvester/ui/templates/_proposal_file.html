@@ -1,0 +1,15 @@
+{#- The file that a card has ordered. It is loaded down here. Needs ``card``. -#}
+{% set file = card.file %}
+{% if file.state == "ready" %}
+<p><strong>{{ file.file_name }}</strong> <span class="muted">{{ tn("queue.found", file.rows) }} · {{ size(file.size) }}</span></p>
+{% if file.was_reading %}<p class="field-problem">{{ t("files.was_reading") }}</p>{% endif %}
+{% if file.outdated %}<p class="field-problem">{{ tn("files.outdated", file.outdated) }}</p>{% endif %}
+<p><a class="button small" id="{{ card.id }}-get" href="/exports/{{ file.id }}/file" download>{{ t("files.download") }}</a></p>
+{% elif file.state == "failed" %}
+<p class="field-problem">{{ t("export_error." ~ file.error_code) }}</p>
+{% else %}
+{% set back = "?next=" ~ (card.next | urlencode) if card.next else "" %}
+<div hidden data-poll hx-get="/proposals/{{ proposal.id }}{{ back }}" hx-trigger="every 2s"></div>
+<p><strong>{{ t("file_format." ~ file.format) }}</strong> <span class="muted">{{ t("files." ~ file.state) }}</span></p>
+<progress aria-label="{{ t('files.running') }}"></progress>
+{% endif %}

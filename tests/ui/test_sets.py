@@ -12,6 +12,7 @@ from fastapi import FastAPI
 from starlette.testclient import TestClient
 
 from harvester.db import Database
+from harvester.llm.profiles import CheckResult, ProfileData
 from harvester.metadata.definition import SetDefinition, parse_definition
 from harvester.metadata.errors import SetChangedError
 from harvester.metadata.service import TEMPLATES, MetadataService, SetView
@@ -76,7 +77,7 @@ def form_in(page: str, action: str) -> dict[str, Any]:
 def edit(client: TestClient, set_id: int, at: str) -> tuple[str, dict[str, Any]]:
     """The address of a field and its form as it is."""
     path = f"/metadata/sets/{set_id}/field?at={at}"
-    page = client.get(path)
+    page = client.get(f"/metadata/sets/{set_id}?at={at}")
     assert page.status_code == 200
     return path, form_in(page.text, f"field?{urlencode({'at': at})}")
 
@@ -100,20 +101,33 @@ def use(app: FastAPI, database: Database, name: str, set_id: int, **settings: An
 # The list
 
 
-def test_the_templates_and_what_they_are_good_for(app: FastAPI, ben: TestClient) -> None:
+def row_of(page: str, set_id: int) -> str:
+    """What the table says about one set."""
+    found = re.search(rf'<tr[^>]*id="set-{set_id}".*?</tr>', page, re.S)
+    assert found
+    return found[0]
+
+
+def test_one_table_of_all_sets(app: FastAPI, ben: TestClient) -> None:
     add_list(app, ["https://a.example/1"], "My list")
+    mine = add_set(app, text("a"), text("b"))
     page = ben.get("/metadata").text
-    words = text_of(page)
     assert re.search(r'href="/metadata" aria-current="page"', page)
-    assert words.count("Copy and adapt") == 3
-    assert "Page data only Takes only what a page says about itself" in words
-    assert "17 fields" in words
-    assert "Used by: My list." in text_of(card_of(page, 2))  # the default
-    assert "21 fields · 16 switched off · 10 extensions" in words
-    assert "Own sets" not in words
+    assert page.count("<table") == 1
+    assert [int(one) for one in re.findall(r'<tr[^>]*id="set-(\d+)"', page)] == [mine, 1, 2, 3]
+    own, shipped = text_of(row_of(page, mine)), text_of(row_of(page, 2))
+    assert "2 fields" in own
+    assert all(word in own for word in ("Edit", "Copy", "Delete"))
+    assert "Template" not in own
+    assert all(word in shipped for word in ("WLO Basic", "Template", " fields"))
+    assert all(word in shipped for word in ("Edit", "Copy"))
+    assert "Delete" not in shipped
+    assert "Takes only what a page says about itself" in text_of(row_of(page, 1))
+    assert "10 extensions" in text_of(row_of(page, 3))
+    assert 'href="/metadata/new"' in page
     words = text_of(german(app, ben).get("/metadata").text)
-    assert words.count("Kopieren und anpassen") == 3
-    assert "Nur Seitendaten Übernimmt nur, was eine Seite selbst angibt" in words
+    assert words.count("Bearbeiten") == 4
+    assert "Übernimmt nur, was eine Seite selbst angibt" in words
 
 
 def test_many_own_sets(app: FastAPI, ben: TestClient) -> None:
@@ -122,9 +136,37 @@ def test_many_own_sets(app: FastAPI, ben: TestClient) -> None:
     page = ben.get("/metadata").text
     assert len(re.findall(r"Set \d\d</a>", page)) == 25
     assert sheet_of(page) == (1, 2)
-    assert "Page data only" in text_of(page)  # the templates are on every page
+    assert "Page data only" not in text_of(page)
     page = ben.get("/metadata?page=2").text
     assert len(re.findall(r"Set \d\d</a>", page)) == 5
+    assert "Page data only" in text_of(page)
+
+
+def test_editing_a_template_makes_one_copy(app: FastAPI, anna: TestClient, ben: TestClient) -> None:
+    """Whoever does it again gets the copy that is there, and can still have another one."""
+    page = go(ben, ben.post("/metadata/sets/2/edit"))
+    words = text_of(page)
+    assert 'value="WLO Basic (copy)"' in page
+    assert "This is your own copy now. The template stays as it is." in words
+    assert 'id="field-form"' in page  # open at once
+    again = german(app, ben).post("/metadata/sets/2/edit")
+    page = go(ben, again)
+    assert "You already have a copy of this template" in text_of(page)
+    assert len(service_of(app).list_sets()) == 4
+    go(ben, ben.post("/metadata/sets/2/copy"))
+    assert len(service_of(app).list_sets()) == 5
+    # Somebody else gets an own one, and a set of one's own is opened as it is.
+    go(anna, anna.post("/metadata/sets/2/edit"))
+    assert len(service_of(app).list_sets()) == 6
+    answer = ben.post("/metadata/sets/4/edit")
+    assert answer.headers["location"] == "/metadata/sets/4"
+    # One with another name is something of its own by now.
+    for view in service_of(app).list_sets():
+        if not view.builtin_key:
+            more = {"expected_edits": view.edits}
+            service_of(app).save(view.id, view.definition, f"Mine {view.id}", "", **more)
+    ben.post("/metadata/sets/2/edit")
+    assert len(service_of(app).list_sets()) == 7
 
 
 def test_the_names_of_the_templates_are_those_of_the_database(app: FastAPI) -> None:
@@ -137,14 +179,13 @@ def test_the_names_of_the_templates_are_those_of_the_database(app: FastAPI) -> N
 
 def test_a_copy_can_be_changed_at_once(app: FastAPI, ben: TestClient) -> None:
     page = go(ben, ben.post("/metadata/sets/2/copy"))
-    assert "WLO Basic (copy)" in text_of(page)
+    assert 'value="WLO Basic (copy)"' in page
     assert "This is your copy" in text_of(page)
     again = german(app, ben).post("/metadata/sets/2/copy")
     go(ben, again)
     go(ben, ben.post("/metadata/sets/2/copy"))
     names = [one.name for one in service_of(app).list_sets() if not one.builtin_key]
     assert names == ["WLO Basic (copy 2)", "WLO Basic (copy)", "WLO Basis (Kopie)"]
-    assert "Own sets" in text_of(ben.get("/metadata").text)
 
 
 def test_a_new_empty_set(app: FastAPI, ben: TestClient) -> None:
@@ -161,14 +202,12 @@ def test_a_new_empty_set(app: FastAPI, ben: TestClient) -> None:
 def test_a_template_is_read_only(app: FastAPI, ben: TestClient) -> None:
     page = ben.get("/metadata/sets/2").text
     assert 'role="checkbox"' not in page
-    assert "add-field" not in page
-    page = ben.get("/metadata/sets/2/field?at=-/ccm:taxonid").text
+    assert 'name="type"' not in page
+    page = ben.get("/metadata/sets/2?at=-/ccm:taxonid").text
     assert "<textarea" not in page
     assert "Choice from a list" in text_of(page)
     assert re.search(r'<a href="/metadata/lists/\d+">Subject</a>', page)
     for answer in (
-        ben.get("/metadata/sets/2/settings"),
-        ben.get("/metadata/sets/2/field?in=-"),
         ben.post("/metadata/sets/2/fields", data={"shown": "-", "off": "-/ccm:taxonid"}),
         ben.post("/metadata/sets/2/field?in=-", data={"label_de": "x", "type": "text"}),
         ben.post("/metadata/sets/2/settings", data={"name": "x"}),
@@ -343,24 +382,48 @@ def test_one_extension_is_open_at_a_time(app: FastAPI, ben: TestClient) -> None:
 
 
 def test_a_new_field(app: FastAPI, ben: TestClient) -> None:
+    """A name and a type are enough. Then it is open for the rest."""
     set_id = add_set(app, text("a"))
-    path = f"/metadata/sets/{set_id}/field?in=-"
-    form = form_in(ben.get(path).text, "field?in=-")
-    assert form["origin"] == ["import", "fixed", "page", "selector", "llm"]
-    form |= {"label_de": "Zubereitung (Zeit)", "type": "integer", "new_group": "Kochen"}
-    form |= {"required": "on", "origin": ["page", "", "import", "", ""]}
-    form |= {"page_source": ["description", ""], "max_length": "7"}
-    answer = ben.post(path, data=form)
-    assert "#field---zubereitung_zeit" in answer.headers["location"]
+    base = f"/metadata/sets/{set_id}"
+    quick = form_in(ben.get(base).text, "field?in=-")
+    assert quick["origin"] == ["import", "fixed", "page", "selector", "llm"]
+    answer = ben.post(
+        f"{base}/field?in=-", data=quick | {"label_en": "Cooking (time)", "type": "integer"}
+    )
+    assert "?at=-%2Fcooking_time" in answer.headers["location"]
     page = go(ben, answer)
-    assert "Kochen" in text_of(page)
+    assert "Added." in text_of(page)
+    form = form_in(page, "field?at=-%2Fcooking_time")
+    assert (form["label_en"], form["type"]) == (["Cooking (time)"], ["integer"])
+
+    form |= {"new_group": "Cooking", "required": "on", "origin": ["page", "", "import", "", ""]}
+    form |= {"page_source": ["description", ""], "max_length": "7"}
+    answer = ben.post(f"{base}/field?at=-/cooking_time", data=form)
+    assert "?at=-%2Fcooking_time" in answer.headers["location"]  # it stays open
+    page = go(ben, answer)
+    assert "Saved." in text_of(page)
+    assert "Cooking" in text_of(page)
     definition = service_of(app).get_set(set_id).definition
     field = definition.fields[1]
-    assert (field.key, field.type, field.required) == ("zubereitung_zeit", "integer", True)
+    assert (field.key, field.type, field.required) == ("cooking_time", "integer", True)
     assert field.origins == ("page", "import")
     assert field.page_sources == ("description",)
     assert field.max_length is None  # numbers have none
-    assert (field.group, definition.groups[0].label.en) == ("kochen", "Kochen")
+    assert (field.group, definition.groups[0].label.en) == ("cooking", "Cooking")
+
+
+def test_mistakes_in_the_row_for_a_new_field(app: FastAPI, ben: TestClient) -> None:
+    set_id = add_set(app, text("a"))
+    path = f"/metadata/sets/{set_id}/field?in=-"
+    client = german(app, ben)
+    form = form_in(client.get(f"/metadata/sets/{set_id}").text, "field?in=-")
+    answer = client.post(path, data=form | {"label_de": " "})
+    assert answer.status_code == 422
+    assert "Gib dem Feld einen Namen" in error_at(answer.text, "add---label")
+    answer = client.post(path, data=form | {"label_de": "Fach", "type": "vocabulary"})
+    assert "Wähle eine Liste" in error_at(answer.text, "add---vocabulary")
+    assert 'value="Fach"' in answer.text
+    assert keys(app, set_id) == ["a"]
 
 
 @pytest.mark.parametrize(
@@ -380,14 +443,12 @@ def test_a_new_field(app: FastAPI, ben: TestClient) -> None:
         ({"new_group": "x" * 301}, "new_group", "höchstens 300 Zeichen"),
     ],
 )
-@pytest.mark.parametrize("place", ["at=-/a", "in=-"])
 def test_mistakes_in_a_field(
-    app: FastAPI, ben: TestClient, change: dict[str, Any], field: str, message: str, place: str
+    app: FastAPI, ben: TestClient, change: dict[str, Any], field: str, message: str
 ) -> None:
     set_id = add_set(app, text("a"), text("b"))
-    path = f"/metadata/sets/{set_id}/field?{place}"
     client = german(app, ben)
-    form = form_in(client.get(path).text, f"field?{place.replace('/', '%2F')}")
+    path, form = edit(client, set_id, "-/a")
     answer = client.post(path, data=form | {"label_de": "Neu", "instruction_de": "bleibt"} | change)
     assert answer.status_code == 422
     assert message in error_at(answer.text, field)
@@ -410,7 +471,7 @@ def test_a_field_saved_unchanged_stays_the_same(app: FastAPI, ben: TestClient) -
 def test_the_field_that_chooses_the_extension(app: FastAPI, ben: TestClient) -> None:
     set_id = service_of(app).copy(FULL, "Mine", 1)
     path, form = edit(ben, set_id, "-/ccm:oeh_extendedType")
-    assert 'id="remove"' not in ben.get(path).text
+    assert "/field/remove" not in go(ben, ben.get(path))
     answer = ben.post(path, data=form | {"type": "text"})
     assert answer.status_code == 422
     assert "decides which extension" in text_of(answer.text)
@@ -425,20 +486,24 @@ def test_a_field_with_parts(app: FastAPI, ben: TestClient) -> None:
     base = f"/metadata/sets/{set_id}/field"
     page = go(ben, ben.post(f"{base}?in=-", data={"label_en": "Place", "type": "object"}))
     assert "The single details" in text_of(page)
-    new = ben.get(f"{base}?in=-/place").text
-    assert "Where does the value come from?" not in text_of(new)
+    new = ben.get(f"/metadata/sets/{set_id}?at=-/place").text
+    part = ben.get(f"/metadata/sets/{set_id}?at=-/place/name").text
+    assert "Where does the value come from?" in text_of(new)
+    assert "Where does the value come from?" not in text_of(part)
     go(ben, ben.post(f"{base}?in=-/place", data={"label_en": "Town", "type": "text"}))
     answer = ben.post(
         f"/metadata/sets/{set_id}/fields", data={"shown": "-/place", "up": "-/place/town"}
     )
-    assert "field?at=-%2Fplace#field---place-town" in answer.headers["location"]
+    assert "?at=-%2Fplace#field---place-town" in answer.headers["location"]
     (place,) = service_of(app).get_set(set_id).definition.fields
     assert [one.key for one in place.fields] == ["town", "name"]
 
     # Two levels of parts, not three.
     ben.post(f"{base}?in=-/place", data={"label_en": "Geo", "type": "object"})
-    assert '<option value="object"' in new
-    assert '<option value="object"' not in ben.get(f"{base}?in=-/place/geo").text
+    assert 'value="object"' in part
+    deepest = ben.get(f"/metadata/sets/{set_id}?at=-/place/geo/name").text
+    pane = deepest.partition('id="field-form"')[2]
+    assert 'value="object"' not in pane
     answer = remove(ben, f"{base}?at=-/place/geo/name")
     assert answer.status_code == 422
     assert "One detail has to stay" in text_of(answer.text)
@@ -463,7 +528,7 @@ def test_a_field_is_removed_after_a_question(app: FastAPI, ben: TestClient) -> N
 def test_a_field_that_changes_before_it_is_removed(app: FastAPI, ben: TestClient) -> None:
     set_id = add_set(app, text("a"), text("b"))
     path, form = edit(ben, set_id, "-/a")
-    old = form_in(ben.get(path).text, "field/remove?at=-%2Fa")
+    old = form_in(go(ben, ben.get(path)), "field/remove?at=-%2Fa")
     ben.post(path, data=form | {"label_en": "New name"})
     asked = ben.post(path.replace("field?", "field/remove?"), data=old | {"sure": "yes"})
     assert asked.status_code == 409
@@ -504,9 +569,9 @@ def test_a_field_names_the_sources_that_fill_it(
     set_id = add_set(app, text("a"), text("b"))
     use(app, database, "My list", set_id, import_map={"Titel": "a"})
     path = f"/metadata/sets/{set_id}/field?at=-/a"
-    words = text_of(ben.get(path).text)
+    words = text_of(go(ben, ben.get(path)))
     assert "These sources fill it: My list." in words
-    assert "fill it" not in text_of(ben.get(path.replace("/a", "/b")).text)
+    assert "fill it" not in text_of(go(ben, ben.get(path.replace("/a", "/b"))))
     asked = german(app, ben).post(path.replace("field?", "field/remove?"))
     assert "Diese Quellen füllen es: My list." in text_of(asked.text)
 
@@ -526,7 +591,7 @@ def test_the_largest_template_is_fast(app: FastAPI, ben: TestClient) -> None:
     data = {"shown": "-", "off": "-/cclom:title"}
     calls: list[Callable[[], Any]] = [
         lambda: ben.get(f"/metadata/sets/{set_id}?open=event"),
-        lambda: ben.get(f"/metadata/sets/{set_id}/field?at=-/cclom:title"),
+        lambda: ben.get(f"/metadata/sets/{set_id}?at=-/cclom:title"),
         lambda: ben.post(f"/metadata/sets/{set_id}/fields", data=data, headers=HTMX),
     ]
     for call in calls:
@@ -634,9 +699,9 @@ def test_somebody_saves_in_the_same_moment(
 def test_the_name_and_the_end(app: FastAPI, ben: TestClient, database: Database) -> None:
     set_id = add_set(app)
     base = f"/metadata/sets/{set_id}"
-    form = form_in(ben.get(f"{base}/settings").text, "/settings")
+    form = form_in(ben.get(base).text, "/settings")
     page = go(ben, ben.post(f"{base}/settings", data=form | {"name": "Kochen"}))
-    assert "Kochen" in text_of(page)
+    assert 'value="Kochen"' in page
     answer = ben.post(f"{base}/settings", data=form | {"name": "Backen"})
     assert answer.status_code == 409
     assert "now called “Kochen”" in text_of(answer.text)
@@ -650,7 +715,12 @@ def test_the_name_and_the_end(app: FastAPI, ben: TestClient, database: Database)
     assert "Used by: My list." in text_of(ben.get(base).text)
     answer = ben.post(f"{base}/remove", data={"sure": "yes"})
     assert answer.status_code == 409
-    assert "while a source uses it: My list" in text_of(answer.text)
+    words = text_of(answer.text)
+    assert "“Kochen” is still in use" in words
+    assert "They keep it" in words
+    assert f'<a href="/sources/{source_id}/metadata">My list</a>' in answer.text
+    asked = ben.post(f"{base}/remove")  # nothing to say yes to
+    assert (asked.status_code, "sure" in asked.text) == (200, False)
     with database.write() as session:
         source = session.get(Source, source_id)
         assert source
@@ -666,34 +736,27 @@ def test_the_name_and_the_end(app: FastAPI, ben: TestClient, database: Database)
 # The set for new sources, and hidden templates
 
 
-def card_of(page: str, set_id: int) -> str:
-    """What the list says about one set."""
-    found = re.search(rf'<article[^>]*id="set-{set_id}".*?</article>', page, re.S)
-    assert found
-    return found[0]
-
-
 def test_an_admin_chooses_the_set_for_new_sources(
     app: FastAPI, anna: TestClient, ben: TestClient
 ) -> None:
     mine = add_set(app, text("a"))
     page = anna.get("/metadata").text
-    assert "Default for new sources" in text_of(card_of(page, 2))
-    assert "Use as the default" not in text_of(card_of(page, 2))
+    assert "Default for new sources" in text_of(row_of(page, 2))
+    assert "Use as the default" not in text_of(row_of(page, 2))
     assert page.count("Use as the default for new sources") == 3
     answer = anna.post(f"/metadata/sets/{mine}/default")
     assert answer.headers["location"] == f"/metadata?note=default#set-{mine}"
     page = go(anna, answer)
     assert "New sources get this set now." in text_of(page)
-    assert "Default for new sources" in text_of(card_of(page, mine))
-    assert "Default for new sources" not in text_of(card_of(page, 2))
+    assert "Default for new sources" in text_of(row_of(page, mine))
+    assert "Default for new sources" not in text_of(row_of(page, 2))
     source_id = add_list(app, ["https://a.example/1"])
     assert app.state.sources.get(source_id).metadata_set_id == mine
     assert anna.post("/metadata/sets/99/default").status_code == 404
 
     # The others see the mark, and no button.
     page = ben.get("/metadata").text
-    assert "Default for new sources" in text_of(card_of(page, mine))
+    assert "Default for new sources" in text_of(row_of(page, mine))
     assert "/default" not in page
     assert "/hidden" not in page
     assert ben.post("/metadata/sets/2/default").status_code == 403
@@ -709,7 +772,7 @@ def test_an_admin_hides_a_template(app: FastAPI, anna: TestClient, ben: TestClie
     form = form_in(page, "/metadata/sets/3/hidden")
     page = go(anna, anna.post("/metadata/sets/3/hidden", data=form))
     assert "The template is hidden." in text_of(page)
-    assert "Hidden" in text_of(card_of(ben.get("/metadata").text, 3))
+    assert "Hidden" in text_of(row_of(ben.get("/metadata").text, 3))
     page = go(anna, anna.post("/metadata/sets/3/hidden", data=form_in(page, "3/hidden")))
     assert "The template can be chosen again." in text_of(page)
     assert not service_of(app).get_set(3).hidden
@@ -726,12 +789,11 @@ def test_the_removal_of_the_default_says_what_takes_its_place(
 ) -> None:
     mine = add_set(app, text("a"))
     path = f"/metadata/sets/{mine}/remove"
-    before = form_in(anna.get(f"/metadata/sets/{mine}/settings").text, "/remove")
+    before = form_in(anna.get(f"/metadata/sets/{mine}").text, "/remove")
     assert "They get" not in text_of(anna.post(path, data=before).text)
     service_of(app).make_default(mine)
     said = "They get “Page data only” then."
-    page = anna.get(f"/metadata/sets/{mine}/settings").text
-    assert said in text_of(page)
+    page = anna.get(f"/metadata/sets/{mine}").text
     assert said in html.unescape(page.split("data-confirm-text=")[1])
     # Whoever has said yes before it became the default is asked again.
     answer = anna.post(path, data=before | YES)
@@ -746,12 +808,125 @@ def test_only_admins_delete_the_default(app: FastAPI, anna: TestClient, ben: Tes
     """Else anybody could change what all new sources get."""
     mine = add_set(app, text("a"))
     path = f"/metadata/sets/{mine}/remove"
-    before = form_in(ben.get(f"/metadata/sets/{mine}/settings").text, "/remove")
+    before = form_in(ben.get(f"/metadata/sets/{mine}").text, "/remove")
     service_of(app).make_default(mine)
-    page = ben.get(f"/metadata/sets/{mine}/settings").text
+    page = ben.get(f"/metadata/sets/{mine}").text
     assert "New sources get this set. Only admins can delete it." in text_of(page)
-    assert "/remove" not in page
+    assert f"/metadata/sets/{mine}/remove" not in page
+    assert f"/metadata/sets/{mine}/remove" not in ben.get("/metadata").text
     for form in (before, before | YES, before | YES | {"default": "yes"}):
         assert ben.post(path, data=form).status_code == 403
     assert service_of(app).get_set(mine).is_default
-    assert "/remove" in anna.get(f"/metadata/sets/{mine}/settings").text
+    assert f"/metadata/sets/{mine}/remove" in anna.get(f"/metadata/sets/{mine}").text
+
+
+# The two panes
+
+
+def test_the_list_and_a_field_beside_it(app: FastAPI, ben: TestClient) -> None:
+    set_id = add_set(app, text("a"), text("b", instruction={"en": "Say B"}))
+    base = f"/metadata/sets/{set_id}"
+    page = ben.get(base).text
+    assert form_in(page, "field?at=-%2Fa")["label_de"] == ["A"]  # the first one
+    assert "is-chosen" not in page  # so a phone shows the list
+    page = ben.get(f"{base}?at=-/b").text
+    assert re.search(r'<li[^>]*id="field---a"', page)
+    assert re.search(r'<li[^>]*id="field---b"[^>]*class="[^"]*is-current', page)
+    assert "Say B</textarea>" in page
+    assert "is-chosen" in page
+    answer = ben.get(f"{base}?at=-/gone")
+    assert answer.status_code == 409
+    assert "no longer in the set" in text_of(answer.text)
+    # The addresses from before.
+    for old, new in (
+        ("/field?at=-/b", "?at=-%2Fb"),
+        ("/field?in=-", ""),
+        ("/settings", ""),
+    ):
+        assert ben.get(base + old).headers["location"] == base + new
+
+
+def test_the_open_extension_stays_open(app: FastAPI, ben: TestClient) -> None:
+    set_id = service_of(app).copy(FULL, "Mine", 1)
+    base = f"/metadata/sets/{set_id}"
+    page = ben.get(f"{base}?at=event/schema:location").text
+    assert page.count('aria-expanded="true"') == 1
+    page = ben.get(f"{base}?at=-/cclom:title&open=event").text
+    assert 'id="field-event-schema:location"' in page
+    assert "?at=-%2Fcclom%3Ageneral_description&amp;open=event" in page
+    form = form_in(page, "/fields") | {"off": "-/cclom:title"}
+    where = ben.post(f"{base}/fields", data=form).headers["location"]
+    assert where == f"{base}?at=-%2Fcclom%3Atitle&open=event#field---cclom%3Atitle"
+
+
+def test_saving_in_the_open_page(app: FastAPI, ben: TestClient) -> None:
+    """htmx gets both panes, also with a mistake."""
+    set_id = add_set(app, text("a"), text("b"))
+    base = f"/metadata/sets/{set_id}"
+    path, form = edit(ben, set_id, "-/b")
+    part = ben.post(path, data=form | {"label_de": "Neu"}, headers=HTMX)
+    assert part.status_code == 200
+    assert "<html" not in part.text
+    assert "Saved." in text_of(part.text)
+    assert 'id="field---a"' in part.text
+    assert f'id="view-path" value="{base}?at=-%2Fb"' in part.text
+    form = form_in(part.text, "field?at=-%2Fb")
+    part = ben.post(path, data=form | {"label_de": "", "label_en": ""}, headers=HTMX)
+    assert part.status_code == 200
+    assert "Give the field a name" in error_at(part.text, "label_en")
+    assert "data-unsaved" in part.text
+    part = ben.get(f"{base}?at=-/a", headers=HTMX)
+    assert "data-unsaved" not in part.text
+    part = ben.get(f"{base}?at=-/gone", headers=HTMX)
+    assert part.status_code == 200
+    assert "no longer in the set" in text_of(part.text)
+    # An extension opens in the list alone, so that the form stays as it is.
+    part = ben.get(base, headers=HTMX | {"hx-target": "live-fields"})
+    assert 'id="field---a"' in part.text
+    assert "field-form" not in part.text
+
+    name = form_in(ben.get(base).text, "/settings")
+    part = ben.post(f"{base}/settings", data=name | {"name": "Kochen"}, headers=HTMX)
+    assert "<html" not in part.text
+    assert "Saved." in text_of(part.text)
+    part = ben.post(f"{base}/settings", data=name | {"name": "Backen"}, headers=HTMX)
+    assert part.status_code == 200
+    assert "now called “Kochen”" in text_of(part.text)
+    assert "data-unsaved" in part.text
+
+
+def test_four_ways_to_a_new_set(app: FastAPI, ben: TestClient, anna: TestClient) -> None:
+    service_of(app).hide(3, True)
+    page = ben.get("/metadata/new").text
+    assert 'action="/metadata/sets/2/copy"' in page
+    assert 'action="/metadata/sets/3/copy"' not in page
+    assert 'action="/metadata/new"' in page
+    assert 'action="/metadata/upload"' in page
+    assert 'action="/chats"' not in page  # there is no model
+    connect_model(app)
+    page = ben.get("/metadata/new").text
+    form = form_in(page, "/chats")
+    assert form["text"] == ["Create a metadata set for "]
+    answer = ben.get("/chats", params={"text": "Create a metadata set for recipes"})
+    assert "Create a metadata set for recipes</textarea>" in answer.text
+
+
+def connect_model(app: FastAPI) -> None:
+    profiles = app.state.llm_profiles
+    profile = profiles.create(ProfileData("Luna"), "sk-made-up")
+    profiles.record_check(
+        profile.id, CheckResult(mode="schema", seconds=1, tools="native"), profiles.get(profile.id)
+    )
+
+
+def test_a_source_on_its_way_takes_the_set_at_once(app: FastAPI, ben: TestClient) -> None:
+    new = add_list(app, ["https://a.example/1"], "Kitchen")
+    set_id = service_of(app).copy(2, "Mine", 1)
+    page = ben.get(f"/metadata/sets/{set_id}").text
+    link = f"/sources/{new}/metadata?set={set_id}"
+    assert f'href="{link}"' in page
+    assert "Kitchen" in text_of(page)
+    page = ben.get(link).text
+    assert re.search(rf'id="set-{set_id}"[^>]* checked', page)
+    assert app.state.sources.get(new).metadata_set_id != set_id  # only offered so far
+    assert re.search(r'id="set-2"[^>]* checked', ben.get(f"{link}9").text)  # none like that

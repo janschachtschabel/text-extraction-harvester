@@ -1,4 +1,5 @@
-{#- How the last search for pages ended. -#}
+{#- How the last search for pages ended. Where the pages are shown only what somebody has to do
+    something about; all of it stands with the jobs. -#}
 {% if search and not searching %}
 {% set view = search.view %}
 {% if view.state == "failed" %}
@@ -18,7 +19,7 @@
 {% elif search.more_pages %}
 <div class="notice notice-warn" id="search-limit"><p>{{ t("search.more_pages") }} {{ t("search.more_pages_admin") if user.role == "admin" else t("search.more_pages_user") }}</p></div>
 {% endif %}
-{% if view.state != "failed" or view.found %}
+{% if tab == "runs" and (view.state != "failed" or view.found) %}
 <details class="search-result" id="search-result">
   <summary id="search-result-summary"><span>{{ t("search.last") }} {{ when(view.finished_at) }}: {{ tn("search.found", view.found) }}{% if view.state == "cancelled" %} {{ t("search.cancelled") }}{% endif %}</span></summary>
   <ul>

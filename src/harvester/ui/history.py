@@ -5,6 +5,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
+from urllib.parse import urlencode
 
 from starlette.requests import Request
 
@@ -40,7 +41,8 @@ class History:
     pager: Pager
 
 
-def history_of(request: Request, record: RecordView, place: Place) -> History:
+def history_of(request: Request, record: RecordView, place: Place, kept: str = "") -> History:
+    """``kept``: the list that the reader came from, for the links to other pages of it."""
     language = language_of(request)
     service = updates_of(request)
     found = service.history(record.id, place.page, place.rows)
@@ -54,7 +56,7 @@ def history_of(request: Request, record: RecordView, place: Place) -> History:
     path = f"/sources/{record.source_id}/results/{record.id}"
 
     def address(page: int) -> str:
-        return f"{path}?page={page}"
+        return f"{path}?{urlencode({'page': page} | ({'list': kept} if kept else {}))}"
 
     return History(
         [_shown(language, one, fields.get(one.key), matchers) for one in found.items],

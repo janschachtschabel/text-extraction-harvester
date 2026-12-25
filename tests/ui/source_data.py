@@ -12,7 +12,7 @@ from sqlalchemy import select, update
 
 from harvester.db import Database
 from harvester.metadata.runner import MetadataRunner
-from harvester.queue.dispatcher import NoWorkerError
+from harvester.queue.dispatcher import Needs, NoWorkerError
 from harvester.queue.models import Run
 from harvester.sources.models import Discovery, Page
 from harvester.sources.service import FoundPage, SourceDraft, SourceService
@@ -137,7 +137,7 @@ def ticks(page: str) -> dict[str, str]:
 
 def names(page: str) -> list[str]:
     """The rows of the tree, from top to bottom."""
-    found = re.findall(r"<span class=\"node-name\">.*?</span>", page.replace("<wbr>", ""))
+    found = re.findall(r"<span class=\"node-name\".*?</span>", page.replace("<wbr>", ""))
     return [text_of(one) for one in found]
 
 
@@ -161,8 +161,10 @@ class StubDispatcher:
         self.error: Exception | None = None
         self.status = "success"
         self.asked: list[tuple[str, ExtractOptions]] = []
+        self.needs: list[Needs] = []
 
-    def pick(self, _needs: Any) -> Any:
+    def pick(self, needs: Needs) -> Any:
+        self.needs.append(needs)
         if isinstance(self.error, NoWorkerError):
             raise self.error
         return SimpleNamespace(id=1, features=SimpleNamespace(compliance_choice=True))

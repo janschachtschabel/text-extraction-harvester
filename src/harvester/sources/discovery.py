@@ -449,10 +449,14 @@ class DiscoveryService:
         self, order: _Order, needs: Needs, *, alone: bool = False, avoid: int | None = None
     ) -> WorkerView:
         """A worker that is ready, once there is one; why the discovery waits until then is
-        stored. ``alone``: one without another discovery, which the order then has for itself,
-        and ``avoid`` only when there is no other."""
+        stored. Only the workers count that its source has chosen. ``alone``: one without another
+        discovery, which the order then has for itself, and ``avoid`` only when there is no
+        other."""
         told: DiscoveryWait | None = None
         while True:
+            # Each time, since a user may have chosen others while it waits.
+            chosen = await self._in_thread(self._sources.workers_of, order.source_id)
+            needs = replace(needs, workers=chosen)
             taken: set[int] = set()
             if alone:
                 taken = {worker for one, worker in self._workers.items() if one != order.id}
@@ -657,38 +661,41 @@ class DiscoveryService:
     async def _search(self, order: _Order, search: SearchOrder) -> None:
         """The first page of results for every term, then the next one for those that still bring
         something unknown, until there are enough new hits."""
-        hits, terms = Hits(search, self._now()), search.terms
+        hits, questions = Hits(search, self._now()), search.questions()
         for number in range(1, MOST_PAGES + 1):
             answers: list[tuple[str, Sequence[SearchHit]]] = []
             failures: list[str] = []
             warnings: list[str] = []
-            for term in terms:
-                answer = await self._ask(order, search, term, number)
+            answered: list[tuple[str, str]] = []
+            for term, query in questions:
+                answer = await self._ask(order, search, query, number)
                 if isinstance(answer, str):
                     failures.append(answer)
                     warnings.append(TERM_FAILED if number == 1 else ENGINES_FAILED)
                     continue
                 answers.append((term, answer.results))
+                answered.append((term, query))
                 if answer.sources_failed:
                     warnings.append(ENGINES_FAILED)
             if number == 1 and not answers:
                 raise _FailedError(failures[0])
             pages = hits.take(answers)
             terms = await self._in_thread(self._store_hits, order, search, hits, pages, warnings)
-            if not terms:
+            questions = [one for one in answered if one[0] in terms]
+            if not questions:
                 break
         await self._in_thread(self._end, order, "finished", None)
 
     async def _ask(
-        self, order: _Order, search: SearchOrder, term: str, number: int
+        self, order: _Order, search: SearchOrder, query: str, number: int
     ) -> SearchData | str:
-        """One page of results for a term, or the code of the error."""
+        """One page of results for a question, or the code of the error."""
         avoid: int | None = None
         attempt = refused = 0
         while True:
             view = await self._worker(order, Needs(search=True), avoid=avoid)
             body = search_payload(
-                term,
+                query,
                 page=number,
                 language=search.language,
                 time_range=range_of(search.period),

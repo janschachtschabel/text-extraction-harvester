@@ -9,16 +9,17 @@
 <p class="muted found-count">{{ tn("queue.found", records.total) }}{% if counts.partial %} · {{ t("records.partial", count=num(counts.partial)) }}{% endif %}{% if counts.outdated %} · {{ t("records.outdated", count=num(counts.outdated)) }}{% endif %}</p>
 {{ pager_bar(t, num, pager, above=true) }}
 {% call rows_box(t, pager.link(records.page)) %}
-<table class="users records{{ ' with-columns' if columns }}" role="table" aria-labelledby="records-title">
+<table class="users records{{ ' usual-columns' if query.usual else ' with-columns' if columns }}" role="table" aria-labelledby="records-title">
   <thead role="rowgroup">
     <tr role="row">
       <th role="columnheader" scope="col">{{ t("queue.page") }}</th>
       <th role="columnheader" scope="col">{{ t("records.status") }}</th>
       {% if columns %}
-      {% for one in columns %}<th role="columnheader" scope="col">{{ one.label.get(lang) }}</th>{% endfor %}
-      {% else %}
-      <th role="columnheader" scope="col" class="number">{{ t("records.words") }}</th>
-      <th role="columnheader" scope="col">{{ t("records.checked") }}</th>
+      {% for one in columns %}<th role="columnheader" scope="col" class="column-{{ loop.index }}">{{ one.label.get(lang) }}</th>{% endfor %}
+      {% endif %}
+      {% if query.usual or not columns %}
+      <th role="columnheader" scope="col" class="number column-plain">{{ t("records.words") }}</th>
+      <th role="columnheader" scope="col" class="column-plain">{{ t("records.checked") }}</th>
       {% endif %}
     </tr>
   </thead>
@@ -27,10 +28,10 @@
     <tr role="row">
       <th role="rowheader" scope="row">
         {% if pictures %}<div class="with-picture">{% set picture = pictures.get(one.id) %}
-        {% if picture and picture.own %}<a class="picture" href="/sources/{{ one.source_id }}/results/{{ one.id }}" tabindex="-1" aria-hidden="true"><img src="{{ picture.own }}" alt="" loading="lazy" width="80" height="50"></a>
+        {% if picture and picture.own %}<a class="picture" href="{{ query.record_path(one.id) }}" tabindex="-1" aria-hidden="true"><img src="{{ picture.own }}" alt="" loading="lazy" width="80" height="50"></a>
         {% elif picture %}<a class="picture" id="picture-{{ one.id }}" href="{{ picture.link }}" target="_blank" rel="noopener noreferrer" referrerpolicy="no-referrer" title="{{ t('picture.of_page') }}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9.5h.01"/></svg><span class="visually-hidden">{{ t("picture.of_page") }}</span></a>
         {% else %}<span class="picture none"></span>{% endif %}<div>{% endif %}
-        <a id="record-{{ one.id }}" href="/sources/{{ one.source_id }}/results/{{ one.id }}">{{ one.title or address(one.url).text }}</a>
+        <a id="record-{{ one.id }}" href="{{ query.record_path(one.id) }}">{{ one.title or address(one.url).text }}</a>
         {% if one.title %}<span class="aside-line">{{ both_ends(address(one.url).text) }}</span>{% endif %}
         {% if pictures %}</div></div>{% endif %}</th>
       <td role="cell" class="record-state"><span class="row"><span class="pill {{ 'pill-good' if one.status != 'unchanged' }}">{{ t("record_status." ~ one.status) }}</span>
@@ -38,11 +39,13 @@
         {% if one.outdated %}<span class="pill pill-off">{{ t("record.old") }}</span>{% endif %}</span></td>
       {% if columns %}
       {% for cell in cells[one.id] %}
-      <td role="cell" class="cell" data-label="{{ columns[loop.index0].label.get(lang) }}">{% if cell.origin %}{{ cell.text or t("record_meta.stays_empty") }}<span class="aside-line">{{ t("origin_badge." ~ cell.origin) }}</span>{% else %}<span class="muted">{{ t("records.no_value") }}</span>{% endif %}</td>
+      {% set field = columns[loop.index0] %}
+      <td role="cell" class="cell column-{{ loop.index }}" data-label="{{ field.label.get(lang) }}">{% if cell.origin %}<span class="cell-text">{{ cell.text or t("record_meta.stays_empty") }}</span>{% if not query.usual %}<span class="aside-line">{{ t("origin_badge." ~ cell.origin) }}</span>{% endif %}{% elif field.required %}<span class="pill pill-warn">{{ t("records.needed") }}</span>{% elif query.usual %}<span class="muted" aria-label="{{ t("records.no_value") }}">–</span>{% else %}<span class="muted">{{ t("records.no_value") }}</span>{% endif %}</td>
       {% endfor %}
-      {% else %}
-      <td role="cell" class="number">{{ num(one.word_count) }}<span class="on-phone"> {{ t("records.words") }}</span></td>
-      <td role="cell">{{ when(one.last_checked_at) }}</td>
+      {% endif %}
+      {% if query.usual or not columns %}
+      <td role="cell" class="number column-plain">{{ num(one.word_count) }}<span class="on-phone"> {{ t("records.words") }}</span></td>
+      <td role="cell" class="column-plain">{{ when(one.last_checked_at) }}</td>
       {% endif %}
     </tr>
     {% endfor %}

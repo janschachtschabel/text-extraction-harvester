@@ -2,12 +2,17 @@
 {% extends "frame.html" %}
 {% block title %}{{ question }}{% endblock %}
 {% block heading %}{{ question }}{% endblock %}
-{% block width %}column medium{% endblock %}
+{% block confirm %}{% endblock %}
 {% block content %}
 <section class="card">
   <p>{{ consequence }}</p>
   <form class="row" method="post" action="{{ action }}">
     <input type="hidden" name="sure" value="yes">
+    {% if box | default("") %}
+    {# Of two fields with one name the last one counts. #}
+    <input type="hidden" name="{{ box_name }}" value="no">
+    <div class="choice confirm-choice"><input type="checkbox" id="confirm-box" name="{{ box_name }}" value="yes" checked><label for="confirm-box">{{ box }}</label></div>
+    {% endif %}
     {% for name, value in (kept | default({})).items() %}
     <input type="hidden" name="{{ name }}" value="{{ value }}">
     {% endfor %}

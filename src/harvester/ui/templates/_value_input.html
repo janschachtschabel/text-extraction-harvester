@@ -34,6 +34,11 @@
     {% if value and value not in one.choices | map(attribute="value") %}<option value="{{ value }}" selected>{{ value }}</option>{% endif %}
   </select>
   {% endfor %}
+  {% elif one.kind == "words" %}
+  {% for value in one.menus %}
+  <input id="{{ one.name }}{{ '-' ~ loop.index if loop.index > 1 }}" name="{{ one.name }}" type="text" value="{{ value }}" list="{{ one.name }}-list" autocomplete="off" spellcheck="false"{% if loop.index > 1 %} aria-label="{{ one.label }} {{ loop.index }}"{% else %}{{ state() }}{% endif %}>
+  {% endfor %}
+  <datalist id="{{ one.name }}-list">{% for choice in one.choices %}<option value="{{ choice.value }}"></option>{% endfor %}</datalist>
   {% elif one.kind == "lines" %}
   <textarea id="{{ one.name }}" name="{{ one.name }}" rows="4"{{ state() }}>{{ one.value }}</textarea>
   {% else %}

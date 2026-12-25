@@ -9,13 +9,16 @@ calls workers.
 
 ## Features
 
-- **From an address to a table.** Enter a website, a list of addresses (Excel, CSV, TXT, JSON) or a web
-  search. The Harvester finds the pages and shows them as a tree: a tick counts for everything below it.
+- **First what you want, then the search.** Take a whole website, one area of it, single pages on a topic, or a
+  list of addresses (Excel, CSV, TXT, JSON). The Harvester reads only as much as that needs. The whole web
+  can be searched, too.
+- **Choose in a tree.** A tick counts for everything below it. Choose all, none, or only this one part.
 - **With or without a chat.** Say "Get all articles of www.example.org". An AI proposes the pages, helps to
-  weed out what does not fit, and changes nothing until you confirm. Every step also works by hand.
+  weed out what does not fit, and changes nothing until you confirm. The chat stays beside your work on every
+  page. Every step also works by hand.
 - **Metadata as you need them.** Title, description, keywords, subject, educational level, author, licence,
-  preview image and more. Sets for learning materials, events, organisations and others are included; you
-  define fields and lists of values of your own.
+  preview image and more. Sets for learning materials, events, organisations and others are included. In the
+  editor you change them and add fields and lists of values of your own.
 - **Every value shows its origin:** the page itself, your list, a fixed value, the AI or a person. For a
   licence and an author the AI has to quote the page.
 - **Any AI with an interface like OpenAI's.** The address and the model are free, `gpt-6-luna` is the
@@ -24,20 +27,25 @@ calls workers.
   or gone. Search orders collect new pages on a subject from the whole web.
 - **Data for people and programs.** A table for Excel, JSON, JSONL or a ZIP with a text or Markdown file for
   each page. Stable links always deliver the newest data.
-- **Several workers.** The queue spreads the pages, retries and shows what runs, waits or fails. Limits per website
-  keep the load low; robots.txt counts unless you have an agreement with the website.
+- **All jobs in one place.** You see what runs, waits or has failed, and you pause or stop it right there.
+- **Several workers.** The Harvester spreads the pages over them and retries. An admin can give a source workers of its
+  own. Limits per website keep the load low; robots.txt counts unless you have an agreement with the website.
 - **Easy to run.** One container, all data in one volume, users with two roles, HTTPS through Traefik, backups
   before updates, pages in English and German.
 
 ## Screenshots
 
+**Say what you want.** Then only what is needed is looked for.
+
+![The page New source: four choices from a whole website to a list of addresses; single pages on a topic is chosen, with fields for the address, the topic and what you need](docs/user-guide/images/en/new-source.webp)
+
 **Choose the pages.** On the left the parts of the website, on the right the single pages.
 
 ![The pages of a made-up website: on the left its parts, two of them ticked, on the right the single pages, at the top the button Continue with 7 pages](docs/user-guide/images/en/tree.webp)
 
-**Or say it in the chat.** The AI proposes, you confirm.
+**Or say it in the chat.** The AI proposes, you confirm. The chat stays beside the pages.
 
-![A chat: the wish to get all recipes, and below it a card with the proposed pages and the buttons to take or change them](docs/user-guide/images/en/chat.webp)
+![On the left the chat with the wish to get all recipes and a card with the button Use this selection, on the right the proposed pages as a tree with ticks and reasons](docs/user-guide/images/en/chat.webp)
 
 **The result of a page.** Beside each value you see where it comes from.
 
@@ -47,9 +55,9 @@ calls workers.
 
 ![The results of a made-up website: seven pages with their number of words, and the download with the choice of the format](docs/user-guide/images/en/results.webp)
 
-**The queue.** What is running, what waits and what went wrong.
+**The jobs.** What is running, what waits and what has ended, with the buttons to pause and stop.
 
-![The queue: a run with its progress bar, the number of pages finished, and below it the single pages with their state](docs/user-guide/images/en/queue.webp)
+![The page Jobs: a table with the source, the kind of job, its state and progress, the worker, and the buttons Pause and Stop](docs/user-guide/images/en/jobs.webp)
 
 ## Installation
 
@@ -100,12 +108,12 @@ have at least 8 GB of memory.
 1. **Connect a worker.** Open "Workers", press "Connect a worker" and enter its address and key.
 2. **Connect an AI, if you like.** Open "AI" and enter the address, the model and your key. This is needed only for the
    chat, for suggestions which pages to read, and for filling empty fields.
-3. **Create a source.** Press "New source" and enter the address of a website, or upload a list. Or write in the chat what
-   you want.
-4. **Choose the pages** in the tree and press "Continue".
+3. **Create a source.** Press "New source" and choose what you want: a whole website, one area, single pages on a topic,
+   or a list of your own. Or write it in the chat.
+4. **Choose the pages** in the tree and press "Continue with … pages".
 5. **Choose the metadata,** the format of the texts and whether the AI may fill in what is missing. You see beforehand
    roughly what it will cost, and you set a limit.
-6. **Start reading.** The queue shows the progress. You can close the browser meanwhile.
+6. **Start reading.** "Jobs" shows the progress; there you can also pause and stop. You can close the browser meanwhile.
 7. **Check and download.** Correct values where needed and create a table, JSON or ZIP.
 8. **Keep it up to date.** Set a schedule at the source, or press "Update".
 

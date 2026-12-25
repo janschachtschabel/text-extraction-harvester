@@ -2,12 +2,13 @@
 {% extends "frame.html" %}
 {% from "fields.html" import field, text_area, form_problem %}
 {% set headline = entry.label.get(lang) if entry else t("entry_form.new") %}
+{% set user_title = true %}
 {% block title %}{{ headline }}{% endblock %}
 {% block heading %}{{ headline }}{% endblock %}
-{% block width %}column medium{% endblock %}
 {% block content %}
 <p class="lead">{{ t("lists.in_list") }} <a href="{{ back }}">{{ row.name }}</a></p>
 {{ form_problem(problem) }}
+<div class="form-grid">
 {% if changed %}
 <section class="card" id="changed" aria-labelledby="changed-title">
   <h2 id="changed-title">{{ t("field_form.now_stored") }}</h2>
@@ -49,5 +50,5 @@
   </form>
 </section>
 {% endif %}
-{% include "_confirm.html" %}
+</div>
 {% endblock %}

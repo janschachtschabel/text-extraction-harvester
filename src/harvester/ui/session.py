@@ -161,7 +161,8 @@ def client_of(request: Request) -> str:
     return peer if sender is None else str(sender)
 
 
-def _over_https(request: Request) -> bool:
+def uses_https(request: Request) -> bool:
+    """Whether the browser came over HTTPS, perhaps to a proxy in front of us."""
     return "https" in (request.scope["scheme"], _last(request, "x-forwarded-proto").lower())
 
 
@@ -170,7 +171,7 @@ def base_url(request: Request) -> str:
     if domain := settings_of(request).domain:
         return f"https://{domain}"
     host = request.headers.get("host", "")
-    return f"{'https' if _over_https(request) else 'http'}://{host}" if is_host(host) else ""
+    return f"{'https' if uses_https(request) else 'http'}://{host}" if is_host(host) else ""
 
 
 def start_session(request: Request, response: Response, token: str) -> None:
@@ -182,13 +183,13 @@ def start_session(request: Request, response: Response, token: str) -> None:
         max_age=settings_of(request).session_days * 86400,
         httponly=True,
         samesite="lax",
-        secure=_over_https(request),
+        secure=uses_https(request),
     )
 
 
 def end_session(request: Request, response: Response) -> None:
     response.delete_cookie(
-        SESSION_COOKIE, httponly=True, samesite="lax", secure=_over_https(request)
+        SESSION_COOKIE, httponly=True, samesite="lax", secure=uses_https(request)
     )
 
 
@@ -200,5 +201,5 @@ def remember_language(request: Request, response: Response, language: Language) 
         max_age=_LANGUAGE_COOKIE_SECONDS,
         httponly=True,
         samesite="lax",
-        secure=_over_https(request),
+        secure=uses_https(request),
     )

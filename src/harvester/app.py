@@ -11,6 +11,7 @@ from harvester.chat.service import ChatService
 from harvester.db import Database, utcnow
 from harvester.exports.service import ExportService
 from harvester.feeds.service import FeedService
+from harvester.jobs.service import JobsService
 from harvester.llm.caller import Caller
 from harvester.llm.estimate import Estimator
 from harvester.llm.figures import LlmFigures
@@ -86,12 +87,16 @@ def create_public_app(
         feeds.wake()
         preview_runner.sweep_soon()
 
-    def follow_agreement() -> None:
+    def look_again() -> None:
         dispatcher.wake()
         discoveries.wake()
 
     sources = app.state.sources = SourceService(
-        *(database, now), queue=queue, on_removed=tidy_files, on_agreement=follow_agreement
+        *(database, now),
+        queue=queue,
+        on_removed=tidy_files,
+        on_agreement=look_again,
+        on_workers=look_again,
     )
     metadata = app.state.metadata = MetadataService(database, now)
     metadata.sync_builtin()
@@ -134,11 +139,16 @@ def create_public_app(
     judgements = updates.judges = app.state.judgements = SelectionService(
         *(database, sources, dispatcher, caller, proposals, now)
     )
+    app.state.jobs = JobsService(
+        *(database, queue, discoveries, updates, judgements, llm_jobs), on_runs=dispatcher.wake
+    )
+    proposals.jobs, proposals.exports = app.state.jobs, exports
     chats = app.state.chats = ChatService(
         *(database, caller, proposals, judgements, sources, discoveries),
         *(app.state.records, metadata, updates, app.state.statistics, dispatcher),
         *(app.state.llm_estimates, now),
         workers=workers,
+        jobs=app.state.jobs,
     )
     proposals.on_decided = chats.note
     app.state.kept_keys = KeptKeys[WorkerCheck](now)

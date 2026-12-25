@@ -1,7 +1,7 @@
-{#- In the order in which somebody asks: what needs me, what is running, what has changed, what
-    comes next. Each part is short, whatever the number of sources. -#}
+{#- In the order in which somebody asks: what do I want to open up, what is running, what needs me,
+    what has changed, what comes next. Each part is short, whatever the number of sources. -#}
 {% extends "frame.html" %}
-{% from "_llm_open.html" import llm_working %}
+{% from "_chat_parts.html" import cost, questions, write %}
 {% from "_report.html" import next_time, report_text %}
 {% macro problem_pill() %}<span class="pill pill-off">{{ t("start.problem") }}</span> {% endmacro %}
 {% macro lines(part, more_link="") %}
@@ -15,7 +15,14 @@
 {% endmacro %}
 {% block title %}{{ t("nav.start") }}{% endblock %}
 {% block heading %}{{ t("nav.start") }}{% endblock %}
+{% block actions %}
+{% if source_count %}
+<p class="row page-actions"><a class="button{{ '' if has_worker else ' secondary' }}" href="/sources/new">{{ t("sources.new") }}</a> <a href="/sources">{{ tn("start.sources", source_count) }}</a>{% if asks_for_model and not talk %} <a id="chat-setup" href="/chats">{{ t("chat.set_up") }}</a>{% endif %}</p>
+{% endif %}
+{% endblock %}
 {% block content %}
+<p class="notice notice-warn" data-stale hidden>{{ t("live.stale") }}</p>
+<p class="visually-hidden" role="status" id="live-status"></p>
 {% if space %}
 {% set parts = {"free": size(space.free), "total": size(space.total), "database": size(space.database), "previews": size(space.previews), "files": size(space.files), "backups": size(space.backups)} %}
 <p class="notice notice-warn" id="disk">{{ t("start.disk_full", **parts) if space.is_full else t("start.disk_low", **parts) }} {{ t("start.disk_help") }}</p>
@@ -31,7 +38,13 @@
 </section>
 {% endif %}
 {% if talk %}
-{% include "_chat.html" %}
+{% if not open_chat() %}{# else its field stands beside this #}
+<section class="card chat-new" id="chat-end" aria-label="{{ t('chat.title') }}">
+  {{ write(t, talk, text, chat_problem, user.role == "admin", t("chat.ask")) }}
+  {{ questions(t, talk) }}
+  {{ cost(t, talk) }}
+</section>
+{% endif %}
 {% elif asks_for_model and not source_count %}
 <section class="card" id="chat-setup">
   <h2>{{ t("chat.set_up") }}</h2>
@@ -39,26 +52,29 @@
   <p class="card-action"><a class="button secondary" href="/llm">{{ t("suggest.set_up_link") }}</a></p>
 </section>
 {% endif %}
-{% if source_count %}
-<p class="row"><a class="button{{ '' if has_worker else ' secondary' }}" href="/sources/new">{{ t("sources.new") }}</a> <a href="/sources">{{ tn("start.sources", source_count) }}</a>{% if asks_for_model and not talk %} <a id="chat-setup" href="/chats">{{ t("chat.set_up") }}</a>{% endif %}</p>
+{% if not talk and has_worker %}
+<section class="card" id="begin" aria-labelledby="begin-title">
+  <h2 id="begin-title"><label for="begin-address">{{ t("chat.ask") }}</label></h2>
+  <form class="begin" method="get" action="/sources/new">
+    <div class="field">
+      <input id="begin-address" placeholder="{{ t('source_new.address') }}" name="start_url" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false">
+    </div>
+    <button id="begin-submit">{{ t("start.begin") }}</button>
+  </form>
+</section>
 {% endif %}
-{% set is_running = running.lines or open_jobs.working %}
-<div class="tiles{{ ' in-order' if source_count }}">
+{# There also when nothing runs, so that a job that begins shows up. #}
+<div class="live" id="live-jobs" tabindex="-1" data-live hx-get="/jobs/now" hx-trigger="every 5s, refresh, jobs-changed from:body" hx-swap="innerHTML">
+{% include "_start_jobs.html" %}
+</div>
+<div class="tiles{{ ' overview' if source_count }}">
   {% if source_count or workers_down or failed %}
   <section class="card" id="needs" aria-labelledby="needs-title">
     <h2 id="needs-title">{{ t("start.attention") }}</h2>
     {% if workers_down %}<p>{{ problem_pill() }}<a href="/workers">{{ tn("start.workers_down", workers_down) }}</a></p>{% endif %}
     {% if needs.lines %}{{ lines(needs, "/sources?state=needs") }}
     {% elif not workers_down and not failed %}<p>{{ t("start.needs_nothing") }}</p>{% endif %}
-    {% if failed %}<p><a href="/queue?state=failed">{{ tn("start.failed", failed) }}</a></p>{% endif %}
-  </section>
-  {% endif %}
-  {% if source_count or is_running %}
-  <section class="card" id="running" aria-labelledby="running-title">
-    <h2 id="running-title">{{ t("start.running") }}</h2>
-    {% if running.lines %}{{ lines(running, "/queue") }}{% endif %}
-    {{ llm_working(t, tn, open_jobs) }}
-    {% if not is_running %}<p>{{ t("start.runs_none") }}</p>{% endif %}
+    {% if failed %}<p><a href="/jobs?state=failed">{{ tn("start.failed", failed) }}</a></p>{% endif %}
   </section>
   {% endif %}
   {% if was_updated %}

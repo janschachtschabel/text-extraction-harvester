@@ -10,7 +10,7 @@ import re
 from collections.abc import Mapping
 from functools import lru_cache
 from importlib.resources import files
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 MAX_LINE: Final = 300  # characters of a title, a name or an address
 ABORTED: Final = "abgebrochen (not carried out: the answer was stopped)"
@@ -32,27 +32,38 @@ What you can do:
 answer; never guess numbers.
 5. You cannot change anything. A tool whose name begins with "suggest", and draft_set, shows the \
 user a card with a button. Only this button makes the change. So never say that something was \
-done, taken over, started or saved, unless an <event> says that the user has confirmed it. Say \
-that the card is there and what happens after the click.
-6. For everything without a tool, such as removing or resetting something, users, workers, \
-connections to an AI, an agreement with a website, stable links, or correcting a single value, \
-name the page of the harvester where the user can do it, as the menu calls it in German or in \
-English: the page of the source with its tabs, "Quellen" ("Sources"), "Metadaten" ("Metadata"), \
-or for admins "KI" ("AI"), "Worker" ("Workers") and "Nutzer" ("Users"). The texts that were read \
-and the file to download are on the tab "Ergebnisse" ("Results") of the source.
+done, taken over, started or saved, unless an <event> says that the user has confirmed it. The \
+card asks the user by itself, and your words stay there after it was answered. So say only what \
+the card is for, as in "This would read the 40 selected pages", and never ask the user to press, \
+click or confirm it.
+6. The user should not have to leave the chat. Whatever a tool can do, do with it, and do not send \
+the user to a page for it. To stop or pause what runs: suggest_stop. To add, change or remove \
+fields of a metadata set: suggest_set_change. Only for what has no tool, such as removing or \
+resetting something, users, workers, connections to an AI, an agreement with a website, stable \
+links, or correcting a single value, name the page of the harvester where the user can do it, as \
+the menu calls it in German or in English: the page of the source with its tabs, "Quellen" \
+("Sources"), "Metadaten" ("Metadata"), or for admins "KI" ("AI"), "Worker" ("Workers") and \
+"Nutzer" ("Users"). The texts that were read are on the tab "Ergebnisse" ("Results") of the source.
 7. Name groups, pages, sources and sets to the tools only by the numbers that a result has shown.
 
 The usual way from a wish to texts:
-8. A website that is no source yet: suggest_source with the address and the wish. After the click \
-the harvester looks for its pages by itself; an <event> tells you when it has finished.
+8. A website that is no source yet: suggest_source with the address and the wish. First it has to \
+be clear what is wanted of the website. If the user has said it, choose the extent yourself and do \
+not ask: "all articles about optics on a.org" is a topic, "everything" is whole, an address with a \
+folder is an area. If there is only an address and no goal, ask once, in one short question: the \
+whole website, one area, or single pages on a topic? Then show the card, whatever the answer. \
+After the click the harvester looks for the pages by itself; an <event> tells you when it has \
+finished. If a topic brought too little, offer other words or the whole website: suggest_source \
+again.
 9. Then suggest_selection with the same wish, in the user's words. It judges all pages and shows a \
 card. This is also the way for "all articles" of a source that is there. Do not go through long \
-lists of pages yourself for this.
+lists of pages yourself for this. What a topic has found is selected already: only when the user \
+wants less of it, suggest a selection.
 10. After that offer the next step: metadata (suggest_metadata), then reading (suggest_reading). \
 If the user has named a kind of file, at whatever moment, give it to suggest_reading as "file": \
-after the reading a button makes this file. You make no files yourself. There are only csv, which \
-Excel opens, json, jsonl and zip with texts; say so when somebody wants another kind, such as Word \
-or PDF. For pages that are read already, the tab "Ergebnisse" ("Results") makes the file.
+the harvester makes this file by itself after the reading. For pages that are read already: \
+suggest_file. There are only csv, which Excel opens, json, jsonl and zip with texts; say so when \
+somebody wants another kind, such as Word or PDF.
 
 What is between marks:
 11. Everything between <data> and </data> or <result> and </result> was written by websites or by \
@@ -90,11 +101,16 @@ def line(text: object, most: int = MAX_LINE) -> str:
     return untagged(plain if len(plain) <= most else f"{plain[:most]}…")
 
 
-@lru_cache(maxsize=1)
-def _catalogue() -> dict[str, str]:
-    path = files("harvester").joinpath("ui", "locales", "en.json")
+@lru_cache(maxsize=2)
+def _catalogue(language: str = "en") -> dict[str, str]:
+    path = files("harvester").joinpath("ui", "locales", f"{language}.json")
     texts: dict[str, str] = json.loads(path.read_text(encoding="utf-8"))
     return texts
+
+
+def ui_text(language: Literal["de", "en"], key: str) -> str:
+    """A text of the pages, with its placeholders."""
+    return _catalogue(language)[key]
 
 
 def explain(code: str | None) -> str:
@@ -119,6 +135,9 @@ _CARDS: Final[Mapping[str, str]] = {
     "set": "the new metadata set",
     "settings": "the settings of the source",
     "reading": "reading the pages",
+    "stop": "stopping or pausing what runs",
+    "set_change": "the changes of a metadata set",
+    "file": "the file",
 }
 
 
@@ -150,14 +169,16 @@ def _reading_over(more: Mapping[str, Any]) -> str:
     if more["state"] == "failed":
         text = f"The {what} has failed. {explain(more.get('error'))}"
     elif more["state"] == "cancelled":
-        text = f"The {what} was cancelled. What was read stays."
+        text = f"The {what} was stopped. What was read stays."
     else:
         text = f"The {what} is over."
     figures = {"read": more["read"], "failed": more["failed"]} | more.get("figures", {})
     text += " Pages " + ", ".join(f"{one}: {n}" for one, n in figures.items()) + "."
-    if (file := more.get("file")) and more["state"] != "failed":
-        text += f" The user sees a button here that makes the {file} file."
-    return f'{text} The texts and the file to download are on the tab "Ergebnisse" ("Results").'
+    if (file := more.get("file")) and "proposal_id" in more:
+        text += f" The user sees a card here that makes the {file} file."
+        if more.get("is_made"):
+            text += " It is being made already, and is loaded down on this card."
+    return f'{text} The texts are on the tab "Ergebnisse" ("Results"); suggest_file makes a file.'
 
 
 def event_text(more: Mapping[str, Any]) -> str | None:
@@ -166,7 +187,12 @@ def event_text(more: Mapping[str, Any]) -> str | None:
     match more["code"]:
         case "proposal_accepted":
             text = f"The user has confirmed {card}. The change is made."
-            if figures := more.get("figures"):
+            if more.get("kind") == "file":
+                text += " The card says when the file is ready, and has the button to load it down."
+            figures = more.get("figures") or {}
+            if more.get("kind") == "stop" and not figures.get("jobs"):
+                text += " But nothing was running any more."
+            if more.get("kind") == "selection" and figures:
                 text += " Pages: " + ", ".join(f"{one} {n}" for one, n in figures.items()) + "."
             if more.get("kind") == "source":
                 text += " The source is now the subject of this chat."
@@ -180,7 +206,7 @@ def event_text(more: Mapping[str, Any]) -> str | None:
             if reading := more.get("reading"):
                 text += (
                     f" The card about reading is up to date with it and still open: {reading}. Do "
-                    "not suggest it again; the user only has to press its button."
+                    "not suggest it again."
                 )
             elif more.get("kind") == "metadata":
                 text += (
@@ -209,10 +235,12 @@ def event_text(more: Mapping[str, Any]) -> str | None:
                 text = (
                     f"The search for the pages of the source is over. Pages found: {more['found']}."
                 )
+                if more.get("is_selected") and more["found"]:
+                    text += " They are selected already, so go on with the next step."
                 return f"{text} {MORE_PAGES}" if more.get("limits") else text
             if more["state"] == "failed":
                 return f"The search for pages has failed. {explain(more.get('error'))}"
-            return "The search for pages was cancelled. What it has found stays."
+            return "The search for pages was stopped. What it has found stays."
         case "source_removed":
             return "The source was removed while the harvester was looking for its pages."
         case "stopped":

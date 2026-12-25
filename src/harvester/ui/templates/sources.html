@@ -2,10 +2,12 @@
 {% from "_list.html" import filter_fold %}
 {% block title %}{{ t("nav.sources") }}{% endblock %}
 {% block heading %}{{ t("nav.sources") }}{% endblock %}
+{% block actions %}
+<p class="row page-actions"><a class="button" href="/sources/new">{{ t("sources.new") }}</a>{% if any_source %} <a id="to-statistics" href="/statistics">{{ t("statistics.of_all") }}</a>{% endif %}</p>
+{% endblock %}
 {% block content %}
 {% if note %}<p class="notice {{ 'notice-warn' if note == 'upload_gone' else 'notice-good' }}" role="status">{{ t("sources.note." ~ note) }}</p>{% endif %}
 <p class="lead">{{ t("sources.intro") }}</p>
-<p class="row"><a class="button" href="/sources/new">{{ t("sources.new") }}</a>{% if any_source %} <a id="to-statistics" href="/statistics">{{ t("statistics.of_all") }}</a>{% endif %}</p>
 <p class="notice notice-warn" data-stale hidden>{{ t("live.stale") }}</p>
 <section class="card" id="sources" aria-label="{{ t('nav.sources') }}">
   {% if any_source %}

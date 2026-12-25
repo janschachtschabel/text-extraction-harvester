@@ -19,10 +19,12 @@ weiter, sobald die Ursache weg ist, und was gelesen ist, bleibt.
 
 | Was du siehst | Was hilft |
 |---|---|
-| Es passiert nichts | Öffne die „Warteschlange“. Dort steht bei jedem Vorgang, worauf er wartet |
+| Es passiert nichts | Öffne „Vorgänge“. Dort steht bei jedem Vorgang, worauf er wartet |
 | „Kein Worker ist bereit“, oder es gibt keinen | Ein Admin öffnet „Worker“ und [liest die Karte](workers.md#was-auf-der-karte-steht) |
-| „Die Website hat um eine Pause gebeten“ | Nichts, es geht von selbst weiter. Die Warteschlange nennt die Seite, bei der es passiert ist. Passiert das oft, [senke das Tempo](workers.md#wie-lange-1000-seiten-dauern) |
-| „Angehalten“ | Jemand hat „Anhalten“ gedrückt. Drücke „Fortsetzen“ |
+| „Die Website hat um eine Pause gebeten“ | Nichts, es geht von selbst weiter. Unter „Vorgänge“ steht die Seite, bei der es passiert ist. Passiert das oft, [senke das Tempo](workers.md#wie-lange-1000-seiten-dauern) |
+| „Angehalten“ | Jemand hat „Anhalten“ gedrückt. Drücke „Weiter“ |
+| Du willst etwas beenden | Drücke unter „Vorgänge“ „Stoppen“: [Vorgänge ansehen, anhalten und stoppen](sources.md#vorgänge-ansehen-anhalten-und-stoppen) |
+| „Keiner der Worker, die für diese Quelle ausgewählt sind, kann das gerade übernehmen“ | Ein Admin [wählt andere aus](sources.md#worker-auswählen) oder bringt den ausgewählten in Ordnung |
 | Es dauert sehr lange | Meist liegt das am Tempo für die Website: [Wie lange 1.000 Seiten dauern](workers.md#wie-lange-1000-seiten-dauern) |
 | Es fehlen Seiten | Suche noch einmal mit Übersichtsseiten, oder lies eine Liste: [Websites erschließen](sources.md#wenn-etwas-nicht-klappt) |
 | Seiten wurden nicht gelesen | Wähle bei der Quelle unter „Zeigen“ „Lesen nicht geklappt“. Bei jeder Seite steht der Grund: [Websites erschließen](sources.md#wenn-etwas-nicht-klappt) |
@@ -40,6 +42,7 @@ weiter, sobald die Ursache weg ist, und was gelesen ist, bleibt.
 | Du hast ein Set geändert, und die Ergebnisse sind die alten | Drücke „Neu berechnen“: [Wenn sich etwas ändert](metadata.md#wenn-sich-etwas-ändert) |
 | Die KI hat angehalten | Bei der Quelle steht der Grund: [Wenn die KI anhält](llm.md#wenn-die-ki-anhält) |
 | Der Chat antwortet nicht | [Wenn etwas nicht klappt](chat.md#wenn-etwas-nicht-klappt) in der Anleitung zum Chat |
+| Der Chat ist weg | Vielleicht ist er geschlossen. Öffne ihn im Menü unter „Chat“: [Der Chat bleibt neben deiner Arbeit](chat.md#der-chat-bleibt-neben-deiner-arbeit) |
 | Es gibt keinen Chat | Ein Admin muss eine KI verbinden: [Eine KI verbinden](llm.md#eine-ki-verbinden) |
 
 ## Ergebnisse und Dateien

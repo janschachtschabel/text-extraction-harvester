@@ -1,38 +1,24 @@
-{#- A source with its tabs. ``part`` is the template of the one that is open. -#}
+{#- A source with its tabs. ``part`` is the template of the one that is open. The head, with the title
+    of the page, is live on every tab. -#}
 {% extends "frame.html" %}
 {% from "fields.html" import form_problem %}
-{% from "_steps.html" import steps %}
 {% block title %}{{ source.name }}{% endblock %}
-{% block heading %}{{ source.name }}{% endblock %}
-{% block width %}column{{ " wide-column" if part == "source_chat.html" }}{% endblock %}
+{% block head %}{% if is_chat_page | default(false) %}<div class="page-head only-alone"><h1>{{ source.name }}</h1></div>{% endif %}{% endblock %}
 {% block content %}
-{% if source.start_url and address(source.start_url).link %}
-<p class="lead"><a href="{{ source.start_url }}" target="_blank" rel="noopener noreferrer">{{ address(source.start_url).text }}</a></p>
-{% elif source.search %}
-<p class="lead one-line">{{ t("sources.is_search") }}: {{ source.search.terms | join(", ") }}</p>
-{% else %}
-<p class="lead">{{ t("sources.is_list") }}</p>
-{% endif %}
-{% set is_new = card.last_run is none %}
-{% set starting = part == "source_start.html" or is_new and tab == "metadata" %}
-{% if is_new and tab in ("pages", "metadata") %}{{ steps(t, 3 if tab == "metadata" else 4 if starting else 2) }}{% endif %}
+{% set starting = part == "source_start.html" %}
+<p class="visually-hidden" role="status" id="live-status"></p>
+{% if choose_pages %}<p class="notice notice-good" role="status" id="choose-pages">{{ t("saved.title") }} {{ t("start_needs.choose") }}</p>{% endif %}
 {{ form_problem(problem) }}
 <p class="notice notice-warn" data-stale hidden>{{ t("live.stale") }}</p>
-<p class="visually-hidden" role="status" id="live-status"></p>
 {% if part == "_source_pages.html" %}
 {# One live part for the head, the tree and the list, since a tick changes all of them. #}
-<div class="live" id="live-source" tabindex="-1" data-live hx-target="#live-source" hx-swap="innerHTML" hx-sync="#live-source:replace" hx-include="#view-path, #live-source [name=loaded], #live-source [name=wide]">
+<div class="live" id="live-source" tabindex="-1" data-live data-source="/sources/{{ source.id }}" data-reveal="suggestion" hx-post="/sources/{{ source.id }}/view" hx-trigger="selection-changed from:body, chat-news" hx-target="#live-source" hx-swap="innerHTML" hx-sync="#live-source:replace" hx-include="#view-path, #live-source [name=loaded], #live-source [name=wide]">
 {% include part %}
 </div>
-{% elif part == "source_chat.html" %}
-{% include part %}
 {% else %}
-{% if not starting %}
 <div class="live" id="live-head" tabindex="-1" data-live>
 {% include "_source_head.html" %}
 </div>
-{% endif %}
 {% include part %}
 {% endif %}
-{% include "_confirm.html" %}
 {% endblock %}

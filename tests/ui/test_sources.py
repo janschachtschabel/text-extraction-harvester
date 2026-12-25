@@ -157,14 +157,14 @@ def test_a_website_is_searched_at_once(app: FastAPI, ben: TestClient) -> None:
     assert (card.source.name, card.source.start_url) == ("school.example", SITE)
     assert card.source.created_by == 2
     assert "Looking for pages" in text_of(page)
-    assert "The search is running" in text_of(page)
+    assert "Find pages Waiting" in text_of(page)
     assert "data-poll" in page
     # A second click on "Find pages" is no error.
     again = ben.post("/sources/1/discover")
     assert again.headers["location"] == "/sources/1"
 
-    stopped = go(ben, ben.post("/sources/1/discover/cancel"))
-    assert "(stopped)" in text_of(stopped)
+    stopped = go(ben, ben.post("/jobs/search/1/stop", data={"next": "/sources/1"}))
+    assert "(stopped)" in text_of(ben.get("/sources/1/runs").text)
     assert "data-poll" not in stopped
     assert 'id="source-search"' in stopped
 
@@ -253,7 +253,7 @@ def test_a_list_that_cannot_be_taken(
     answer = ben.post("/sources/upload", data=data, files={"file": file})
     assert answer.status_code == 422
     assert text in error_at(answer.text, field)
-    assert '<details id="with-list" open>' in answer.text
+    assert re.search(r'id="goal-list"[^>]* checked', answer.text)
 
 
 def test_a_wrong_choice_keeps_the_list(ben: TestClient) -> None:
@@ -732,22 +732,22 @@ def test_the_runs_of_a_source(app: FastAPI, ben: TestClient, wakes: list[bool]) 
     runs = [sources_of(app).start_run(one, 2, only_unread=True) for one in (first, second)]
     path = f"/sources/{first}/runs"
     page = ben.get(path).text
-    assert f'id="run-{runs[0]}"' in page
-    assert f'id="run-{runs[1]}"' not in page
-    assert f'id="run-{runs[0]}"' in ben.get(f"{path}/live", headers=HTMX).text
+    assert f'id="job-reading-{runs[0]}"' in page
+    assert f'id="job-reading-{runs[1]}"' not in page
+    assert f'id="job-reading-{runs[0]}"' in ben.get(f"{path}/live", headers=HTMX).text
     # The buttons lead back here.
-    answer = ben.post(f"/queue/runs/{runs[0]}/pause", data={"next": path})
+    answer = ben.post(f"/jobs/reading/{runs[0]}/pause", data={"next": path})
     assert answer.headers["location"] == path
     assert "Paused" in text_of(ben.get(f"/sources/{first}").text)
     head = ben.get(f"/sources/{first}/head?tab=results", headers=HTMX).text
-    assert "The reading is paused" in text_of(head)
+    assert "Read pages Paused" in text_of(head)
 
 
 def test_an_unknown_source(ben: TestClient) -> None:
     for path in ("", "/results", "/runs", "/settings", "/start", "/list", "/results/1"):
         assert ben.get(f"/sources/99{path}").status_code == 404
         assert ben.get(f"/sources/x{path}").status_code == 404
-    for path in ("view", "decide", "discover", "discover/cancel", "start", "settings", "files"):
+    for path in ("view", "decide", "discover", "start", "settings", "files"):
         data = {"format": "csv", "take": "a.example/", "which": "all"} | READ
         assert ben.post(f"/sources/99/{path}", data=data).status_code in (303, 404), path
 

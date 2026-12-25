@@ -14,7 +14,7 @@ from harvester.records.service import value_problem
 from harvester.ui.forms import Form, whole_number
 from harvester.ui.i18n import translate
 
-_MOST_BOXES: Final = 12  # entries of a list that are all shown; more are in menus
+_MOST_BOXES: Final = 12  # entries of a list that are all shown; of more one types the beginning
 _MOST_OBJECTS: Final = 50
 _HTML_TYPES: Final = {
     **{"number": "number", "integer": "number", "date": "date", "time": "time", "url": "url"},
@@ -32,14 +32,14 @@ class Choice:
 class ValueInput:
     """The parts of an ``object`` have names below its own, as `raw_of` reads them."""
 
-    kind: Literal["boxes", "menu", "line", "lines", "object"]
+    kind: Literal["boxes", "menu", "line", "words", "lines", "object"]
     name: str
     label: str
     value: str = ""
     html_type: str = "text"
     hint: str = ""
     choices: Sequence[Choice] = ()
-    menus: Sequence[str] = ("",)  # the value of each menu; one of several values has some
+    menus: Sequence[str] = ("",)  # the value of each menu or line of ``words``
     items: Sequence[Sequence["ValueInput"]] = ()  # the parts, for each object
 
 
@@ -76,11 +76,11 @@ def input_for(
             entries = [(key, translate(language, f"yes_no.{key}")) for key in ("true", "false")]
         texts = [str(one).lower() if isinstance(one, bool) else str(one) for one in several]
         choices = [Choice(value, text, value in texts) for value, text in entries]
+        if vocabulary and len(entries) > _MOST_BOXES:
+            return _words(field, name, vocabulary, texts, language)
         if not field.multiple:
             return ValueInput("menu", name, label, choices=choices, menus=texts[:1] or [""])
-        if len(entries) <= _MOST_BOXES:
-            return ValueInput("boxes", name, label, choices=choices)
-        return ValueInput("menu", name, label, choices=choices, menus=[*texts, "", ""])
+        return ValueInput("boxes", name, label, choices=choices)
     if field.multiple:
         hint = translate(language, "value_input.lines")
         text = "\n".join(map(_plain, several))
@@ -94,6 +94,28 @@ def input_for(
     return ValueInput(
         *("line", name, label, text, _HTML_TYPES.get(field.type, "text"), hint),
         choices=[Choice(one, one) for one in words],
+    )
+
+
+def _words(
+    field: FieldDef, name: str, vocabulary: Vocabulary, texts: Sequence[str], language: Language
+) -> ValueInput:
+    """Lines to type in, with the entries of a long list as suggestions. What is typed is found by
+    `Matcher`, as everywhere, so an entry whose label belongs to another one, too, has its value
+    there."""
+    matcher = Matcher(vocabulary)
+    shown = {}
+    for one in vocabulary.entries:
+        text = one.label.get(language)
+        shown[one.value] = text if text and matcher.match(text) is one else one.value
+    lines = [shown.get(one, one) for one in texts]
+    return ValueInput(
+        "words",
+        name,
+        field.label.get(language),
+        hint=translate(language, "value_input.words" if field.multiple else "value_input.word"),
+        choices=[Choice(one, one) for one in shown.values()],
+        menus=[*lines, ""] if field.multiple else lines[:1] or [""],
     )
 
 

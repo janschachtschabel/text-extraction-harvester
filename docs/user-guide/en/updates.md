@@ -17,12 +17,12 @@ then does all this, one after the other:
 3. It fills empty fields with AI, if that is switched on for the source. For unchanged pages this costs
    nothing.
 
-You need not wait. A source can have only one update at a time, and you can cancel it. What has been read
-by then stays.
+You need not wait. A source can have only one update at a time, and you can stop it with "Stop". What has been
+read by then stays.
 
 ## Update by itself
 
-1. Press "Set up a schedule" at the top of the source.
+1. Press "More" at the top of the source, and then "Set up a schedule".
 2. Choose "Daily", "Weekly" or "Monthly", with the day and the time.
 3. Below that you see when it will be next. Press "Save the schedule".
 
@@ -39,7 +39,8 @@ but only once. If a source has an agreement, only admins change its schedule.
 ## What has changed?
 
 At the top of the source the last result is in one line, for example "Today 6:00: 3 new, 2 changed,
-1 gone". Press a number to see exactly these pages. On the tab "Runs" you also find the earlier updates.
+1 gone". Press a number to see exactly these pages. On the tab "Jobs" you find the earlier updates, and what the last
+search for pages has found.
 
 | What you see | What it means |
 |---|---|
@@ -59,7 +60,7 @@ If the Harvester finds new pages in a part with a tick, it reads them at once. I
 your ticks, it asks you: "New, please decide". You see this at the source and on the start page.
 
 1. Press "Show".
-2. Tick what you want. "Choose all" and "Choose none" count for the whole list.
+2. Tick what you want. "Choose all … shown" and "Leave out all … shown" count for the whole list.
 3. Press "Start reading", or wait for the next update.
 
 If an AI is connected, "Suggest pages" also works for these pages. For a search of the web you can have the AI
@@ -70,13 +71,15 @@ got no tick do not count as new.
 
 ## The start page
 
-The start page answers four questions: What needs you? What is running? What has changed? What comes next?
-Each part shows five lines at most, even with very many sources. If an AI is connected, there is also a field
-above them: write what you want, and the [chat](chat.md) goes on from there.
+At the top there is a field. If an AI is connected, write there what you want, and the [chat](chat.md) goes on from
+there. Without an AI you enter the address of a website.
+
+Below it the start page answers four questions: What is running? What needs you? What has changed? What comes next?
+Each part shows five lines at most, even with very many sources. What is running you can pause or stop right there.
 
 ## Less often needed
 
-Under "More options" at the source:
+Under "More" at the top of the source:
 
 - "Read everything again" opens every page, even if the website says that nothing has changed. This helps
   if what it says is wrong.
@@ -88,5 +91,5 @@ Under "More options" at the source:
 |---|---|
 | The last update did not work | The sentence beside it says why. Your results are still there. Press "Update", or wait for the next time |
 | The update is waiting | Others are running already, or the source is being read. It begins by itself |
-| The AI is paused | The link beside it leads to the reason, mostly the limit of the cost |
+| The AI is paused | The reason is on the tab "Jobs", mostly the limit of the cost |
 | A page counts as changed but looks the same | Look under "History". Often it is a date or a number in the text |

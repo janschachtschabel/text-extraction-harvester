@@ -1,5 +1,6 @@
 """What was read: the list, its filters and a page with its text and data."""
 
+import html
 import re
 from datetime import UTC, datetime
 from typing import Any
@@ -106,8 +107,10 @@ def test_the_list_of_results(
 
 def test_the_list_comes_before_the_download(ben: TestClient, school: int) -> None:
     page = ben.get(f"/sources/{school}/results").text
-    assert page.index('id="records"') < page.index('id="files"')
-    assert 'href="#files"' in page[page.index('id="records"') : page.index("<table")]
+    fold = page[page.index('id="records"') : page.index("<table")]
+    assert '<summary class="button" id="to-files">' in fold
+    assert 'id="files-order"' in fold  # in place, not at the end of the page
+    assert '<details class="drop-menu files-menu" id="files">' in fold  # folded
 
 
 def test_the_keyboard_can_scroll_a_text(app: FastAPI, ben: TestClient, school: int) -> None:
@@ -116,6 +119,50 @@ def test_the_keyboard_can_scroll_a_text(app: FastAPI, ben: TestClient, school: i
     assert box
     for part in ('tabindex="0"', 'role="group"', 'aria-labelledby="text-title"'):
         assert part in box[0]
+
+
+def test_from_one_result_to_the_next(
+    app: FastAPI, ben: TestClient, database: Database, school: int
+) -> None:
+    """As in the list where the reader comes from, with its filter."""
+    compute(app)
+    base = f"/sources/{school}/results"
+    page_of = page_ids(database, school)
+    three = [database_id(database, page_of[url]) for url in URLS[30:33]]
+    with database.write() as session:
+        some = Record.id.in_(three)
+        session.execute(update(Record).where(some).values(status="changed"))
+
+    def ways(page: str) -> dict[str, str]:
+        found = re.findall(r'<a [^>]*id="record-(back|previous|next)"[^>]*href="([^"]+)"', page)
+        return {name: html.unescape(path) for name, path in found}
+
+    listed = ben.get(f"{base}?status=changed").text
+    links = [html.unescape(one) for one in re.findall(r'id="record-\d+" href="([^"]+)"', listed)]
+    assert len(links) == 3
+    first = ben.get(links[0]).text
+    assert "1 of 3" in text_of(first)
+    assert set(ways(first)) == {"back", "next"}
+    second = ben.get(ways(first)["next"]).text
+    assert "2 of 3" in text_of(second)
+    assert set(ways(second)) == {"back", "previous", "next"}
+    last = ben.get(ways(second)["next"]).text
+    assert "3 of 3" in text_of(last)
+    assert set(ways(last)) == {"back", "previous"}
+    assert "status=changed" in ways(last)["back"]
+    # What has left the list meanwhile still has a way to the others.
+    with database.write() as session:
+        session.execute(update(Record).where(Record.id == three[1]).values(status="new"))
+    gone = ben.get(ways(first)["next"]).text
+    assert "2 of 3" not in text_of(gone)
+    assert set(ways(gone)) == {"back", "previous", "next"}
+    # From nowhere: all of the source.
+    assert "of 60" in text_of(ben.get(f"{base}/{three[0]}").text)
+    # What somebody has typed into the address is no way out of it.
+    for list in ("//evil.example", "status=nonsense&page=x", "%0d%0a"):
+        answer = ben.get(f"{base}/{three[0]}", params={"list": list})
+        assert answer.status_code == 200
+        assert all(path.startswith(base) for path in ways(answer.text).values())
 
 
 def test_with_the_text_or_without(ben: TestClient, school: int) -> None:

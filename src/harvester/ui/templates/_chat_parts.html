@@ -1,25 +1,22 @@
 {#- The parts of a chat that stand on its page and come again with each answer. -#}
 {% macro about(t, talk, oob=false) %}
-<div id="chat-about"{% if oob %} hx-swap-oob="true"{% endif %}>
-  {% set chat = talk.chat %}
-  {% if chat.source_id and talk.is_elsewhere %}
-  <p{% if talk.beside %} class="notice notice-good"{% endif %}>{{ t("chat.is_about", name=chat.source_name) }} <a id="chat-beside" href="/sources/{{ chat.source_id }}/chat?chat={{ chat.id }}">{{ t("chat.beside") }}</a></p>
-  {% elif chat.source_name and not chat.source_id %}
-  <p class="muted">{{ t("chat.source_gone", name=chat.source_name) }}</p>
-  {% endif %}
-</div>
+{% set chat = talk.chat %}
+<p class="chat-about one-line" id="chat-about"{% if talk.source_id %} data-source="/sources/{{ talk.source_id }}"{% endif %}{% if oob %} hx-swap-oob="true"{% endif %}>
+  {%- if talk.source_id %}{% if chat %}{{ t("chat.source") }} <a id="chat-source" href="/sources/{{ talk.source_id }}" title="{{ chat.source_name }}">{{ chat.source_name }}</a>{% endif %}
+  {%- elif chat and chat.source_name %}{{ t("chat.source_gone", name=chat.source_name) }}{% endif -%}
+</p>
 {% endmacro %}
 {% macro cost(t, talk, oob=false) %}
 <p class="hint" id="chat-cost"{% if oob %} hx-swap-oob="true"{% endif %}>{% if talk.cost %}{{ talk.cost }} {% endif %}{% if talk.state.host %}{{ t("chat.goes_to", host=talk.state.host) }} {% endif %}{{ t("chat.private") }}</p>
 {% endmacro %}
-{#- The field, and below it the first questions. ``target``: where a new chat begins. -#}
+{#- The field to write in. -#}
 {% macro write(t, talk, text, problem, admin, label="") %}
 {% if talk.refusal %}
 <p class="notice notice-warn" id="chat-refused">{{ talk.refusal }}{% if admin %} <a href="/llm">{{ t("llm_offer.to_llm") }}</a>{% endif %}</p>
 {% else %}
 {% set action = "/chats/" ~ talk.chat.id ~ "/messages" if talk.chat else "/chats" %}
 <form class="chat-form" id="chat-form" method="post" action="{{ action }}"{% if talk.chat %} hx-post="{{ action }}" hx-target="#chat-now" hx-swap="innerHTML" hx-include="#chat-after"{% endif %}>
-  {% if talk.beside %}<input type="hidden" name="{{ 'beside' if talk.chat else 'source_id' }}" value="{{ talk.beside }}">{% endif %}
+  {% if not talk.chat and talk.source_id %}<input type="hidden" name="source_id" value="{{ talk.source_id }}"><input type="hidden" name="next" value="" data-here>{% endif %}
 
   <input type="hidden" id="chat-once" name="once" value="{{ talk.once }}">
   <label for="chat-text"{% if not label %} class="visually-hidden"{% endif %}>{{ label or t("chat.message") }}</label>
@@ -29,9 +26,12 @@
   </div>
   <p class="field-problem" id="chat-problem" role="alert">{{ problem }}</p>
 </form>
+{% endif %}
+{% endmacro %}
+{% macro questions(t, talk) %}
 {% if talk.questions %}
 <form class="chat-first" method="post" action="/chats" aria-label="{{ t('chat.first') }}">
-  {% if talk.beside %}<input type="hidden" name="source_id" value="{{ talk.beside }}">{% endif %}
+  {% if talk.source_id %}<input type="hidden" name="source_id" value="{{ talk.source_id }}"><input type="hidden" name="next" value="" data-here>{% endif %}
 
   <input type="hidden" name="once" value="{{ talk.once }}">
   {% for one in talk.questions %}
@@ -40,6 +40,5 @@
 
   {% endfor %}
 </form>
-{% endif %}
 {% endif %}
 {% endmacro %}

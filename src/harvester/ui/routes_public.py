@@ -11,10 +11,10 @@ from starlette.responses import Response
 from harvester import disk
 from harvester.accounts import passwords
 from harvester.accounts.errors import AccountError, SetupClosedError
+from harvester.ui.chat_column import keep_open, settle
 from harvester.ui.chat_words import chat_values, first_questions, new_talk
 from harvester.ui.forms import Form, Problem, SentForm, explain, missing, not_repeated
 from harvester.ui.i18n import known_language, translate
-from harvester.ui.llm_words import open_jobs
 from harvester.ui.routes_llm import kept_llm_keys_of
 from harvester.ui.routes_workers import kept_keys_of, queue_of, worker_summary
 from harvester.ui.security import local_or_start
@@ -24,6 +24,7 @@ from harvester.ui.session import (
     accounts_of,
     client_of,
     end_session,
+    for_live_part,
     language_of,
     remember_language,
     see_other,
@@ -31,8 +32,7 @@ from harvester.ui.session import (
     start_session,
     visitor,
 )
-from harvester.ui.source_page import sources_of
-from harvester.ui.start_page import start_values
+from harvester.ui.start_page import running_values, start_values
 from harvester.ui.templating import render
 
 router = APIRouter()
@@ -44,8 +44,6 @@ _DOWN: Final = ("faulty", "unreachable")  # workers that somebody has to look at
 def start(request: Request, user: CurrentUser) -> Response:
     is_admin = user.role == "admin"
     summary = worker_summary(request)
-    sources = {one.source.id: one.source.name for one in sources_of(request).list_sources()}
-    jobs = open_jobs(request, sources)
     # Without a worker nothing that somebody asks for could be done.
     questions = first_questions(request)
     talk = new_talk(request, questions)
@@ -56,12 +54,19 @@ def start(request: Request, user: CurrentUser) -> Response:
         has_worker=bool(summary),
         workers_down=sum(count for state, count in summary if state in _DOWN) if is_admin else 0,
         space=disk.low(settings_of(request).data_dir) if is_admin else None,
-        open_jobs=jobs,
         failed=queue_of(request).failed_pages(),
         asks_for_model=is_admin and talk.state.problem == "no_profile",
         **chat_values(talk if summary and talk.state.ready else None),
-        **start_values(request, jobs),
+        **start_values(request),
     )
+
+
+@router.get("/jobs/now")
+def running_jobs(request: Request, _user: CurrentUser) -> Response:
+    """The live part of the start page."""
+    if not for_live_part(request):
+        return see_other("/")
+    return render(request, "_start_jobs.html", **running_values(request))
 
 
 def _setup_page(request: Request, form: Form, problem: Problem | None = None) -> Response:
@@ -156,7 +161,8 @@ def logout(request: Request) -> Response:
         accounts_of(request).log_out(token)
     response = see_other("/login")
     end_session(request, response)
-    return response
+    keep_open(request, None)
+    return settle(request, response)
 
 
 @router.post("/language")

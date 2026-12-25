@@ -16,6 +16,7 @@ type Take = Literal["review", "all", "fitting"]
 MAX_TERMS: Final = 20
 MAX_TERM: Final = 200  # signs
 MAX_DOMAINS: Final = 1000  # in each of the two lists
+MOST_ASKED: Final = 3  # domains that are asked for one by one
 MOST_NEW: Final = 500
 MOST_PAGES: Final = 5  # of results for a term in one search; the last ones rarely fit
 
@@ -45,6 +46,13 @@ class SearchOrder:
         """As the database has it."""
         values = dataclasses.asdict(self)
         return {key: list(one) if isinstance(one, tuple) else one for key, one in values.items()}
+
+    def questions(self) -> list[tuple[str, str]]:
+        """Each term with what to ask a search engine for it. With a few allowed domains it is
+        asked for each of them alone, or most hits would be from elsewhere and dropped."""
+        if not 0 < len(self.allowed) <= MOST_ASKED:
+            return [(term, term) for term in self.terms]
+        return [(term, f"{term} site:{domain}") for term in self.terms for domain in self.allowed]
 
 
 def checked(order: SearchOrder) -> SearchOrder:

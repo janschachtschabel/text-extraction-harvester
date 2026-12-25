@@ -198,11 +198,22 @@ class MetadataService:
             return self._add_set(session, definition, *values, by)
 
     def check_new(
-        self, session: Session, definition: SetDefinition, name: str, description: str
+        self,
+        session: Session,
+        definition: SetDefinition,
+        name: str,
+        description: str,
+        *,
+        of: MetadataSet | None = None,
     ) -> tuple[str, str]:
-        """The name and the description as ``create`` would store them, or its error."""
-        refuse(_unknown_in(definition, _vocabularies(session, definition)))
-        return _checked_names(session, name, description)
+        """The name and the description as ``create`` would store them, or its error; ``of``: as
+        ``save`` would do it for this set."""
+        lost: set[str] = set()
+        if of is not None:
+            old = SetDefinition.model_validate(of.definition)
+            lost = _lost_types(old, _vocabularies(session, old))
+        refuse(_unknown_in(definition, _vocabularies(session, definition), lost=lost))
+        return _checked_names(session, name, description, None if of is None else of.id)
 
     def save(
         self,
@@ -231,12 +242,15 @@ class MetadataService:
         _log.info("metadata_set_saved", set_id=set_id, version=version)
         return version
 
-    def copy(self, set_id: int, name: str, by: int | None) -> int:
+    def copy(self, set_id: int, name: str, by: int | None, description: str | None = None) -> int:
+        """``description``: another one, since that of a template is a text of the interface."""
         with self._database.write() as session:
             row = _set(session, set_id)
             name, _ = _checked_names(session, name, "")
             definition = SetDefinition.model_validate(row.definition)
-            return self._add_set(session, definition, name, row.description, by)
+            if description is None:
+                description = row.description
+            return self._add_set(session, definition, name, description, by)
 
     def remove(self, set_id: int, by: int) -> None:
         """`InUseError` with the names of the sources while there are any. The place of the default
@@ -313,6 +327,13 @@ class MetadataService:
             definition = _with_keys(file.definition, keys)
             name = _free_name(session, file.name)
             return self._add_set(session, definition, name, file.description, by)
+
+    def users_of(self, set_id: int) -> list[tuple[int, str]]:
+        """The ids and names of the sources that have chosen this set."""
+        with self._database.read() as session:
+            query = select(Source.id, Source.name).where(Source.metadata_set_id == set_id)
+            rows = session.execute(query.order_by(func.lower(Source.name), Source.id))
+            return [(id_, name) for id_, name in rows]
 
     def sources_using(
         self, set_id: int, keys: Collection[str], extension: str | None = None

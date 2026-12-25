@@ -1,0 +1,8 @@
+{#- The place of the open chat (``column``) beside a page. The chat itself is loaded once this can be
+    seen; in a narrow window, and without a script, the link leads to its page. -#}
+<aside id="chat-column" class="chat-column" aria-label="{{ t('chat.title') }}" data-key="{{ column.key }}">
+  <p class="chat-way"><a class="button secondary" id="to-chat" href="{{ column.from_page(return_to | default(here)) }}">{{ t("chat.to_chat") }}</a></p>
+  <div class="chat-body"><div class="chat-load" id="chat-load" hx-get="{{ column.part }}" hx-trigger="intersect once" hx-swap="outerHTML">
+    <p data-without-script><a class="button secondary" id="to-chat-page" href="{{ column.from_page(return_to | default(here)) }}">{{ t("chat.to_chat") }}</a></p>
+  </div></div>
+</aside>

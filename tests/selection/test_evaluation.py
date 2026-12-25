@@ -83,8 +83,8 @@ def test_the_sentences_of_the_chat(
     """A model that understands all but one of them."""
     dull = SENTENCES[8].en
     texts = {text: one for one in SENTENCES for text in (one.de, one.en)}
-    assert len(SENTENCES) == 12
-    assert len(texts) == 24
+    assert len(SENTENCES) == 13
+    assert len(texts) == 26
     judge = Oracle(CASES["school"], CASES["school"].wishes[0])
 
     def reply(body: dict[str, Any]) -> Reply:
@@ -96,18 +96,22 @@ def test_the_sentences_of_the_chat(
         messages = body["messages"]
         sent = [one["content"] or "" for one in messages if one["role"] == "user"]
         said = next(text for text in texts if any(text in one for one in sent))
+        if messages[-1]["role"] == "tool" and "Sets, each" in str(messages[-1]["content"]):
+            return called(_TOOLS["set_change"][0], **_TOOLS["set_change"][1])
         if messages[-1]["role"] == "tool" or said == dull:
             return Reply("Gut.")
         name, arguments = _TOOLS[texts[said].card]
+        if name == "suggest_set_change":
+            name, arguments = "list_sets", {}  # its number comes first
         return called(name, **arguments)
 
     llm.reply = reply
     given = ["--base-url", llm.url, "--model", llm.model, "--runs", "1", "--chat"]
     assert script.main(given) == 1
     rows = capsys.readouterr().out.splitlines()
-    assert len(rows) == 1 + 24 + 1
-    assert [row for row in rows if "not understood" in row] == [rows[1 + 12 + 8]]
-    assert rows[-1] == "23 of 24 understood"
+    assert len(rows) == 1 + 26 + 1
+    assert [row for row in rows if "not understood" in row] == [rows[1 + 13 + 8]]
+    assert rows[-1] == "25 of 26 understood"
     dull = ""
     assert script.main(given) == 0
 
@@ -122,7 +126,10 @@ _NO_SETTINGS: Final = dict.fromkeys(
 _TOOLS: Final[dict[str, tuple[str, dict[str, Any]]]] = {
     "source": (
         "suggest_source",
-        {"kind": "website", "address": "a.example", "terms": None, "wish": "alles"},
+        {
+            **{"kind": "website", "address": "a.example", "extent": "whole"},
+            **{"terms": None, "wish": "alles"},
+        },
     ),
     "set": ("draft_set", {"name": "Neu", "fields": [_FIELD]}),
     "selection": ("suggest_selection", {"wish": "alle Unterrichtsmaterialien", "among": "all"}),
@@ -131,5 +138,9 @@ _TOOLS: Final[dict[str, tuple[str, dict[str, Any]]]] = {
         {"set": None, "extension": None, "with_ai": True, "cap": 2},
     ),
     "settings": ("suggest_settings", _NO_SETTINGS | {"pages_per_minute": 20}),
+    "set_change": (
+        "suggest_set_change",
+        {"set": 1, "name": None, "add": [_FIELD], "change": None, "remove": None},
+    ),
     "reading": ("suggest_reading", {"what": "new", "file": None}),
 }

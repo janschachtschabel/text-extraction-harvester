@@ -3,22 +3,26 @@
 {% set proposal = card.view %}
 {% set base = "/proposals/" ~ proposal.id %}
 {% macro live(action) %}{% if card.in_chat %} hx-post="{{ base }}/{{ action }}"{% endif %}{% endmacro %}
-{% macro hand() %}<a class="proposal-hand" id="proposal-{{ proposal.id }}-hand" href="{{ card.by_hand }}">{{ t("proposal_hand." ~ proposal.kind) }}</a>{% endmacro %}
-{% macro back() %}{% if card.next %}<input type="hidden" name="next" value="{{ card.next }}">{% endif %}{% endmacro %}
+{% macro hand() %}<a class="proposal-hand" id="{{ card.id }}-hand" href="{{ card.by_hand }}">{{ t("proposal_hand." ~ proposal.kind) }}</a>{% endmacro %}
+{% macro back() %}{% if card.next %}<input type="hidden" name="next" value="{{ card.next }}">{% endif %}{% if card.shown %}<input type="hidden" name="shown" value="{{ card.shown }}">{% endif %}{% endmacro %}
+{# What it would stop can end by itself. #}
+{% if proposal.kind == "stop" and card.is_open and card.in_chat %}<div hidden data-poll hx-get="{{ card.part }}" hx-trigger="every 5s, jobs-changed from:body"></div>{% endif %}
 {% if card.selection %}
 {% include "_proposal_selection.html" %}
 {% elif card.change %}
 {% include "_proposal_change.html" %}
 {% else %}
 <div class="proposal-over">
-  <h2 class="proposal-heading" id="proposal-{{ proposal.id }}-title">{{ card.title }}</h2>
+  <h2 class="proposal-heading" id="{{ card.id }}-title">{{ card.title }}{% if proposal.state == "accepted" and not card.file %} <span class="pill pill-good">{{ t("proposal_state.accepted") }}</span>{% endif %}</h2>
   {% if card.text %}<p>{{ card.text }}</p>{% endif %}
-  {% if proposal.state == "accepted" and proposal.link %}<p><a id="proposal-{{ proposal.id }}-result" href="{{ proposal.link }}">{{ t("proposal_result." ~ proposal.kind) }}</a></p>{% endif %}
-  {% if proposal.state == "accepted" and proposal.kind == "reading" and card.source %}<p><a id="proposal-{{ proposal.id }}-texts" href="/sources/{{ card.source.id }}/results">{{ t("source.to_results") }}</a></p>{% endif %}
-  {% if proposal.state in ("open", "expired") %}
+  {% if card.file %}{% include "_proposal_file.html" %}{% endif %}
+  {% if proposal.state == "accepted" and proposal.link and proposal.kind != "file" and (proposal.kind != "reading" or proposal.is_reading or not card.in_chat) %}<p><a id="{{ card.id }}-result" href="{{ proposal.link }}"{% if proposal.kind == "set" %} data-beside{% endif %}>{{ t("proposal_result." ~ proposal.kind) }}</a></p>{% endif %}
+  {% if proposal.state == "accepted" and proposal.kind == "reading" and card.source %}<p><a id="{{ card.id }}-texts" href="/sources/{{ card.source.id }}/results">{{ t("source.to_results") }}</a></p>{% endif %}
+  {% for id, name in card.use_for %}<p><a class="button secondary small" id="{{ card.id }}-use-{{ id }}" href="/sources/{{ id }}/metadata?set={{ proposal.link.rpartition("/")[2] }}"><span class="one-line">{{ t("sets.take_for_one", name=name) }}</span></a></p>{% endfor %}
+  {% if proposal.state in ("open", "expired") and proposal.kind != "stop" %}
   <div class="row">
-    {% if card.can_refresh %}<form method="post" action="{{ base }}/refresh"{{ live("refresh") }}>{{ back() }}<button id="proposal-{{ proposal.id }}-refresh">{{ t("proposal_card.refresh") }}</button></form>{% endif %}
-    <form method="post" action="{{ base }}/decline"{{ live("decline") }}>{{ back() }}<button class="secondary" id="proposal-{{ proposal.id }}-decline">{{ t("proposal_card.decline") }}</button></form>
+    {% if card.can_refresh %}<form method="post" action="{{ base }}/refresh"{{ live("refresh") }}>{{ back() }}<button id="{{ card.id }}-refresh">{{ t("proposal_card.refresh") }}</button></form>{% endif %}
+    <form method="post" action="{{ base }}/decline"{{ live("decline") }}>{{ back() }}<button class="secondary" id="{{ card.id }}-decline">{{ t("proposal_card.decline") }}</button></form>
   </div>
   {% endif %}
 </div>

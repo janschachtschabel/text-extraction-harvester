@@ -121,19 +121,62 @@ def test_a_tick(
     assert "show=news" in page
 
 
-def test_a_row_for_the_way_pages_were_found(
-    app: FastAPI, ben: TestClient, database: Database
-) -> None:
-    """A flat website: its parts are where the pages were found."""
+def test_a_row_for_each_kind_of_page(app: FastAPI, ben: TestClient, database: Database) -> None:
+    """A flat website: its parts are what the website says about its pages."""
     pages = [FoundPage(f"{SITE}p{n}", "wordpress:posts") for n in range(18)]
     pages += [FoundPage(f"{SITE}q{n}", "wordpress:pages") for n in range(3)]
+    for n in (1, 2):
+        file = f"sitemap:portal-sitemap{n}.xml"
+        pages += [FoundPage(f"{SITE}portal-{n}{m}", file) for m in range(5)]
     source_id = add_website(app, database, pages)
     page = ben.get(f"/sources/{source_id}").text
-    assert names(page) == ["school.example", "WordPress: posts", "WordPress: pages"]
+    assert names(page) == ["school.example", "Posts", "Portal", "Pages"]
+    assert 'title="portal-sitemap1.xml, portal-sitemap2.xml">Portal<' in page
+    assert 'title="WordPress: posts">Posts<' in page
     part = decide(ben, source_id, take="school.example/ wordpress:posts")
     assert "Continue with 18 pages" in text_of(part)
     query = urlencode({"node": "school.example/", "origin": "wordpress:pages"})
     assert len(titles(view(ben, source_id, f"?{query}"))) == 3
+    part = decide(ben, source_id, only="school.example/ ~portal")
+    assert "Continue with 10 pages" in text_of(part)
+    assert ticks(part)["Read Posts"] == "false"
+    part = view(ben, source_id, f"?{urlencode({'node': 'school.example/', 'origin': '~portal'})}")
+    assert "10 pages" in text_of(part)
+    assert re.search(r'id="pages-title">Portal<', part)
+
+
+def test_all_and_none(ben: TestClient, school: int) -> None:
+    part = decide(ben, school, tree="take")
+    assert "67 of 67 pages chosen" in text_of(part)
+    assert set(ticks(part).values()) == {"true"}
+    part = decide(ben, school, tree="leave")
+    assert "0 of 67 pages chosen" in text_of(part)
+    assert '<button id="source-start" disabled' in part
+    part = decide(ben, school, only=OLD, loaded=[ARTICLES])
+    assert "5 of 67 pages chosen" in text_of(part)
+    assert ticks(part)["Read old"] == "true"
+    # Made by hand, or the last page has gone: nothing happens.
+    for more in ({"only": "nowhere/"}, {"only": "x"}, {"only": f"{ARTICLES} ~"}, {"tree": "x"}):
+        assert "5 of 67 pages chosen" in text_of(decide(ben, school, **more))
+    path = f"/sources/{school}"
+    answer = ben.post(f"{path}/decide", data={"next": path, "tree": "take"})
+    assert answer.headers["location"] == f"{path}#tree"
+
+
+def test_all_that_somebody_looks_for(ben: TestClient, school: int) -> None:
+    """The buttons say that they are about these alone."""
+    page = view(ben, school, "?find=art")
+    assert "0 of 65 shown pages chosen" in text_of(page)
+    assert "Choose those shown" in text_of(page)
+    part = decide(ben, school, "?find=art", tree="take")
+    assert "65 of 65 shown pages chosen" in text_of(part)
+    assert "Continue with 65 pages" in text_of(part)
+    part = decide(ben, school, "?find=old", tree="leave")
+    assert "0 of 5 shown pages chosen" in text_of(part)
+    assert "Continue with 60 pages" in text_of(part)
+    part = decide(ben, school, "?find=nothing", tree="take")
+    assert "Continue with 60 pages" in text_of(part)
+    assert 'name="tree"' not in part
 
 
 def test_the_branches(ben: TestClient, school: int) -> None:
@@ -222,7 +265,7 @@ def test_the_pages_that_are_gone_are_in_the_head(
     with database.write() as session:
         some = Page.url.in_([article(1).url, article(2).url])
         session.execute(update(Page).where(some).values(gone_at=app.state.now()))
-    assert "Found 65 Chosen 0 Read 0 Gone 2" in text_of(ben.get(path).text)
+    assert "Found 65 Chosen 0 Gone 2" in text_of(ben.get(path).text)
 
 
 def test_a_grey_button_says_what_is_missing(ben: TestClient, school: int) -> None:
@@ -246,7 +289,7 @@ def test_it_refreshes_only_while_something_changes(
     add_discovery(database, clock, source_id, state="running", finished_at=None, found=67)
     page = ben.get(f"/sources/{source_id}").text
     assert "every 5s" in page
-    assert "67 pages found. You can choose already." in text_of(page)
+    assert "Find pages Running 67 pages found." in text_of(page)
     assert 'id="source-search"' not in page
 
 
@@ -257,13 +300,19 @@ def test_how_a_search_ended(
     texts = CATALOGUES[language]
     client = browse(app, language=language, token=ben.cookies["harvester_session"])
 
-    def news(**values: Any) -> str:
+    def news(tab: str = "", **values: Any) -> str:
         source_id = add_website(app, database, name="x")
         add_discovery(database, clock, source_id, **values)
-        return text_of(client.get(f"/sources/{source_id}").text)
+        return text_of(client.get(f"/sources/{source_id}{tab}").text)
 
     page = news(
-        found=67, added=60, stage={"missing": 2}, outside=3, blocked=4, warnings=["limits_lowered"]
+        "/runs",
+        found=67,
+        added=60,
+        stage={"missing": 2},
+        outside=3,
+        blocked=4,
+        warnings=["limits_lowered"],
     )
     for key, count in (("added", 60), ("missing", 2), ("outside", 3), ("blocked", 4)):
         assert texts[f"search.{key}.other"].format(count=count) in page
@@ -272,6 +321,8 @@ def test_how_a_search_ended(
     assert texts["search.more_pages"] in page
     assert texts["search.more_pages_user"] in page
     assert "SITE_MAX_PAGES" not in page
+    assert texts["search_note.links_truncated"] not in page  # this is told with the jobs
+    page = news("/runs", found=67, warnings=["links_truncated"])
     assert texts["search_note.links_truncated"] in page
     page = news(state="failed", error_code="bot_protection")
     assert texts["error.bot_protection.what"] in page
@@ -279,7 +330,7 @@ def test_how_a_search_ended(
     assert texts["error.bot_protection.do"] not in page
     page = news(state="failed", error_code="timeout")
     assert texts["error.timeout.do"] in page
-    page = news(found=3, warnings=["brand_new_warning"])
+    page = news("/runs", found=3, warnings=["brand_new_warning"])
     assert "brand_new" not in page
     assert texts["error.unknown.what"] in page
 
@@ -345,3 +396,28 @@ def test_a_large_source_is_fast(
         seconds[name] = round(time.process_time() - begun, 2)
     print(seconds)
     assert max(seconds.values()) < 2, seconds
+
+
+@pytest.mark.xdist_group("measured")
+def test_a_flat_website_with_many_kinds_is_fast(
+    app: FastAPI, ben: TestClient, database: Database
+) -> None:
+    kinds = ("portal", "portal2", "portal3", "post", "page", "category", "post_tag", "fach")
+    origins = [f"sitemap:{one}-sitemap{n}.xml" for one in kinds for n in (1, 2)]
+    pages = [FoundPage(f"{SITE}s-{n}", origins[n % 16], f"T {n}") for n in range(6247)]
+    base = f"/sources/{add_website(app, database, pages)}"
+    calls: dict[str, Any] = {
+        "page": lambda: ben.get(base),
+        "all": lambda: ben.post(f"{base}/decide", data={"next": base, "tree": "take"}),
+        "only": lambda: ben.post(
+            f"{base}/decide", data={"next": base, "only": "school.example/ ~post"}, headers=HTMX
+        ),
+        "find": lambda: ben.get(base, params={"find": "Posts"}),
+    }
+    seconds = {}
+    for name, call in calls.items():
+        begun = time.process_time()
+        assert call().status_code in (200, 303)
+        seconds[name] = round(time.process_time() - begun, 2)
+    print(seconds)
+    assert max(seconds.values()) < 1, seconds

@@ -150,6 +150,7 @@ class Stage:
             *(state.discoveries, state.records, state.metadata, state.updates),
             *(state.statistics, state.dispatcher, state.llm_estimates, self.clock),
             workers=state.workers,
+            jobs=state.jobs,
             sleep=self._sleep,
         )
         state.proposals.on_decided = self.chats.note

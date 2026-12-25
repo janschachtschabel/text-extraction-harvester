@@ -1,0 +1,14 @@
+{#- Why a set cannot be deleted yet: the sources that use it. -#}
+{% extends "frame.html" %}
+{% set headline = t("sets.in_use_title", name=name) %}
+{% block title %}{{ headline }}{% endblock %}
+{% block heading %}{{ headline }}{% endblock %}
+{% block content %}
+<section class="card">
+  <p>{{ t("sets.in_use_text") }}</p>
+  <ul class="plain-list">
+    {% for id, source in sources %}<li><a href="/sources/{{ id }}/metadata">{{ source }}</a></li>{% endfor %}
+  </ul>
+  <p class="card-action"><a class="button secondary" href="{{ return_to }}">{{ t("confirm.no") }}</a></p>
+</section>
+{% endblock %}

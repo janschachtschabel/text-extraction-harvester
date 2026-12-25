@@ -1,6 +1,6 @@
 """What all pages of a source have in common: the head with its state, numbers and buttons."""
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, Literal
 
@@ -8,16 +8,22 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from harvester.accounts.service import UserView
+from harvester.jobs.views import Job
+from harvester.proposals.kinds import Selection
+from harvester.proposals.service import ProposalService, ProposalView
 from harvester.queue.store import RunView, WaitReason
 from harvester.records.service import RecordService
 from harvester.sources.discovery import DiscoveryService, DiscoveryView
 from harvester.sources.reading import least_minutes
 from harvester.sources.service import SourceCard, SourceService, SourceView
+from harvester.ui.chat_column import open_chat
 from harvester.ui.forms import Problem
 from harvester.ui.i18n import CATALOGUES
+from harvester.ui.job_rows import JobTable, job_table, jobs_service
+from harvester.ui.proposal_tree import taken_of
 from harvester.ui.routes_workers import queue_of, workers_of
 from harvester.ui.session import language_of, see_other, visitor
-from harvester.ui.templating import has_chat, render
+from harvester.ui.templating import render
 from harvester.ui.update_report import report_of
 from harvester.updates.service import OPEN, UpdateService
 from harvester.workers.service import WorkerView
@@ -34,10 +40,13 @@ type Stage = Literal[
     "ready",  # ticked pages wait to be read for the first time
     "read",
 ]
-type Tab = Literal["pages", "chat", "metadata", "results", "runs", "statistics", "settings"]
+type Tab = Literal["pages", "metadata", "results", "runs", "statistics", "settings"]
 TABS: Final[tuple[Tab, ...]] = (
-    *("pages", "chat", "metadata", "results", "runs", "statistics", "settings"),
+    *("pages", "metadata", "results"),
+    *("runs", "statistics", "settings"),
 )
+CHOOSE_PAGES: Final = "choose"  # `?note=`: the set is saved, and no page is chosen yet
+_MOST_WAITING: Final = 3  # sources on their way that are offered the set
 OPEN_DISCOVERY: Final = ("waiting", "running")
 
 
@@ -80,6 +89,21 @@ def may_change(source: SourceView, user: UserView) -> bool:
     """Whether the user may change or remove the source, or give it another list. Everybody may
     search, choose and read."""
     return user.role == "admin" or not source.contract
+
+
+def sources_for_set(request: Request, user: UserView, set_id: int) -> list[tuple[int, str]]:
+    """The sources that are being set up and can take the set at once, the last ones first."""
+    found = [
+        one
+        for one in sources_of(request).list_sources()
+        if one.last_run is None
+        and one.selected
+        and one.source.removing_at is None
+        and one.source.metadata_set_id != set_id
+        and may_change(one.source, user)
+    ]
+    found.sort(key=lambda one: one.active_at, reverse=True)
+    return [(one.source.id, one.source.name) for one in found[:_MOST_WAITING]]
 
 
 def links_to_stop(request: Request, source: SourceView) -> int:
@@ -152,9 +176,45 @@ def _search_news(view: DiscoveryView | None, source: SourceView) -> SearchNews |
     )
 
 
-def _has_chat(request: Request) -> bool:
-    user = visitor(request)
-    return user is not None and has_chat(request, user)
+def _head_jobs(request: Request, source_id: int, tab: Tab) -> JobTable:
+    """What runs for the source, with its buttons. One tab has them all below the head, and on some
+    the judgement has a place of its own."""
+    found: Sequence[Job] = ()
+    if tab != "runs":
+        found = jobs_service(request).list(source_id=source_id, is_open=True).items
+    if tab == "pages":
+        found = [one for one in found if one.kind != "choosing"]
+    path = f"/sources/{source_id}" + ("" if tab == "pages" else f"/{tab}")
+    return job_table(request, found, path, with_source=False, prefix="head")
+
+
+@dataclass(frozen=True)
+class ToConfirm:
+    """A proposal for the selection that waits for a decision, so nothing else is next."""
+
+    path: str  # the page with its tree
+    pages: int | None  # that it would select; None: it is about what to leave out
+    form: str = ""  # the id of the form that confirms it, on the page that has it
+
+
+def to_confirm(view: ProposalView, form: str = "") -> ToConfirm:
+    payload = view.payload
+    pages = None
+    if isinstance(payload, Selection) and payload.among != "selected":
+        pages = sum(map(taken_of, payload.lines))
+    return ToConfirm(f"/sources/{view.source_id}?proposal={view.id}", pages, form)
+
+
+def _waiting(request: Request, source_id: int) -> ToConfirm | None:
+    """The one that the page with the tree would show, see `suggestion_of`."""
+    user, chat = visitor(request), open_chat(request)
+    if user is None:
+        return None
+    proposals: ProposalService = request.app.state.proposals
+    view = proposals.open_for(source_id, user.id, "selection")
+    if view is None or (view.chat_id is not None and (chat is None or chat.id != view.chat_id)):
+        return None
+    return to_confirm(view)
 
 
 def head_values(request: Request, source_id: int, tab: Tab) -> dict[str, Any]:
@@ -180,7 +240,10 @@ def head_values(request: Request, source_id: int, tab: Tab) -> dict[str, Any]:
         "update": updates[0] if updates and updates[0].state in OPEN else None,
         "last_update": report_of(language_of(request), over) if over else None,
         "tab": tab,
-        "tabs": [one for one in TABS if one != "chat" or _has_chat(request)],
+        "head_jobs": _head_jobs(request, source_id, tab),
+        "tabs": TABS,
+        "is_new": card.last_run is None and not card.read,  # on the way to its first reading
+        "to_confirm": _waiting(request, source_id) if tab != "pages" else None,
     }
 
 
@@ -190,13 +253,24 @@ def source_page(
     """A page of a source around the template ``part``."""
     if values["source"].removing_at is not None:
         return see_other("/sources")
+    if request.method != "GET":
+        tab = "" if values["tab"] == "pages" else f"/{values['tab']}"
+        values = {"return_to": f"/sources/{values['source'].id}{tab}"} | values
+    asks_pages = request.query_params.get("note") == CHOOSE_PAGES and not values["card"].selected
+    values = {"choose_pages": asks_pages} | values
     return render(request, "source.html", part=part, problem=problem, **values)
 
 
 def able_workers(
-    request: Request, *, browser: bool = False, contract: bool = False, search: bool = False
+    request: Request,
+    *,
+    browser: bool = False,
+    contract: bool = False,
+    search: bool = False,
+    chosen: Collection[int] | None = None,
 ) -> tuple[list[WorkerView], WaitReason | None]:
-    """The workers that can read such pages or can search the web, or why there is none."""
+    """The workers that can read such pages or can search the web, or why there is none.
+    ``chosen``: the only ones that a source allows."""
     able = [one for one in workers_of(request).list_workers() if one.enabled]
     missing: WaitReason | None = None if able else "no_worker"
     if contract and able:
@@ -208,6 +282,9 @@ def able_workers(
     if search and able:
         able = [one for one in able if one.version is None or one.features.search]
         missing = None if able else "no_search_worker"
+    if chosen is not None and able:
+        able = [one for one in able if one.id in chosen]
+        missing = None if able else "no_chosen_worker"
     return able, missing
 
 
@@ -232,7 +309,9 @@ def estimate(
     contract: bool,
 ) -> Estimate:
     """The least time for ``pages`` of the selected ones, see `least_minutes`."""
-    able, missing = able_workers(request, browser=browser, contract=contract)
+    able, missing = able_workers(
+        request, browser=browser, contract=contract, chosen=card.source.worker_ids
+    )
     minutes = least_minutes(
         *(pages, card.selected, sources_of(request).tree(card.source.id), able),
         per_minute=per_minute,

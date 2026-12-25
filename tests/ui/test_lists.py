@@ -48,7 +48,11 @@ def paths(app: FastAPI, ben: TestClient, database: Database, clock: Clock) -> li
     lists = app.state.metadata.list_vocabularies()
     subjects = next(one.id for one in lists if one.vocabulary.key == "wlo:taxonid")
     base = f"/sources/{source_id}"
-    return [base, f"{base}/results", "/queue", "/sources", f"/metadata/lists/{subjects}"]
+    return [base, f"{base}/results", "/jobs?view=pages", "/sources", f"/metadata/lists/{subjects}"]
+
+
+def join(path: str) -> str:
+    return "&" if "?" in path else "?"
 
 
 def test_every_list_has_the_same_pager(ben: TestClient, paths: list[str]) -> None:
@@ -61,21 +65,27 @@ def test_every_list_has_the_same_pager(ben: TestClient, paths: list[str]) -> Non
         assert 'id="pager-previous"' not in page, path
         assert re.search(r'id="rows-25"[^>]*aria-current="true"', page), path
         assert re.search(r'id="rows-100"[^>]*href="[^"]*rows=100', page), path
-        assert rows(ben.get(f"{path}?page=3").text) == (19 if "lists" in path else 10), path
-        assert rows(ben.get(f"{path}?page=99").text) == (19 if "lists" in path else 10), path
+        last = 19 if "lists" in path else 10
+        assert rows(ben.get(f"{path}{join(path)}page=3").text) == last, path
+        assert rows(ben.get(f"{path}{join(path)}page=99").text) == (
+            19 if "lists" in path else 10
+        ), path
 
 
 def test_the_rows_per_page_are_remembered_everywhere(ben: TestClient, paths: list[str]) -> None:
     for path in paths:
         ben.cookies.delete("list_rows")
         # The first row of page 3 stays in sight, and the address says no more than the page.
-        answer = ben.get(f"{path}?page=3&rows=50")
-        assert (answer.status_code, answer.headers["location"]) == (303, f"{path}?page=2"), path
+        answer = ben.get(f"{path}{join(path)}page=3&rows=50")
+        assert (answer.status_code, answer.headers["location"]) == (
+            303,
+            f"{path}{join(path)}page=2",
+        ), path
         assert "Max-Age=31536000" in answer.headers["set-cookie"]
         for other in paths:
             assert rows(ben.get(other).text) == 50
     for nonsense in ("0", "7", "x", "100000"):
-        assert rows(ben.get(f"{paths[2]}?rows={nonsense}").text) == 50
+        assert rows(ben.get(f"{paths[2]}{join(paths[2])}rows={nonsense}").text) == 50
     ben.cookies.set("list_rows", "9999", domain="testserver.local")
     ben.cookies.delete("list_rows", domain="testserver.local")
     assert rows(ben.get(paths[2]).text) == 25
@@ -87,9 +97,9 @@ def test_the_pager_keeps_the_filter(ben: TestClient, paths: list[str]) -> None:
     assert form
     assert 'name="show" value="open"' in form[0]
     assert 'name="text" value="Article"' in form[0]
-    page = ben.get(f"{paths[2]}?state=queued&page=2").text
-    assert 'href="/queue?state=queued&amp;page=3#pages"' in page
-    assert 'href="/queue?state=queued&amp;page=2&amp;rows=50#pages"' in page
+    page = ben.get(f"{paths[2]}{join(paths[2])}state=queued&page=2").text
+    assert 'href="/jobs?view=pages&amp;state=queued&amp;page=3#pages"' in page
+    assert 'href="/jobs?view=pages&amp;state=queued&amp;page=2&amp;rows=50#pages"' in page
 
 
 def test_the_live_list_of_pages_takes_the_rows(ben: TestClient, paths: list[str]) -> None:
@@ -110,10 +120,10 @@ def test_filters_that_are_folded_say_how_many_are_set(ben: TestClient, paths: li
     for path, query, count in (
         (paths[0], "show=open&text=a", 2),
         (paths[1], "status=new", 1),
-        (paths[2], "state=queued&text=a&run=1", 3),
+        (paths[2], "state=queued&text=a&run=1", 2),
         (paths[3], "text=Source&state=needs", 2),
     ):
-        assert f"Filter ({count} set)" in text_of(ben.get(f"{path}?{query}").text)
+        assert f"Filter ({count} set)" in text_of(ben.get(f"{path}{join(path)}{query}").text)
         assert " set)" not in text_of(ben.get(path).text)
 
 

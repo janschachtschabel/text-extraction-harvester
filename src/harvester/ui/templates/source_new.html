@@ -3,45 +3,62 @@
 {% from "_steps.html" import steps %}
 {% block title %}{{ t("sources.new") }}{% endblock %}
 {% block heading %}{{ t("sources.new") }}{% endblock %}
-{% block width %}column medium{% endblock %}
+{% macro no_search(id) %}
+<p class="notice notice-warn" id="{{ id }}">{{ t("source_new.no_search") }}
+  {% if user.role == "admin" %}{{ t("source_new.no_search_admin") }} <a href="/workers">{{ t("queue.to_workers") }}</a>{% else %}{{ t("queue.tell_admin") }}{% endif %}</p>
+{% endmacro %}
 {% block content %}
 {{ steps(t, 1) }}
 {{ form_problem(problem) }}
-<section class="card first-step" aria-labelledby="website-title">
-  <h2 id="website-title">{{ t("source_new.website_title") }}</h2>
-  <p>{{ t("source_new.website_text") }}</p>
-  <form method="post" action="/sources">
-    <input type="hidden" name="mark" value="{{ mark }}">
-    {{ field("start_url", t("source_new.address"), problem, value=form["start_url"], hint=t("source_new.address_hint"), required=false) }}
-    {% if same %}
-    <div class="notice notice-warn" id="same-website" role="alert">
-      <p>{{ t("source_new.same") }}</p>
-      <ul>{% for one in same %}<li><a href="/sources/{{ one.id }}">{{ one.name }}</a>, {{ t("queue.created") }} {{ when(one.created_at) }}</li>{% endfor %}</ul>
+<div class="goals">
+<form method="post" action="/sources">
+  <input type="hidden" name="mark" value="{{ mark }}">
+  <fieldset class="goal-choices">
+    <legend>{{ t("source_new.goal") }}</legend>
+    <div class="goal-row">
+      {% for one in goals %}
+      <label class="goal" for="goal-{{ one }}">
+        <input type="radio" id="goal-{{ one }}" name="goal" value="{{ one }}" aria-describedby="goal-{{ one }}-hint"{% if one == goal %} checked{% endif %}>
+        <strong>{{ t("goal." ~ one) }}</strong>
+        <span id="goal-{{ one }}-hint">{{ t("goal_hint." ~ one) }}</span>
+      </label>
+      {% endfor %}
     </div>
-    <button class="secondary" name="again" value="{{ form['start_url'] }}">{{ t("source_new.again") }}</button>
-    {% else %}
-    <button>{{ t("source.search") }}</button>
-    {% endif %}
+  </fieldset>
+  <section class="card goal-website" aria-label="{{ t('source_new.address') }}">
+    {% if search_missing %}<div class="only-topic">{{ no_search("topic-missing") }}</div>{% endif %}
+    <div class="goal-fields{% if search_missing %} not-topic{% endif %}">
+      {# The words follow the choice above (ui.css), and are those of the whole website without it. #}
+      {% macro by_goal(usual, area) %}<span class="not-area">{{ usual }}</span><span class="only-area">{{ area }}</span>{% endmacro %}
+      {{ field("start_url", by_goal(t("source_new.address"), t("source_new.area")), problem, value=form["start_url"], hint=by_goal(t("source_new.address_hint"), t("source_new.area_hint")), required=false) }}
+      {% if not search_missing %}<div class="only-topic">{{ field("topic", t("source_new.topic"), problem, value=form["topic"], hint=t("source_new.topic_hint"), required=false) }}</div>{% endif %}
+      {% if judge.ready or form["need"] %}{{ field("need", t("source_new.need"), problem, value=form["need"], hint=t("source_new.need_hint"), required=false) }}{% endif %}
+    </div>
+    <div{% if search_missing %} class="not-topic"{% endif %}>
+      {% if same %}
+      <div class="notice notice-warn" id="same-website" role="alert">
+        <p>{{ t("source_new.same") }}</p>
+        <ul>{% for one in same %}<li><a href="/sources/{{ one.id }}">{{ one.name }}</a>, {{ t("queue.created") }} {{ when(one.created_at) }}</li>{% endfor %}</ul>
+      </div>
+      <button class="secondary" name="again" value="{{ again }}">{{ t("source_new.again") }}</button>
+      {% else %}
+      <button>{{ t("source.search") }}</button>
+      {% endif %}
+    </div>
+  </section>
+</form>
+<section class="card goal-list" id="with-list" aria-label="{{ t('goal.list') }}">
+  <form method="post" action="/sources/upload" enctype="multipart/form-data">
+    {% include "_list_fields.html" %}
+    <button>{{ t("source_new.list_submit") }}</button>
   </form>
 </section>
-<section class="card" aria-labelledby="list-title">
-  <details id="with-list"{% if problem is not none and problem.field in ("text", "file") %} open{% endif %}>
-    <summary class="with-text"><span><h2 id="list-title">{{ t("source_new.list_title") }}</h2>
-      <span class="summary-text">{{ t("source_new.list_text") }}</span></span></summary>
-    <form method="post" action="/sources/upload" enctype="multipart/form-data">
-      {% include "_list_fields.html" %}
-      <button class="secondary">{{ t("source_new.list_submit") }}</button>
-    </form>
-  </details>
-</section>
+</div>
 <section class="card" aria-labelledby="search-title">
   <details id="with-search"{% if search_sent %} open{% endif %}>
     <summary class="with-text"><span><h2 id="search-title">{{ t("source_new.search_title") }}</h2>
       <span class="summary-text">{{ t("source_new.search_text") }}</span></span></summary>
-    {% if search_missing %}
-    <p class="notice notice-warn" id="search-missing">{{ t("source_new.no_search") }}
-      {% if user.role == "admin" %}{{ t("source_new.no_search_admin") }} <a href="/workers">{{ t("queue.to_workers") }}</a>{% else %}{{ t("queue.tell_admin") }}{% endif %}</p>
-    {% endif %}
+    {% if search_missing %}{{ no_search("search-missing") }}{% endif %}
     {% if search_sent or not search_missing %}
     <form method="post" action="/sources/search">
       <input type="hidden" name="mark" value="{{ mark }}">

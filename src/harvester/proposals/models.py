@@ -21,7 +21,8 @@ class Proposal(Base):
     __tablename__ = "proposals"
     __table_args__ = (
         CheckConstraint(
-            "kind IN ('selection', 'source', 'metadata', 'set', 'settings', 'reading')",
+            "kind IN ('selection', 'source', 'metadata', 'set', 'settings', 'reading', 'stop', "
+            "'set_change', 'file')",
             name="kind",
         ),
         CheckConstraint(

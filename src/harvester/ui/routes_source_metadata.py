@@ -46,6 +46,7 @@ from harvester.ui.llm_words import USUAL_CAP, offer_for, read_cap, set_for_ai
 from harvester.ui.metadata_words import metadata_of, set_name
 from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other, visitor
 from harvester.ui.source_page import (
+    CHOOSE_PAGES,
     head_values,
     may_change,
     metadata_news,
@@ -68,6 +69,9 @@ router = APIRouter()
 
 _TEST_SECONDS: Final = 60  # for a page in the browser of a worker
 _CHECK_SECONDS: Final = 15  # for the selectors alone, when they are saved
+_MOST_NAMED: Final = 4  # fields that stay empty
+# What few pages say of themselves:
+_RARE: Final = ("educational_level", "resource_type", "audience")
 _MOST_GROUPS: Final = 6  # names of groups on the card of a set
 _MOST_SETS: Final = 6  # that are shown at once; of more only the first ones
 _FIRST_SETS: Final = 4
@@ -363,9 +367,29 @@ def _form_values(
         "test_url": test_url,
         "opened": opened,
         "offer": offer,
+        "rarely_stated": _rarely_stated(language, draft),
         "set_for_ai": set_name(language, other.name) if other else "",
         "schedule_cost": _schedule_cost(request, card.source, draft.llm),
     }
+
+
+def _rarely_stated(language: Language, draft: _Draft) -> str:
+    """The names of what mostly stays empty unless a model or a user says it."""
+    given = {*draft.fixed, *draft.rules, *draft.columns.values()}
+    names = [
+        one.label.get(language)
+        for key, one in draft.fields("llm").items()
+        if key not in given
+        and (not one.page_sources or one.page_sources[0] in _RARE)
+        and one.vocabulary
+    ] or [
+        one.label.get(language)
+        for key, one in draft.fields("llm").items()
+        if key not in given and not one.page_sources
+    ]
+    if len(names) > _MOST_NAMED:
+        names = [*names[: _MOST_NAMED - 1], f"{names[_MOST_NAMED - 1]} …"]
+    return ", ".join(names)
 
 
 def _schedule_cost(request: Request, source: SourceView, llm: _Llm) -> ScheduleCost | None:
@@ -414,9 +438,13 @@ def _page(
 @router.get("/sources/{source_id}/metadata")
 def source_metadata(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
     card = sources_of(request).card(source_id)
-    if _is_new(card) and not card.selected and card.source.removing_at is None:
-        return see_other(f"/sources/{source_id}")
-    return _page(request, source_id)
+    draft = None
+    if wanted := request.query_params.get("set"):  # from the page of a set, or from the chat
+        columns = sources_of(request).columns(source_id) if card.source.kind == "list" else []
+        draft = _sent(request, Form(set=wanted), card, columns)
+        if draft is not None and not _is_new(card):  # what fits into this set, too, stays
+            draft = replace(_stored(request, card, columns), chosen=draft.chosen, extension=None)
+    return _page(request, source_id, draft)
 
 
 @router.get("/sources/{source_id}/metadata/cost")
@@ -535,7 +563,9 @@ def _save(request: Request, card: SourceCard, draft: _Draft, by: int, seen: str)
     ):  # removed in this moment
         return _page(request, source.id, problem=incomplete(request))
     if _is_new(card):
-        return see_other(f"/sources/{source.id}/start")
+        # The set may be chosen before the pages, which come next then.
+        way = "/start" if card.selected else f"?note={CHOOSE_PAGES}"
+        return see_other(f"/sources/{source.id}{way}")
     return see_other(f"/sources/{source.id}/metadata?saved=1")
 
 
@@ -573,7 +603,11 @@ def _test(
     except ValidationError:
         return failed("selector.too_long")
     dispatcher: Dispatcher = request.app.state.dispatcher
-    needs = Needs(contract=source.contract, browser=mode == "browser")
+    needs = Needs(
+        contract=source.contract,
+        browser=mode == "browser",
+        workers=source.workers,
+    )
 
     async def read() -> PageResult:
         chosen = dispatcher.pick(needs)

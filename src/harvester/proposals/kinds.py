@@ -1,7 +1,7 @@
 """What each kind of proposal says. This is all that a proposal can change: a value that has no
 place here, such as contract mode, is refused, whoever writes it."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any, Final, Literal, Self
@@ -9,14 +9,27 @@ from typing import Annotated, Any, Final, Literal, Self
 from pydantic import BaseModel, Field, model_validator
 
 from harvester.exports.service import ExportFormat
-from harvester.metadata.definition import SetDefinition, Strict, parse_definition
+from harvester.jobs.kinds import JobKind
+from harvester.metadata import editing
+from harvester.metadata.definition import FieldDef, SetDefinition, Strict, parse_definition
 from harvester.previews.paths import PreviewMode
+from harvester.sources.extent import Extent, draft_for
 from harvester.sources.search import Period, SearchOrder
 from harvester.sources.service import MAX_CAP, MAX_CHOICES, SETTINGS, SourceDraft
 from harvester.updates.schedule import Every, Schedule
-from harvester.workers.client import Format, Mode, Scope
+from harvester.workers.client import MAX_URL_LENGTH, Format, Mode, Scope
 
-type Kind = Literal["selection", "source", "metadata", "set", "settings", "reading"]
+type Kind = Literal[
+    "selection",
+    "source",
+    "metadata",
+    "set",
+    "settings",
+    "reading",
+    "stop",  # or a pause
+    "set_change",
+    "file",
+]
 type Verdict = Literal["take", "leave", "mixed", "unsure"]
 type ReadingKind = Literal["new", "update", "update_all"]
 type LineChoice = Literal["take", "leave", "ask"]
@@ -98,7 +111,8 @@ class Selection(Strict):
 
 
 class Search(Strict):
-    """A `SearchOrder` that reads nothing which nobody has looked at."""
+    """A `SearchOrder`. Its hits are looked through before they are read, unless they are those on a
+    topic in one website."""
 
     terms: tuple[str, ...]
     language: str | None = None
@@ -106,10 +120,13 @@ class Search(Strict):
     allowed: tuple[str, ...] = ()
     blocked: tuple[str, ...] = ()
     most_new: int = 50
-    take: Literal["review"] = "review"
+    take: Literal["review", "all"] = "review"
 
 
 class NewSource(Strict):
+    """``address`` and ``words`` belong to a website: the user can still switch between all of it,
+    an area and the pages on a topic, see ``about``."""
+
     kind: Literal["website", "search"]
     name: str = ""
     start_url: str | None = None
@@ -123,6 +140,8 @@ class NewSource(Strict):
     preview: PreviewMode = "page_or_screenshot"
     search: Search | None = None
     wish: Wish = ""
+    address: str = Field(default="", max_length=MAX_URL_LENGTH)
+    words: tuple[str, ...] = ()
 
     @model_validator(mode="after")
     def _is_one_or_the_other(self) -> Self:
@@ -130,10 +149,41 @@ class NewSource(Strict):
             raise ValueError("a search order needs its terms, and only this one")
         if self.kind == "search" and self.start_url is not None:
             raise ValueError("a search order has no address")
+        if self.search is not None and self.search.take == "all" and not self.address:
+            raise ValueError("the hits of the whole web are looked through")
         return self
 
+    @classmethod
+    def about(cls, extent: Extent, address: str, words: Sequence[str] = (), wish: str = "") -> Self:
+        """So much of the website at this cleaned address; `SourceInputError`."""
+        draft = draft_for(extent, address, ",".join(words))
+        order, search = draft.search, None
+        if order is not None:
+            search = Search(terms=tuple(order.terms), allowed=tuple(order.allowed), take="all")
+        return cls(
+            kind="website" if order is None else "search",
+            start_url=draft.start_url,
+            scope=draft.scope,
+            search=search,
+            wish=wish,
+            address=address,
+            words=tuple(words),
+        )
+
+    @property
+    def website(self) -> str:
+        """The address that it is about; empty: it is a search of the whole web."""
+        return self.address or self.start_url or ""
+
+    @property
+    def extent(self) -> Extent | None:
+        """None: it is a search of the whole web."""
+        if self.kind == "search":
+            return "topic" if self.address else None
+        return "area" if self.scope == "path" else "whole"
+
     def draft(self) -> SourceDraft:
-        values = self.model_dump(exclude={"wish", "search"})
+        values = self.model_dump(exclude={"wish", "search", "address", "words"})
         order = None if self.search is None else SearchOrder(**self.search.model_dump())
         return SourceDraft(**values, search=order)
 
@@ -199,7 +249,67 @@ class Reading(Strict):
     file: ExportFormat | None = None  # that the user wants to have at the end
 
 
-type Payload = Selection | NewSource | MetadataChange | NewSet | SettingsChange | Reading
+class NamedJob(Strict):
+    kind: JobKind
+    id: RowId
+    name: str = ""  # of its source, as it was shown
+
+
+class Stop(Strict):
+    jobs: tuple[NamedJob, ...] = Field(min_length=1, max_length=50)
+    pauses: bool = False  # else they end for good
+
+
+class FieldChange(Strict):
+    key: str  # of the field as it is now, or of the new one
+    place: str = editing.BASE  # the type of content that it belongs to; else it is for all
+    before: FieldDef | None = None  # None: it is new. Set when it is stored
+    field: FieldDef | None = None  # None: it is removed
+
+
+class SetChange(Strict):
+    set_id: RowId
+    changes: tuple[FieldChange, ...] = Field(max_length=100)
+    name: str | None = None  # another one; that of the copy, if there is one
+    # Set when it is stored, as are the next ones: a template stays as it is.
+    is_copy: bool = False
+    old_name: str = ""
+    edits: int = 0  # of the set, so that nothing gets lost that somebody else has saved
+
+    @model_validator(mode="after")
+    def _says_something(self) -> Self:
+        if not self.changes and self.name is None:
+            raise ValueError("nothing would change")
+        return self
+
+    def of(self, definition: SetDefinition) -> SetDefinition:
+        """The set with the changes. `PlaceGoneError` if it does not have such a field."""
+        for one in self.changes:
+            place = (one.place, one.key)
+            if one.field is None:
+                definition = editing.remove_field(definition, place)
+            elif one.before is None:
+                definition = editing.add_field(definition, place[:1], one.field)
+            else:
+                definition = editing.replace_field(definition, place, one.field)
+        return definition
+
+
+class FileOrder(Strict):
+    format: ExportFormat
+
+
+type Payload = (
+    Selection
+    | NewSource
+    | MetadataChange
+    | NewSet
+    | SettingsChange
+    | Reading
+    | Stop
+    | SetChange
+    | FileOrder
+)
 
 _MODELS: Final[Mapping[Kind, type[Payload]]] = {
     "selection": Selection,
@@ -208,6 +318,9 @@ _MODELS: Final[Mapping[Kind, type[Payload]]] = {
     "set": NewSet,
     "settings": SettingsChange,
     "reading": Reading,
+    "stop": Stop,
+    "set_change": SetChange,
+    "file": FileOrder,
 }
 
 

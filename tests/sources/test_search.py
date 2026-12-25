@@ -1,5 +1,6 @@
 """Search orders: what they ask for, which hits they take, and a search against fake workers."""
 
+import asyncio
 import json
 from collections.abc import Sequence
 from dataclasses import replace
@@ -13,6 +14,7 @@ from sqlalchemy import select, update
 from fakes.worker import Answer, failed
 from harvester.db import Database
 from harvester.secrets import SecretBox
+from harvester.sources.discovery import DiscoveryView
 from harvester.sources.errors import SourceBusyError, SourceInputError
 from harvester.sources.hits import Hits
 from harvester.sources.models import Page, Source
@@ -341,6 +343,59 @@ def test_a_thousand_domains(tools: Tools) -> None:
     run(test)
 
 
+def searched(
+    tools: Tools, source_id: int, hits: dict[str, list[Any]], errors: dict[str, Any] | None = None
+) -> tuple[DiscoveryView, list[tuple[str, int]]]:
+    """How the search ends, and what the worker was asked for: each question with its page."""
+
+    async def test() -> tuple[DiscoveryView, list[tuple[str, int]]]:
+        with tools.fake() as fake:
+            tools.register(fake)
+            fake.hits, fake.search_errors = hits, errors or {}
+            async with tools.running():
+                view = await tools.discover(source_id)
+            return view, [(one["query"], one["page"]) for one in fake.searches]
+
+    return asyncio.run(test())
+
+
+def test_of_one_to_three_websites_only_these_are_asked_for(tools: Tools) -> None:
+    source_id = order_for(tools, "optics", "lenses", allowed=("a.example", "b.example"))
+    hits = {
+        "optics site:a.example": [*some(12), "https://elsewhere.example/1"],
+        "optics site:b.example": some(1, "www.b.example"),
+        "lenses site:a.example": some(1),
+    }
+    view, asked = searched(tools, source_id, hits)
+
+    assert asked[:4] == [
+        ("optics site:a.example", 1),
+        ("optics site:b.example", 1),
+        ("lenses site:a.example", 1),
+        ("lenses site:b.example", 1),
+    ]
+    assert asked[4:6] == [("optics site:a.example", 2), ("optics site:b.example", 2)]
+    assert (view.state, view.added, view.outside) == ("finished", 13, 1)
+    assert {one.origin for one in pages_of(tools, source_id).values()} == {"search:optics"}
+
+
+def test_one_of_two_websites_fails(tools: Tools) -> None:
+    source_id = order_for(tools, "optics", allowed=("a.example", "b.example"))
+    hits = {"optics site:b.example": some(2, "b.example")}
+    view, _ = searched(tools, source_id, hits, {"optics site:a.example": DOWN})
+    assert (view.state, view.added, view.warnings) == ("finished", 2, ["term_failed"])
+
+
+def test_of_many_domains_the_whole_web_is_asked(tools: Tools) -> None:
+    source_id = order_for(tools, "optics", allowed=[f"{one}.example" for one in "abcd"])
+    assert searched(tools, source_id, {})[1] == [("optics", 1)]
+
+
+def test_a_search_in_one_website_is_called_like_it(tools: Tools) -> None:
+    source_id = order_for(tools, "optics", "lenses", allowed=("xn--mnchen-3ya.example",))
+    assert tools.sources.get(source_id).name == "optics · münchen.example"
+
+
 def test_what_a_user_has_left_out_does_not_come_back(tools: Tools) -> None:
     async def test() -> None:
         with tools.fake() as fake:
@@ -489,6 +544,20 @@ def test_it_waits_for_a_worker_that_can_search(tools: Tools) -> None:
             assert tools.latest(source_id).added == 1
             assert not fake.searches
             assert {body["max_results"] for body in other.searches} == {5}
+
+    run(test)
+
+
+def test_only_the_chosen_workers_search(tools: Tools) -> None:
+    async def test() -> None:
+        with tools.fake() as first, tools.fake() as second:
+            tools.register(first, "One")
+            chosen = tools.register(second, "Two")
+            source_id = order_for(tools, "one", "two")
+            tools.sources.set_workers(source_id, [chosen])
+            async with tools.running():
+                await tools.discover(source_id)
+            assert (len(first.searches), len(second.searches)) == (0, 2)
 
     run(test)
 

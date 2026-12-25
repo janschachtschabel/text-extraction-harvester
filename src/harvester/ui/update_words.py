@@ -56,7 +56,7 @@ def update_card(request: Request, source: SourceView, view: UpdateView) -> Updat
     run = None
     if view.run_id is not None:
         run = next(iter(queue_of(request).runs(run_id=view.run_id)), None)
-    link = "" if run is None or run.is_cleaned_up else f"/queue?run={run.id}#pages"
+    link = "" if run is None or run.is_cleaned_up else f"/jobs?run={run.id}"
     steps.append(
         Step("read", _read(language, view, run), link, run is None and view.state == "done")
     )

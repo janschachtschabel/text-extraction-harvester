@@ -4,12 +4,13 @@
 {% set headline = t("worker_form.edit_title", name=profile.name) if profile else t("llm.add") %}
 {% set wrong = problem.field if problem else none %}
 {% set works = result is not none and not result.problem %}
+{% set user_title = true %}
 {% block title %}{{ headline }}{% endblock %}
 {% block heading %}{{ headline }}{% endblock %}
-{% block width %}column medium{% endblock %}
 {% block content %}
 {% if not profile %}<p class="lead">{{ t("llm_form.intro") }}</p>{% endif %}
 {{ form_problem(problem) }}
+<div class="form-grid">
 {% if result is not none %}
 <section class="card check-result" id="result" role="status">
   {% if works %}
@@ -29,10 +30,12 @@
   <form id="llm" method="post" action="/llm{{ '/' ~ profile.id if profile }}">
     <input type="hidden" name="kept" value="{{ kept }}">
     <input type="hidden" name="priced" value="{{ priced }}">
+    <div class="form-columns">
     {{ field("name", t("field.name"), problem, value=form["name"], hint=t("llm_form.name_hint"), required=false) }}
     {{ field("key", t("worker_form.key"), problem, type="password", autocomplete="new-password", hint=t("worker_form.key_kept") if key_kept else t("worker_form.key_stored") if profile and profile.has_key else t("llm_form.key_hint"), required=false) }}
     {{ field("base_url", t("worker_form.url"), problem, value=form["base_url"], hint=t("llm_form.url_hint"), required=false) }}
     {{ field("model", t("llm.model"), problem, value=form["model"], hint=t("llm_form.model_hint"), required=false) }}
+    </div>
     <details class="more" id="prices"{% if form["price_input"] == "" or wrong in ("price_input", "price_cached", "price_output") %} open{% endif %}>
       <summary>{{ t("llm.prices") }}</summary>
       <p class="hint">{{ t("llm_form.prices_hint") }}</p>
@@ -44,12 +47,14 @@
     </details>
     <details class="more" id="more"{% if wrong in ("calls_at_once", "requests_per_minute", "text_tokens") %} open{% endif %}>
       <summary>{{ t("worker_form.more") }}</summary>
+      <div class="form-columns">
       {% set options = [] %}
       {% for effort in efforts %}{% set _ = options.append((effort, t("llm_effort." ~ effort))) %}{% endfor %}
       {{ select("reasoning_effort", t("llm_form.effort"), options, form["reasoning_effort"], problem, hint=t("llm_form.effort_hint"), empty=t("llm_form.effort_default")) }}
       {{ field("text_tokens", t("llm_form.text_tokens"), problem, value=form["text_tokens"], hint=t("llm_form.text_tokens_hint", min=num(min_tokens), max=num(max_tokens)), required=false) }}
       {{ field("calls_at_once", t("llm_form.calls"), problem, value=form["calls_at_once"], hint=t("llm_form.calls_hint", max=max_calls), required=false) }}
       {{ field("requests_per_minute", t("worker_form.rate"), problem, value=form["requests_per_minute"], hint=t("llm_form.requests_hint"), required=false) }}
+      </div>
     </details>
     <p class="muted">{{ t("llm_form.privacy") }}</p>
     {# The first button is what the Enter key does. #}
@@ -65,4 +70,5 @@
     </div>
   </form>
 </section>
+</div>
 {% endblock %}

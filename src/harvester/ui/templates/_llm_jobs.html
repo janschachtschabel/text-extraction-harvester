@@ -1,4 +1,5 @@
-{#- What the language model does for a source, with time and cost: a live part. -#}
+{#- What the language model does for a source, with time and cost: a live part. Its
+    buttons are in the row of the job; only a higher limit is given here. -#}
 {% from "_llm_offer.html" import llm_help %}
 {% set base = "/sources/" ~ source.id %}
 {% macro job_card(one) %}
@@ -9,8 +10,8 @@
     <h3 id="{{ name }}-title">{{ t("llm_job.title") }}</h3>
     <p class="state"><span class="pill {{ {'active': 'pill-good', 'done': 'pill-good', 'paused': 'pill-warn'}[job.state] | default('') }}">{{ t("llm_job_state." ~ job.state) }}</span> {{ when(job.finished_at or job.created_at) }}</p>
   </div>
-  {% if job.state != "done" %}<progress aria-labelledby="{{ name }}-title" max="{{ job.records or 1 }}" value="{{ one.settled }}"></progress>{% endif %}
-  <p class="progress-text"><strong>{{ t("queue.progress", done=num(one.settled), total=num(job.records)) }}</strong></p>
+  {% if job.state != "done" %}<progress aria-labelledby="{{ name }}-title" max="{{ one.total or 1 }}" value="{{ one.settled }}"></progress>{% endif %}
+  <p class="progress-text"><strong>{{ t("queue.progress", done=num(one.settled), total=num(one.total)) }}</strong></p>
   {% if job.state == "paused" %}
   <div class="notice notice-warn"><p>{{ one.reason }}{% if one.for_admins %} {{ llm_help(t, user, name ~ "-help") }}{% endif %}{% if one.asks_cap and not may_raise %} {{ t("queue.tell_admin") }}{% endif %}</p></div>
   {% endif %}
@@ -31,30 +32,21 @@
       {% if job.profile_name %}<div><dt>{{ t("llm_choice.profile") }}</dt><dd>{{ job.profile_name }}</dd></div>{% endif %}
     </dl>
   </details>
-  {% if job.state in ("active", "paused") and job.reason != "filling" %}
-  <div class="row card-action">
-    {% if job.state == "active" %}
-    <form method="post" action="{{ base }}/ai/{{ job.id }}/pause"><button class="secondary small" id="{{ name }}-pause">{{ t("queue.pause") }}</button></form>
-    {% elif not one.asks_cap %}
-    <form method="post" action="{{ base }}/ai/{{ job.id }}/resume"><button id="{{ name }}-resume">{{ t("queue.resume") }}</button></form>
-    {% elif may_raise %}
-    <form class="row raise" method="post" action="{{ base }}/ai/{{ job.id }}/resume">
-      <input type="hidden" name="seen" value="{{ job.cap_mark }}">
-      <label for="{{ name }}-cap">{{ t("llm_job.new_cap") }}</label>
-      <input id="{{ name }}-cap" name="cap" type="text" inputmode="decimal" class="amount" value="{{ one.next_cap }}" autocomplete="off" required>
-      <button id="{{ name }}-resume">{{ t("queue.resume") }}</button>
-    </form>
-    {% endif %}
-    <form class="remove" method="post" action="{{ base }}/ai/{{ job.id }}/stop" data-confirm-title="{{ t('llm_job.stop_title') }}" data-confirm-text="{{ t('llm_job.stop_text') }}" data-confirm-yes="{{ t('llm_job.stop') }}">
-      <input type="hidden" name="sure" value="">
-      <button class="link" id="{{ name }}-stop">{{ t("llm_job.stop") }}</button>
-    </form>
-  </div>
+  {% if one.asks_cap and may_raise %}
+  <form class="row raise card-action" method="post" action="{{ base }}/ai/{{ job.id }}/resume">
+    <input type="hidden" name="seen" value="{{ job.cap_mark }}">
+    <label for="{{ name }}-cap">{{ t("llm_job.new_cap") }}</label>
+    <input id="{{ name }}-cap" name="cap" type="text" inputmode="decimal" class="amount" value="{{ one.next_cap }}" autocomplete="off" required>
+    <button id="{{ name }}-resume">{{ t("queue.resume") }}</button>
+  </form>
   {% endif %}
 </article>
 {% endmacro %}
 {% if jobs_live %}
-<div hidden data-poll hx-get="{{ base }}/ai" hx-target="#live-ai" hx-trigger="every 5s, refresh"></div>
+<div hidden data-poll hx-get="{{ base }}/ai" hx-target="#live-ai" hx-trigger="every 5s, refresh, jobs-changed from:body"></div>
+{% else %}
+{# Nothing goes on by itself, but what is paused can be stopped, also in the chat. #}
+<div hidden hx-get="{{ base }}/ai" hx-target="#live-ai" hx-trigger="jobs-changed from:body"></div>
 {% endif %}
 {% for one in jobs %}
 {{ job_card(one) }}

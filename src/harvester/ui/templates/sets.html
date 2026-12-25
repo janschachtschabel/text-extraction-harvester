@@ -1,4 +1,4 @@
-{#- The metadata sets: the templates and what each is good for, then the own ones. -#}
+{#- All metadata sets in one table: the own ones, then the templates. -#}
 {% extends "frame.html" %}
 {% from "_metadata_tabs.html" import metadata_tabs %}
 {% from "fields.html" import form_problem %}
@@ -6,74 +6,76 @@
 {% from "_pager.html" import pager_bar %}
 {% block title %}{{ t("nav.metadata") }}{% endblock %}
 {% block heading %}{{ t("nav.metadata") }}{% endblock %}
-{% macro holds(card) %}
-<p class="muted holds"><span>{{ tn("sets.fields", card.fields) }}</span>{% if card.switched_off %} · <span>{{ t("sets.switched_off", count=card.switched_off) }}</span>{% endif %}{% if card.extensions %} · <span>{{ tn("sets.extensions", card.extensions) }}</span>{% endif %}{% if card.used_by %}<br>{{ t("sets.used_by", names=card.used_by) }}{% endif %}</p>
-{% endmacro %}
-{% macro title(card) %}
-<h3 id="set-{{ card.id }}-title"><a href="/metadata/sets/{{ card.id }}">{{ card.name }}</a></h3>
-{% if card.is_default %}<p><span class="pill pill-good">{{ t("sets.default") }}</span></p>{% elif card.hidden %}<p><span class="pill">{{ t("sets.hidden") }}</span></p>{% endif %}
-{% endmacro %}
-{#- What only admins decide: what new sources get, and which templates are offered. -#}
-{% macro admin_buttons(card) %}
-{% if user.role == "admin" and not card.is_default %}
-{% if not card.hidden %}
-<form method="post" action="/metadata/sets/{{ card.id }}/default"><button class="secondary small" id="set-{{ card.id }}-default">{{ t("sets.make_default") }}<span class="visually-hidden">: {{ card.name }}</span></button></form>
-{% endif %}
-{% if card.builtin %}
-<form method="post" action="/metadata/sets/{{ card.id }}/hidden">
-  <input type="hidden" name="hidden" value="{{ 'no' if card.hidden else 'yes' }}">
-  <button class="secondary small" id="set-{{ card.id }}-hidden">{{ t("sets.show") if card.hidden else t("sets.hide") }}<span class="visually-hidden">: {{ card.name }}</span></button>
-</form>
-{% endif %}
-{% endif %}
-{% endmacro %}
+{% block actions %}
+<p class="page-actions"><a class="button" id="new-set" href="/metadata/new">{{ t("sets.new") }}</a></p>
+{% endblock %}
 {% block content %}
 <p class="lead">{{ t("sets.intro") }}</p>
 {{ metadata_tabs(t, "sets") }}
 {% if note %}<p class="notice notice-good" role="status">{{ t("sets.note." ~ note) }}</p>{% endif %}
 {{ form_problem(problem) }}
-{% macro own_sets() %}
-{% for card in own.items %}
-<article class="card source-card set-card" id="set-{{ card.id }}" aria-labelledby="set-{{ card.id }}-title">
-  <div>
-    {{ title(card) }}
-    {% if card.description %}<p>{{ card.description }}</p>{% endif %}
-    {{ holds(card) }}
-  </div>
-  <div class="row">
-    <form method="post" action="/metadata/sets/{{ card.id }}/copy"><button class="secondary small">{{ t("sets.copy") }}<span class="visually-hidden"> {{ card.name }}</span></button></form>
-    {{ admin_buttons(card) }}
-  </div>
-</article>
-{% endfor %}
-{% endmacro %}
-{% if own.items %}
-<section class="own-sets" id="own" aria-labelledby="own-title">
-  <h2 id="own-title">{{ t("sets.own") }}</h2>
+<section class="card" id="sets" aria-label="{{ t('metadata.sets') }}">
   {{ pager_bar(t, num, pager, above=true) }}
-  {% if pager.is_shown %}{% call rows_box(t, pager.link(own.page)) %}{{ own_sets() }}{% endcall %}
-  {% else %}{{ own_sets() }}{% endif %}
+  {% call rows_box(t, pager.link(pager.page)) %}
+  <table class="users sets" role="table" aria-label="{{ t('metadata.sets') }}">
+    <thead role="rowgroup"><tr role="row">
+      <th role="columnheader" scope="col">{{ t("field.name") }}</th>
+      <th role="columnheader" scope="col">{{ t("sets.fields_title") }}</th>
+      <th role="columnheader" scope="col">{{ t("lists.used_by") }}</th>
+      <th role="columnheader" scope="col">{{ t("users.actions") }}</th>
+    </tr></thead>
+    <tbody role="rowgroup">
+      {% for card in sets %}
+      {% set id = "set-" ~ card.id %}
+      {% set named %}<span class="visually-hidden"> {{ card.name }}</span>{% endset %}
+      <tr role="row" id="{{ id }}">
+        <th role="rowheader" scope="row">
+          <a id="{{ id }}-link" href="/metadata/sets/{{ card.id }}">{{ card.name }}</a>
+          {% if card.builtin %}<span class="pill">{{ t("sets.template") }}</span>{% endif %}
+          {% if card.is_default %}<span class="pill pill-good">{{ t("sets.default") }}</span>{% elif card.hidden %}<span class="pill">{{ t("sets.hidden") }}</span>{% endif %}
+          {% if card.description %}<span class="aside-line set-text">{{ card.description }}</span>{% endif %}
+        </th>
+        <td role="cell" data-label="{{ t('sets.fields_title') }}"><span>{{ tn("sets.fields", card.fields) }}{% if card.extensions %}<span class="aside-line">{{ tn("sets.extensions", card.extensions) }}</span>{% endif %}</span></td>
+        <td role="cell" data-label="{{ t('lists.used_by') }}"><span>{{ card.used_by or t("sets.unused") }}</span></td>
+        <td role="cell" class="actions">
+          <div class="row">
+            {% if card.builtin %}
+            <form method="post" action="/metadata/sets/{{ card.id }}/edit"><button class="secondary" id="{{ id }}-edit">{{ t("sets.edit") }}{{ named }}</button></form>
+            {% else %}
+            <a class="button secondary" id="{{ id }}-edit" href="/metadata/sets/{{ card.id }}">{{ t("sets.edit") }}{{ named }}</a>
+            {% endif %}
+            <form method="post" action="/metadata/sets/{{ card.id }}/copy"><button class="secondary" id="{{ id }}-copy">{{ t("sets.copy") }}{{ named }}</button></form>
+            {% if not card.builtin and not card.is_locked %}
+            <form method="post" action="/metadata/sets/{{ card.id }}/remove"{% if card.remove_text %} data-confirm-title="{{ t('source.remove_title', name=card.name) }}" data-confirm-text="{{ card.remove_text }}" data-confirm-yes="{{ t('source.remove_yes') }}"{% endif %}>
+              {% if card.remove_text %}<input type="hidden" name="sure" value="">{% endif %}
+              <input type="hidden" name="from" value="list">
+              <input type="hidden" name="default" value="{{ 'yes' if card.is_default }}">
+              <button class="secondary" id="{{ id }}-remove">{{ t("sets.remove") }}{{ named }}</button>
+            </form>
+            {% endif %}
+            {% if user.role == "admin" and not card.is_default %}
+            <details class="user-actions" id="{{ id }}-more">
+              <summary>{{ t("sets.more") }}{{ named }}</summary>
+              <div class="row">
+                {% if not card.hidden %}
+                <form method="post" action="/metadata/sets/{{ card.id }}/default"><button class="secondary" id="{{ id }}-default">{{ t("sets.make_default") }}</button></form>
+                {% endif %}
+                {% if card.builtin %}
+                <form method="post" action="/metadata/sets/{{ card.id }}/hidden">
+                  <input type="hidden" name="hidden" value="{{ 'no' if card.hidden else 'yes' }}">
+                  <button class="secondary" id="{{ id }}-hidden">{{ t("sets.show") if card.hidden else t("sets.hide") }}</button>
+                </form>
+                {% endif %}
+              </div>
+            </details>
+            {% endif %}
+          </div>
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endcall %}
   {{ pager_bar(t, num, pager) }}
 </section>
-{% endif %}
-<h2 class="part">{{ t("sets.templates") }}</h2>
-<p class="muted">{{ t("sets.templates_text") }}</p>
-<div class="tiles">
-  {% for card in templates %}
-  <article class="card" id="set-{{ card.id }}" aria-labelledby="set-{{ card.id }}-title">
-    {{ title(card) }}
-    <p>{{ card.description }}</p>
-    {{ holds(card) }}
-    <div class="row card-action">
-      <form method="post" action="/metadata/sets/{{ card.id }}/copy"><button class="secondary">{{ t("sets.copy_and_change") }}<span class="visually-hidden"> {{ card.name }}</span></button></form>
-      {{ admin_buttons(card) }}
-    </div>
-  </article>
-  {% endfor %}
-</div>
-<h2 class="part">{{ t("sets.other_ways") }}</h2>
-<div class="row">
-  <a class="button secondary" id="new-set" href="/metadata/new">{{ t("sets.new") }}</a>
-  <a class="button secondary" id="import-set" href="/metadata/new#import">{{ t("sets.import") }}</a>
-</div>
 {% endblock %}

@@ -33,7 +33,7 @@ from harvester.ui.llm_words import (
     offer_of,
     read_cap,
 )
-from harvester.ui.metadata_words import ask
+from harvester.ui.routes_results import record_path
 from harvester.ui.routes_sources import runs_page
 from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other, visitor
 from harvester.ui.source_page import (
@@ -72,7 +72,7 @@ def line_live(request: Request, _user: CurrentUser, source_id: RowId) -> Respons
     return render(request, "_llm_line.html", **line_values(request, source))
 
 
-# Steering a job
+# A higher limit. What else can be done with a job is in routes_jobs.py.
 
 
 def _job(request: Request, source_id: int, job_id: int) -> JobView:
@@ -80,12 +80,6 @@ def _job(request: Request, source_id: int, job_id: int) -> JobView:
     if job.source_id != source_id:
         raise JobNotFoundError
     return job
-
-
-@router.post("/sources/{source_id}/ai/{job_id}/pause")
-def pause_job(request: Request, _user: CurrentUser, source_id: RowId, job_id: SecondId) -> Response:
-    jobs_of(request).pause(_job(request, source_id, job_id).id)
-    return _to_jobs(source_id)
 
 
 @router.post("/sources/{source_id}/ai/{job_id}/resume")
@@ -114,26 +108,6 @@ def resume_job(
     except NoProfileError:
         text = translate(language, "llm_pause.no_profile")
         return runs_page(request, source_id, Problem(409, text))
-    return _to_jobs(source_id)
-
-
-@router.post("/sources/{source_id}/ai/{job_id}/stop")
-def stop_job(
-    request: Request, _user: CurrentUser, source_id: RowId, job_id: SecondId, form: SentForm
-) -> Response:
-    job = _job(request, source_id, job_id)
-    if form["sure"] != "yes":
-        language = language_of(request)
-        return ask(
-            request,
-            changed=False,
-            question=translate(language, "llm_job.stop_title"),
-            consequence=translate(language, "llm_job.stop_text"),
-            yes=translate(language, "llm_job.stop"),
-            action=f"/sources/{source_id}/ai/{job_id}/stop",
-            return_to=f"/sources/{source_id}/runs#ai",
-        )
-    jobs_of(request).stop(job.id)
     return _to_jobs(source_id)
 
 
@@ -226,12 +200,12 @@ def ask_again(
     record, source = records_of(request).get(record_id), sources_of(request).get(source_id)
     if record.source_id != source_id:
         raise RecordNotFoundError
-    path, note = f"/sources/{source_id}/results/{record_id}", ""
+    note: str | None = None
     try:
         prospect = figures_of(request).prospect(record_id)
         task = figures_of(request).task(record_id)
         if prospect != "asks":
-            note = f"?note={prospect}"
+            note = prospect
         elif task is None or task.state != "waiting":  # else the second one of two clicks
             cap = source.llm_cap
             if cap is None and not may_change(source, user):
@@ -240,7 +214,8 @@ def ask_again(
     except JobOpenError:
         pass  # another job will come to it
     except LlmOffError:
-        note = "?note=llm_off"
+        note = "llm_off"
     except NoProfileError:
-        note = "?note=no_profile"
-    return see_other(f"{path}{note}#ask")
+        note = "no_profile"
+    kept = request.query_params.get("list", "")
+    return see_other(f"{record_path(source_id, record_id, note=note, list=kept)}#ask")

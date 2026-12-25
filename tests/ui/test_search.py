@@ -56,12 +56,10 @@ def add_searcher(app: FastAPI) -> None:
 # A new one
 
 
-def test_the_three_kinds(app: FastAPI, ben: TestClient) -> None:
+def test_the_form_for_the_whole_web(app: FastAPI, ben: TestClient) -> None:
     add_searcher(app)
     page = german(app, ben).get("/sources/new").text
-    heads = [text_of(one) for one in re.findall(r"<h2.*?</h2>", page)]
-    assert heads[:3] == ["Eine Website", "Eine Liste", "Eine Suche im Netz"]
-    assert text_of(page).count("Gut, wenn du") == 3
+    assert "Eine Suche im Netz" in text_of(page)
     assert 'action="/sources/search"' in page
     assert '<details id="with-search">' in page
     assert re.search(r'id="take-review"[^>]* checked', page)
@@ -89,13 +87,13 @@ def test_a_search_begins_at_once(app: FastAPI, ben: TestClient) -> None:
         allowed=("a.example", "b.example"),
         blocked=("c.example",),
     )
-    assert "The search is running" in text_of(page)
-    assert "Search of the web: climate, weather" in text_of(page)
-    assert "Search of the web: climate, weather" in text_of(ben.get("/sources").text)
+    assert "Find pages Waiting" in text_of(page)
+    assert "Search on a.example, b.example: climate, weather" in text_of(page)
+    assert "Search on a.example, b.example: climate, weather" in text_of(ben.get("/sources").text)
     assert "climate" in text_of(ben.get("/sources/live?text=WEATHER", headers=HTMX).text)
     # A second click is no error, and a search can be stopped and begun again.
     assert ben.post("/sources/1/discover").headers["location"] == "/sources/1"
-    page = go(ben, ben.post("/sources/1/discover/cancel"))
+    page = go(ben, ben.post("/jobs/search/1/stop", data={"next": "/sources/1"}))
     assert "There are no hits yet" in text_of(page)
     assert 'id="source-search"' in page
 
@@ -201,6 +199,8 @@ def test_how_a_search_ended(
     warnings = ["term_failed", "engines_failed", "most_new_reached"]
     add_discovery(database, clock, source_id, found=3, added=3, outside=2, warnings=warnings)
     words = text_of(german(app, ben).get(f"/sources/{source_id}").text)
+    assert "2 Treffer passen" not in words  # here only what somebody has to do something about
+    words = text_of(german(app, ben).get(f"/sources/{source_id}/runs").text)
     assert "2 Treffer passen nicht zu deinen Domains" in words
     assert "Nicht alle Suchmaschinen" in words
     assert "Startseite" not in words

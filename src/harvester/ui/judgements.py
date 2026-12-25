@@ -10,8 +10,10 @@ from starlette.requests import Request
 
 from harvester.accounts.service import Language
 from harvester.proposals.errors import ProposalNotFoundError
+from harvester.proposals.service import ProposalView
 from harvester.selection.service import CAP, JudgementView
 from harvester.sources.service import SourceView
+from harvester.ui.chat_column import open_chat
 from harvester.ui.forms import whole_number
 from harvester.ui.i18n import format_number, translate, translate_count
 from harvester.ui.proposal_cards import (
@@ -20,6 +22,7 @@ from harvester.ui.proposal_cards import (
     card_of,
     judgements_of,
     proposals_of,
+    tree_path,
 )
 from harvester.ui.proposal_words import ask_error_text, done_text
 from harvester.ui.session import language_of, visitor
@@ -77,8 +80,11 @@ def usual_wish(language: Language, source: SourceView) -> str:
     return translate(language, "suggest.usual_wish")
 
 
-def suggestion_of(request: Request, values: Mapping[str, Any]) -> Suggestion | None:
-    """``values``: those of the head. None: the user sees nothing of it."""
+def suggestion_of(
+    request: Request, values: Mapping[str, Any], proposal_id: int | None = None
+) -> Suggestion | None:
+    """``values``: those of the head. ``proposal_id``: one of a chat, whose tree is to stand here.
+    None: the user sees nothing of it."""
     user, source, language = visitor(request), values["source"], language_of(request)
     if user is None or source.removing_at is not None:
         return None
@@ -86,11 +92,19 @@ def suggestion_of(request: Request, values: Mapping[str, Any]) -> Suggestion | N
     judgement = judgements_of(request).latest(source.id)
     is_open = judgement is not None and judgement.finished_at is None
     proposal = proposals_of(request).open_for(source.id, user.id, "selection")
-    # The one of a chat is confirmed there.
-    card = None
-    if proposal is not None and proposal.chat_id is None and not is_open:
+    # The one of a chat has its tree here while this chat is open, or when somebody comes from it.
+    card, chat = None, open_chat(request)
+    asked = _asked(request, source.id, user.id, proposal_id)
+    if (asked is None or asked.state != "open") and proposal is not None:
+        is_beside = chat is not None and chat.id is not None and proposal.chat_id == chat.id
+        asked = proposal if is_beside else asked
+    if asked is not None:
+        card = card_of(request, asked, tree_path(asked))
+    elif proposal is not None and proposal.chat_id is None and not is_open:
         card = card_of(request, proposal)
     decided = _decided(request, language, source.id, user.id)
+    if asked is not None and asked.state == "accepted":  # one line says it, and the tree is next
+        card, decided = None, done_text(language, asked.kind, asked.figures)
     progress = None
     if judgement is not None and is_open:
         progress = progress_of(language, judgement, is_searching=values["searching"])
@@ -114,6 +128,18 @@ def suggestion_of(request: Request, values: Mapping[str, Any]) -> Suggestion | N
         card=card,
         decided=decided,
     )
+
+
+def _asked(
+    request: Request, source_id: int, user_id: int, proposal_id: int | None
+) -> ProposalView | None:
+    if proposal_id is None:
+        return None
+    try:
+        view = proposals_of(request).get(proposal_id, user_id)
+    except ProposalNotFoundError:
+        return None
+    return view if (view.source_id, view.kind) == (source_id, "selection") else None
 
 
 def progress_of(language: Language, one: JudgementView, *, is_searching: bool) -> Progress:

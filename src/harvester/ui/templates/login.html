@@ -1,7 +1,7 @@
 {% extends "frame.html" %}
 {% from "fields.html" import field, form_problem %}
 {% block title %}{{ t("login.title") }}{% endblock %}
-{% block width %}column narrow{% endblock %}
+{% set small = true %}
 {% block heading %}{{ t("setup.expired_title") if setup_expired else t("login.title") }}{% endblock %}
 {% block content %}
 {% if setup_expired %}

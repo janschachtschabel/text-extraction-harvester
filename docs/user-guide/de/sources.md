@@ -22,21 +22,51 @@ unter „Filtern“.
 
 ## Eine Website lesen
 
-### 1. Adresse eingeben
+### 1. Sagen, was du haben möchtest
 
 1. Öffne „Quellen“ und drücke „Neue Quelle“.
-2. Gib die Adresse der Website ein, zum Beispiel `www.example.org`, und drücke „Seiten suchen“.
+2. Wähle unter „Was möchtest du haben?“ eine der vier Antworten.
+3. Gib die Adresse der Website ein, zum Beispiel `www.example.org`, und drücke „Seiten suchen“.
 
-Der Harvester sucht jetzt alle Seiten der Website. Das dauert je nach Größe Sekunden bis Minuten.
-Du musst nicht warten: Die Suche geht auch weiter, wenn du die Seite verlässt.
+![Die Seite Neue Quelle: vier Möglichkeiten von der ganzen Website bis zur Liste mit Adressen; gewählt sind einzelne Seiten zu einem Thema, mit Feldern für die Adresse, das Thema und was du brauchst](../images/de/new-source.webp)
+
+| Auswahl | Was passiert |
+|---|---|
+| Ganze Website | Der Harvester sucht alle Seiten, und dann wählst du aus |
+| Ein Bereich | Er nimmt nur, was unter der Adresse liegt, zum Beispiel `www.example.org/blog/` |
+| Einzelne Seiten zu einem Thema | Er sucht auf dieser Website nach deinen Stichwörtern und geht nicht alles durch |
+| Ich habe die Adressen | Du fügst sie ein oder lädst eine Datei hoch: [Eine Liste lesen](#eine-liste-lesen) |
+
+Ist eine KI verbunden, gibt es auch das Feld „Was brauchst du?“. Du kannst es leer lassen. Die KI richtet sich danach,
+wenn sie dir beim Auswählen hilft.
+
+Je nach Größe der Website dauert die Suche Sekunden bis Minuten. Du musst nicht warten: Sie geht auch weiter, wenn du
+die Seite verlässt. Du kannst schon auswählen, während sie läuft, oder „Stoppen“ drücken. Was gefunden ist, bleibt.
+
+#### Einzelne Seiten zu einem Thema
+
+Das ist gut, wenn du von einer großen Website nur wenige Seiten brauchst. Schreib unter „Zu welchem Thema?“ ein oder
+mehrere Stichwörter, mit Komma dazwischen. Dafür braucht mindestens ein Worker eine Suchmaschine. Fehlt sie, steht
+das dort.
+
+Was sie findet, ist gleich ausgewählt, und du kannst mit dem Lesen anfangen. Nimm wieder heraus, was nicht passt. Wird
+die Quelle später aktualisiert, werden auch neue Seiten zum Thema ohne Frage gelesen.
+
+Ist zu wenig dabei? Unter den Seiten stehen die Stichwörter. Ändere sie und drücke „Suchen“, oder drücke „Doch die ganze
+Website“. Dann entsteht eine neue Quelle mit allen Seiten, und die mit dem Thema bleibt. Eine Suchmaschine kennt nicht
+jede Seite. Brauchst du alle, nimm die ganze Website oder einen Bereich.
 
 ### 2. Seiten auswählen
 
 Links siehst du die Bereiche der Website, rechts die Seiten darin.
 
 - Setze Haken bei allem, was du lesen willst. Ein Haken gilt auch für alles darunter.
+- „Alle auswählen“ und „Alle abwählen“ stehen über den Bereichen. Daneben siehst du, wie viele Seiten ausgewählt
+  sind.
+- „Nur diese“ bei einem Bereich wählt diesen Bereich aus und lässt alles andere weg.
 - Öffne einen Bereich mit dem kleinen Pfeil und nimm darin wieder heraus, was nicht passt.
-- Hat die Website viele Bereiche, such einen über seinen Namen. „Weitere … anzeigen“ holt die übrigen.
+- Hat die Website viele Bereiche, such einen über seinen Namen. „Gezeigte auswählen“ gilt dann nur für das, was
+  du siehst. „Weitere … anzeigen“ holt die übrigen.
 - Drücke auf die Zahl hinter einem Bereich, um seine Seiten rechts zu sehen. Dort kannst du auch
   einzelne Seiten wählen oder nach einem Wort filtern.
 - Unter jeder langen Liste blätterst du weiter. Oder du gibst die Seitenzahl ein und drückst die
@@ -53,11 +83,15 @@ Zu Seiten in ganz neuen Bereichen fragt er dich: „Neu, bitte entscheiden“.
 Ist eine KI verbunden, kann sie für dich auswählen. Sie urteilt nach den Titeln und den Adressen und öffnet
 ein paar Seiten, wenn das nicht reicht.
 
-1. Schreib unter „Vorschlag der KI“, was du haben möchtest, zum Beispiel „Alle Artikel“, und drücke „Seiten
-   vorschlagen lassen“.
-2. Die Karte zeigt, was dabei ist, was nicht und wo du entscheiden musst. Drücke auf die Zahl hinter einem
-   Bereich, um seine Seiten zu sehen.
-3. Drücke „Übernehmen“. Vorher ändert sich nichts, und was du von Hand angehakt hast, bleibt.
+1. Drücke „Die KI Seiten vorschlagen lassen“, schreib, was du haben möchtest, zum Beispiel „Alle Artikel“, und
+   drücke „Seiten vorschlagen lassen“.
+2. Du siehst die Bereiche der Website mit Haken und bei jedem den Grund. Wo die KI unsicher ist, steht ein
+   Fragezeichen, und zwar ganz oben.
+   Drücke auf die Zahl hinter einem Bereich, um seine Seiten zu sehen.
+3. Ändere die Haken, wie du magst. „Alle auswählen“, „Alle abwählen“ und „Nur diese“ gibt es auch hier.
+4. Drücke oben „Auswahl übernehmen“. Vorher ändert sich nichts, und was du von Hand angehakt hast, bleibt.
+
+Solange der Vorschlag offen ist, stehen die übrigen Seiten darunter, unter „Alle Seiten selbst durchsehen“.
 
 Hast du schon Seiten ausgewählt, sucht „Unpassende suchen“ darunter die, die nicht dazugehören. Daneben steht,
 was das höchstens kostet und an welche Adresse die Titel gehen.
@@ -76,15 +110,15 @@ Mehr dazu steht in der Anleitung [Metadaten](metadata.md).
 1. Wähle, wie der Text aussehen soll. Im Zweifel lässt du alles, wie es ist.
 2. Darunter steht, wie lange es mindestens dauert. Drücke „Lesen starten“.
 
-Der Harvester liest langsam, damit die Website nicht überlastet wird. Auf dem Reiter
-„Vorgänge“ der Quelle siehst du, wie weit er ist. Dort kannst du auch anhalten, fortsetzen und abbrechen.
-Die Vorgänge aller Quellen stehen im Menü unter „Warteschlange“.
+Der Harvester liest langsam, damit die Website nicht überlastet wird. Oben bei der Quelle siehst du, wie weit er ist,
+mit den Knöpfen „Anhalten“ und „Stoppen“. Mehr steht in
+[Vorgänge ansehen, anhalten und stoppen](#vorgänge-ansehen-anhalten-und-stoppen).
 
 ### 5. Datei herunterladen
 
-1. Öffne „Ergebnisse“. Wähle unter der Liste bei „Herunterladen“ ein Format.
+1. Öffne „Ergebnisse“, drücke über der Liste „Herunterladen“ und wähle ein Format.
 2. Drücke „Datei erstellen“. Bei vielen Seiten dauert das einen Moment.
-3. Drücke „Herunterladen“.
+3. Drücke bei der Datei „Herunterladen“.
 
 | Format | Wofür |
 |---|---|
@@ -162,6 +196,30 @@ Für alle, die das Programm schreiben:
 - Schicke `If-None-Match` oder `If-Modified-Since` mit, dann kommen unveränderte Daten nicht noch einmal
   (304). Erlaubt sind 60 Abrufe pro Minute und Link.
 
+## Vorgänge ansehen, anhalten und stoppen
+
+Alles, was der Harvester für dich tut, ist ein Vorgang: Seiten suchen, lesen, aktualisieren, mit KI Seiten auswählen und
+mit KI Metadaten füllen. Im Menü unter „Vorgänge“ stehen die von allen Quellen, zuerst was läuft oder wartet, dann was zu
+Ende ist. Die Startseite zeigt, was gerade läuft, und der Reiter „Vorgänge“ einer Quelle nur ihre eigenen.
+
+![Die Seite Vorgänge: eine Tabelle mit der Quelle, der Art des Vorgangs, Status und Fortschritt, dem Worker und den Knöpfen Anhalten und Stoppen](../images/de/jobs.webp)
+
+- **Anhalten:** Das Lesen und das Füllen der Metadaten warten, bis jemand „Weiter“ drückt.
+- **Stoppen:** Der Vorgang ist zu Ende. Was schon gefunden und gelesen ist, bleibt. Den Rest kannst du später lesen.
+- **Alle stoppen:** Das steht über der Tabelle, wenn mehr als ein Vorgang läuft oder wartet. Es beendet auch
+  Vorgänge, die andere begonnen haben, darum fragt es vorher nach.
+- **Einzelheiten:** Du siehst, wie viele Seiten gelesen sind und warum manche nicht, und kannst diese noch einmal
+  versuchen.
+
+Wartet ein Vorgang, steht der Grund dabei. Suchst du eine bestimmte Seite, drücke am Ende der Liste „Einzelne Seiten
+suchen“.
+
+### Worker auswählen
+
+Sind mehrere Worker verbunden, arbeiten alle für jede Quelle. Ein Admin kann für eine Quelle einige davon auswählen: beim
+Vorgang in der Spalte „Worker“ oder in den Einstellungen der Quelle unter „Worker für diese Quelle“. Das gilt sofort, auch
+für laufende Vorgänge. Kann keiner der ausgewählten Worker, wartet der Vorgang und sagt es.
+
 ## Zahlen einer Quelle
 
 Der Reiter „Statistik“ einer Quelle zeigt, wie viele Seiten gelesen wurden und warum manche nicht, wie oft
@@ -203,9 +261,9 @@ heben Browser Bilder auf. Die ZIP-Datei enthält die Bildschirmfotos selbst.
 
 Hast du die Adressen schon, brauchst du keine Suche.
 
-1. Öffne „Quellen“, „Neue Quelle“ und dann „Eine Liste“.
+1. Öffne „Quellen“, drücke „Neue Quelle“ und wähle „Ich habe die Adressen“.
 2. Füge die Adressen ein, eine pro Zeile, oder Zeilen, die du aus Excel kopiert hast. Oder wähle eine
-   Datei: Excel (xlsx), CSV, TXT oder JSON.
+   Datei: Excel (xlsx), CSV, TXT oder JSON. Drücke „Weiter“.
 3. Prüfe auf der nächsten Seite, in welcher Spalte die Adressen stehen, und drücke „Seiten
    übernehmen“.
 4. Weiter geht es wie oben mit „Metadaten wählen“. Dort sagst du auch, welche Spalte in welches Feld
@@ -221,11 +279,12 @@ ganz oben stehen oder eine Ebene darunter, zum Beispiel in `{"seiten": [ … ]}`
 
 ## Im ganzen Netz suchen
 
-Willst du zu einem Thema Seiten von vielen Websites sammeln, leg eine Suche an. Dafür braucht
+Willst du zu einem Thema Seiten von vielen Websites sammeln, leg eine Suche an. Für die Seiten einer einzigen Website
+nimm [Einzelne Seiten zu einem Thema](#einzelne-seiten-zu-einem-thema). Dafür braucht
 mindestens ein Worker eine Suchmaschine. Fehlt sie, steht das da, wo du die Suche anlegen würdest. Ein Admin findet
 dann Hilfe unter [Im Netz suchen](workers.md#im-netz-suchen).
 
-1. Öffne „Quellen“, „Neue Quelle“ und dann „Eine Suche im Netz“.
+1. Öffne „Quellen“, drücke „Neue Quelle“ und öffne unten auf der Seite „Eine Suche im Netz“.
 2. Schreibe, wonach du suchst, eine Suche pro Zeile, und drücke „Suchen“.
 3. Sieh dir die Treffer an und setze Haken bei denen, die du lesen willst. Weiter geht es wie oben mit
    „Metadaten wählen“.

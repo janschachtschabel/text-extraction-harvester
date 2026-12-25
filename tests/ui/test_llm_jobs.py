@@ -32,14 +32,8 @@ from harvester.records.models import Record, RecordText
 from harvester.sources.models import Page, Source
 from harvester.sources.service import SourceDraft, SourceLlm, SourceMetadata
 from harvester.ui.i18n import CATALOGUES, LANGUAGES
-from harvester.ui.llm_words import (
-    _FOR_ADMINS,
-    duration_text,
-    failure_text,
-    note_text,
-    pause_text,
-    read_cap,
-)
+from harvester.ui.job_rows import FOR_LLM_ADMINS, pause_text
+from harvester.ui.llm_words import duration_text, failure_text, note_text, read_cap
 from harvester.ui.templating import about_text, limit_text, usd_text
 from speed import WHOLE
 from ui.conftest import error_at, text_of
@@ -345,8 +339,8 @@ def test_from_the_offer_to_the_figures(
     assert "0 of 3" in text_of(page)
     assert "every 5s" in page
     assert "AI is filling empty fields: 0 of 3" in text_of(ben.get(f"{base}/results").text)
-    assert "AI is working on: My list" in text_of(ben.get("/").text)
-    assert "AI is working on: My list" in text_of(ben.get("/queue").text)
+    assert "My list AI fills metadata Running" in text_of(ben.get("/").text)
+    assert "My list AI fills metadata Running" in text_of(ben.get("/jobs").text)
     again = ben.post(f"{base}/recompute", data={"how": "all", "cap": "5"})
     assert "already working" in text_of(ben.get(again.headers["location"]).text)
 
@@ -361,7 +355,7 @@ def test_from_the_offer_to_the_figures(
     assert "Written 90 tokens" in words
     assert "Requests 3" in words
     assert "Cost of 1,000 pages about 0.05 USD" in words
-    assert "AI is working" not in text_of(ben.get("/").text)
+    assert "AI fills metadata" not in text_of(ben.get("/").text)
     words = text_of(ben.get(f"{base}/recompute").text)
     assert words.count("There is nothing to ask for this.") == 2
     with database.read() as session:
@@ -377,7 +371,9 @@ def test_only_without_the_model(
     )
     words = text_of(ben.get(f"{base}/recompute").text)
     assert "3 results were computed with older settings." in words
-    assert "Compute again" in text_of(ben.get(f"{base}/results").text)
+    page = ben.get(f"{base}/results").text
+    assert "Compute the results again" in text_of(page)
+    assert page.count(f'href="{base}/recompute"') == 1  # one way, not two
     ben.post(f"{base}/recompute", data={"how": "plain", "cap": "junk"})
     compute(app)
     assert "All results are computed" in text_of(ben.get(f"{base}/recompute").text)
@@ -409,9 +405,9 @@ def test_what_cannot_be_computed_again(
 def test_pause_go_on_and_stop(app: FastAPI, ben: TestClient, school: int, fake: FakeLlm) -> None:
     base = f"/sources/{school}"
     job_id = jobs_of(app).recompute(school, 2, cap=Decimal(5), only="missing")
-    ben.post(f"{base}/ai/{job_id}/pause")
+    ben.post(f"/jobs/describing/{job_id}/pause")
     words = text_of(ben.get(f"{base}/runs").text)
-    assert "AI fills empty fields Paused" in words
+    assert "AI fills metadata Paused" in words
     assert "Somebody has paused it." in words
     start = text_of(ben.get("/").text)
     assert "Needs you Problem My list : The AI is paused. Somebody has paused it." in start
@@ -419,12 +415,12 @@ def test_pause_go_on_and_stop(app: FastAPI, ben: TestClient, school: int, fake: 
     ben.post(f"{base}/ai/{job_id}/resume")
     assert jobs_of(app).get(job_id).state == "active"
 
-    asked = ben.post(f"{base}/ai/{job_id}/stop", data={"sure": ""})
-    assert "Stop the AI for these pages?" in text_of(asked.text)
+    asked = ben.post(f"/jobs/describing/{job_id}/stop", data={"sure": ""})
+    assert "Stop “AI fills metadata” for My list?" in text_of(asked.text)
     assert jobs_of(app).get(job_id).state == "active"
-    ben.post(f"{base}/ai/{job_id}/stop", data={"sure": "yes"})
+    ben.post(f"/jobs/describing/{job_id}/stop", data={"sure": "yes"})
     words = text_of(ben.get(f"{base}/runs").text)
-    assert "AI fills empty fields Stopped" in words
+    assert "AI fills metadata Stopped" in words
     assert not fake.bodies
     assert ben.post(f"/sources/{school + 1}/ai/{job_id}/pause").status_code == 404
     assert ben.post(f"{base}/ai/99/pause").status_code == 404
@@ -436,7 +432,7 @@ def test_the_head_follows_the_ai(
     """Else it would go on without a word when the model stops."""
     base = f"/sources/{school}"
     empty = CATALOGUES["en"]["queue.empty"]
-    asks = f'hx-get="{base}/head?tab=runs"'
+    asks = f'data-poll hx-get="{base}/head?tab=runs"'
     assert asks not in ben.get(f"{base}/runs").text
     assert empty in text_of(ben.get(f"{base}/runs").text)
     jobs_of(app).recompute(school, 2, cap=Decimal(2), only="missing")
@@ -451,7 +447,7 @@ def test_the_head_follows_the_ai(
     assert empty not in text_of(ben.get(f"{base}/runs").text)
     assert empty not in text_of(ben.get(f"{base}/runs/live", headers=HTMX).text)
     put(database, state="stopped")
-    assert empty in text_of(ben.get(f"{base}/runs").text)
+    assert asks not in ben.get(f"{base}/runs").text
 
 
 def test_the_cap_is_reached(app: FastAPI, ben: TestClient, school: int, database: Database) -> None:
@@ -704,7 +700,7 @@ def test_every_reason_has_a_text(language: Language) -> None:
     assert texts["llm_pause.other"] not in known
     assert pause_text(language, job_with("brand_new")) == texts["llm_pause.other"]
     assert pause_text(language, job_with("cap", 0)) == texts["llm_pause.cap_small"]
-    assert reasons >= _FOR_ADMINS
+    assert reasons >= FOR_LLM_ADMINS
     errors = {*get_args(LlmErrorKind.__value__), "no_json", "internal_error"}
     for error in errors:
         assert failure_text(language, error) != texts["llm_record.other"], error

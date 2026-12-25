@@ -9,13 +9,16 @@ Worker.
 
 ## Funktionen
 
-- **Von der Adresse zur Tabelle.** Gib eine Website, eine Liste mit Adressen (Excel, CSV, TXT, JSON) oder eine Suche
-  im Web an. Der Harvester findet die Seiten und zeigt sie als Baum: Ein Haken gilt für alles darunter.
+- **Erst das Ziel, dann die Suche.** Nimm eine ganze Website, einen Bereich davon, einzelne Seiten zu einem Thema oder
+  eine Liste mit Adressen (Excel, CSV, TXT, JSON). Der Harvester liest nur so viel, wie dafür nötig ist. Auch im ganzen
+  Netz kann er suchen.
+- **Auswählen im Baum.** Ein Haken gilt für alles darunter. Wähle alles, nichts oder nur diesen einen Bereich.
 - **Mit oder ohne Chat.** Schreib „Erschließe alle Artikel von www.example.org“. Eine KI schlägt die Seiten vor, hilft
-  beim Aussortieren und ändert nichts, bevor du zustimmst. Jeder Schritt geht auch von Hand.
+  beim Aussortieren und ändert nichts, bevor du zustimmst. Der Chat bleibt auf jeder Seite neben deiner Arbeit stehen.
+  Jeder Schritt geht auch von Hand.
 - **Metadaten, wie du sie brauchst.** Titel, Beschreibung, Schlagwörter, Fach, Bildungsstufe, Autor, Lizenz, Vorschaubild
-  und mehr. Vorlagen für Lernmaterial, Veranstaltungen, Organisationen und anderes sind dabei. Eigene Felder und
-  Wertelisten legst du selbst an.
+  und mehr. Vorlagen für Lernmaterial, Veranstaltungen, Organisationen und anderes sind dabei. Im Editor änderst du sie
+  und legst eigene Felder und Wertelisten an.
 - **Jeder Wert zeigt seine Herkunft:** die Seite selbst, deine Liste, ein fester Wert, die KI oder ein Mensch. Für eine
   Lizenz und einen Autor muss die KI die Seite zitieren.
 - **Jede KI mit einer Schnittstelle wie der von OpenAI.** Adresse und Modell sind frei, voreingestellt ist `gpt-6-luna`.
@@ -24,20 +27,27 @@ Worker.
   verschwunden ist. Suchaufträge sammeln neue Seiten zu einem Thema aus dem ganzen Web.
 - **Daten für Menschen und Programme.** Eine Tabelle für Excel, JSON, JSONL oder ein ZIP mit einer Text- oder Markdown-Datei
   je Seite. Feste Links liefern immer die neuesten Daten.
-- **Mehrere Worker.** Die Warteschlange verteilt die Seiten, versucht es noch einmal und zeigt, was läuft, wartet oder scheitert.
-  Grenzen je Website halten die Last klein. Die robots.txt gilt, außer du hast eine Vereinbarung mit der Website.
+- **Alle Vorgänge an einem Ort.** Du siehst, was läuft, wartet oder nicht geklappt hat, und hältst es gleich dort an oder
+  stoppst es.
+- **Mehrere Worker.** Der Harvester verteilt die Seiten auf sie und versucht es noch einmal, wenn etwas nicht klappt. Ein
+  Admin kann einer Quelle eigene Worker geben. Grenzen je Website halten die Last klein. Die robots.txt gilt, außer du
+  hast eine Vereinbarung mit der Website.
 - **Leicht zu betreiben.** Ein Container, alle Daten in einem Volume, Nutzer mit zwei Rollen, HTTPS über Traefik, Sicherungen
   vor Aktualisierungen, Seiten auf Deutsch und Englisch.
 
 ## Bilder
 
+**Sagen, was du willst.** Dann wird nur gesucht, was dafür nötig ist.
+
+![Die Seite Neue Quelle: vier Möglichkeiten von der ganzen Website bis zur Liste mit Adressen; gewählt sind einzelne Seiten zu einem Thema, mit Feldern für die Adresse, das Thema und was du brauchst](docs/user-guide/images/de/new-source.webp)
+
 **Seiten auswählen.** Links die Bereiche der Website, rechts die einzelnen Seiten.
 
 ![Die Seiten einer erfundenen Website: links ihre Bereiche, zwei davon angehakt, rechts die einzelnen Seiten, oben der Knopf Weiter mit 7 Seiten](docs/user-guide/images/de/tree.webp)
 
-**Oder im Chat sagen.** Die KI schlägt vor, du bestätigst.
+**Oder im Chat sagen.** Die KI schlägt vor, du bestätigst. Der Chat bleibt neben den Seiten stehen.
 
-![Ein Chat: der Wunsch nach allen Rezepten und darunter eine Karte mit den vorgeschlagenen Seiten und den Knöpfen zum Übernehmen oder Ändern](docs/user-guide/images/de/chat.webp)
+![Links der Chat mit dem Wunsch nach allen Rezepten und einer Karte mit dem Knopf Auswahl übernehmen, rechts die vorgeschlagenen Seiten als Baum mit Haken und Gründen](docs/user-guide/images/de/chat.webp)
 
 **Das Ergebnis einer Seite.** Neben jedem Wert steht, woher er kommt.
 
@@ -47,9 +57,9 @@ Worker.
 
 ![Die Ergebnisse einer erfundenen Website: sieben Seiten mit ihrer Wortzahl und das Herunterladen mit der Wahl des Formats](docs/user-guide/images/de/results.webp)
 
-**Die Warteschlange.** Was läuft, was wartet und was schiefging.
+**Die Vorgänge.** Was läuft, was wartet und was zu Ende ist, mit den Knöpfen zum Anhalten und Stoppen.
 
-![Die Warteschlange: ein Vorgang mit Fortschrittsbalken und der Zahl der fertigen Seiten, darunter die einzelnen Seiten mit ihrem Stand](docs/user-guide/images/de/queue.webp)
+![Die Seite Vorgänge: eine Tabelle mit der Quelle, der Art des Vorgangs, Status und Fortschritt, dem Worker und den Knöpfen Anhalten und Stoppen](docs/user-guide/images/de/jobs.webp)
 
 ## Installation
 
@@ -100,12 +110,13 @@ sollte mindestens 8 GB Arbeitsspeicher haben.
 1. **Worker verbinden.** Öffne „Worker“, drücke „Worker verbinden“ und gib Adresse und Schlüssel ein.
 2. **Wenn du willst, eine KI verbinden.** Öffne „KI“ und gib Adresse, Modell und deinen Schlüssel ein. Das brauchst du nur für
    den Chat, für Vorschläge zur Auswahl der Seiten und zum Füllen leerer Felder.
-3. **Quelle anlegen.** Drücke „Neue Quelle“ und gib die Adresse einer Website ein oder lade eine Liste hoch. Oder schreib im
-   Chat, was du willst.
-4. **Seiten auswählen,** und zwar im Baum. Drücke dann „Weiter“.
+3. **Quelle anlegen.** Drücke „Neue Quelle“ und wähle, was du haben möchtest: eine ganze Website, einen Bereich, einzelne
+   Seiten zu einem Thema oder eine eigene Liste. Oder schreib es im Chat.
+4. **Seiten auswählen,** und zwar im Baum. Drücke dann „Weiter mit … Seiten“.
 5. **Metadaten auswählen,** dazu das Format der Texte, und ob die KI ergänzen darf, was fehlt. Du siehst vorher, was das
    ungefähr kostet, und setzt eine Grenze.
-6. **Lesen starten.** Die Warteschlange zeigt den Fortschritt. Den Browser kannst du solange schließen.
+6. **Lesen starten.** Unter „Vorgänge“ siehst du den Fortschritt; dort kannst du auch anhalten und stoppen. Den Browser
+   kannst du solange schließen.
 7. **Prüfen und herunterladen.** Korrigiere Werte, wo es nötig ist, und erstelle eine Tabelle, JSON oder ein ZIP.
 8. **Aktuell halten.** Stell bei der Quelle einen Zeitplan ein oder drücke „Aktualisieren“.
 

@@ -91,7 +91,7 @@ The Harvester asks every worker once a minute how it is. "Check now" asks at onc
 | Not reachable | It has not answered three times | Is the worker running? Is the address right? |
 | Switched off | Somebody has pressed "Switch off" | Press "Switch on" when it is to read again |
 
-If a worker fails while it is reading, you lose nothing. After a minute its pages go back to the queue, and
+If a worker fails while it is reading, you lose nothing. After a minute its pages wait again, and
 another worker reads them, or the same one later.
 
 These sentences can stand on the card:
@@ -162,6 +162,7 @@ background, and you can use the results before. If you do not need any, choose "
 ## Several workers
 
 Connect a second worker in the same way as the first one. The Harvester shares out the pages by itself.
+If a source is to use only some of them, [choose its workers](sources.md#choose-the-workers).
 
 - **It helps** if you read many websites at the same time, or if one server fails now and then.
 - **It helps with a single website** only if the second worker runs on another server. For websites, what
@@ -185,12 +186,12 @@ Some websites forbid programs to read them, and the Harvester keeps to that. If 
 4. An admin ticks "Full extraction" at the source and writes down who has agreed and when:
    [When a website wants no programs](sources.md#when-a-website-wants-no-programs).
 
-You should see "Full extraction" at "Can do" on the card of the worker. If the pages wait all the same, the
-queue says what is missing.
+You should see "Full extraction" at "Can do" on the card of the worker. If the pages wait all the same, it
+says under "Jobs" what is missing.
 
 When the agreement ends, an admin takes the tick away. From this moment the Harvester keeps to the rules of
 the website again, also with what has begun before: readings and searches for pages that are still going on,
-preview images, and "Try again" on an old run. Pages that a worker is reading just then are cancelled and
+preview images, and "Try again" at an old job. Pages that a worker is reading just then are cancelled and
 asked for again by the rules. What was read before stays. It works the other way round, too: once the tick is
 set, "Try again" uses full extraction for pages that were refused before.
 
@@ -222,4 +223,4 @@ What each engine finds is at text-extraction:
 | The key is lost | Make a new one under "Access", and enter it in the Harvester with "Edit" |
 | "Not reachable", but you can open the page yourself | Is there `localhost` in the address? Use the IP address or the domain |
 | The worker stops now and then | The server has too little memory: [Both on one server](#both-on-one-server) |
-| "Finished today" does not grow | Look at "Queue": it says what the pages are waiting for |
+| "Finished today" does not grow | Look at "Jobs": it says what the pages are waiting for |

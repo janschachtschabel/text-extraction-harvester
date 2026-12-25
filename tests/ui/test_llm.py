@@ -265,7 +265,7 @@ def test_a_test_counts_only_for_what_it_was_made_with(
     tested = anna.post("/llm", data=entry(anna, llm, "check"))
     anna.post("/llm", data=fields(tested.text) | {"action": "save", "model": "changed"})
     assert profiles.view(1).state == "unchecked"
-    assert "Not tested yet" in card(anna.get("/llm").text)
+    assert "Not checked yet" in card(anna.get("/llm").text)
 
 
 def test_a_kept_key_belongs_to_one_admin_for_a_while(

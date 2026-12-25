@@ -16,7 +16,7 @@ _FENCED: Final = re.compile(r"^```.*?^```$", re.MULTILINE | re.DOTALL)
 _LINK: Final = re.compile(r"\]\(([^)#\s]+)[^)]*\)")
 _PLACE: Final = re.compile(r"\]\(([^)#\s]*)#([^)\s]+)\)")
 _PICTURE: Final = re.compile(r"!\[([^\]]*)\]\((?:\.\.|docs/user-guide)/images/(en|de)/([^)\s]+)\)")
-_MOST_BYTES: Final = 80 * 1024  # of a picture
+_MOST_BYTES: Final = 100 * 1024  # of a picture
 
 
 def _prose(path: Path) -> str:
@@ -71,7 +71,7 @@ def _pictures(language: str) -> list[tuple[str, str, str]]:
 def test_both_languages_have_the_same_pictures() -> None:
     english, german = _pictures("en"), _pictures("de")
     assert [one[:2] for one in english] == [one[:2] for one in german]
-    assert len(english) == 11
+    assert len(english) == 16
     for ours, theirs in zip(english, german, strict=True):
         assert min(len(ours[2]), len(theirs[2])) > 40, "a picture needs a text that says it all"
         assert ours[2] != theirs[2]
@@ -89,7 +89,7 @@ def test_every_picture_is_small_and_used(language: str) -> None:
         assert (data[:4], data[8:12]) == (b"RIFF", b"WEBP"), name
         frame = data.index(b"VP8 ")
         assert data[frame + 11 : frame + 14] == b"\x9d\x01\x2a", name
-        assert int.from_bytes(data[frame + 14 : frame + 16], "little") & 0x3FFF == 1200, name
+        assert int.from_bytes(data[frame + 14 : frame + 16], "little") & 0x3FFF == 1920, name
 
 
 def _places(path: Path) -> set[str]:

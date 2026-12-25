@@ -291,4 +291,6 @@ def test_the_commit_tells_two_builds_of_a_version_apart(
     assert f"{said} (0cc4a20)" in text_of(ben.get("/").text)
     for unknown in ("", "main", "<b>0cc4a20"):
         monkeypatch.setenv("HARVESTER_COMMIT", unknown)
-        assert text_of(ben.get("/").text).endswith(said)
+        page = text_of(ben.get("/").text)
+        assert said in page
+        assert f"{said} (" not in page

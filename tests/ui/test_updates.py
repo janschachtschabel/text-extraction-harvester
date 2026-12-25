@@ -143,9 +143,9 @@ def test_a_click_begins_an_update(app: FastAPI, ben: TestClient, school: int) ->
     assert "The update begins as soon as others are done." in text_of(page)
     head = ben.get(f"{path}/head?tab=results", headers=HTMX).text
     assert "every 5s" in head
-    assert f'action="{path}/update/{view.id}/cancel"' in head
+    assert f'action="/jobs/update/{view.id}/stop"' in head
 
-    answer = ben.post(f"{path}/update/{view.id}/cancel", data={"next": f"{path}/runs"})
+    answer = ben.post(f"/jobs/update/{view.id}/stop", data={"next": f"{path}/runs"})
     assert answer.headers["location"] == f"{path}/runs"
     assert updates_of(app).get(view.id).state == "cancelled"
     assert 'id="source-update"' in ben.get(path).text
@@ -166,8 +166,6 @@ def test_an_update_of_another_source_is_not_found(
     update_id = updates_of(app).begin(other, 1)
     for path in (f"/sources/{school}/updates/{update_id}", f"/sources/{school}/updates/99"):
         assert ben.get(path).status_code == 404
-    assert ben.post(f"/sources/{school}/update/{update_id}/cancel").status_code == 404
-    assert updates_of(app).get(update_id).state == "waiting"
     for path in ("update", "schedule"):
         assert ben.post(f"/sources/99/{path}", data={"every": "never"}).status_code == 404
 
@@ -476,15 +474,16 @@ def test_the_updates_of_a_source(
     assert "70 pages found, 3 of them new" in text_of(newest)
     assert ">2</a>" in newest
     assert "Unchanged 7" in text_of(newest)
-    rows = re.findall(r'href="/sources/\d+/updates/(\d+)"', page)
+    earlier = page[page.index('id="earlier"') :]
+    rows = re.findall(r'href="/sources/\d+/updates/(\d+)"', earlier)
     assert rows == [str(n) for n in range(29, 4, -1)]
     page = ben.get(f"{path}?page=2").text
-    assert re.findall(r'href="/sources/\d+/updates/(\d+)"', page) == ["4", "3", "2", "1"]
-    # The single runs are still there, folded.
-    assert f'id="run-{run_id}"' in page[page.index('id="single-runs"') :]
+    earlier = page[page.index('id="live-updates"') :]
+    assert re.findall(r'href="/sources/\d+/updates/(\d+)"', earlier) == ["4", "3", "2", "1"]
 
     page = ben.get(f"/sources/{school}/updates/4").text
     assert 'id="update-4"' in page
+    assert f'href="/jobs?run={run_id}"' in page  # its single pages
     assert "70 pages found, 3 of them new" in text_of(page)
 
 
@@ -509,7 +508,7 @@ def test_an_update_step_by_step(
     run_id = add_run(database, clock, school, state="active", finished_at=None)
     with database.write() as session:
         session.execute(update(Update).values(state="reading", run_id=run_id))
-    assert "pages are being read" in text_of(ben.get(path).text)
+    assert "Update Running Pages are being read" in text_of(ben.get(path).text)
 
 
 def test_the_paused_ai_of_an_update(
@@ -703,9 +702,9 @@ def test_what_the_start_page_says_first(
     updates_of(app).set_schedule(school, "daily", "06:00", None, 1)
 
     page = ben.get("/").text
-    parts = [page.index(f'id="{one}"') for one in ("needs", "running", "changed", "next")]
+    parts = [page.index(f'id="{one}"') for one in ("running", "needs", "changed", "next")]
     assert parts == sorted(parts)
-    needs, running, changed, following = (
+    running, needs, changed, following = (
         text_of(page[start:end]) for start, end in zip(parts, [*parts[1:], len(page)], strict=True)
     )
     assert "Broken" in needs

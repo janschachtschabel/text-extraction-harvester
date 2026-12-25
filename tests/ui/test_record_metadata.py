@@ -93,7 +93,9 @@ def test_a_correction(app: FastAPI, ben: TestClient, school: int) -> None:
     path = f"/sources/{school}/results/1"
     page = ben.get(path, params={"edit": "ccm:taxonid"}).text
     assert f'action="{path}/correct#field-ccm%3Ataxonid"' in page
-    assert re.search(r'<select id="value"', page)
+    # A long list is typed into, with its words as suggestions, and needs no script for that.
+    assert re.search(r'<input id="value" name="value" type="text"[^>]* list="value-list"', page)
+    assert '<option value="Mathematics">' in page[page.index('<datalist id="value-list">') :]
     assert "data-poll" not in page
 
     wrong = {"key": "cm:author", "value": "x" * 20_000}
@@ -102,7 +104,7 @@ def test_a_correction(app: FastAPI, ben: TestClient, school: int) -> None:
     assert answer.status_code == 422
     assert "“Unsinn” is not in the list." in error_at(answer.text, "value")
 
-    answer = ben.post(f"{path}/correct", data={"key": "ccm:taxonid", "value": MATHS})
+    answer = ben.post(f"{path}/correct", data={"key": "ccm:taxonid", "value": "Mathematics"})
     assert answer.headers["location"] == f"{path}#field-ccm%3Ataxonid"
     subject = field(ben.get(path).text, "ccm:taxonid")
     assert "Mathematics by hand Ben," in subject
@@ -188,7 +190,12 @@ def test_another_type_of_content(
 def test_columns_and_filters(ben: TestClient, school: int) -> None:
     path = f"/sources/{school}/results"
     page = ben.get(path).text
-    assert '<th role="columnheader" scope="col" class="number">Words</th>' in page
+    # Before somebody chooses, those that say most about a page: as many as there is room for.
+    heads = re.findall(
+        r'<th role="columnheader" scope="col" class="column-(\d)">([^<]+)</th>', page
+    )
+    assert heads[:2] == [("1", "Description"), ("2", "Subject")]
+    assert '<th role="columnheader" scope="col" class="number column-plain">Words</th>' in page
 
     query: Any = [("column", "ccm:taxonid"), ("column", ""), ("column", "cclom:general_keyword")]
     page = ben.get(path, params=query).text

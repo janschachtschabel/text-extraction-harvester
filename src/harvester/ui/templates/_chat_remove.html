@@ -1,0 +1,11 @@
+{#- The button that deletes a chat. ``running``: the jobs of its source that are not over; then the
+    question has a box for stopping them, too. ``in_column``: the page beside the chat stays. -#}
+{% macro remove_chat(t, tn, chat, running, id, in_column=false) %}
+<form method="post" action="/chats/{{ chat.id }}/remove" data-confirm-title="{{ t('chat.remove_title') }}" data-confirm-text="{{ t('chat.remove_text') }}" data-confirm-yes="{{ t('chat.remove_yes') }}"{% if running %} data-confirm-box="{{ tn('chat.stop_jobs', running, name=chat.source_name) }}"{% endif %}>
+  <input type="hidden" name="sure" value="">
+  {% if in_column %}<input type="hidden" name="next" value="" data-here>{% endif %}
+
+  {% if running %}<input type="hidden" name="stop_jobs" value="">{% endif %}
+  <button class="{{ 'plain' if in_column else 'secondary small' }}" id="{{ id }}">{{ t("chat.remove_this") if in_column else t("chat.remove") }}<span class="visually-hidden"> {{ chat.title }}</span></button>
+</form>
+{% endmacro %}

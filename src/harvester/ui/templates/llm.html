@@ -7,6 +7,9 @@
 {% endmacro %}
 {% block title %}{{ t("nav.llm") }}{% endblock %}
 {% block heading %}{{ t("nav.llm") }}{% endblock %}
+{% block actions %}
+{% if profiles %}<p class="page-actions"><a class="button" href="/llm/new">{{ t("llm.add") }}</a></p>{% endif %}
+{% endblock %}
 {% block content %}
 {% if done %}<p class="notice notice-good" role="status">{{ t("llm.done." ~ done) }}</p>{% endif %}
 {% if checked %}
@@ -19,7 +22,6 @@
 {{ form_problem(problem) }}
 <p class="lead">{{ t("llm.intro") }}</p>
 {% if profiles %}
-<p><a class="button" href="/llm/new">{{ t("llm.add") }}</a></p>
 {% if not profiles | selectattr("for_metadata") | list %}
 <p class="notice notice-warn">{{ t("llm.none_chosen") }}</p>
 {% endif %}
@@ -27,6 +29,7 @@
 <div class="notice notice-warn"><p>{{ t("llm.none_for_chat") }}</p><p>{{ who() }}</p></div>
 {% endif %}
 {% endif %}
+<div class="form-grid">
 {% for profile in profiles %}
 {% set name = "llm-" ~ profile.id %}
 {% set used = spent[profile.id] | default(none) %}
@@ -93,5 +96,5 @@
   <p><a class="button" href="/llm/new">{{ t("llm.add") }}</a></p>
 </section>
 {% endfor %}
-{% include "_confirm.html" %}
+</div>
 {% endblock %}

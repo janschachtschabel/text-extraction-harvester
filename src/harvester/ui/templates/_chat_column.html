@@ -1,0 +1,61 @@
+{#- A chat, or the place for a new one: its head, the messages, what it does now, and the field. In
+    the column of the frame, or on the page of the chat (``is_chat_page``). Needs ``talk``,
+    ``is_past`` (earlier messages, for a browser without a script), ``text``, ``chat_problem``,
+    ``remove_running`` (see `_chat_remove.html`) and ``way_back`` (the page to go back to). -#}
+{% from "_chat_parts.html" import about, cost, questions, write %}
+{% from "_chat_remove.html" import remove_chat %}
+{% macro here() %}<input type="hidden" name="next" value="" data-here>{% endmacro %}
+{% set is_plain = is_chat_page and not talk.chat and not talk.source_id %}
+<div class="chat-head">
+  {% if way_back %}<p class="chat-back only-alone"><a id="chat-back" href="{{ way_back }}">{{ t("chat.back") }}</a></p>{% endif %}
+  <div class="chat-bar">
+    {% if not is_plain %}
+    <form method="post" action="/chats/new"><button class="secondary small" id="chat-new">{{ t("chat.new") }}</button></form>
+    <a class="chat-all" id="chat-all" href="/chats">{{ t("chat.all") }}</a>
+    <div class="chat-tools">
+      {% if talk.chat %}
+      <details class="chat-menu" id="chat-menu">
+        <summary id="chat-menu-summary"><span aria-hidden="true">⋯</span><span class="visually-hidden">{{ t("chat.more") }}</span></summary>
+        <div class="chat-menu-items">
+          {% if talk.source_id %}<form method="post" action="/chats/new">{{ here() }}<input type="hidden" name="source_id" value="{{ talk.source_id }}"><button class="plain" id="chat-new-here">{{ t("chat.new_here") }}</button></form>{% endif %}
+
+          {{ remove_chat(t, tn, talk.chat, remove_running, "chat-remove", in_column=true) }}
+        </div>
+      </details>
+      {% endif %}
+      <form class="chat-close" method="post" action="/chats/close" hx-post="/chats/close" hx-target="#chat-column" hx-swap="delete">{{ here() }}<button class="plain" id="chat-close" title="{{ t('chat.close') }}"><span aria-hidden="true">✕</span><span class="visually-hidden">{{ t("chat.close") }}</span></button></form>
+    </div>
+    {% endif %}
+  </div>
+  <h2 class="chat-title one-line" id="chat-title"{% if talk.chat %} title="{{ talk.chat.title }}"{% endif %}>{{ (talk.chat.title if talk.chat else t("chat.new")) or t("chat.title") }}</h2>
+  {{ about(t, talk) }}
+</div>
+<p class="notice notice-warn" data-stale hidden>{{ t("live.stale") }}</p>
+<p class="visually-hidden" role="status" id="chat-status"></p>
+{% if talk.chat %}
+<section class="chat" aria-label="{{ t('chat.title') }}">
+  <div class="chat-scroll" id="chat-scroll" role="group" aria-label="{{ t('chat.messages') }}" tabindex="0">
+    <div id="chat-messages">
+{% include "_chat_messages.html" %}
+    </div>
+  </div>
+  <div id="chat-end" class="chat-end">
+  {% if is_past %}
+  <p><a class="button" href="{{ talk.path }}#chat-end">{{ t("chat.newest") }}</a></p>
+  {% else %}
+  <div class="live chat-now" id="chat-now" tabindex="-1" data-live hx-get="/chats/{{ talk.chat.id }}/new" hx-trigger="refresh, selection-changed from:body, jobs-changed from:body" hx-target="#chat-now" hx-swap="innerHTML" hx-include="#chat-after">
+{% include "_chat_now.html" %}
+  </div>
+  {{ write(t, talk, text, chat_problem, user.role == "admin") }}
+  {{ cost(t, talk) }}
+  {% endif %}
+  </div>
+</section>
+{% else %}
+<section class="chat chat-begin" id="chat-end" aria-label="{{ t('chat.title') }}">
+  {% if not talk.source_id %}<p class="chat-intro">{{ t("chat.what_it_is") }}</p>{% endif %}
+  {{ write(t, talk, text, chat_problem, user.role == "admin", t("chat.ask_source") if talk.source_id else t("chat.ask")) }}
+  {% if not is_plain %}{{ questions(t, talk) }}{% endif %}
+  {% if not talk.refusal %}{{ cost(t, talk) }}{% endif %}
+</section>
+{% endif %}

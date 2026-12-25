@@ -49,19 +49,19 @@ Do this for each of the three websites, every time anew from the start page:
 
 1. Open "Start" at the top, write "Get all articles of …" with the address of the website and press "Send". For
    the school, name what you want there instead of the articles, such as "all worksheets".
-2. Check the address on the card and press "Create the source". Now the Harvester looks for the pages. That can
+2. Check the address on the card. "A whole website" has to be chosen there. Then press "Create the source". Now the Harvester looks for the pages. That can
    take some minutes. Meanwhile you can begin with the next website; all chats are under "Chat" at the top.
-3. A card comes with a heading such as "80 of 120 pages in 3 areas". Scroll up in the box of the chat until you
-   see where it begins.
-4. Look at 20 of the pages that will be taken, from different areas. They are under "Take" and, if it is there,
-   under "Please decide". To do so, press the number of pages on the right; mostly the titles are enough. Write
-   down how many do not fit. Then go back to the chat with the back arrow of the browser.
-5. Open "Leave out". Is an area missing that you wanted? Write down how many there are.
-6. Change the ticks on the card if something is wrong. If an area has the buttons "take" and "leave out", press one
-   of them. Then press "Take over".
+3. A card comes with a heading such as "80 of 120 pages in 3 areas". Beside the chat you see the areas as a tree. If
+   it is not there, press "See and change it in the tree".
+4. Look at 20 of the pages in areas with a tick or with the mark "Not sure", from different areas. To do so, press
+   the number of pages on the right; mostly the titles are enough. Write down how many do not fit. Then go back to
+   the tree with the back arrow of the browser.
+5. Look at the areas without a tick. Is one missing that you wanted? Write down how many there are.
+6. Change the ticks in the tree if something is wrong, also at the areas with "Not sure". Then press "Use this
+   selection".
 
-The number may lead to the page of the source. Nothing is chosen there yet, since the card counts only after "Take
-over". Set no ticks there. If the chat asks you at the end whether it should read, do not answer: you do that
+The number may lead to the list under "Look through all pages yourself". Nothing is chosen there yet, since the
+suggestion counts only after "Use this selection". Set no ticks there. If the chat asks you at the end whether it should read, do not answer: you do that
 yourself in step 4.
 
 **You should see:** three sources under "Sources", each with "Ready to read" and chosen pages.
@@ -77,7 +77,7 @@ It should be roughly 100 pages in all, so about 35 per website. Do this three ti
 2. Press this button. The set "WLO Basic" is mostly chosen already; if not, choose it.
 3. Tick "Fill empty fields with AI" and enter `0.30` at "Spend at most (USD)".
 4. Write down the number after "Costs about" below the tick. If it says "less than 1 cent", write `0.01`.
-5. Press "Continue" and then "Start reading". You are on the tab "Runs" now.
+5. Press "Continue" and then "Start reading". You are on the tab "Jobs" now.
 
 **You should see:** after some minutes "Read" at the top, and on this tab the word "Finished" at "AI fills empty
 fields". Go on with step 5 only then. You need not wait for the preview images.
@@ -86,7 +86,7 @@ fields". Go on with step 5 only then. You need not wait for the preview images.
 
 > **Are all pages in one single area?** That is often so with WordPress. Remove its tick on the left and press the
 > number beside it. Now only its pages are on the right. Enter a word there at "Title or address" that is in some
-> titles, press "Filter" and then "Choose all". Take more words until there are about 35. On a phone, open "Filter"
+> titles, press "Filter" and then "Choose all … shown". Take more words until there are about 35. On a phone, open "Filter"
 > above the list first.
 
 ## 5. Look at ten results (6 minutes)
@@ -104,9 +104,9 @@ fields". Go on with step 5 only then. You need not wait for the preview images.
 
 ## 6. Table and update (2 minutes and waiting)
 
-1. Open the tab "Results" of one source. Below the list, under "Download", the table for Excel (CSV) is
-   chosen already, without the text of the pages. Press "Create the file", then "Download", and open the file in Excel.
-2. Open the tab "Runs" of the same source, press "Update" at the top and wait some minutes.
+1. Open the tab "Results" of one source. Press "Download" above the list. The table for Excel (CSV) is
+   chosen already, without the text of the pages. Press "Create the file", then "Download" at the file, and open the file in Excel.
+2. Open the tab "Jobs" of the same source, press "Update" at the top and wait some minutes.
 
 **You should see:** in Excel a line for every page, with correct special characters. After the update "nothing new
 according to the website" at the top, and under "Latest update" the words "was not needed" at "Fill fields (AI)".
@@ -119,8 +119,8 @@ Excel, [Results and files](help.md#results-and-files) helps.
 
 You may skip this. Then version 1.0 says that it has not been checked.
 
-- **A search of the web**, if your worker can search: open "Sources", "New source" and then "A search of
-  the web". Enter a topic. Under "More settings" write `10` at "New hits per search, at most". Press "Search". You
+- **A search of the web**, if your worker can search: open "Sources", press "New source" and open "A search of
+  the web" at the end of the page. Enter a topic. Under "More settings" write `10` at "New hits per search, at most". Press "Search". You
   should see hits after a short time; you need not read them.
 - **A page by full extraction**, if you have an
   [agreement with a website](workers.md#agreements-with-a-website).

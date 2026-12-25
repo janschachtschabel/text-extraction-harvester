@@ -1086,6 +1086,17 @@ def test_a_contract_source_is_read_with_its_options(queue: Queue, llm: FakeLlm) 
         assert (body["compliance"], body["mode"], body["unblock"]) == ("ignore", "browser", True)
 
 
+def test_only_the_chosen_workers_read(queue: Queue, llm: FakeLlm) -> None:
+    judges = queue.judges
+    source_id = judges.website(many("wer", 3))
+    llm.reply = twice()
+    with queue.fake() as first, queue.fake() as second:
+        queue.register(first, "One")
+        judges.sources.set_workers(source_id, [queue.register(second, "Two")])
+        queue.judged(source_id, [])
+        assert (len(first.extracts), len(second.extracts)) == (0, 3)
+
+
 def test_a_stored_text_is_not_read_again(judges: Judges, llm: FakeLlm) -> None:
     source_id = judges.website(many("wer", 2))
     now = judges.time()

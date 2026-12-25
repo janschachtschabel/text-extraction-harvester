@@ -19,10 +19,12 @@ once the cause is gone, and what has been read stays.
 
 | What you see | What helps |
 |---|---|
-| Nothing happens | Open "Queue". It says for every run what it is waiting for |
+| Nothing happens | Open "Jobs". It says for every job what it is waiting for |
 | "No worker is ready", or there is none | An admin opens "Workers" and [reads the card](workers.md#what-the-card-says) |
-| "The website has asked for a break" | Nothing, it goes on by itself. The queue names the page where it happened. If this happens often, [lower the pace](workers.md#how-long-1000-pages-take) |
+| "The website has asked for a break" | Nothing, it goes on by itself. "Jobs" names the page where it happened. If this happens often, [lower the pace](workers.md#how-long-1000-pages-take) |
 | "Paused" | Somebody has pressed "Pause". Press "Go on" |
+| You want to end something | Press "Stop" under "Jobs": [See, pause and stop jobs](sources.md#see-pause-and-stop-jobs) |
+| "None of the workers that were chosen for this source can do this now" | An admin [chooses others](sources.md#choose-the-workers) or repairs the chosen one |
 | It takes very long | That is mostly the pace for the website: [How long 1,000 pages take](workers.md#how-long-1000-pages-take) |
 | Pages are missing | Search again with overview pages, or read a list: [Harvest websites](sources.md#when-something-does-not-work) |
 | Pages were not read | At the source choose "Reading failed" under "Show". Every page says why: [Harvest websites](sources.md#when-something-does-not-work) |
@@ -40,6 +42,7 @@ once the cause is gone, and what has been read stays.
 | You have changed a set, and the results are the old ones | Press "Compute again": [When something changes](metadata.md#when-something-changes) |
 | The AI has stopped | It says why at the source: [When AI stops](llm.md#when-ai-stops) |
 | The chat does not answer | [When something does not work](chat.md#when-something-does-not-work) in the guide to the chat |
+| The chat is gone | It may be closed. Open it under "Chat" in the menu: [The chat stays beside your work](chat.md#the-chat-stays-beside-your-work) |
 | There is no chat | An admin has to connect an AI: [Connect an AI](llm.md#connect-an-ai) |
 
 ## Results and files

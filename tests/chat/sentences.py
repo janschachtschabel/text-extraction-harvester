@@ -76,4 +76,9 @@ SENTENCES: Final = (
         de="Schau nach neuen Seiten und lies, was sich geändert hat",
         en="Look for new pages and read what has changed",
     ),
+    Sentence(
+        *("nowhere", "set_change"),
+        de="Ergänze im Metadaten-Set WLO Basis ein Feld für den Schwierigkeitsgrad",
+        en="Add a field for the level of difficulty to the metadata set WLO Basis",
+    ),
 )

@@ -1,7 +1,9 @@
 """The card of a proposal: correct it, confirm it, and what happens when it is over."""
 
 import re
+import time
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
@@ -18,8 +20,9 @@ from harvester.sources.models import Source
 from harvester.sources.service import FoundPage, SourceService
 from harvester.ui.i18n import CATALOGUES
 from selection.test_service import verdicts
+from ui.chatting import add_card
 from ui.conftest import text_of
-from ui.judging import card_id, connect, line_of, suggest
+from ui.judging import card_id, connect, line_of, selection_of, suggest
 from ui.source_data import (
     HTMX,
     SITE,
@@ -31,6 +34,7 @@ from ui.source_data import (
     ticks,
     titles,
 )
+from ui.test_chat import new_chat
 
 HOST = "school.example"
 PAGES = [
@@ -78,20 +82,18 @@ def test_the_card(app: FastAPI, ben: TestClient, source_id: int, proposal_id: in
     text = text_of(page)
     assert "6 of 15 pages in 2 areas" in text
     assert "Wanted: Alle Artikel" in text
-    # Unsure ones first; what is left out is folded, with its number.
+    # As a tree, with what is not clear first.
     card = page[page.index('id="suggestion"') : page.index('id="tree"')]
-    folders = [f"{HOST}/{one}" for one in ("wer", "misc", "blog", "shop")]
-    assert names(card) == folders
-    assert "Leave out (1 area, 3 pages)" in text
+    assert names(card) == [HOST, "wer", "blog", "misc", "shop"]
+    assert "1 area is not clear" in text_of(card)
+    assert re.search(r">wer</span> <span class=\"pill pill-warn\">Not sure<", card)
     assert "Still open: 1 area, 4 pages." in card_end(card)  # beside the button
-    pressed = re.findall(r'value="(\d+ \w+)" aria-pressed="true"', card)
-    wer = line_of(app, proposal_id, f"{HOST}/wer/")
-    assert pressed == [f"{wer.number} ask"]
-    states = ticks(card)
-    assert states == {
-        f"Read {HOST}/misc": "mixed",
-        f"Read {HOST}/blog": "true",
-        f"Read {HOST}/shop": "false",
+    assert ticks(card) == {
+        f"Read {HOST}": "mixed",
+        "Read wer (unsure, not decided yet)": "mixed",
+        "Read blog": "true",
+        "Read shop": "false",
+        "Read misc": "mixed",
     }
     assert "Blog 0 · Blog 1 · Blog 2" in text
 
@@ -156,7 +158,8 @@ def test_the_tick_of_a_mixed_line_goes_round(
     page = ben.get(f"/sources/{source_id}").text
     for _ in range(4):
         tick = re.search(
-            rf'id="line-{proposal_id}-{number}"[^>]*aria-checked="(\w+)"[^>]*value="(.*?)"', page
+            rf'id="line-{proposal_id}-{number}-tick"[^>]*aria-checked="(\w+)"[^>]*value="(.*?)"',
+            page,
         )
         assert tick
         seen.append(tick[1])
@@ -188,7 +191,9 @@ def test_nothing_is_said_to_be_open_once_it_is_decided(
     ben.post(f"/proposals/{proposal_id}/choose", data={"choice": f"{line} leave"})
     page = ben.get(f"/sources/{source_id}").text
     assert "Still open" not in card_end(page)
-    assert "Leave out (1 area, 3 pages)" in text_of(page)  # it stays where the model has put it
+    assert "Not sure" not in text_of(page)
+    card = page[page.index('id="suggestion"') : page.index('id="tree"')]
+    assert names(card)[1] == "wer"  # it stays where it was
 
 
 def test_decline(
@@ -293,7 +298,8 @@ def test_misfits(app: FastAPI, ben: TestClient, database: Database, source_id: i
     assert "Leave out 2 pages" in text_of(page)
     assert "check_fit" not in page
     card = page[page.index('id="suggestion"') : page.index('id="tree"')]
-    assert ticks(card) == {f"Keep {HOST}/misc": "false"}
+    assert ticks(card) == {f"Keep {HOST}": "false", "Keep misc": "false"}
+    assert "Only this" not in text_of(card)  # which would leave nobody knows what
     proposal_id = card_id(page)
     number = line_of(app, proposal_id, f"{HOST}/misc/").number
     kept = page_ids(database, source_id)[f"{SITE}misc/1"]
@@ -381,3 +387,167 @@ def test_many_single_pages(
     assert ticks(ben.get(answer.headers["location"]).text)["Read Seite 119"] == "true"
     answer = ben.get(f"{link}?page=2&rows=25")
     assert answer.headers["location"] == f"{link}?page=3"
+
+
+# The tree
+
+
+def a_line(number: int, folder: str, verdict: Any = "take", origin: str = "", **more: Any) -> Line:
+    values: dict[str, Any] = {"node": f"{HOST}/{folder}", "origin": origin, "verdict": verdict}
+    values |= {"choice": verdict if verdict in ("take", "leave") else "ask"}
+    return Line(number=number, **(values | {"pages": 10, "reason": f"R{number}"} | more))
+
+
+FLAT = (
+    a_line(1, "", "take", "sitemap:portal-sitemap.xml", pages=1000),
+    a_line(2, "", "take", "sitemap:portal-sitemap2.xml", pages=700, reason="R1"),
+    a_line(3, "", "take", "sitemap:post-sitemap.xml", pages=300),
+    a_line(4, "", "leave", "wordpress:posts", pages=200),
+    a_line(5, "", "leave", "sitemap:category-sitemap.xml", pages=50),
+    a_line(6, "", "unsure", "sitemap:post_tag-sitemap.xml", pages=40),
+    a_line(7, "", "leave", pages=5),
+    a_line(8, "a/", "take", pages=8),
+    a_line(9, "a/b/c/", "leave", pages=7),
+    a_line(10, "d/e/", "take", pages=6),
+)
+
+
+@pytest.fixture
+def flat(app: FastAPI, source_id: int) -> tuple[int, int]:
+    """The card of a chat of Ben, with this chat."""
+    chat_id = new_chat(app, source_id=source_id, user_id=2)
+    payload = Selection(lines=FLAT, wish="Artikel").model_dump()
+    card = add_card(app, chat_id, "selection", payload, source_id=source_id, user_id=2)
+    return card, chat_id
+
+
+def choices(app: FastAPI, card: int) -> str:
+    """T: take, l: leave, ?: ask."""
+    lines = selection_of(app, card, 2).lines
+    return "".join({"take": "T", "leave": "l", "ask": "?"}[one.choice] for one in lines)
+
+
+def test_lines_as_a_tree(app: FastAPI, ben: TestClient, flat: tuple[int, int]) -> None:
+    card, _ = flat
+    page = ben.get(f"/proposals/{card}", headers=HTMX).text
+    assert names(page) == [
+        *(HOST, "Overview pages", "Tags", "Categories"),
+        *("Portal", "Posts", "Part 1", "Part 2", "a", "Everything else in it", "b/c"),
+        *("d/e", "Everything else in it"),
+    ]
+    assert 'title="portal-sitemap.xml, portal-sitemap2.xml">Portal<' in page
+    assert page.count(">R1<") == 1  # two files, one reason
+    states = ticks(page)
+    assert states["Read Portal"] == "true"
+    assert states["Read Posts"] == states["Read a"] == "mixed"
+    assert states["Read Overview pages"] == "mixed"
+    assert "300 of 500 pages" in text_of(page)
+
+
+@pytest.mark.parametrize(
+    ("sent", "after"),
+    [
+        ({"tree": "take"}, "TTTTTTTTTT"),
+        ({"tree": "leave"}, "llllllllll"),
+        ({"branch": f"leave {HOST}/ ~portal"}, "llTll?lTlT"),
+        ({"branch": f"take {HOST}/ ~/lists"}, "TTTlTTlTlT"),
+        ({"branch": f"leave {HOST}/a/ "}, "TTTll?lllT"),
+        ({"branch": f"take {HOST}/ "}, "TTTTTTTTTT"),
+        ({"only": f"{HOST}/ ~portal"}, "TTllllllll"),
+        ({"only": f"{HOST}/a/"}, "lllllllTTl"),
+        ({"only": "9"}, "llllllllTl"),
+    ],
+)
+def test_many_lines_at_once(
+    app: FastAPI, ben: TestClient, flat: tuple[int, int], sent: dict[str, str], after: str
+) -> None:
+    card, chat_id = flat
+    assert choices(app, card) == "TTTll?lTlT"
+    part = ben.post(f"/proposals/{card}/choose", data=sent, headers=HTMX)
+    assert part.status_code == 200
+    assert " open>" not in part.text  # the script opens what the reader had open
+    assert choices(app, card) == after
+    answer = ben.post(f"/proposals/{card}/choose", data=sent)
+    assert answer.headers["location"] == f"/chats/{chat_id}#chat-proposal-{card}"
+
+
+@pytest.mark.parametrize(
+    "sent",
+    [
+        *({"tree": "x"}, {"branch": "take"}, {"branch": f"x {HOST}/ "}, {"only": "99"}),
+        *({"only": "nowhere/"}, {"branch": f"take {HOST}/ ~video"}, {}),
+    ],
+)
+def test_rows_that_are_not_there(
+    app: FastAPI, ben: TestClient, flat: tuple[int, int], sent: dict[str, str]
+) -> None:
+    assert ben.post(f"/proposals/{flat[0]}/choose", data=sent).status_code == 404
+    assert choices(app, flat[0]) == "TTTll?lTlT"
+
+
+def test_none_is_none_also_for_single_pages(
+    app: FastAPI, ben: TestClient, proposal_id: int, source_id: int
+) -> None:
+    """The tick of a line brings back what the model has said; these buttons mean what they say."""
+    path = f"/proposals/{proposal_id}/choose"
+    ben.post(path, data={"tree": "leave"})
+    page = ben.get(f"/sources/{source_id}").text
+    assert "None of the 15 pages" in text_of(page)
+    ben.post(path, data={"tree": "take"})
+    assert "15 of 15 pages" in text_of(ben.get(f"/sources/{source_id}").text)
+
+
+def test_the_card_of_a_chat_beside_its_tree(
+    app: FastAPI, ben: TestClient, database: Database, source_id: int, flat: tuple[int, int]
+) -> None:
+    """The page of the source has the tree of the chat, for whoever comes from there."""
+    card, _ = flat
+    way = f"/sources/{source_id}?proposal={card}"
+    short = ben.post(f"/proposals/{card}/choose", data={"tree": "take", "shown": "compact"})
+    assert short.status_code == 303
+    data = {"choice": "1 take", "shown": "compact"}
+    part = ben.post(f"/proposals/{card}/choose", data=data, headers=HTMX).text
+    assert names(part) == []
+    assert f'href="{way}#suggestion"' in part
+    assert f'id="chat-proposal-{card}-confirm"' in part
+    assert "Wanted: Artikel" in text_of(part)
+
+    assert f"proposal-{card}" not in ben.get(f"/sources/{source_id}").text
+    page = ben.get(way).text
+    assert f'id="proposal-{card}-lines"' in page
+    assert f'name="next" value="{way}"' in page
+    data = {"tree": "leave", "shown": "page", "next": way}
+    answer = ben.post(f"/proposals/{card}/choose", data=data)
+    assert answer.headers["location"] == f"{way}#proposal-{card}"
+    # It stays while the page loads itself again.
+    data = {"next": way}
+    part = ben.post(f"/sources/{source_id}/view", data=data, headers=HTMX).text
+    assert f'id="proposal-{card}-lines"' in part
+    answer = ben.post(f"/proposals/{card}/confirm", data={"next": way, "shown": "page"})
+    assert answer.headers["location"] == f"{way}#proposal-{card}"
+    assert "Taken over" in text_of(ben.get(way).text)
+    # Nobody else sees it.
+    for wrong in ("999", "x", str(2**80)):
+        assert ben.get(f"/sources/{source_id}?proposal={wrong}").status_code == 200
+
+
+def test_the_tree_of_a_foreign_chat_is_not_shown(
+    anna: TestClient, source_id: int, flat: tuple[int, int]
+) -> None:
+    page = anna.get(f"/sources/{source_id}?proposal={flat[0]}").text
+    assert f"proposal-{flat[0]}" not in page.replace(f"proposal={flat[0]}", "")
+
+
+@pytest.mark.xdist_group("measured")
+def test_a_card_with_many_lines_is_fast(app: FastAPI, ben: TestClient, source_id: int) -> None:
+    chat_id = new_chat(app, source_id=source_id, user_id=2)
+    lines = tuple(a_line(n, f"a{n % 9}/b{n % 40}/c{n}/") for n in range(1, 201))
+    payload = Selection(lines=lines).model_dump()
+    card = add_card(app, chat_id, "selection", payload, source_id=source_id, user_id=2)
+    begun = time.process_time()
+    for n in range(1, 11):
+        data = {"choice": f"{n} leave"}
+        ben.post(f"/proposals/{card}/choose", data=data, headers=HTMX)
+    seconds = (time.process_time() - begun) / 10
+    print(seconds)
+    assert seconds < 0.5

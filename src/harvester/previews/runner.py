@@ -191,7 +191,7 @@ class PreviewRunner:
         """Begin with those that a worker and their website may have room for. Of a source where
         nothing goes on, the next look goes to the pages behind these, and from the last ones to
         the first."""
-        blocked: set[tuple[str, bool]] = set()  # no worker has room for this website
+        blocked: set[tuple[str, Needs]] = set()  # no worker has room for this website
         looked = Counter(shot.source_id for shot in shots)
         after = {
             shot.source_id: shot.record_id for shot in shots if looked[shot.source_id] == _WINDOW
@@ -202,11 +202,11 @@ class PreviewRunner:
             if shot.record_id in self._tasks or shot.record_id in self._ended:  # `shots` is older
                 after[shot.source_id] = before.get(shot.source_id, 0)
                 continue
-            if shot.record_id in self._records or (shot.host, shot.contract) in blocked:
+            if shot.record_id in self._records or (shot.host, _needs(shot)) in blocked:
                 continue
             view = self._worker_for(shot)
             if view is None:
-                blocked.add((shot.host, shot.contract))
+                blocked.add((shot.host, _needs(shot)))
                 continue
             after[shot.source_id] = before.get(shot.source_id, 0)
             self._begin(shot, view)
@@ -398,4 +398,4 @@ def _may_be_the_page(error: WorkerError) -> bool:
 
 
 def _needs(shot: Shot) -> Needs:
-    return Needs(contract=shot.contract, browser=True)
+    return Needs(contract=shot.contract, browser=True, workers=shot.workers)

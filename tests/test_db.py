@@ -682,6 +682,50 @@ def test_the_migration_to_one_website(engine: Engine) -> None:
         assert names == {"host", "until", "step"}
 
 
+def test_the_migration_to_the_jobs_keeps_the_proposals(engine: Engine) -> None:
+    config = Config()
+    config.set_main_option("script_location", "harvester:migrations")
+
+    def rows(query: str) -> list[tuple[Any, ...]]:
+        with engine.connect() as connection:
+            return [tuple(row) for row in connection.execute(text(query))]
+
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0015")
+        add_row(connection, "sources", id=1)
+        add_row(connection, "users", id=1, role="user")
+        add_row(connection, "chats", id=1, user_id=1, state="idle")
+        known = {"payload": '{"a": 1}', "state": "open", "source_id": 1, "chat_id": 1}
+        add_row(connection, "proposals", id=4, kind="reading", **known)
+        connection.execute(text("UPDATE sqlite_sequence SET seq = 9 WHERE name = 'proposals'"))
+    migrate(engine)
+
+    assert rows("SELECT id, worker_ids FROM sources") == [(1, None)]  # all of them
+    assert rows("SELECT id, kind, payload, chat_id FROM proposals") == [
+        (4, "reading", '{"a": 1}', 1)
+    ]
+    last = "SELECT seq FROM sqlite_sequence WHERE name = 'proposals'"
+    assert rows(last) == [(9,)]
+    with engine.begin() as connection:
+        for number, kind in enumerate(("stop", "set_change", "file"), 10):
+            add_row(connection, "proposals", id=number, kind=kind, **known)
+        connection.execute(text("UPDATE sources SET worker_ids = '[1]'"))
+    with pytest.raises(IntegrityError), engine.begin() as connection:
+        add_row(connection, "proposals", id=20, kind="other", **known)
+
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.downgrade(config, "0015")
+    assert rows("SELECT id, kind FROM proposals") == [(4, "reading")]
+    assert rows(last) == [(12,)]
+    with engine.connect() as connection:
+        names = {one["name"] for one in inspect(connection).get_columns("sources")}
+    assert "worker_ids" not in names
+    with pytest.raises(IntegrityError), engine.begin() as connection:
+        add_row(connection, "proposals", id=20, kind="stop", **known)
+
+
 def add_row(connection: Connection, table: str, **values: Any) -> None:
     """A row in which the other columns that have to be filled are filled somehow."""
     usual = {"state": "running" if table == "discoveries" else "ready", "stage": "{}"}

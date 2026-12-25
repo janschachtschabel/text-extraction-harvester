@@ -8,9 +8,12 @@ Every template gets ``t`` and ``tn`` (texts), ``when`` (a moment), ``num``, ``si
 can be shown), ``is_picture`` (whether a text is the address of a screenshot here), ``lang``,
 ``user`` (None before the login), ``version`` (of this service),
 ``guide`` (the address of a page of the user guide),
-``navigation`` (a function, since only whole pages need it),
-``here`` (the page to come back to) and ``problem`` (what is wrong with the form that was sent, or
-None). A page may set ``return_to`` when ``here`` is not enough, since it lacks the query.
+``navigation``, ``open_chat`` (the chat beside the page, or None) and ``has_chat`` (functions, since
+only whole pages need them),
+``here`` (the page to come back to), ``is_answer`` (whether a form was sent),
+``job_over`` (whether a button for a job came too late, see
+routes_jobs.py) and ``problem`` (what is wrong with the form that was sent, or None). A page
+may set ``return_to`` when ``here`` is not enough, since it lacks the query.
 """
 
 import re
@@ -36,6 +39,9 @@ from harvester.accounts.service import Language, UserView
 from harvester.chat.service import ChatService
 from harvester.llm.caller import Caller
 from harvester.previews.paths import is_path
+from harvester.sources.search import MOST_ASKED, SearchOrder
+from harvester.sources.tree import host_name
+from harvester.ui.chat_column import open_chat, settle
 from harvester.ui.forms import Problem
 from harvester.ui.i18n import CATALOGUES, LANGUAGES, format_number, translate, translate_count
 from harvester.ui.session import language_of, page_path, settings_of, visitor
@@ -44,20 +50,22 @@ from harvester.version import build
 
 @dataclass(frozen=True)
 class NavigationItem:
-    """An entry of the navigation; its text is ``nav.<key>``."""
+    """An entry of the navigation; its text is ``nav.<key>``. ``is_apart``: a line stands before
+    it."""
 
     key: str
     path: str
     admin_only: bool = False
+    is_apart: bool = False
 
 
 NAVIGATION: Final = (
     NavigationItem("start", "/"),
     NavigationItem("chats", "/chats"),
     NavigationItem("sources", "/sources"),
+    NavigationItem("jobs", "/jobs"),
     NavigationItem("metadata", "/metadata"),
-    NavigationItem("queue", "/queue"),
-    NavigationItem("workers", "/workers", admin_only=True),
+    NavigationItem("workers", "/workers", admin_only=True, is_apart=True),
     NavigationItem("llm", "/llm", admin_only=True),
     NavigationItem("users", "/users", admin_only=True),
 )
@@ -331,6 +339,15 @@ def license_place(language: Language, code: str) -> str:
     return translate(language, key) if key in CATALOGUES[language] else code
 
 
+def search_place(language: Language, order: SearchOrder) -> str:
+    """Where a search order looks for its words, and for which ones."""
+    place, words = translate(language, "sources.is_search"), ", ".join(order.terms)
+    if 0 < len(order.allowed) <= MOST_ASKED:
+        sites = ", ".join(host_name(one) for one in order.allowed)
+        place = translate(language, "sources.is_search_in", sites=sites)
+    return f"{place}: {words}"
+
+
 def render(
     request: Request,
     template: str,
@@ -357,6 +374,7 @@ def render(
         "num": partial(format_number, language),
         "error": partial(error_text, language),
         "address": address_of,
+        "search_place": partial(search_place, language),
         "size": partial(size_text, language),
         "usd": partial(usd_text, language),
         "limit": partial(limit_text, language),
@@ -372,9 +390,13 @@ def render(
         "version": build(),
         "user": user,
         "navigation": partial(_navigation, request, user),
+        "open_chat": partial(open_chat, request),
+        "has_chat": lambda: user is not None and has_chat(request, user),
         "here": page_path(request),
+        "is_answer": request.method != "GET",
+        "job_over": request.query_params.get("note") == "job_over",
         "problem": problem,
         **context,
     }
     content = _ENVIRONMENT.get_template(template).render(values)
-    return HTMLResponse(content, status_code, headers)
+    return settle(request, HTMLResponse(content, status_code, headers))

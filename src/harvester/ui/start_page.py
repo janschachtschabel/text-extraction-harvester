@@ -1,7 +1,7 @@
-"""What the start page says, in the order in which somebody asks: what needs me, what is running,
+"""What the start page says, in the order in which somebody asks: what is running, what needs me,
 what has changed, and what comes next. Each part is short, whatever the number of sources."""
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final
@@ -9,18 +9,15 @@ from typing import Any, Final
 from starlette.requests import Request
 
 from harvester.accounts.service import Language
-from harvester.queue.store import RunState
-from harvester.ui.i18n import format_number, translate, translate_count
-from harvester.ui.llm_words import OpenJobs
-from harvester.ui.routes_workers import queue_of
+from harvester.ui.i18n import translate, translate_count
+from harvester.ui.job_rows import job_table, jobs_service
+from harvester.ui.llm_words import paused_reasons
 from harvester.ui.session import language_of
 from harvester.ui.source_list import ListedSource, listed_sources
 from harvester.ui.templating import error_text
 from harvester.ui.update_report import Report, report_of
 
 _MOST: Final = 5  # rows of a part
-_MOST_RUNS: Final = 1000
-_READING: Final[tuple[RunState, ...]] = ("active",)
 
 
 @dataclass(frozen=True)
@@ -49,24 +46,22 @@ def _part(lines: Sequence[Any], total: int | None = None) -> Part:
     return Part(lines[:_MOST], max((len(lines) if total is None else total) - _MOST, 0))
 
 
-def start_values(request: Request, jobs: OpenJobs) -> dict[str, Any]:
+def start_values(request: Request) -> dict[str, Any]:
     language, listed = language_of(request), listed_sources(request)
     changed = _changed(language, listed)
     planned = _planned(listed)
     return {
         "source_count": len(listed),
-        "needs": _needs(language, listed, jobs),
-        "running": _running(request, language, listed),
+        "needs": _needs(language, listed, paused_reasons(request)),
         "changed": _part([one for one in changed if one.parts]),
         "was_updated": bool(changed),
         "planned": _part(planned),
         "was_read": any(one.card.last_run is not None for one in listed),
+        **running_values(request),
     }
 
 
-def _needs(language: Language, listed: Sequence[ListedSource], jobs: OpenJobs) -> Part:
-    reasons = {one.job.source_id: one.reason for _, one in jobs.paused}
-
+def _needs(language: Language, listed: Sequence[ListedSource], reasons: Mapping[int, str]) -> Part:
     def line(one: ListedSource) -> tuple[int, Line]:
         """With how soon it is to be told. A source has one line, with its most urgent reason."""
         source, base = one.card.source, f"/sources/{one.card.source.id}"
@@ -93,32 +88,10 @@ def _needs(language: Language, listed: Sequence[ListedSource], jobs: OpenJobs) -
     return _part(lines)
 
 
-def _running(request: Request, language: Language, listed: Sequence[ListedSource]) -> Part:
-    names = {one.card.source.id: one.card.source.name for one in listed}
-    lines = []
-    reading = set()
-    for run in queue_of(request).runs(states=_READING, limit=_MOST_RUNS):
-        done, total = (format_number(language, one) for one in (run.total - run.open, run.total))
-        link = f"/queue?run={run.id}"
-        if run.source_id is not None:
-            reading.add(run.source_id)
-            link = f"/sources/{run.source_id}/runs"
-        text = translate(language, "queue.progress", done=done, total=total)
-        lines.append(Line(names.get(run.source_id or 0, run.title), link, text))
-    for one in listed:
-        source, view = one.card.source, one.open_update
-        if source.id in reading:
-            continue
-        # What the language model does is told in a sentence of its own.
-        if view is not None and view.state != "describing":
-            state = f"update_waits.{view.waits}" if view.waits else "update_now.finding"
-            text = translate(language, state)
-        elif one.stage == "searching":
-            text = translate(language, "search.running")
-        else:
-            continue
-        lines.append(Line(source.name, f"/sources/{source.id}/runs", text))
-    return _part(lines)
+def running_values(request: Request) -> dict[str, Any]:
+    """The live part with the jobs that are not over."""
+    found = jobs_service(request).list(is_open=True, rows=_MOST)
+    return {"found": found, "jobs": job_table(request, found.items, "/")}
 
 
 def _changed(language: Language, listed: Sequence[ListedSource]) -> list[Report]:

@@ -8,10 +8,10 @@ What a proposal can say is in `kinds`. It is carried out by the same service, wi
 as if the user had used the page for it.
 """
 
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Collection, Mapping
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
-from typing import Any, Final, NoReturn, assert_never, cast
+from typing import Any, Final, NoReturn, Protocol, assert_never, cast
 
 import structlog
 from pydantic import BaseModel
@@ -21,12 +21,17 @@ from sqlalchemy.orm import Session
 from harvester.accounts.models import User
 from harvester.chat.models import Chat
 from harvester.db import Database
+from harvester.exports.service import ExportFormat, ExportService
+from harvester.exports.writers import ExportOptions
+from harvester.jobs.kinds import JobKind
 from harvester.llm.errors import ProfileNotFoundError
-from harvester.metadata.definition import SetDefinition
+from harvester.metadata.definition import FieldDef, SetDefinition, parse_definition
+from harvester.metadata.editing import PlaceGoneError, field_at
 from harvester.metadata.errors import (
     DefinitionError,
     ExtensionNotFoundError,
     MetadataInputError,
+    SetChangedError,
     SetNotFoundError,
 )
 from harvester.metadata.models import MetadataSet
@@ -40,6 +45,7 @@ from harvester.proposals.errors import (
 )
 from harvester.proposals.kinds import (
     TAKES,
+    FileOrder,
     Kind,
     Line,
     LineChoice,
@@ -51,8 +57,10 @@ from harvester.proposals.kinds import (
     Reading,
     ScheduleValues,
     Selection,
+    SetChange,
     SettingsChange,
     SettingsValues,
+    Stop,
     as_json,
     parse_payload,
 )
@@ -67,7 +75,9 @@ from harvester.sources.errors import (
     SourceInputError,
     SourceNotFoundError,
 )
+from harvester.sources.extent import Extent, root_of, terms_in
 from harvester.sources.models import Page, SelectionRule, Source
+from harvester.sources.search import domain_of
 from harvester.sources.service import (
     MAX_CHOICES,
     Choice,
@@ -80,11 +90,12 @@ from harvester.sources.service import (
     selection_mark,
     settings_mark,
 )
+from harvester.sources.urls import clean_url
 from harvester.updates.schedule import Every, ScheduleInputError
 from harvester.updates.service import UpdateOpenError, UpdateService
 from harvester.workers.client import Selector
 
-_OF_A_SOURCE: Final = ("selection", "metadata", "settings", "reading")
+_OF_A_SOURCE: Final = ("selection", "metadata", "settings", "reading", "file")
 _REFRESHES: Final = 3  # times that a user may correct the proposal while it is worked out
 _PROBLEMS: Final[tuple[tuple[type[Exception], ProposalProblem], ...]] = (
     (AdminNeededError, "admin_needed"),
@@ -99,6 +110,8 @@ _PROBLEMS: Final[tuple[tuple[type[Exception], ProposalProblem], ...]] = (
     (DefinitionError, "value"),
     (MetadataInputError, "value"),
 )
+
+type _Options = Callable[[ExportFormat], ExportOptions]
 
 _log = structlog.get_logger(__name__)
 
@@ -115,6 +128,7 @@ class ProposalView:
     problem: ProposalProblem | None  # why it has expired, or was not carried out the last time
     link: str | None  # to what came of it
     figures: Mapping[str, int]  # as in `Outcome`
+    is_reading: bool  # it has begun a reading whose end its chat has not told yet
     created_by: int | None
     created_at: datetime
     decided_by: int | None
@@ -125,10 +139,33 @@ class ProposalView:
 class Outcome:
     source_id: int | None
     link: str | None  # to the page with what came of it
-    words: str  # the text is `proposal_done.<words>`: a `Kind`, or "already"
-    # With "selection": selected, left, open and kept, see `Applied`.
+    words: str  # a `Kind`, "set_copy", or "already"
+    # With "selection": selected, left, open and kept, see `Applied`. With "stop": how many "jobs"
+    # were not over yet. With "file": the id of the "export".
     figures: Mapping[str, int] = field(default_factory=dict)
     reads: Mapping[str, int] = field(default_factory=dict)  # what has begun: "run" or "update"
+    file: ExportOptions | None = None  # of the one to be made when the reading is over
+
+
+class Steered(Protocol):
+    @property
+    def can_pause(self) -> bool: ...
+
+    @property
+    def can_resume(self) -> bool: ...
+
+    @property
+    def can_stop(self) -> bool: ...
+
+
+class Steering(Protocol):
+    """What the proposals need of `jobs.service.JobsService`."""
+
+    def get(self, kind: JobKind, id: int, /) -> Steered | None: ...
+
+    def pause(self, kind: JobKind, id: int, /) -> None: ...
+
+    def stop(self, kind: JobKind, id: int, /) -> None: ...
 
 
 class ProposalService:
@@ -152,6 +189,10 @@ class ProposalService:
         self._metadata = metadata
         self._updates = updates
         self._on_run = on_run
+        # Both are made later than this service. Without them nothing can be stopped, and no file
+        # be made.
+        self.jobs: Steering | None = None
+        self.exports: ExportService | None = None
         # Called after a proposal was carried out, declined or found to have expired.
         self.on_decided: Callable[[ProposalView], None] = lambda _view: None
 
@@ -208,6 +249,39 @@ class ProposalService:
         _log.info("proposal_added", proposal_id=row.id, kind=kind, source_id=source_id)
         return row.id
 
+    def order_file(
+        self, source_id: int, format: ExportFormat, options: Mapping[str, Any], by: int
+    ) -> int | None:
+        """Have the file made that a confirmed reading has asked for. ``options``: as its result
+        has them. None: the source has gone. In a transaction of its own; the same order twice, as
+        after a restart, is one while its file is not ready."""
+        if self.exports is None:
+            raise RuntimeError("nobody has said who makes the files")
+        try:
+            return self.exports.begin(source_id, format, ExportOptions(**options), by)
+        except SourceNotFoundError:
+            return None
+
+    def add_file(
+        self,
+        session: Session,
+        format: ExportFormat,
+        export_id: int | None,
+        *,
+        source_id: int,
+        chat_id: int,
+        by: int | None,
+    ) -> int:
+        """The card of a file from `order_file`, on which nobody has to press anything before the
+        file is there. Without one it is open, and its button makes the file."""
+        about = {"format": format}
+        proposal_id = self.add(session, "file", about, source_id=source_id, chat_id=chat_id, by=by)
+        if export_id is not None:
+            row = session.get_one(Proposal, proposal_id)
+            row.state, row.decided_by, row.decided_at = "accepted", by, self._now()
+            row.result = _file_result(export_id)
+        return proposal_id
+
     def _completed(self, session: Session, payload: Payload, source_id: int | None) -> Payload:
         """With what only the server knows, after the checks that need the database."""
         source = None if source_id is None else session.get(Source, source_id)
@@ -225,6 +299,8 @@ class ProposalService:
                 self._metadata.check_new(
                     session, payload.definition, payload.name, payload.description
                 )
+            case SetChange():
+                return self._completed_set(session, payload)
             case MetadataChange() if source is not None:
                 _check_set(session, payload)
                 before = MetadataValues(
@@ -248,6 +324,34 @@ class ProposalService:
                 return payload.model_copy(update={"before": SettingsValues.model_validate(values)})
         return payload
 
+    def _completed_set(self, session: Session, payload: SetChange) -> SetChange:
+        row = session.get(MetadataSet, payload.set_id)
+        if row is None:
+            raise SetNotFoundError
+        now = SetDefinition.model_validate(row.definition)
+
+        def known(place: str, key: str) -> FieldDef | None:
+            try:
+                return field_at(now, (place, key))
+            except PlaceGoneError:
+                return None
+
+        changes = tuple(
+            one.model_copy(update={"before": known(one.place, one.key)}) for one in payload.changes
+        )
+        is_copy = row.builtin_key is not None
+        payload = payload.model_copy(
+            update={
+                **{"changes": changes, "name": payload.name or row.name, "is_copy": is_copy},
+                **{"old_name": row.name, "edits": row.edits},
+            }
+        )
+        definition = parse_definition(payload.of(now))
+        self._metadata.check_new(
+            *(session, definition, payload.name or "", row.description), of=None if is_copy else row
+        )
+        return payload
+
     def _replace_others(self, session: Session, row: Proposal) -> None:
         values = {"state": "replaced", "decided_at": self._now()}
         session.execute(update(Proposal).where(*_rivals(row)).values(values))
@@ -257,7 +361,21 @@ class ProposalService:
     def get(self, proposal_id: int, user_id: int) -> ProposalView:
         """`ProposalNotFoundError` also for one from the chat of another user."""
         with self._database.read() as session:
-            return self._view(_row(session, proposal_id, user_id))
+            view = self._view(_row(session, proposal_id, user_id))
+        if view.state != "open" or not isinstance(view.payload, Stop):
+            return view
+        problem = self._needless(view.payload)
+        return view if problem is None else replace(view, state="expired", problem=problem)
+
+    def _needless(self, payload: Stop) -> ProposalProblem | None:
+        """Why there is nothing to stop or to pause; it can be otherwise a moment later."""
+        found = (
+            [] if self.jobs is None else [self.jobs.get(one.kind, one.id) for one in payload.jobs]
+        )
+        jobs = [one for one in found if one is not None]
+        if any(one.can_pause if payload.pauses else one.can_stop for one in jobs):
+            return None
+        return "job_paused" if any(one.can_resume for one in jobs) else "job_over"
 
     def open_for(
         self, source_id: int, user_id: int, kind: Kind | None = None
@@ -295,6 +413,7 @@ class ProposalService:
             problem=problem,
             link=result.get("link"),
             figures=result.get("figures", {}),
+            is_reading="reads" in result,
             created_by=row.created_by,
             created_at=row.created_at,
             decided_by=row.decided_by,
@@ -333,6 +452,30 @@ class ProposalService:
 
         self._correct(proposal_id, by, lambda one: one.number == line, chosen)
 
+    def choose_all(
+        self,
+        proposal_id: int,
+        lines: Collection[int],
+        choice: LineChoice,
+        by: int,
+        *,
+        leave: Collection[int] = (),
+    ) -> None:
+        """The same for several lines at once, and leave some others. It counts for each page in
+        them, whatever the model has said about single ones."""
+        take = TAKES[choice]
+
+        def chosen(one: Line) -> Line:
+            now, says = ("leave", False) if one.number in leave else (choice, take)
+            value = None if one.is_rule else says
+            singles = tuple(single.model_copy(update={"take": value}) for single in one.singles)
+            return one.model_copy(update={"choice": now, "singles": singles})
+
+        meant = {*lines, *leave}
+        if not lines:
+            raise ProposalNotFoundError
+        self._correct(proposal_id, by, lambda one: one.number in meant, chosen)
+
     def choose_page(self, proposal_id: int, page_id: int, take: bool | None, by: int) -> None:
         """What to do with a single page that the proposal names; None: what its line says."""
 
@@ -367,6 +510,34 @@ class ProposalService:
                 raise ProposalNotFoundError
             lines = tuple(changed(one) if is_meant(one) else one for one in payload.lines)
             row.payload = as_json(payload.model_copy(update={"lines": lines}))
+
+    def set_extent(
+        self, proposal_id: int, extent: Extent, by: int, *, words: str = "", address: str = ""
+    ) -> None:
+        """How much of its website a new source is about. ``words``: another topic; ``address``:
+        one of the same website, for its area. `SourceInputError` if something is missing."""
+        with self._database.write() as session:
+            row = _row_to_decide(session, proposal_id, by)
+            state, problem = self._state(row)
+            payload = parse_payload(cast(Kind, row.kind), row.payload)
+            if not isinstance(payload, NewSource) or payload.extent is None:
+                raise ProposalNotFoundError
+            if state != "open":
+                raise ProposalOverError(state, problem)
+            if extent == payload.extent and not (words.strip() or address.strip()):
+                return  # the second one of two clicks
+            website = payload.website
+            if address.strip():
+                other = clean_url(address)
+                if other is None or domain_of(other) != domain_of(website):
+                    raise SourceInputError("start_url_invalid")
+                website = other
+            terms = terms_in(words) or payload.words
+            changed = NewSource.about(extent, website, terms, payload.wish)
+            if extent == "whole" and payload.extent != "whole":
+                changed = changed.model_copy(update={"start_url": root_of(website)})
+            check_draft(changed.draft())
+            row.payload = as_json(changed)
 
     def refresh(self, proposal_id: int, by: int) -> None:
         """Lay the verdicts of a selection, open or expired, over the pages that are there now;
@@ -446,12 +617,18 @@ class ProposalService:
         _log.info("proposal_decided", proposal_id=proposal_id, kind=row.kind, state="declined")
         self._tell(view)
 
-    def confirm(self, proposal_id: int, by: int) -> Outcome:
+    def confirm(
+        self,
+        proposal_id: int,
+        by: int,
+        options: _Options | None = None,
+    ) -> Outcome:
         """Make the change that the proposal says, once: whoever comes second is told "already".
 
         `ProposalOverError` if nothing can be done with it any more, as when something else has
         changed what it was made from. `UserInactiveError`. A refusal of the service that makes the
-        change is raised as it is, and the proposal stays open with its ``problem``."""
+        change is raised as it is, and the proposal stays open with its ``problem``. A file needs
+        the ``options`` for its format, since they come from the page."""
         with self._database.write() as session:
             row = _row_to_decide(session, proposal_id, by)
             if row.state in ("working", "accepted"):
@@ -475,8 +652,8 @@ class ProposalService:
             self._tell(expired)
             raise ProposalOverError("expired", problem)
         try:
-            outcome = self._carry_out(payload, source_id, by, mark)
-        except SourceChangedError:
+            outcome = self._carry_out(payload, source_id, by, mark, options)
+        except (SourceChangedError, SetChangedError, PlaceGoneError):
             self._give_up(proposal_id, "changed")
         except SourceNotFoundError:
             self._give_up(proposal_id, "source_gone")
@@ -500,6 +677,8 @@ class ProposalService:
             }
             if outcome.reads:  # until its chat has told how it has ended
                 row.result |= {"reads": dict(outcome.reads)}
+            if outcome.file is not None:
+                row.result |= {"file": asdict(outcome.file)}
             view = self._view(row)
         _log.info(
             "proposal_decided",
@@ -539,7 +718,9 @@ class ProposalService:
         except Exception:
             _log.exception("proposal_not_told", proposal_id=view.id)
 
-    def _carry_out(self, payload: Payload, source_id: int | None, by: int, mark: str) -> Outcome:
+    def _carry_out(
+        self, payload: Payload, source_id: int | None, by: int, mark: str, options: _Options | None
+    ) -> Outcome:
         if isinstance(payload, NewSource):
             return self._create_source(payload, by)
         if isinstance(payload, NewSet):
@@ -547,6 +728,10 @@ class ProposalService:
                 payload.definition, payload.name, payload.description, by
             )
             return Outcome(None, f"/metadata/sets/{created}", "set")
+        if isinstance(payload, SetChange):
+            return self._change_set(payload, by)
+        if isinstance(payload, Stop):
+            return self._stop(payload)
         if source_id is None:
             raise SourceNotFoundError
         page = f"/sources/{source_id}"
@@ -566,9 +751,49 @@ class ProposalService:
                 else:
                     read_all = payload.what == "update_all"
                     reads = {"update": self._updates.begin(source_id, by, read_all=read_all)}
-                return Outcome(source_id, f"{page}/runs", "reading", reads=reads)
+                # The page knows them only now, and nobody is there at the end.
+                file = None
+                if payload.file is not None and options is not None:
+                    file = options(payload.file)
+                return Outcome(source_id, f"{page}/runs", "reading", reads=reads, file=file)
+            case FileOrder():
+                if self.exports is None or options is None:
+                    raise ValueError("a file needs its options and somebody who makes it")
+                made = self.exports.begin(source_id, payload.format, options(payload.format), by)
+                known = _file_result(made)
+                return Outcome(source_id, known["link"], known["words"], known["figures"])
             case _:
                 assert_never(payload)
+
+    def _change_set(self, payload: SetChange, by: int) -> Outcome:
+        """A template stays as it is: then this makes a set of its own with the changes."""
+        view = self._metadata.get_set(payload.set_id)
+        if view.edits != payload.edits:
+            raise SetChangedError
+        definition, name = payload.of(view.definition), payload.name or view.name
+        if payload.is_copy:
+            made = self._metadata.create(definition, name, view.description, by)
+            return Outcome(None, f"/metadata/sets/{made}", "set_copy")
+        self._metadata.save(
+            *(view.id, definition, name, view.description), expected_edits=payload.edits
+        )
+        return Outcome(None, f"/metadata/sets/{view.id}", "set_change")
+
+    def _stop(self, payload: Stop) -> Outcome:
+        """What is over by now stays as it is."""
+        if self.jobs is None:
+            raise RuntimeError("nobody has said who steers the jobs")
+        count = 0
+        for one in payload.jobs:
+            job = self.jobs.get(one.kind, one.id)
+            if job is None or not (job.can_pause if payload.pauses else job.can_stop):
+                continue
+            count += 1
+            if payload.pauses:
+                self.jobs.pause(one.kind, one.id)
+            else:
+                self.jobs.stop(one.kind, one.id)
+        return Outcome(None, "/jobs", "stop", {"jobs": count})
 
     def _create_source(self, payload: NewSource, by: int) -> Outcome:
         source_id = self._sources.create(payload.draft(), by, wish=payload.wish or None)
@@ -656,9 +881,13 @@ def _rivals(row: Proposal) -> list[ColumnElement[bool]]:
     """The other open ones of the same kind for the same source and chat."""
     if row.source_id is None and row.chat_id is None:
         return [false()]  # loose ones stand beside each other
-    if row.kind not in _OF_A_SOURCE:
+    is_same: list[ColumnElement[bool]] = []
+    if row.kind == "set_change":
+        is_same = [Proposal.payload["set_id"].as_integer() == row.payload["set_id"]]
+    elif row.kind not in _OF_A_SOURCE and row.kind != "stop":
         return [false()]  # a new source beside another one is no other version of it
     return [
+        *is_same,
         *(Proposal.kind == row.kind, Proposal.state == "open", Proposal.id != (row.id or 0)),
         Proposal.source_id.is_not_distinct_from(row.source_id),
         Proposal.chat_id.is_not_distinct_from(row.chat_id),
@@ -680,6 +909,11 @@ def _mark(session: Session, kind: Kind, source_id: int | None) -> str | None:
             return f"{selection_mark(session, source_id)} {metadata_mark(session, source_id)}"
         case _:
             return None
+
+
+def _file_result(export_id: int) -> dict[str, Any]:
+    figures = {"export": export_id}
+    return {"words": "file", "link": f"/exports/{export_id}/file", "figures": figures}
 
 
 def _problem_of(error: Exception) -> ProposalProblem:

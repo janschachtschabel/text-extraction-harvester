@@ -2,10 +2,11 @@
 {% from "fields.html" import field, form_problem %}
 {% block title %}{{ t("account.title") }}{% endblock %}
 {% block heading %}{{ t("account.must_change_title") if user.must_change_password else t("account.title") }}{% endblock %}
-{% block width %}column medium{% endblock %}
+{% set small = user.must_change_password %}
 {% block content %}
 {% if saved %}<p class="notice notice-good" role="status">{{ t("saved.title") }}</p>{% endif %}
 <p class="lead">{{ t("account.must_change") if user.must_change_password else t("account.identity", name=user.name, role=t("role." ~ user.role)) }}</p>
+<div class="form-grid">
 <section class="card" aria-labelledby="password-title">
   <h2 id="password-title">{{ t("account.password_title") }}</h2>
   {{ form_problem(problem) }}
@@ -31,4 +32,5 @@
   </form>
 </section>
 {% endif %}
+</div>
 {% endblock %}

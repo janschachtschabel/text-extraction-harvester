@@ -1,6 +1,6 @@
 {#- The state of a source in a word. -#}
 {% macro state_pill(t, stage, ai_paused=false) %}
-{% set pills = {"reading": "pill-good", "searching": "pill-good", "read": "pill-good", "paused": "pill-warn", "choose": "pill-warn", "removal_broken": "pill-off"} %}
+{% set pills = {"reading": "pill-good", "searching": "pill-good", "read": "pill-good", "paused": "pill-warn", "choose": "pill-warn", "confirm": "pill-warn", "removal_broken": "pill-off"} %}
 <span class="pill {{ pills[stage] | default('') }}">{{ t("source_state." ~ stage) }}</span>
 {% if ai_paused %}<span class="pill pill-warn">{{ t("source_state.ai_paused") }}</span>{% endif %}
 {% endmacro %}

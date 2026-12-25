@@ -1,0 +1,45 @@
+{#- The live part of job_pages.html with the one job whose pages stand below it: its row, its
+    figures, and why pages have failed. -#}
+{% from "_jobs.html" import job_table with context %}
+{% if job %}
+{{ job_table(jobs) }}
+{% if run %}
+{% set name = jobs.rows[0].name %}
+<ul class="counts">
+  {% for state in states if run.counts[state] %}
+  <li class="count-{{ state }}">{{ t("queue.count." ~ state, count=num(run.counts[state])) }}</li>
+  {% endfor %}
+  {% if run.contract %}<li><span class="pill">{{ t("feature.unblock") }}</span></li>{% endif %}
+</ul>
+{% if run.errors %}
+<div class="card-head run-errors">
+  <h2>{{ t("queue.why_failed") }}</h2>
+  {% if run.retryable > 0 and run.state != "cancelled" %}
+  <form method="post" action="/jobs/reading/{{ run.id }}/retry">
+    <input type="hidden" name="next" value="{{ return_to }}">
+    <button class="secondary small" id="{{ name }}-retry">{{ tn("queue.retry_all", run.retryable) }}</button>
+  </form>
+  {% endif %}
+</div>
+<ul class="errors">
+  {% for code, count in run.errors.items() %}
+  <li>
+    <p><strong>{{ error(code, "what") }}</strong> {{ error(code, "do") }}</p>
+    <div class="row">
+      <a class="button secondary small" id="{{ name }}-{{ code }}-show" href="/jobs?run={{ run.id }}&amp;state=failed&amp;error={{ code | urlencode }}#pages">{{ tn("queue.show_pages", count) }}</a>
+      {% if code not in final_errors and run.state != "cancelled" and not run.is_cleaned_up %}
+      <form method="post" action="/jobs/reading/{{ run.id }}/retry">
+        <input type="hidden" name="next" value="{{ return_to }}">
+        <input type="hidden" name="error" value="{{ code }}">
+        <button class="secondary small" id="{{ name }}-{{ code }}-retry">{{ t("queue.retry") }}</button>
+      </form>
+      {% endif %}
+    </div>
+  </li>
+  {% endfor %}
+</ul>
+{% endif %}
+{% endif %}
+{% else %}
+<p>{{ t("jobs.gone") }}</p>
+{% endif %}

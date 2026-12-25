@@ -17,6 +17,7 @@ from harvester.exports.service import ExportFormat
 from harvester.metadata.definition import PageSource
 from harvester.previews.paths import PreviewMode
 from harvester.proposals.kinds import Among
+from harvester.sources.extent import Extent
 from harvester.updates.schedule import Every
 from harvester.workers.client import Format, Mode
 
@@ -107,7 +108,15 @@ class SuggestSource(Arguments):
         description="search: a standing order to search engines, for pages from anywhere"
     )
     address: str | None = Field(description="Of the website, as the user has written it")
-    terms: list[str] | None = Field(description="Only for a search")
+    extent: Extent | None = Field(
+        description="How much of the website, and null for a search. whole: find all its pages. "
+        "area: only what lies below the address, such as a.org/blog/. topic: only the pages that a "
+        "search engine finds in it for the terms, selected at once; quick, and right when few "
+        "pages are wanted"
+    )
+    terms: list[str] | None = Field(
+        description="For a search and for a topic: 1 to 5 short searches, a few words each"
+    )
     wish: str = Field(description="Which pages the user wants, in the user's own words")
 
 
@@ -174,9 +183,63 @@ class SuggestReading(Arguments):
         "read new and changed ones; update_all: read all again"
     )
     file: ExportFormat | None = Field(
-        description="The kind of file that the user has named, whose button comes at the end. csv: "
+        description="The kind of file that the user has named, made by itself at the end. csv: "
         "a table, as for Excel; json, or jsonl with one line per page: for programs; zip: one text "
         "file per page. null: none was named"
+    )
+
+
+class ListJobs(Arguments):
+    """What the harvester is doing now: looking for pages, reading, updating, choosing pages, \
+filling fields. Numbered, with how far it is."""
+
+    everywhere: bool = Field(description="For all sources; false: only for that of this chat")
+
+
+class SuggestStop(Arguments):
+    """A card that stops what runs, or pauses it. What was read stays."""
+
+    jobs: list[int] | None = Field(
+        description="As list_jobs has shown them; null: all that runs for the source of this chat"
+    )
+    pause: bool = Field(
+        description="Whether it is to go on later. Only reading and an AI can pause"
+    )
+
+
+class ChangedField(Arguments):
+    """null leaves something as it is."""
+
+    field: str = Field(description="Its name as it is now, in one of the languages, or its key")
+    label_de: str | None
+    label_en: str | None
+    type: DraftType | None
+    several: bool | None
+    required: bool | None
+    instruction: str | None = Field(description="What belongs here, for people and the AI")
+    vocabulary: str | None = Field(description="As in draft_set")
+    page_source: PageSource | None = Field(description="As in draft_set")
+
+
+class SuggestSetChange(Arguments):
+    """A card that adds, changes or removes fields of a metadata set that is there. A template \
+stays as it is: then the card makes a copy with the changes. Name all changes at once, since a new \
+card for the same set takes the place of the one before."""
+
+    set: int = Field(description="As list_sets has shown it")
+    name: str | None = Field(description="A new name for it, or for the copy of a template")
+    add: list[DraftField] | None
+    change: list[ChangedField] | None
+    remove: list[str] | None = Field(description="Names or keys of fields")
+
+
+class SuggestFile(Arguments):
+    """A card that makes a file from everything that was read of the source, to be loaded down in \
+this chat."""
+
+    format: ExportFormat = Field(
+        description="csv: a table, as for Excel; json, or jsonl with one line per page: for "
+        "programs; zip: one text file per page"
     )
 
 
@@ -209,6 +272,10 @@ SPECS: Final = (
     Spec("suggest_settings", SuggestSettings),
     Spec("draft_set", DraftSet),
     Spec("suggest_reading", SuggestReading),
+    Spec("list_jobs", ListJobs),
+    Spec("suggest_stop", SuggestStop),
+    Spec("suggest_set_change", SuggestSetChange),
+    Spec("suggest_file", SuggestFile),
 )
 BY_NAME: Final[Mapping[str, Spec]] = {one.name: one for one in SPECS}
 

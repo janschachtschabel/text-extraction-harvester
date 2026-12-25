@@ -16,6 +16,7 @@
       {%- if offer.profile %}{{ llm_cost(t, tn, num, about, offer, user) }} {{ t("llm_offer.goes_to", host=offer.profile.host) }}
       {%- else %}{{ t("llm_pause.no_profile") }} {{ llm_help(t, user) }}{% endif %}</p>
   </div>
+  {% if offer.profile and rarely_stated %}<p class="llm-without" id="llm-without">{{ t("llm_choice.without", fields=rarely_stated) }}</p>{% endif %}
   <div class="llm-more">
     <div class="field">
       <label for="llm_cap">{{ t("llm_choice.cap") }}</label>

@@ -8,7 +8,7 @@ follow each other from round to round, so each one has its turn.
 import json
 import math
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from itertools import chain
@@ -33,6 +33,7 @@ from harvester.queue.planner import (
     PlanWorker,
     plan,
 )
+from harvester.sources.models import Source
 from harvester.workers.client import MAX_BATCH_URLS, ExtractOptions
 from harvester.workers.models import Worker
 from harvester.workers.service import WorkerView
@@ -298,11 +299,16 @@ class Scheduler:
             if session.scalar(in_work.limit(1)) is not None:
                 return True
             mode = func.json_extract(Run.options, "$.mode")
-            runs = session.execute(select(Run.contract, mode).where(Run.state == "active", waits))
+            runs = session.execute(
+                select(Run.contract, mode, Source.worker_ids)
+                .outerjoin(Source, Source.id == Run.source_id)
+                .where(Run.state == "active", waits)
+            )
             return any(
                 (worker.can_unblock or not contract)
                 and (worker.features.browser or mode != "browser")
-                for contract, mode in runs
+                and (chosen is None or worker.id in chosen)
+                for contract, mode, chosen in runs
             )
 
     # Reading
@@ -432,7 +438,9 @@ class Scheduler:
                 func.json_extract(Run.options, "$.mode").label("mode"),
                 Run.pages_per_minute,
                 Run.pages_at_once,
+                Source.worker_ids,
             )
+            .outerjoin(Source, Source.id == Run.source_id)
             .where(Run.state == "active", waiting)
             .order_by(Run.id)
         ).all()
@@ -441,7 +449,12 @@ class Scheduler:
         self._after = {one: host for one, host in self._after.items() if one in ids}
         orders = [
             _Order(
-                PlanRun(row.id, (), contract=row.contract, browser=row.mode == "browser"),
+                PlanRun(
+                    *(row.id, ()),
+                    contract=row.contract,
+                    browser=row.mode == "browser",
+                    worker_ids=None if row.worker_ids is None else frozenset(row.worker_ids),
+                ),
                 SiteLimit(row.pages_per_minute, row.pages_at_once),
             )
             for row in rows
@@ -466,16 +479,19 @@ class Scheduler:
     ) -> list[Batch]:
         """Write down that the pages are sent, before they are: after a crash nobody has to guess
         which pages may be at a worker. Pages of a run that a user has just stopped stay, and those
-        of one whose contract mode is not that of the plan any more, by ``contracts``: another
-        worker may have to read them."""
+        of one whose contract mode is not that of the plan any more, by ``contracts``, or whose
+        source has just chosen other workers: another worker may have to read them."""
         batches: list[Batch] = []
         with self._database.write() as session:
             runs = _options(session, {one.run_id for one in assignments})
+            chosen = _chosen_workers(session, runs.keys())
             known = _known_workers(session, {one.worker_id for one in assignments})
             for one in assignments:
                 if one.run_id not in runs or one.worker_id not in known:
                     continue
                 if runs[one.run_id].contract != contracts[one.run_id]:
+                    continue
+                if one.worker_id not in chosen.get(one.run_id, known):
                     continue
                 # The state is no condition of the query: SQLite would go through all queued ones.
                 found = session.execute(
@@ -563,6 +579,13 @@ def _options(session: Session, run_ids: set[int]) -> dict[int, ExtractOptions]:
 
 def _known_workers(session: Session, ids: set[int]) -> set[int]:
     return set(session.scalars(select(Worker.id).where(Worker.id.in_(ids), Worker.enabled)))
+
+
+def _chosen_workers(session: Session, run_ids: Collection[int]) -> dict[int, list[int]]:
+    """Of those of the runs whose source has chosen some workers."""
+    query = select(Run.id, Source.worker_ids).join(Source, Source.id == Run.source_id)
+    rows = session.execute(query.where(Run.id.in_(run_ids), Source.worker_ids.is_not(None)))
+    return {run_id: chosen for run_id, chosen in rows if chosen is not None}
 
 
 def _pages(

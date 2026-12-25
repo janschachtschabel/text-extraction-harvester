@@ -1,6 +1,15 @@
-{#- The frame of every page: header, navigation (only what the visitor can open) and one column.
-    Later packages extend it and fill `title`, `heading` and `content`. -#}
+{#- The frame of every page: header, navigation (only what the visitor can open), content, footer,
+    all of one width. A page fills `title`, `heading` and `content`, and may fill `actions`: what
+    stands beside its title. With `user_title` set the heading is the text of a user, which may be
+    long: it takes one line. No page has a width of its own; only the few before somebody has
+    signed in set `small`. The columns in `main` depend on the width of `main`, since the open chat
+    stands beside it (chat_column.py). -#}
 {% extends "base.html" %}
+{% block skip %}
+{% if is_chat_page | default(false) or open_chat() %}
+<a class="skip-link" href="#chat-column">{{ t("chat.skip") }}</a>
+{% endif %}
+{% endblock %}
 {% block body %}
 <header class="masthead">
   <div class="masthead-inner">
@@ -16,7 +25,7 @@
     </details>
     <nav class="navigation" aria-label="{{ t('page.navigation') }}">
       {% for item in entries %}
-      <a href="{{ item.path }}"{% if here == item.path %} aria-current="page"{% elif here.startswith(item.path ~ "/") %} aria-current="true"{% endif %}>{{ t("nav." ~ item.key) }}</a>
+      <a{% if item.is_apart %} class="apart"{% endif %} href="{{ item.path }}"{% if here == item.path %} aria-current="page"{% elif here.startswith(item.path ~ "/") %} aria-current="true"{% endif %}>{{ t("nav." ~ item.key) }}</a>
       {% endfor %}
     </nav>
     {% endif %}
@@ -37,11 +46,37 @@
     {% endif %}
   </div>
 </header>
-<main id="main" class="{% block width %}column{% endblock %}" tabindex="-1">
-  <h1>{% block heading %}{% endblock %}</h1>
+{% set own_chat = is_chat_page | default(false) %}
+{% set column = open_chat() %}
+<div class="workspace{{ ' small' if small is defined and small }}{{ ' with-chat' if own_chat or column }}{{ ' chat-page' if own_chat }}{{ ' chat-begins' if own_chat and not talk.chat and not talk.source_id }}{{ ' chat-wide' if own_chat and not talk.source_id }}">
+{% if own_chat %}
+<aside id="chat-column" class="chat-column" aria-label="{{ t('chat.title') }}" data-key="{{ talk.opened.key }}">
+  <div class="chat-body">
+{% include "_chat_column.html" %}
+  </div>
+</aside>
+{% elif column %}
+{% include "_chat_aside.html" %}
+{% endif %}
+{# The answer to a form has the address of the form, which nobody can open: it says its own. #}
+<main id="main" class="column" tabindex="-1"{% if is_answer %} data-address="{{ own_address | default(return_to | default(here)) }}"{% endif %}>
+  {% block head %}
+  <div class="page-head">
+    <h1{% if user_title is defined %} class="one-line" title="{{ self.heading() }}"{% endif %}>{% block heading %}{% endblock %}</h1>
+    {% block actions %}{% endblock %}
+
+  </div>
+  {% endblock %}
+  {% if job_over %}<p class="notice" role="status" id="job-over">{{ t("jobs.over") }}</p>{% endif %}
+  {% if has_chat() %}<p class="notice notice-warn" id="work-outdated" role="status" hidden>{{ t("chat.outdated") }} <a href="">{{ t("chat.reload") }}</a></p>{% endif %}
+
   {% block content %}{% endblock %}
 </main>
 {% if user %}
 <footer class="footer"><a href="{{ guide() }}" target="_blank" rel="noopener noreferrer">{{ t("page.guide") }}</a> · Harvester {{ version }}</footer>
+{% endif %}
+</div>
+{% if user %}
+{% block confirm %}{% include "_confirm.html" %}{% endblock %}
 {% endif %}
 {% endblock %}

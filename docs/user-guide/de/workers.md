@@ -95,8 +95,8 @@ Der Harvester fragt jeden Worker einmal in der Minute, wie es ihm geht. „Jetzt
 | Nicht erreichbar | Er hat dreimal nicht geantwortet | Läuft der Worker? Stimmt die Adresse? |
 | Ausgeschaltet | Jemand hat „Ausschalten“ gedrückt | Drücke „Einschalten“, wenn er wieder lesen soll |
 
-Fällt ein Worker mitten im Lesen aus, verlierst du nichts. Nach einer Minute gehen seine Seiten zurück in
-die Warteschlange, und ein anderer Worker liest sie, oder später er selbst.
+Fällt ein Worker mitten im Lesen aus, verlierst du nichts. Nach einer Minute warten seine Seiten
+wieder, und ein anderer Worker liest sie, oder später er selbst.
 
 Diese Sätze können auf der Karte stehen:
 
@@ -167,6 +167,7 @@ läuft im Hintergrund, und die Ergebnisse kannst du schon vorher benutzen. Brauc
 ## Mehrere Worker
 
 Einen zweiten Worker verbindest du genauso wie den ersten. Der Harvester verteilt die Seiten von selbst.
+Soll eine Quelle nur einige davon benutzen, [wähle ihre Worker aus](sources.md#worker-auswählen).
 
 - **Er hilft**, wenn du viele Websites zur selben Zeit liest, oder wenn ein Server ab und zu ausfällt.
 - **Bei einer einzelnen Website hilft er** nur, wenn er auf einem anderen Server läuft. Für Websites zählt
@@ -192,7 +193,7 @@ es doch, liest die „Volle Erschließung“ sie trotzdem. Dafür brauchst du vi
    [Wenn eine Website keine Programme will](sources.md#wenn-eine-website-keine-programme-will).
 
 Auf der Karte des Workers solltest du bei „Kann“ jetzt „Volle Erschließung“ sehen. Warten die Seiten
-trotzdem, steht in der Warteschlange, was fehlt.
+trotzdem, steht unter „Vorgänge“, was fehlt.
 
 Endet die Vereinbarung, nimmt ein Admin den Haken wieder weg. Ab diesem Moment hält sich der Harvester wieder
 an die Regeln der Website, auch bei allem, was schon begonnen hat: beim Lesen und bei der Suche nach Seiten,
@@ -230,4 +231,4 @@ Was welche Suchmaschine findet, steht bei text-extraction:
 | Der Schlüssel ist verloren | Leg unter „Zugänge“ einen neuen an, und trage ihn im Harvester mit „Bearbeiten“ ein |
 | „Nicht erreichbar“, aber du selbst kannst die Seite öffnen | Steht `localhost` in der Adresse? Nimm die IP-Adresse oder die Domain |
 | Der Worker bleibt ab und zu stehen | Der Server hat zu wenig Arbeitsspeicher: [Beide auf einem Server](#beide-auf-einem-server) |
-| „Heute fertig“ wächst nicht | Sieh in die „Warteschlange“: Dort steht, worauf die Seiten warten |
+| „Heute fertig“ wächst nicht | Sieh unter „Vorgänge“ nach: Dort steht, worauf die Seiten warten |

@@ -3,11 +3,15 @@
 from collections.abc import Iterable
 
 import pytest
+from sqlalchemy import select
 
 from conftest import Clock
 from harvester.db import Database
+from harvester.sources.errors import NodeNotFoundError
+from harvester.sources.models import Page
+from harvester.sources.search import SearchOrder
 from harvester.sources.service import FoundPage, PageFilter, SourceDraft, SourceService
-from harvester.sources.tree import MAX_ROWS, TreeNode, decide
+from harvester.sources.tree import MAX_ROWS, Decision, TreeNode, decide
 from sourcing import add_users
 
 SITE = "https://example.org"
@@ -192,3 +196,225 @@ def test_the_numbers_of_a_row(sources: SourceService, database: Database, clock:
     assert row.state == "some"
     sources.decide_node(source_id, row.key, "", True)
     assert sources.tree(source_id)[0].state == "all"
+
+
+FLAT = {
+    "sitemap:portal-sitemap.xml": 12,
+    "sitemap:portal-sitemap2.xml": 9,
+    "sitemap:post-sitemap.xml": 6,
+    "wordpress:posts": 5,
+    "wordpress:pages": 4,
+    "sitemap:category-sitemap.xml": 3,
+    "sitemap:post_tag-sitemap.xml": 2,
+    "link": 1,
+}
+HOST = "example.org/"
+
+
+def add_flat(sources: SourceService, database: Database, source_id: int) -> None:
+    """A website that has all its pages side by side."""
+    for origin, count in FLAT.items():
+        name = origin.partition(":")[2] or origin
+        add(sources, database, source_id, [f"/{name}-{n}" for n in range(count)], origin)
+
+
+def test_a_flat_website_has_a_row_for_each_kind_of_page(
+    sources: SourceService, database: Database, source_id: int
+) -> None:
+    add_flat(sources, database, source_id)
+    rows = sources.tree(source_id, HOST)
+    assert [(row.origin, row.total) for row in rows] == [
+        *(("~portal", 21), ("~post", 11), ("~/lists", 5), ("wordpress:pages", 4), ("link", 1)),
+    ]
+    assert rows[0].origins == ("sitemap:portal-sitemap.xml", "sitemap:portal-sitemap2.xml")
+    assert rows[0].samples == [f"portal sitemap xml {n}" for n in range(3)]
+    assert [row.has_children for row in rows] == [False, False, True, False, False]
+    lists = [(one.origin, one.total) for one in rows[2].inside]
+    assert lists == [("sitemap:category-sitemap.xml", 3), ("sitemap:post_tag-sitemap.xml", 2)]
+
+
+def test_a_row_of_several_origins_is_decided_for_each(
+    sources: SourceService, database: Database, source_id: int
+) -> None:
+    add_flat(sources, database, source_id)
+    sources.decide_node(source_id, HOST, "~portal", True)
+    sources.decide_node(source_id, HOST, "~/lists", False)
+    states = {row.origin: row.state for row in sources.tree(source_id, HOST)}
+    assert states["~portal"] == "all"
+    assert states["~post"] == "none"
+    assert sources.pages(source_id, PageFilter(node=HOST, origin="~portal")).total == 21
+    assert sources.pages(source_id, PageFilter(decision="rejected")).total == 5
+    # What comes later follows the file in which it is.
+    add(sources, database, source_id, ["/new"], "sitemap:portal-sitemap2.xml")
+    assert sources.pages(source_id, PageFilter(decision="selected")).total == 22
+    with pytest.raises(NodeNotFoundError):
+        sources.decide_node(source_id, HOST, "~video", True)
+
+
+def test_files_that_differ_only_by_a_number_are_no_reason_for_rows(
+    sources: SourceService, database: Database, source_id: int
+) -> None:
+    for n in (1, 2):
+        names = [f"/{n}-{m}" for m in range(15)]
+        add(sources, database, source_id, names, f"sitemap:post-sitemap{n}.xml")
+    (host,) = sources.tree(source_id)
+    assert not host.has_children
+    assert sources.tree(source_id, HOST) == []
+
+
+def test_all_none_and_only_one(sources: SourceService, database: Database, source_id: int) -> None:
+    add_flat(sources, database, source_id)
+    add(sources, database, source_id, ["/a/b/1", "/a/b/2", "/a/c/1"])
+
+    def chosen() -> int:
+        return sources.pages(source_id, PageFilter(decision="selected")).total
+
+    sources.decide_all(source_id, True)
+    assert chosen() == 45
+    sources.decide_node(source_id, "example.org/a/c/", "", False)
+    sources.decide_all(source_id, False)
+    assert chosen() == 0
+    add(sources, database, source_id, ["/a/late"])
+    assert chosen() == 0  # it was left out like all the rest
+
+    sources.decide_only(source_id, "example.org/a/b/", "")
+    assert chosen() == 2
+    sources.decide_only(source_id, HOST, "~portal")
+    assert chosen() == 21
+    add(sources, database, source_id, ["/a/b/3"])
+    add(sources, database, source_id, ["/p"], "sitemap:portal-sitemap2.xml")
+    assert chosen() == 22
+    sources.decide_only(source_id, HOST, "")
+    assert chosen() == 48
+    with pytest.raises(NodeNotFoundError):
+        sources.decide_only(source_id, "nowhere.example/", "")
+    assert chosen() == 48
+
+
+def test_what_stays_selected_has_not_moved(
+    sources: SourceService, database: Database, source_id: int, clock: Clock
+) -> None:
+    """Or others would hear that it is new."""
+    add(sources, database, source_id, ["/a/1", "/b/1"])
+    sources.decide_all(source_id, True)
+    with database.read() as session:
+        before = {url: at for url, at in session.execute(select(Page.url, Page.moved_at))}
+    clock.advance(hours=1)
+    sources.decide_only(source_id, "example.org/a/", "")
+    with database.read() as session:
+        after = {url: at for url, at in session.execute(select(Page.url, Page.moved_at))}
+    assert after[f"{SITE}/a/1"] == before[f"{SITE}/a/1"]
+    assert after[f"{SITE}/b/1"] == clock()
+
+
+def test_the_choice_of_all_hits_is_none_for_later_ones(
+    sources: SourceService, database: Database, source_id: int
+) -> None:
+    order = SearchOrder(terms=("klima",), take="review")
+    search = sources.create(SourceDraft("search", "S", search=order), 1)
+
+    def hit(host: str, path: str) -> None:
+        with database.write() as session:
+            found = [FoundPage(f"https://{host}.example/{path}", "search:klima")]
+            sources.add_found(session, search, found)
+
+    def count(decision: Decision) -> int:
+        return sources.pages(search, PageFilter(decision=decision)).total
+
+    hit("a", "1")
+    hit("b", "1")
+    sources.decide_all(search, True)
+    assert count("selected") == 2
+    hit("a", "2")
+    assert count("open") == 1
+    sources.decide_only(search, "b.example/", "")
+    assert (count("selected"), count("rejected"), count("open")) == (1, 2, 0)
+    hit("a", "3")
+    assert count("open") == 1
+
+
+def test_a_search_finds_kinds_of_pages_by_their_names(
+    sources: SourceService, database: Database, source_id: int
+) -> None:
+    add_flat(sources, database, source_id)
+    add(sources, database, source_id, ["/portal/x"])
+    words = {"~portal": "Portal", "~/lists": "Listing pages", "sitemap:category-sitemap.xml": "Cat"}
+
+    def found(name: str) -> list[tuple[str, str, str, int]]:
+        rows = sources.find_folders(source_id, name, 50, lambda key: words.get(key, key))
+        return [(row.key, row.origin, row.label, row.total) for row in rows]
+
+    assert found("PORTAL") == [
+        (HOST, "~portal", "example.org/", 21),
+        ("example.org/portal/", "", "example.org/portal/", 1),
+    ]
+    assert found("cat") == [(HOST, "sitemap:category-sitemap.xml", "example.org/", 3)]
+    assert found("listing") == [(HOST, "~/lists", "example.org/", 5)]
+
+
+def test_a_further_file_follows_the_others_of_its_kind(
+    sources: SourceService, database: Database, source_id: int
+) -> None:
+    add_flat(sources, database, source_id)
+    sources.decide_only(source_id, HOST, "~portal")
+
+    def late(name: str) -> str:
+        add(sources, database, source_id, [f"/late-{name}"], f"sitemap:{name}.xml")
+        (page,) = sources.pages(source_id, PageFilter(text=f"late-{name}")).items
+        return page.decision
+
+    assert late("portal-sitemap3") == "selected"
+    assert late("video-sitemap") == "rejected"
+    # Where the files differ, or one has no rule of its own, nobody knows.
+    sources.decide_node(source_id, HOST, "sitemap:portal-sitemap2.xml", False)
+    assert late("portal-sitemap4") == "rejected"  # as the host
+    sources.decide_node(source_id, HOST, "sitemap:post-sitemap.xml", True)
+    assert late("post-sitemap2") == "rejected"
+
+
+def test_a_new_kind_of_list_follows_the_others(
+    sources: SourceService, database: Database, source_id: int
+) -> None:
+    """The tree has one row for all pages that only list others."""
+    add_flat(sources, database, source_id)
+    sources.decide_node(source_id, HOST, "", True)
+    sources.decide_node(source_id, HOST, "~/lists", False)
+
+    def late(name: str) -> str:
+        add(sources, database, source_id, [f"/late-{name}"], f"sitemap:{name}.xml")
+        (page,) = sources.pages(source_id, PageFilter(text=f"late-{name}")).items
+        return page.decision
+
+    assert late("author-sitemap") == "rejected"
+    assert late("video-sitemap") == "selected"
+    # Where they differ nobody knows, so what is said above counts.
+    sources.decide_node(source_id, HOST, "sitemap:category-sitemap.xml", True)
+    assert late("post_format-sitemap") == "selected"
+
+
+def test_all_leaves_the_blocked_domains_out(sources: SourceService, database: Database) -> None:
+    add_users(database)
+    order = SearchOrder(("x",))
+    source_id = sources.create(SourceDraft("search", search=order), 1)
+    pages = [FoundPage(f"https://{one}.example/1", "search") for one in ("good", "spam")]
+    with database.write() as session:
+        sources.add_hits(session, source_id, pages, 100)
+    sources.block_domain(source_id, "spam.example")
+
+    def decided() -> dict[str, str]:
+        found = sources.pages(source_id, PageFilter()).items
+        return {one.url.split("/")[2].partition(".")[0]: one.decision for one in found}
+
+    sources.decide_all(source_id, True)
+    assert decided() == {"good": "selected", "spam": "rejected"}
+    sources.decide_all(source_id, False)
+    found = [("good.example/", ""), ("spam.example/", "")]
+    sources.decide_nodes(source_id, found, True, spares_blocked=True)
+    assert decided() == {"good": "selected", "spam": "rejected"}
+    # A press on the domain itself still counts.
+    sources.decide_node(source_id, "spam.example/", "", True)
+    assert decided()["spam"] == "selected"
+    sources.decide_only(source_id, "spam.example/", "")
+    assert decided() == {"good": "rejected", "spam": "selected"}
+    sources.decide_all(source_id, True)
+    assert decided() == {"good": "selected", "spam": "selected"}

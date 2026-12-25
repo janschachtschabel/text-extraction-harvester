@@ -48,7 +48,7 @@ def test_nothing_without_profile(
     source_id = add_website(app, database)
     path = f"/sources/{source_id}"
     page = ben.get(path).text
-    assert "suggest" not in page
+    assert 'id="suggest' not in page
     assert "AI" not in text_of(page)
     page = anna.get(path).text
     assert 'id="suggestion"' not in page
@@ -87,7 +87,9 @@ def test_from_the_button_to_the_ticks(
     proposal_id = card_id(page)
     wanted = {one.url for one in case.pages if one.label in wish.takes}
     shown = f"{len(wanted):,}".replace(",", "." if language == "de" else ",")
-    assert re.search(rf'proposal-heading">{re.escape(shown)} ', page), text_of(page)
+    assert re.search(
+        rf'proposal-heading"><span class="proposal-of">[^<]+</span> {re.escape(shown)} ', page
+    ), text_of(page)
     assert set(decisions(database, source_id).values()) == {"open"}  # nothing has changed yet
 
     answer = client.post(f"/proposals/{proposal_id}/confirm", data={})

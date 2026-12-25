@@ -376,6 +376,35 @@ def test_a_worker_that_may_not_be_asked_for_robots(tools: Tools) -> None:
     run(test)
 
 
+def test_only_the_chosen_workers_look_for_pages(tools: Tools) -> None:
+    """Also for the overview pages, and a choice that changes while it waits counts."""
+
+    async def test() -> None:
+        with one_site(tools) as first, one_site(tools) as second:
+            first_id = tools.register(first, "One")
+            second_id = tools.register(second, "Two")
+            source_id = tools.website(overview_urls=[f"{HOME}list"])
+            tools.sources.set_workers(source_id, [second_id])
+            async with tools.running():
+                view = await tools.discover(source_id)
+                assert (view.state, view.worker_id) == ("finished", second_id)
+                assert (first.structures, first.extracts) == ([], [])
+                assert len(second.extracts) == 1
+
+                tools.sources.set_workers(source_id, [first_id])
+                tools.workers.remove(first_id)
+                tools.dispatcher.wake()
+                tools.discoveries.begin(source_id, 1)
+                await tools.until(lambda: tools.latest(source_id).waits == "no_chosen_worker")
+                assert tools.latest(source_id).state == "waiting"
+                tools.sources.set_workers(source_id, None)
+                await tools.until(lambda: tools.over(source_id))
+            assert tools.latest(source_id).state == "finished"
+            assert len(second.structures) == 2
+
+    run(test)
+
+
 # Trouble with the worker
 
 

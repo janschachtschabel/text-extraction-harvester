@@ -5,32 +5,36 @@ from collections import Counter
 from typing import Any
 
 import pytest
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from chat.conftest import BEN, HOME, SITE, LiveStage, Stage, run
 from chat.test_service import _has, _settings
 from fakes.chat import Sent, Step, say, together, use
 from fakes.worker import done, failed
+from harvester.chat.models import ChatMessage
 from harvester.chat.specs import SPECS
 from harvester.chat.tools import MAX_RESULT, READS, SEARCHES
 from harvester.metadata.definition import SetDefinition
 from harvester.metadata.engine import compute
 from harvester.metadata.page_values import Facts
+from harvester.proposals.kinds import Search
+from harvester.records.models import Record
 from harvester.sources.models import Page, Source
 from harvester.sources.service import SourceDraft
+from ui.test_search import add_searcher
 
 NAMES = {
     *("show_source", "list_sources", "open_source", "list_groups", "list_pages", "read_page"),
     *("list_sets", "search_web", "suggest_selection", "suggest_source", "suggest_metadata"),
-    *("suggest_settings", "draft_set", "suggest_reading"),
+    *("suggest_settings", "draft_set", "suggest_reading", "list_jobs", "suggest_stop"),
+    *("suggest_set_change", "suggest_file"),
 }
 ALL_PAGES = {"group": None, "show": "all", "text": None, "part": 1}
 
 
-def source(address: str | None, wish: str = "alle Artikel") -> Step:
-    return use(
-        "suggest_source", {"kind": "website", "address": address, "terms": None, "wish": wish}
-    )
+def source(address: str | None, wish: str = "alle Artikel", **more: Any) -> Step:
+    usual = {"kind": "website", "address": address, "extent": "whole", "terms": None}
+    return use("suggest_source", usual | {"wish": wish} | more)
 
 
 def field(**values: Any) -> dict[str, Any]:
@@ -40,6 +44,38 @@ def field(**values: Any) -> dict[str, Any]:
         | {"required": False, "instruction": None}
         | ({"vocabulary": None, "page_source": None} | values)
     )
+
+
+def changed(**values: Any) -> dict[str, Any]:
+    usual = dict.fromkeys(field()) | {"field": "Thema"}
+    return usual | values
+
+
+def set_change(number: int = 1, **values: Any) -> Step:
+    usual = {"set": number, "name": None, "add": None, "change": None, "remove": None}
+    return use("suggest_set_change", usual | values)
+
+
+def begin_reading(stage: Stage) -> int:
+    """Nobody reads, so it stays open."""
+    select_all(stage)
+    run_id: int = stage.app.state.sources.start_run(stage.source_id, BEN, only_unread=False)
+    return run_id
+
+
+def add_text(stage: Stage) -> None:
+    now = stage.clock()
+    with stage.database.write() as session:
+        page = session.scalars(select(Page).where(Page.source_id == stage.source_id)).first()
+        assert page is not None
+        session.add(
+            Record(
+                **{"source_id": stage.source_id, "page_id": page.id, "status": "new"},
+                **{"state": "success", "word_count": 1, "format": "markdown"},
+                **{"content_hash": "x", "first_read_at": now},
+                **{"last_changed_at": now, "last_checked_at": now},
+            )
+        )
 
 
 def select_all(stage: Stage, **more: Any) -> None:
@@ -110,6 +146,10 @@ def test_every_tool_only_reads(live: LiveStage) -> None:
         use("suggest_settings", _settings(name="Neu", every="weekly", at="03:00", day=1)),
         use("draft_set", {"name": "Klima", "fields": [field()]}),
         use("suggest_reading", {"what": "new", "file": "csv"}),
+        use("list_jobs", {"everywhere": True}),
+        use("suggest_stop", {"jobs": None, "pause": False}),
+        set_change(2, name="Eigenes", add=[field()]),
+        use("suggest_file", {"format": "csv"}),
     ]
     assert {step.calls[0][0] for step in steps} == {one.name for one in SPECS} == NAMES
     steps = [Step(one.text, one.calls, same) for one in steps]
@@ -118,9 +158,10 @@ def test_every_tool_only_reads(live: LiveStage) -> None:
     assert all(one == before[0] for one in before[1:])
     assert len(before) == len(NAMES) + 2
     assert all(len(one) <= MAX_RESULT for one in live.results())
-    kinds = ["selection", "source", "metadata", "settings", "set", "reading"]
+    # Nothing runs and nothing was read, so there are no cards for these.
+    kinds = ["selection", "source", "metadata", "settings", "set", "reading", "set_change"]
     assert [one.kind for one in live.cards()] == kinds
-    metadata, settings, new_set, reading = (one.payload for one in live.cards()[2:])
+    metadata, settings, new_set, reading, _ = (one.payload for one in live.cards()[2:])
     assert (metadata.llm, str(metadata.cap), metadata.before.llm) == (True, "2.50", False)
     assert (settings.name, settings.before.name, settings.schedule.every) == (
         "Neu",
@@ -263,6 +304,21 @@ def test_read_page(live: LiveStage) -> None:
     assert live.worker.extracts[0]["mode"] == "auto"
 
 
+def test_read_page_with_the_chosen_workers(live: LiveStage) -> None:
+    """The search in the web is no work for the source, so all workers may do it."""
+    state = live.app.state
+    other = state.workers.add("Other", "https://other.invalid", "key").id
+    state.sources.set_workers(live.source_id, [other])
+    live.worker.hits["klima"] = [{"url": f"{HOME}a", "title": "Klima"}]
+    live.talk(
+        use("list_pages", ALL_PAGES),
+        together(use("read_page", {"page": 1}), use("search_web", {"terms": "klima"})),
+        say("Gut."),
+    )
+    assert ["No worker can" in one for one in live.results()] == [False, True, False]
+    assert live.worker.extracts == []
+
+
 def test_read_page_without_a_worker(stage: Stage) -> None:
     stage.talk(
         use("list_pages", ALL_PAGES),
@@ -377,10 +433,17 @@ def test_the_same_call_again(stage: Stage) -> None:
             use("suggest_reading", {"what": "new", "file": None}),
             "No page of this source is selected",
         ),
+        (use("suggest_stop", {"jobs": None, "pause": False}), "Nothing is running"),
+        (use("suggest_stop", {"jobs": [4], "pause": False}), "has shown no job"),
+        (use("suggest_file", {"format": "csv"}), "Nothing of this source was read"),
+        (set_change(5, remove=["Titel"]), "has shown no set"),
         (use("suggest_selection", {"wish": "", "among": "all"}), "1 to "),
         (source(None), "no address"),
+        (source("a.example", extent=None), "how much of the website"),
+        (source("a.example", extent="area"), "no area"),
+        (source("a.example", extent="topic", terms=["Optik"]), "No worker can search"),
         (
-            use("suggest_source", {"kind": "search", "address": None, "terms": [], "wish": ""}),
+            source(None, "", kind="search", extent=None, terms=[]),
             "does not fit",
         ),
     ],
@@ -390,6 +453,26 @@ def test_a_card_that_cannot_be(stage: Stage, step: Step, words: str) -> None:
     (result,) = stage.results()
     assert words in result
     assert stage.cards() == []
+
+
+def test_only_the_area_or_the_topic(stage: Stage) -> None:
+    stage.chat_id = stage.chats.create(BEN)
+    add_searcher(stage.app)
+    stage.talk(
+        together(
+            source("a.example/blog", extent="area"),
+            source("a.example/blog", extent="topic", terms=["Optik", "Linsen"]),
+            source("a.example/blog", extent="topic"),
+        ),
+        say("Zwei Karten."),
+        text="Hol a.example/blog",
+    )
+    assert "a topic needs terms" in stage.results()[-1]
+    area, topic = (one.payload for one in stage.cards())
+    assert (area.extent, area.start_url, area.scope) == ("area", "https://a.example/blog/", "path")
+    assert (topic.extent, topic.kind, topic.start_url) == ("topic", "search", None)
+    assert topic.search == Search(terms=("Optik", "Linsen"), allowed=("a.example",), take="all")
+    assert not any(one.foreign_address for one in stage.messages())
 
 
 def test_arguments_that_do_not_fit(stage: Stage) -> None:
@@ -503,3 +586,119 @@ def test_a_drafted_set_takes_what_the_page_declares_and_nothing_invented(stage: 
         facts = Facts("https://e.example/k", page_data=data, answers={"base": invented})
         found = compute(made, None, facts, {}, {}).values
         assert {key: one.value for key, one in found.items()} == values
+
+
+# What runs, own sets, and files
+
+
+def test_what_runs_is_stopped_by_a_card(stage: Stage) -> None:
+    run_id = begin_reading(stage)
+    jobs = stage.app.state.jobs
+    stage.talk(
+        use("list_jobs", {"everywhere": False}),
+        together(
+            use("suggest_stop", {"jobs": [1], "pause": True}),
+            use("suggest_stop", {"jobs": None, "pause": False}),
+        ),
+        say("Die Karte hält das Lesen an."),
+        text="Halt das an",
+    )
+    listed, _, stop = stage.results()
+    assert "1. reading pages" in listed
+    assert "0 of 6" in listed
+    assert "<data>" in listed  # the name of the source
+    assert "What was read stays" in stop
+    first, second = stage.cards()
+    assert (first.state, first.payload.pauses, second.payload.pauses) == ("replaced", True, False)
+    assert [(one.kind, one.id) for one in second.payload.jobs] == [("reading", run_id)]
+    assert jobs.get("reading", run_id).can_stop  # nothing has happened yet
+    stage.app.state.proposals.confirm(second.id, BEN)
+    assert jobs.get("reading", run_id).state == "cancelled"
+    assert stage.view().state == "idle"  # the card says it all, so no model is asked
+
+
+def test_a_search_cannot_pause(stage: Stage) -> None:
+    stage.app.state.discoveries.begin(stage.source_id, BEN)
+    stage.talk(
+        use("suggest_stop", {"jobs": None, "pause": True}),
+        say("Nur ganz anhalten.", lambda sent: _has(sent, "cannot pause")),
+    )
+    assert stage.cards() == []
+
+
+def _own_set(stage: Stage) -> int:
+    own = {
+        "groups": [{"id": "g", "label": {"de": "Gruppe"}}],
+        "fields": [
+            {
+                **{"key": "thema", "label": {"de": "Thema", "en": "Topic"}, "type": "text"},
+                **{"group": "g", "origins": ["llm"]},
+            },
+            {"key": "weg", "label": {"de": "Weg"}, "type": "text"},
+        ],
+    }
+    definition = SetDefinition.model_validate(own)
+    set_id: int = stage.app.state.metadata.create(definition, "Mein Set", "", BEN)
+    return set_id
+
+
+def test_an_own_set_is_changed_by_a_card(stage: Stage) -> None:
+    set_id, metadata = _own_set(stage), stage.app.state.metadata
+    wanted = {
+        "add": [field(label_de="Dauer", label_en="Duration", type="integer")],
+        "change": [changed(field="topic", label_de="Fach", instruction="Das Schulfach")],
+        "remove": ["Weg"],
+    }
+    stage.talk(use("list_sets"), set_change(1, **wanted), say("Die Karte zeigt es."))
+    assert "1. Mein Set" in stage.results()[0]
+    (card,) = stage.cards()
+    assert (card.payload.set_id, card.payload.is_copy) == (set_id, False)
+    stage.app.state.proposals.confirm(card.id, BEN)
+    fields = metadata.get_set(set_id).definition.fields
+    assert [(one.key, one.label.de, one.label.en) for one in fields] == [
+        ("thema", "Fach", "Topic"),
+        ("dauer", "Dauer", "Duration"),
+    ]
+    # What the tool cannot say stays as it was.
+    assert (fields[0].group, fields[0].origins, fields[0].instruction.de) == (
+        *("g", ("llm",)),
+        "Das Schulfach",
+    )
+
+
+@pytest.mark.parametrize(
+    ("values", "words"),
+    [
+        ({"remove": ["Farbe"]}, "no field"),
+        ({"change": [changed()]}, "would not change"),
+        ({}, "Name what to add"),
+        ({"add": [field(type="vocabulary", vocabulary="gibt:es:nicht")]}, "does not fit"),
+    ],
+)
+def test_a_change_that_cannot_be(stage: Stage, values: dict[str, Any], words: str) -> None:
+    _own_set(stage)
+    stage.talk(use("list_sets"), set_change(1, **values), say("Schade."))
+    assert words in stage.results()[-1]
+    assert stage.cards() == []
+
+
+def test_a_template_becomes_an_own_set(stage: Stage) -> None:
+    """It gets a name by itself, and after the click the chat knows its number."""
+    stage.talk(use("list_sets"), set_change(1, add=[field()]), say("Als eigene Kopie."))
+    (card,) = stage.cards()
+    assert card.payload.is_copy
+    assert card.payload.name.endswith("(Kopie)")
+    assert "template" in stage.results()[-1]
+    stage.app.state.proposals.confirm(card.id, BEN)
+    with stage.database.read() as session:
+        query = select(ChatMessage.content).where(ChatMessage.role == "event")
+        (told,) = session.scalars(query)
+    assert '"numbers"' in told
+
+
+def test_a_file_is_ordered_by_a_card(stage: Stage) -> None:
+    add_text(stage)
+    stage.talk(use("suggest_file", {"format": "csv"}), say("Die Karte macht die Datei."))
+    (card,) = stage.cards()
+    assert (card.kind, card.source_id, card.payload.format) == ("file", stage.source_id, "csv")
+    assert stage.app.state.exports.list_exports() == []

@@ -1,5 +1,0 @@
-{#- The runs in the filter of the queue: of all sources, or of the chosen one. -#}
-<option value="">{{ t("queue.all") }}</option>
-{% for run in all_runs %}
-<option value="{{ run.id }}"{% if run.id == query.filter.run_id %} selected{% endif %}>{{ run.title }}</option>
-{% endfor %}

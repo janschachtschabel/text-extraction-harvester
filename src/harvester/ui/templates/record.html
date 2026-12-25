@@ -19,11 +19,21 @@
   {% endfor %}
 </ol>
 {% endmacro %}
+{% set user_title = true %}
 {% block title %}{{ record.title or address(record.url).text }}{% endblock %}
 {% block heading %}{{ record.title or address(record.url).text }}{% endblock %}
+{% block actions %}
+<nav class="record-way" aria-label="{{ t('records.title') }}">
+  <a id="record-back" href="{{ in_list.back }}">{{ t("record.back", name=source.name) }}</a>
+  {% if in_list.previous %}<a class="button secondary small" id="record-previous" rel="prev" href="{{ in_list.previous }}">‹ {{ t("record.previous") }}</a>{% endif %}
+
+  <span>{{ t("record.place", number=num(in_list.number), total=num(in_list.total)) if in_list.number else t("record.place_gone", total=num(in_list.total)) }}</span>
+  {% if in_list.next %}<a class="button small{{ ' secondary' if edit }}" id="record-next" rel="next" href="{{ in_list.next }}">{{ t("record.next") }} ›</a>{% endif %}
+
+</nav>
+{% endblock %}
 {% block content %}
 <p class="lead">{{ foreign(record.url) }}</p>
-<p><a href="/sources/{{ source.id }}/results">{{ t("record.back", name=source.name) }}</a></p>
 {% if gone %}
 <p class="notice notice-warn">{{ gone }}</p>
 {% elif record.outdated %}
@@ -35,6 +45,11 @@
   <div class="live" id="live-metadata" tabindex="-1" data-live>
   {% include "_record_metadata.html" %}
   </div>
+  <section class="card record-read" aria-labelledby="text-title">
+    <h2 id="text-title">{{ t("record.text") }}</h2>
+    {% if cut %}<p class="notice notice-warn">{{ t("record.cut") }}</p>{% endif %}
+    {% if content %}<div class="record-text" tabindex="0" role="group" aria-labelledby="text-title" lang="{{ record.language or '' }}">{% for part, anchor in content %}{% if anchor %}<mark id="{{ anchor }}">{{ part }}</mark>{% else %}{{ part }}{% endif %}{% endfor %}</div>{% else %}<p>{{ t("record.no_text") }}</p>{% endif %}
+  </section>
   <div>
   <section class="card" aria-labelledby="data-title">
     <h2 id="data-title">{{ t("record.reading") }}</h2>
@@ -85,11 +100,6 @@
     {% else %}
     <p>{{ t("history.none") }}</p>
     {% endif %}
-  </section>
-  <section class="card" aria-labelledby="text-title">
-    <h2 id="text-title">{{ t("record.text") }}</h2>
-    {% if cut %}<p class="notice notice-warn">{{ t("record.cut") }}</p>{% endif %}
-    {% if content %}<div class="record-text" tabindex="0" role="group" aria-labelledby="text-title" lang="{{ record.language or '' }}">{% for part, anchor in content %}{% if anchor %}<mark id="{{ anchor }}">{{ part }}</mark>{% else %}{{ part }}{% endif %}{% endfor %}</div>{% else %}<p>{{ t("record.no_text") }}</p>{% endif %}
   </section>
   </div>
 </div>

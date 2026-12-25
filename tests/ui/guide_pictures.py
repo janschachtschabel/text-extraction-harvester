@@ -1,6 +1,6 @@
 """Make the pictures of the user guide from the real pages, with made-up data:
 
-    PYTHONPATH=tests uv run python -m ui.guide_pictures
+    PYTHONPATH=tests uv run python -m ui.guide_pictures [<another folder than that of the guide>]
 
 It is no test and does not run in CI. Run it before a release, look at the pictures and commit
 them. ``HARVESTER_CHROMIUM`` names another Chromium than the one Playwright installs.
@@ -8,6 +8,7 @@ them. ``HARVESTER_CHROMIUM`` names another Chromium than the one Playwright inst
 
 import base64
 import os
+import sys
 import tempfile
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -24,17 +25,18 @@ from conftest import Clock
 from harvester.accounts.service import Language
 from harvester.app import create_public_app
 from harvester.db import Database, create_db_engine, migrate, utcnow
-from harvester.llm.models import LlmUsage
+from harvester.llm.models import LlmJob, LlmUsage
 from harvester.llm.profiles import CheckResult as LlmCheck
 from harvester.llm.profiles import ProfileData
 from harvester.logging import configure_logging
 from harvester.metadata.models import RecordMetadata
 from harvester.proposals.kinds import Line, LineChoice, Selection, Verdict
-from harvester.queue.models import Task
+from harvester.queue.models import Run, Task
 from harvester.records.models import Record, RecordText
 from harvester.secrets import SecretBox
 from harvester.settings import Settings
 from harvester.sources.service import FoundPage, SourceDraft, SourceMetadata
+from harvester.ui.chat_column import CHAT_COOKIE
 from harvester.workers.service import CheckResult
 from queue_tools import OPTIONS
 from ui.chatting import add_card, add_message, chats_of, set_chat
@@ -44,9 +46,10 @@ from ui.test_browser import served
 from ui.test_updates import updates_of
 
 FOLDER: Final = Path(__file__).parents[2] / "docs" / "user-guide" / "images"
-WIDTH: Final = 1200
+WIDTH: Final = 1920
+HEIGHT: Final = 1080
 QUALITY: Final = 70
-MOST_BYTES: Final = 80 * 1024
+MOST_BYTES: Final = 100 * 1024
 NAME: Final = "Kim"
 PASSWORD: Final = "only for the pictures"  # noqa: S105
 
@@ -60,6 +63,7 @@ class Words:
     folders: Mapping[str, Sequence[str]]  # with the titles of their pages
     other: str
     third: str
+    fourth: str
     undecided: str
     author: str
     byline: str  # the words of the page that name the author
@@ -69,6 +73,9 @@ class Words:
     wish: str
     answer: str
     reasons: Sequence[str]  # for every folder
+    topic: str  # of single pages
+    need: str
+    field: str  # of the metadata set that is open in the editor
 
 
 WORDS: Final[Mapping[Language, Words]] = {
@@ -83,6 +90,7 @@ WORDS: Final[Mapping[Language, Words]] = {
         },
         other="Physics Club",
         third="Town Library",
+        fourth="Local Museum",
         undecided="Experiment",
         author="Mia Green",
         byline="Recipe by Mia Green, class 6b",
@@ -97,6 +105,9 @@ WORDS: Final[Mapping[Language, Words]] = {
             "News of the school, no recipes.",
             "About the people, no recipes.",
         ],
+        topic="herbs, soup",
+        need="Recipes for a school kitchen",
+        field="Subject",
     ),
     "de": Words(
         site="Gartenschule",
@@ -109,6 +120,7 @@ WORDS: Final[Mapping[Language, Words]] = {
         },
         other="Physik-AG",
         third="Stadtbücherei",
+        fourth="Heimatmuseum",
         undecided="Versuch",
         author="Mia Grün",
         byline="Rezept von Mia Grün, Klasse 6b",
@@ -123,6 +135,9 @@ WORDS: Final[Mapping[Language, Words]] = {
             "Neues aus der Schule, keine Rezepte.",
             "Über die Leute, keine Rezepte.",
         ],
+        topic="Kräuter, Suppe",
+        need="Rezepte für eine Schulküche",
+        field="Fach",
     ),
 }
 
@@ -268,8 +283,9 @@ def add_chat(app: FastAPI, source_id: int, words: Words) -> int:
     return chat_id
 
 
-def add_others(app: FastAPI, clock: Clock, words: Words) -> None:
-    """Two more sources: one was updated and has new pages, one is updated tomorrow."""
+def add_others(app: FastAPI, clock: Clock, words: Words) -> int:
+    """Two more sources: one was updated and has new pages, one is updated tomorrow. Returns the
+    last one."""
     database, sources = app.state.database, sources_of(app)
     for number, name in enumerate((words.other, words.third)):
         host = f"https://site{number}.example/"
@@ -289,6 +305,23 @@ def add_others(app: FastAPI, clock: Clock, words: Words) -> None:
     with database.write() as session:
         news = [FoundPage(f"{host}b/{one}", "link", f"{words.undecided} {one}") for one in range(4)]
         sources.add_found(session, source_id, news)
+    return source_id
+
+
+def add_jobs(app: FastAPI, clock: Clock, garden_id: int, library_id: int, words: Words) -> None:
+    """Three that run: the library is read, a museum is searched, the garden gets its metadata."""
+    database, now = app.state.database, clock()
+    draft = SourceDraft("website", name=words.fourth, start_url="https://museum.example/")
+    museum_id = sources_of(app).create(draft, 1)
+    search: dict[str, Any] = {"state": "running", "found": 184, "worker_id": 1}
+    search |= {"created_at": now - timedelta(minutes=2), "finished_at": None}
+    add_discovery(database, clock, museum_id, **search)
+    job = {"source_id": garden_id, "state": "active", "kind": "recompute", "records": 7, "done": 4}
+    job |= {"cap": Decimal(5), "cost": Decimal("0.01"), "calls": 4}
+    begun = now - timedelta(minutes=6)
+    with database.write() as session:
+        session.add(LlmJob(**job, created_at=now - timedelta(minutes=1)))
+        session.execute(update(Run).values(source_id=library_id, created_at=begun))
 
 
 class Camera:
@@ -298,11 +331,14 @@ class Camera:
         self._folder = folder
         self._session = page.context.new_cdp_session(page)
 
-    def take(self, name: str, path: str, first: str, last: str | None = None) -> None:
-        """From the top of ``first`` to the end of ``last``, two selectors, over the whole
-        width."""
+    def open(self, path: str) -> None:
         self.page.goto(self._origin + path)
         self.page.evaluate("document.fonts.ready")
+
+    def shoot(self, name: str, first: str, last: str | None = None) -> None:
+        """From the top of ``first`` to the end of ``last``, two selectors, over the whole
+        width."""
+        self.page.mouse.move(0, 0)
         upper = self.page.locator(first).first.bounding_box()
         lower = self.page.locator(last or first).first.bounding_box()
         assert upper, name
@@ -317,8 +353,33 @@ class Camera:
         (self._folder / f"{name}.webp").write_bytes(data)
         print(f"{self._folder.name}/{name}.webp: {len(data) // 1024} KB")
 
+    def take(self, name: str, path: str, first: str, last: str | None = None) -> None:
+        self.open(path)
+        self.shoot(name, first, last)
 
-def take_all(browser: Browser, language: Language, data_dir: Path) -> None:
+
+def take_new_source(camera: Camera, words: Words) -> None:
+    """One who wants a few pages only."""
+    camera.open("/sources/new")
+    camera.page.check("#goal-topic")
+    camera.page.fill("#start_url", words.host.split("/")[2])
+    camera.page.fill("#topic", words.topic)
+    camera.page.fill("#need", words.need)
+    camera.page.locator("#need").blur()
+    camera.shoot("new-source", "header", "main")
+
+
+def take_set(camera: Camera, words: Words) -> None:
+    """The own copy of a template, with one field open."""
+    camera.open("/metadata")
+    row = camera.page.locator("#sets tbody tr", has_text="WLO").first
+    row.locator("button[id$=-edit]").click()
+    camera.page.locator("#live-fields a", has_text=words.field).first.click()
+    camera.page.wait_for_load_state("networkidle")
+    camera.shoot("set", "header", "main")
+
+
+def take_all(browser: Browser, language: Language, data_dir: Path, folder: Path) -> None:
     words, clock = WORDS[language], Clock()
     clock.time = utcnow()  # the browser has no other clock
     engine = create_db_engine(data_dir / "harvester.db")
@@ -326,9 +387,8 @@ def take_all(browser: Browser, language: Language, data_dir: Path) -> None:
     database = Database(engine)
     settings = Settings(data_dir=data_dir)
     app = create_public_app(settings, database, SecretBox.open(data_dir), now=clock)
-    folder = FOLDER / language
     folder.mkdir(parents=True, exist_ok=True)
-    context = browser.new_context(locale=language, viewport={"width": WIDTH, "height": 900})
+    context = browser.new_context(locale=language, viewport={"width": WIDTH, "height": HEIGHT})
     with served(app) as origin:
         camera = Camera(context.new_page(), origin, folder)
         camera.take("first-account", "/setup", "header", "main")
@@ -338,34 +398,38 @@ def take_all(browser: Browser, language: Language, data_dir: Path) -> None:
         context.add_cookies([{"name": "harvester_session", "value": token, "url": origin}])
         source_id = add_garden(app, words)
         add_worker(app, database, clock, words.third)
-        camera.take("tree", f"/sources/{source_id}", "main h1", "#pages")
-        camera.take("worker", "/workers", "#worker-1")
-        read_garden(app, clock, source_id, words)
-        camera.take("results", f"/sources/{source_id}/results", "#records", "#files")
-        describe_soup(app, source_id, language, words)
-        camera.take("record", f"/sources/{source_id}/results/1", "main h1", "#live-metadata")
-        keep_reading(database, clock)
-        camera.take("queue", "/queue", "main h1", "#pages")
         add_model(app, database, clock)
-        camera.take("ai", "/llm", "#llm-1")
+        take_new_source(camera, words)
+        camera.take("tree", f"/sources/{source_id}", "header", "#pages")
+        camera.take("worker", "/workers", "main h1", "#worker-1")
+        camera.take("ai", "/llm", "main h1", "#llm-1")
         chat_id = add_chat(app, source_id, words)
-        camera.page.set_viewport_size({"width": WIDTH, "height": 1180})  # the chat fills it
-        camera.take("chat", f"/chats/{chat_id}", "main h1", ".message-card")
-        camera.page.set_viewport_size({"width": WIDTH, "height": 900})
-        add_others(app, clock, words)
-        camera.take("start", "/", "main h1", ".tiles")
+        camera.open(f"/chats/{chat_id}")
+        camera.page.wait_for_selector("#chat-messages")
+        camera.shoot("chat", "body")
+        context.clear_cookies(name=CHAT_COOKIE)  # else the chat is beside all pages
+        take_set(camera, words)
+        read_garden(app, clock, source_id, words)
+        camera.take("results", f"/sources/{source_id}/results", "main h1", "#records")
+        describe_soup(app, source_id, language, words)
+        camera.take("record", f"/sources/{source_id}/results/1", "main h1", "main")
+        keep_reading(database, clock)
+        add_jobs(app, clock, source_id, add_others(app, clock, words), words)
+        camera.take("jobs", "/jobs", "header", "#jobs")
+        camera.take("start", "/", "header", ".tiles")
     context.close()
     engine.dispose()
 
 
 def main() -> None:
     configure_logging("ERROR", "text")
+    pictures = Path(sys.argv[1]) if len(sys.argv) > 1 else FOLDER
     with sync_playwright() as playwright:
         path = os.environ.get("HARVESTER_CHROMIUM") or None
         browser = playwright.chromium.launch(executable_path=path)
         for language in WORDS:
             with tempfile.TemporaryDirectory() as folder:
-                take_all(browser, language, Path(folder))
+                take_all(browser, language, Path(folder), pictures / language)
         browser.close()
 
 

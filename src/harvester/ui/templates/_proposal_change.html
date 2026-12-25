@@ -1,35 +1,64 @@
 {#- A proposal of any other kind than the selection: what will be, and one main button. See
     change_cards.py. -#}
 {% set change = card.change %}
+{% macro facts(rows) %}
+<dl class="proposal-facts">
+  {% for one in rows %}
+  <div><dt>{{ one.label }}</dt><dd>{{ one.value }}{% if one.before %} <span class="muted">{{ t("change.before", value=one.before) }}</span>{% endif %}{% if one.note %} <span class="muted">{{ one.note }}</span>{% endif %}</dd></div>
+  {% endfor %}
+</dl>
+{% endmacro %}
+{% macro fields(some) %}<ul class="set-fields">{% for one in some %}<li>{{ one.label }} <span class="muted">{{ one.value }}</span></li>{% endfor %}</ul>{% endmacro %}
 <div class="proposal-change">
   {% if change.lead %}<p class="eyebrow">{{ card.title }}</p>{% endif %}
 
-  <h2 class="proposal-heading" id="proposal-{{ proposal.id }}-title">{{ change.lead or t("proposal_lead." ~ proposal.kind) }}</h2>
-  {% if change.address %}<p class="muted">{{ address(change.address).text }}</p>{% endif %}
+  <h2 class="proposal-heading" id="{{ card.id }}-title">{{ change.lead or t("proposal_lead." ~ card.words) }}</h2>
+  {% if change.address %}<p class="muted">{{ change.address if proposal.kind == "file" else address(change.address).text }}</p>{% endif %}
+  {% if change.extents %}
+  <p class="label" id="{{ card.id }}-extents">{{ t("change.extent") }}</p>
+  <div class="extents" role="group" aria-labelledby="{{ card.id }}-extents">
+    {% for one in change.extents %}
+    {% set id = card.id ~ "-" ~ one.extent %}
+    {% if one.asks %}
+    <details class="extent-asks" id="{{ id }}">
+      <summary id="{{ id }}-summary">{{ t("goal." ~ one.extent) }}</summary>
+      <form method="post" action="{{ base }}/extent"{{ live("extent") }}>{{ back() }}
+        <input type="hidden" name="extent" value="{{ one.extent }}">
+        <label for="{{ id }}-field">{{ t("change.which_area") if one.asks == "address" else t("source_new.topic") }}</label>
+        <input id="{{ id }}-field" name="{{ one.asks }}" type="text" value="{{ one.value }}" required autocomplete="off" autocapitalize="none" spellcheck="false" data-keep>
+        <button class="secondary small" id="{{ id }}-submit">{{ t("change.take_over") }}</button>
+      </form>
+    </details>
+    {% else %}
+    <form method="post" action="{{ base }}/extent"{{ live("extent") }}>{{ back() }}<button class="extent" id="{{ id }}" name="extent" value="{{ one.extent }}" aria-pressed="{{ 'true' if one.is_chosen else 'false' }}">{{ t("goal." ~ one.extent) }}</button></form>
+    {% endif %}
+    {% endfor %}
+  </div>
+  {% endif %}
   {% if card.text %}<p class="notice notice-warn">{{ card.text }}</p>{% endif %}
   {% for one in change.warnings %}<p class="notice notice-warn">{{ one }}</p>{% endfor %}
-  {% if change.same %}<p class="notice notice-warn">{{ t("source_new.same") }} {% for one in change.same %}<a id="proposal-{{ proposal.id }}-same-{{ one.id }}" href="/sources/{{ one.id }}">{{ one.name }}</a>{{ ", " if not loop.last }}{% endfor %}</p>{% endif %}
+  {% if change.same %}<p class="notice notice-warn">{{ t("source_new.same") }} {% for one in change.same %}<a id="{{ card.id }}-same-{{ one.id }}" href="/sources/{{ one.id }}">{{ one.name }}</a>{{ ", " if not loop.last }}{% endfor %}</p>{% endif %}
   {% if change.wish %}<p class="proposal-wish">{{ t("proposal_card.wish", wish=change.wish) }}</p>{% endif %}
-  {% if change.facts %}
-  <dl class="proposal-facts">
-    {% for one in change.facts %}
-    <div><dt>{{ one.label }}</dt><dd>{{ one.value }}{% if one.before %} <span class="muted">{{ t("change.before", value=one.before) }}</span>{% endif %}</dd></div>
-    {% endfor %}
-  </dl>
+  {% if change.facts %}{{ facts(change.facts) }}{% endif %}
+  {% if change.more_facts %}
+  <details id="{{ card.id }}-facts">
+    <summary id="{{ card.id }}-facts-summary">{{ t("proposal_card.more", count=num(change.more_facts | length)) }}</summary>
+    {{ facts(change.more_facts) }}
+  </details>
   {% endif %}
   {% for one in change.notes %}<p>{{ one }}</p>{% endfor %}
   {% if change.names %}
-  <ul class="tags">{% for one in change.names %}<li>{{ one }}</li>{% endfor %}</ul>
+  {{ fields(change.names) }}
   {% if change.more_names %}
-  <details id="proposal-{{ proposal.id }}-more">
-    <summary id="proposal-{{ proposal.id }}-more-summary">{{ t("proposal_card.more", count=num(change.more_names | length)) }}</summary>
-    <ul class="tags">{% for one in change.more_names %}<li>{{ one }}</li>{% endfor %}</ul>
+  <details id="{{ card.id }}-more">
+    <summary id="{{ card.id }}-more-summary">{{ t("proposal_card.more", count=num(change.more_names | length)) }}</summary>
+    {{ fields(change.more_names) }}
   </details>
   {% endif %}
   {% endif %}
   <div class="row proposal-buttons">
-    <form method="post" action="{{ base }}/confirm"{{ live("confirm") }}>{{ back() }}<button id="proposal-{{ proposal.id }}-confirm">{{ t("proposal_do." ~ proposal.kind) }}</button></form>
-    <form method="post" action="{{ base }}/decline"{{ live("decline") }}>{{ back() }}<button class="secondary" id="proposal-{{ proposal.id }}-decline">{{ t("proposal_card.decline") }}</button></form>
+    <form method="post" action="{{ base }}/confirm"{{ live("confirm") }}>{{ back() }}<button id="{{ card.id }}-confirm">{{ t("proposal_do." ~ card.words) }}</button></form>
+    <form method="post" action="{{ base }}/decline"{{ live("decline") }}>{{ back() }}<button class="secondary" id="{{ card.id }}-decline">{{ t("proposal_card.decline") }}</button></form>
     {{ hand() }}
   </div>
 </div>

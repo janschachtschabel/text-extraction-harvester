@@ -1,0 +1,17 @@
+{#- Both panes: the list, and the chosen field. A narrow page shows one of them at a time. -#}
+{% from "fields.html" import form_problem %}
+{% from "_field_rows.html" import new_field %}
+<input type="hidden" id="view-path" value="{{ return_to }}" disabled>
+{% if wrong and not (field and is_unsaved) %}{{ form_problem(wrong) }}{% endif %}
+<div class="panes{{ ' is-chosen' if spot.chosen }}">
+  <section class="card set-list" aria-labelledby="fields-title">
+    <h2 id="fields-title">{{ t("sets.fields_title") }}</h2>
+    <div class="live set-rows" id="live-fields" tabindex="-1" data-live data-keep-scroll data-shows="{{ set_id }}" hx-target="#live-fields" hx-swap="innerHTML" hx-sync="#set-editor:queue all">
+    {% include "_set_fields.html" %}
+    </div>
+    {% if editable %}{{ new_field(t, lang, set_id, spot, at, "-", types_in("-"), vocabularies, origins, adding, t("sets.add_field")) }}{% endif %}
+  </section>
+  <div class="field-pane" id="field-pane">
+  {% include "_field_pane.html" %}
+  </div>
+</div>

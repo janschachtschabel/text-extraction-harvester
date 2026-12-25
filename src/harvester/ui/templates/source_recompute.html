@@ -5,10 +5,11 @@
 {% elif one.cost is none %}{{ tn("recompute.calls", one.calls) }} {{ t("llm_offer.no_prices") }}
 {% else %}{{ tn("recompute.calls", one.calls) }} {{ t("recompute.cost", amount=about(one.cost)) }}{% endif %}
 {% endmacro %}
-<section class="card settings-card" aria-labelledby="recompute-title">
+<section class="card" aria-labelledby="recompute-title">
   <h2 id="recompute-title">{{ t("recompute.title") }}</h2>
   {% if source.llm_enabled and offer.state == "no_profile" %}<p class="notice notice-warn">{{ t("llm_pause.no_profile") }} {{ llm_help(t, user) }}</p>{% endif %}
   <form method="post" action="/sources/{{ source.id }}/recompute">
+    <div class="split">
     <fieldset class="field choices">
       <legend class="label">{{ t("recompute.how") }}</legend>
       {% for how in ("missing", "all") if how in estimates %}
@@ -25,6 +26,7 @@
       </div>
     </fieldset>
     {% if asks %}
+    <div>
     {% set wrong = problem and problem.field == "cap" %}
     <div class="field">
       <label for="cap">{{ t("llm_choice.cap") }}</label>
@@ -32,7 +34,9 @@
       {% if wrong %}<p class="field-problem" id="cap-problem">{{ problem.text }}</p>{% else %}<p class="hint" id="cap-hint">{{ cap_rule or t("llm_choice.cap_empty") }} {{ t("llm_choice.cap_hint") }}</p>{% endif %}
     </div>
     <p class="muted">{{ t("llm_offer.goes_to", host=offer.profile.host) }}</p>
+    </div>
     {% endif %}
+    </div>
     <div class="row">
       <button id="recompute-start">{{ t("recompute.start") }}</button>
       <a class="button secondary" href="/sources/{{ source.id }}/results">{{ t("confirm.no") }}</a>
