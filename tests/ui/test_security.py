@@ -3,16 +3,21 @@
 import asyncio
 import json
 import re
+import socket
 import sqlite3
+import threading
+import time
 from collections.abc import Iterator
 from typing import Any, Final
 
 import pytest
+import uvicorn
 from fastapi import FastAPI
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute, iter_route_contexts
 from sqlalchemy import event
 from sqlalchemy.exc import OperationalError
+from starlette.responses import Response
 from starlette.testclient import TestClient
 
 from conftest import Clock
@@ -23,8 +28,10 @@ from harvester.db import Database
 from harvester.logging import configure_logging
 from harvester.secrets import SecretBox
 from harvester.settings import Settings
+from harvester.ui import security
 from harvester.ui.security import is_local_path
 from harvester.ui.session import admin_user, current_user
+from speed import WAIT
 from ui.conftest import NEW, PASSWORD, MakeApp, browse, text_of
 from ui.source_data import SITE, add_records, add_website, sources_of
 
@@ -244,6 +251,58 @@ def test_reading_stops_at_the_limit(app: FastAPI, anna: TestClient) -> None:
 
     assert sent[0]["status"] == 413
     assert asked == 7
+
+
+def test_a_form_that_takes_too_long(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Each open connection costs one of the files that the process may have open."""
+    monkeypatch.setattr(security, "BODY_SECONDS", 0.5)
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=0, log_config=None))
+    thread = threading.Thread(target=server.run)
+    thread.start()
+    try:
+        deadline = time.monotonic() + WAIT
+        while not server.started:
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
+        address = server.servers[0].sockets[0].getsockname()
+        with socket.create_connection(address, timeout=WAIT) as connection:
+            connection.sendall(
+                b"POST /login HTTP/1.1\r\nHost: h\r\nOrigin: http://h\r\nContent-Length: 90\r\n"
+                b"Content-Type: application/x-www-form-urlencoded\r\n\r\nname=Anna"
+            )
+            with connection.makefile("rb") as answer:
+                text = answer.read().decode()  # until the server closes the connection
+    finally:
+        server.should_exit = True
+        thread.join(WAIT)
+    assert text.startswith("HTTP/1.1 408 ")
+    assert "content-security-policy: " in text
+    assert "Das hat zu lange gedauert" in text
+
+
+def test_a_long_answer_is_not_cut(app: FastAPI, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The time is for the body alone."""
+    monkeypatch.setattr(security, "BODY_SECONDS", 0.01)
+    seen: list[str] = []
+
+    async def slow(scope: Any, receive: Any, send: Any) -> None:
+        seen.append((await receive())["type"])
+        await asyncio.sleep(0.1)
+        seen.append((await receive())["type"])
+
+    messages = iter([{"type": "http.request", "body": b"x"}, {"type": "http.disconnect"}])
+
+    async def receive() -> Any:
+        return next(messages)
+
+    async def send(message: Any) -> None:
+        raise AssertionError(message)
+
+    protected = security.SecurityMiddleware(slow, lambda *_: Response())
+    headers = [(b"host", b"h"), (b"origin", b"http://h")]
+    scope = {"type": "http", "method": "POST", "path": "/login", "headers": headers}
+    asyncio.run(protected(scope, receive, send))
+    assert seen == ["http.request", "http.disconnect"]
 
 
 @pytest.mark.parametrize(

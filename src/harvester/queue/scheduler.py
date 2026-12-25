@@ -178,7 +178,7 @@ class Scheduler:
     def restore(self, workers: Sequence[WorkerView]) -> None:
         """After a start: rebuild the rates from the pages sent shortly before."""
         groups = {one.id: one.group for one in workers}
-        since = self._now() - _REPLAY
+        now = self._now()
         with self._database.read() as session:
             sent = session.execute(
                 select(
@@ -190,7 +190,8 @@ class Scheduler:
                 )
                 .join(Run, Run.id == Task.run_id)
                 .outerjoin(WorkerJob, WorkerJob.id == Task.job_row_id)
-                .where(Task.sent_at >= since)
+                # Not what lies ahead, from before the clock was set back.
+                .where(Task.sent_at.between(now - _REPLAY, now))
             ).all()
             # The strictest limit held for all, whichever run a page is from.
             limits: dict[str, SiteLimit] = {}

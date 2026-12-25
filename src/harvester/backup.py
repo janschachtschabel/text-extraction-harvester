@@ -7,6 +7,8 @@ Before an update changes the database, the start writes one by itself: ``back_up
 """
 
 import contextlib
+import errno
+import fcntl
 import gzip
 import itertools
 import os
@@ -16,19 +18,23 @@ import sqlite3
 import tarfile
 import tempfile
 import zlib
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import IO, Final
 
 import structlog
 
-from harvester.db import hold_data_dir, pending_migration
+from harvester.db import hold_data_dir, is_from_newer, pending_migration
 from harvester.secrets import KEY_FILE, MissingKeyError, is_key
 
 _DATABASE: Final = "harvester.db"
 _MEMBERS: Final = (_DATABASE, KEY_FILE)
 _MAX_KEY_BYTES: Final = 1000
 _PIECE: Final = 1 << 20
+_BACKUP_WORK: Final = ".backup-"  # how folders with unfinished files begin
+_RESTORE_WORK: Final = ".restore-"
 # It lies in the data folder while the files are being replaced.
 _MARKER: Final = "restore.unfinished"
 BACKUPS: Final = "backups"  # the folder in the data folder
@@ -42,6 +48,10 @@ _log = structlog.get_logger(__name__)
 
 class NotABackupError(Exception):
     """The file is not a whole backup of the harvester."""
+
+
+class NewerBackupError(Exception):
+    """The backup is from a newer harvester, whose data this one cannot use."""
 
 
 class UnfinishedRestoreError(Exception):
@@ -83,27 +93,68 @@ def file_stamp(now: datetime) -> str:
     return f"{now:%Y%m%dT%H%M%SZ}"
 
 
+@contextmanager
+def _work_folder(prefix: str, parent: Path) -> Iterator[Path]:
+    """A folder for unfinished files, which `_remove_abandoned` leaves alone while it is in use."""
+    # Not in /tmp, which may be small; the result needs the space in ``parent`` anyway.
+    with tempfile.TemporaryDirectory(prefix=prefix, dir=parent) as name:
+        handle = os.open(name, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            yield Path(name)
+        finally:
+            os.close(handle)
+
+
+def _remove_abandoned(prefix: str, parent: Path) -> None:
+    """Remove such folders of processes that were killed: each may hold a whole copy."""
+    for folder in parent.glob(f"{prefix}*"):
+        try:
+            handle = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except OSError:  # no folder, or it has just gone
+            continue
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:  # in use
+            continue
+        else:
+            shutil.rmtree(folder, ignore_errors=True)
+            _log.info("leftover_removed", folder=str(folder))
+        finally:
+            os.close(handle)
+
+
+def remove_leftovers(data_dir: Path) -> None:
+    """Remove what a backup or a restore has left that was killed."""
+    _remove_abandoned(_BACKUP_WORK, data_dir / BACKUPS)
+    _remove_abandoned(_RESTORE_WORK, data_dir)
+
+
 def write_backup(data_dir: Path, output: Path) -> None:
     """Write the state of the last commit and the secret key into the new file ``output``,
-    readable only for its owner. This also works while the harvester runs."""
-    # O_EXCL: never an existing file, nor the target of a link.
-    handle = os.open(output, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    try:
-        with (
-            os.fdopen(handle, "wb") as file,
-            # Beside the result, which needs the space there anyway; /tmp may be small.
-            tempfile.TemporaryDirectory(prefix=".backup-", dir=output.parent) as folder,
-        ):
-            copy = Path(folder) / _DATABASE
-            _copy_database(data_dir / _DATABASE, copy)
+    readable only for its owner. It gets its name when it is whole. This also works while the
+    harvester runs."""
+    _remove_abandoned(_BACKUP_WORK, output.parent)
+    _require_new(output)
+    with _work_folder(_BACKUP_WORK, output.parent) as folder:
+        copy, whole = folder / _DATABASE, folder / "backup.tar.gz"
+        _copy_database(data_dir / _DATABASE, copy)
+        handle = os.open(whole, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        with os.fdopen(handle, "wb") as file:
             with tarfile.open(fileobj=file, mode="w:gz", compresslevel=_QUICK) as archive:
                 for path in (copy, data_dir / KEY_FILE):
                     _add(archive, path)
             file.flush()
             os.fsync(file.fileno())
-    except BaseException:
-        output.unlink()
-        raise
+        _require_new(output)
+        whole.rename(output)
+        _sync(output.parent)
+
+
+def _require_new(output: Path) -> None:
+    """Never replace a file, nor write where a link leads."""
+    if os.path.lexists(output):
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(output))
 
 
 def back_up_before_update(data_dir: Path, now: datetime) -> Path | None:
@@ -209,16 +260,16 @@ def restore_backup(data_dir: Path, source: IO[bytes], now: datetime) -> list[Pat
     """Replace the data in ``data_dir`` with the backup read from ``source``, and return where
     the replaced files are kept. Nothing changes unless the whole backup is good and all files are
     in place; when the process is killed in between, ``require_whole_data`` finds it. Raises
-    ``NotABackupError``, or ``DataDirInUseError`` while a harvester uses the folder."""
-    with (
-        hold_data_dir(data_dir),
+    ``NotABackupError``, ``NewerBackupError``, or ``DataDirInUseError`` while a harvester uses the
+    folder. The logins of that day are over: some may have been ended since for a good reason."""
+    with hold_data_dir(data_dir):
+        _remove_abandoned(_RESTORE_WORK, data_dir)
         # Inside the data folder, so that the files can be moved into place.
-        tempfile.TemporaryDirectory(prefix=".restore-", dir=data_dir) as name,
-    ):
-        folder = Path(name)
-        _unpack(source, folder)
-        _check(folder)
-        return _replace(data_dir, folder, f".before-restore-{file_stamp(now)}")
+        with _work_folder(_RESTORE_WORK, data_dir) as folder:
+            _unpack(source, folder)
+            _check(folder)
+            _end_logins(folder / _DATABASE)
+            return _replace(data_dir, folder, f".before-restore-{file_stamp(now)}")
 
 
 def _unpack(source: IO[bytes], folder: Path) -> None:
@@ -265,6 +316,14 @@ def _check(folder: Path) -> None:
         raise NotABackupError from None
     if not whole:
         raise NotABackupError
+    if is_from_newer(folder / _DATABASE):
+        raise NewerBackupError
+
+
+def _end_logins(database: Path) -> None:
+    with _opened(database) as db, db:
+        if db.execute("SELECT 1 FROM sqlite_master WHERE name = 'sessions'").fetchone():
+            db.execute("DELETE FROM sessions")
 
 
 def _replace(data_dir: Path, folder: Path, suffix: str) -> list[Path]:

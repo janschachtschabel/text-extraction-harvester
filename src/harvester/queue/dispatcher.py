@@ -48,6 +48,7 @@ AFTER_NOTHING: Final = 0.25  # seconds, so that many events make one round
 RESTART: Final = 5.0  # seconds after a crash; doubled up to the next one
 LONGEST_RESTART: Final = 60.0
 ROUND_AGAIN: Final = 1.0  # seconds, once, after an error of the database such as a lock
+WATCH_CLOCK: Final = 10.0  # seconds between two looks at it
 ROOM_AGAIN: Final = timedelta(minutes=1)  # while the disk is full
 TIDY_EVERY: Final = timedelta(hours=1)
 _CHECK_COMES: Final = timedelta(minutes=1)  # after a call that failed
@@ -71,6 +72,10 @@ class Needs:
     contract: bool = False  # contract mode: an admin key and unblock mode
     browser: bool = False
     search: bool = False
+
+
+class _ClockSetBackError(Exception):
+    """Every moment that was worked out before lies too far ahead now."""
 
 
 class NoWorkerError(Exception):
@@ -107,6 +112,7 @@ class Dispatcher:
         self._executor: ThreadPoolExecutor | None = None
         self._alarm = Alarm(now, sleep)
         self._changed_by_user = False
+        self._set_back = timedelta()  # so far the clock has gone back since the last start
         self._stopping = False
         self._loops: dict[int, WorkerLoop] = {}
         self._tasks: dict[int, asyncio.Task[None]] = {}
@@ -210,7 +216,7 @@ class Dispatcher:
         """After a call that failed without saying whose fault it was: whether the worker passes
         its next check, which comes soon."""
         began = self._now()
-        while self._now() < began + _CHECK_COMES:
+        while began <= self._now() < began + _CHECK_COMES:
             await self._sleep(1)
             loop = self._loops.get(worker_id)
             passed = False if loop is None else loop.was_checked_since(began)
@@ -291,6 +297,10 @@ class Dispatcher:
             began = self._now()
             try:
                 await self._work()
+            except _ClockSetBackError:
+                seconds = round(self._set_back.total_seconds())
+                _log.warning("clock_set_back", seconds=seconds)
+                continue
             except Exception as error:
                 full = disk.is_full_error(error)
                 self._healthy = full and not self._stopping
@@ -302,9 +312,13 @@ class Dispatcher:
             pause = min(2 * pause, LONGEST_RESTART)
 
     async def _work(self) -> None:
-        """Everything from the state in the database, until a crash or a stop."""
+        """Everything from the state in the database, until a crash or a stop, or until the clock
+        is set back."""
+        watch = asyncio.create_task(self._watch_clock())
         try:
-            back = await self._in_thread(self._ledger.recover)
+            set_back = self._set_back
+            back = await self._in_thread(self._ledger.recover, set_back)
+            self._set_back -= set_back
             counts = await self._in_thread(self._store.counts)
             _log.info(
                 "dispatcher_started", given_back=back, queued=counts["queued"], sent=counts["sent"]
@@ -314,6 +328,8 @@ class Dispatcher:
             self._scheduler = scheduler
             tidy_at = self._now()
             while True:
+                if self._set_back:
+                    raise _ClockSetBackError
                 if self._now() >= tidy_at:
                     await self._tidy()
                     tidy_at = self._now() + TIDY_EVERY
@@ -322,8 +338,19 @@ class Dispatcher:
                 await self._sleep(pause)
                 await self._alarm.wait_until(tidy_at if next_at is None else min(next_at, tidy_at))
         finally:
+            watch.cancel()
             self._scheduler = None
             await self._end_loops()
+
+    async def _watch_clock(self) -> None:
+        """Notice a clock that is set back. Every wait would last until it has caught up."""
+        while True:
+            before = self._now()
+            await self._sleep(WATCH_CLOCK)
+            after = self._now()
+            if after < before:
+                self._set_back += before + timedelta(seconds=WATCH_CLOCK) - after
+                self._alarm.ring()
 
     async def _tidy(self) -> None:
         try:

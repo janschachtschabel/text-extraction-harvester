@@ -194,12 +194,16 @@ class ExportService:
 
     def remove(self, export_id: int) -> None:
         """Delete an export and its file, in any state."""
-        with self._database.write() as session:
+        with self._database.read() as session:
             export = session.get(Export, export_id)
-            if export is None:
-                raise ExportNotFoundError
-            session.delete(export)
+        if export is None:
+            raise ExportNotFoundError
+        # First, since a full disk may have no room for the change of the row. A row without its
+        # file goes with the next look.
         self._path(export).unlink(missing_ok=True)
+        with self._database.write() as session:
+            session.execute(delete(Export).where(Export.id == export_id))
+        self._path(export).unlink(missing_ok=True)  # it may have become ready meanwhile
         _log.info("export_removed", export_id=export_id)
 
     def wake(self) -> None:
@@ -231,6 +235,9 @@ class ExportService:
         """Make rows and files agree. Nothing is in work meanwhile, since the same thread builds
         the files."""
         self._folder.mkdir(mode=0o700, exist_ok=True)
+        with self._database.read() as session:
+            for old in session.scalars(select(Export).where(Export.expires_at <= self._now())):
+                self._path(old).unlink(missing_ok=True)  # first, as in `remove`
         with self._database.write() as session:
             session.execute(delete(Export).where(Export.expires_at <= self._now()))
             ready = session.scalars(select(Export).where(Export.state == "ready")).all()

@@ -142,3 +142,12 @@ def test_a_small_batch_waits_as_long_as_its_requests_take_to_be_allowed_again() 
     assert budget.fill_seconds() == pytest.approx(60 * 5 / 42)
     budget.per_minute = 5
     assert budget.fill_seconds() == 10  # a few seconds, however little the worker allows
+
+
+def test_a_bucket_fills_after_the_clock_was_set_back() -> None:
+    book = RateBook()
+    for _ in range(10):
+        book.take(SITE, LIMIT, at(3600))
+
+    assert book.tokens(SITE, LIMIT, at(0)) == 0  # not at once
+    assert book.tokens(SITE, LIMIT, at(3)) == pytest.approx(3)

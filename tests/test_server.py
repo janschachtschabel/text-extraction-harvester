@@ -4,6 +4,7 @@ import contextlib
 import json
 import signal
 import sqlite3
+import stat
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -104,7 +105,7 @@ def newer_version(path: Path) -> None:
         connection.execute("INSERT INTO alembic_version VALUES ('9999')")
 
 
-@pytest.mark.parametrize("spoil", [garbage, newer_version, Path.mkdir])
+@pytest.mark.parametrize("spoil", [garbage, Path.mkdir])
 def test_an_unusable_database_ends_the_start(tmp_path: Path, spoil: Callable[[Path], None]) -> None:
     path = tmp_path / "harvester.db"
     spoil(path)
@@ -115,6 +116,37 @@ def test_an_unusable_database_ends_the_start(tmp_path: Path, spoil: Callable[[Pa
     assert (line["event"], line["level"]) == ("database_start_failed", "error")
     assert line["path"] == str(path)
     assert line["exception"]
+
+
+def test_data_of_a_newer_version_end_the_start(tmp_path: Path) -> None:
+    newer_version(tmp_path / "harvester.db")
+    before = (tmp_path / "harvester.db").read_bytes()
+
+    code, line = failed_start(environment(DATA_DIR=str(tmp_path)))
+
+    assert (code, line["event"], line["level"]) == (1, "database_start_failed", "error")
+    assert "newer version of the harvester" in line["message"]
+    assert "exception" not in line
+    assert (tmp_path / "harvester.db").read_bytes() == before
+
+
+def test_the_data_are_for_nobody_else(tmp_path: Path) -> None:
+    """Neither those of an older version, which let every account of the server read them."""
+    env = environment(DATA_DIR=str(tmp_path))
+    for _ in range(2):
+        with running(env) as process:
+            wait_for(env["INTERNAL_PORT"], "/ready", 200)
+            files = [one for one in tmp_path.iterdir() if one.is_file()]
+            assert "harvester.db-wal" in {one.name for one in files}
+            modes = {one.name: stat.S_IMODE(one.stat().st_mode) for one in files}
+            assert set(modes.values()) == {0o600}, modes
+            process.kill()  # so that the write-ahead log stays
+            process.wait(WAIT)
+        for one in files:
+            one.chmod(0o644)
+        (tmp_path / "secret.key").chmod(0o600)
+        (tmp_path / "harvester.lock").chmod(0o600)
+        (tmp_path / "reserve").unlink(missing_ok=True)
 
 
 def test_a_full_disk_ends_the_start_with_a_clear_line(

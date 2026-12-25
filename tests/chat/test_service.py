@@ -376,6 +376,24 @@ def test_a_user_who_is_switched_off(stage: Stage) -> None:
     assert roles(stage) == ["user", "assistant", "tool"]
 
 
+def test_a_user_who_is_switched_off_while_the_model_is_asked(stage: Stage) -> None:
+    """Nobody reads what follows, and each call costs money."""
+
+    def switch_off(_: Sent) -> None:
+        with stage.database.write() as session:
+            session.execute(update(User).where(User.id == BEN).values(active=False))
+
+    stage.play(use("show_source", check=switch_off), say("Zu viel."))
+
+    async def test() -> None:
+        async with stage.running():
+            await asyncio.to_thread(stage.send)
+            await stage.idle()
+
+    run(test())
+    assert (len(stage.llm.bodies), stage.view().state) == (1, "idle")
+
+
 # Length and cost
 
 

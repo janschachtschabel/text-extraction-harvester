@@ -140,7 +140,7 @@ def test_writers_take_turns_and_leave_the_connections_to_the_readers(database: D
         threads[-1].start()
         waiting(number + 1)
 
-    def read() -> int | None:
+    def read() -> object:
         with database.read() as session:
             return session.scalar(text("SELECT 1"))
 

@@ -30,13 +30,13 @@ from harvester.selection.errors import JudgementNotFoundError
 from harvester.sources.errors import AdminNeededError, SourceNotFoundError
 from harvester.ui.forms import BUSY_RETRY_SECONDS
 from harvester.ui.i18n import CATALOGUES
-from harvester.ui.session import for_live_part, visitor
+from harvester.ui.session import for_live_part, settings_of, visitor
 from harvester.ui.templating import render
 from harvester.updates.service import UpdateNotFoundError
 from harvester.workers.errors import WorkerNotFoundError
 
 # The statuses with a text of their own: `error.<status>.title` and `error.<status>.text`.
-_KNOWN: Final = frozenset({403, 404, 405, 409, 413, 422, 500, 503, 507})
+_KNOWN: Final = frozenset({403, 404, 405, 408, 409, 413, 422, 500, 503, 507})
 
 _log = structlog.get_logger(__name__)
 
@@ -73,7 +73,9 @@ def _database_error(request: Request, error: Exception) -> Response:
     the disk, else 500."""
     if disk.is_full_error(error):
         _log.error("disk_full", exc_info=error)
-        return error_page(request, 507)
+        # Before the page, which looks for its user.
+        has_reserve = disk.give_up_reserve(settings_of(request).data_dir)
+        return error_page(request, 507, "error.507.reserve" if has_reserve else None)
     locked = is_locked(error)
     _log.error("database_error", locked=locked, exc_info=error)
     return error_page(request, 503 if locked else 500)

@@ -22,10 +22,12 @@ plain ``docker stop`` gives 10 s, enough without a drain.
 
 import asyncio
 import contextlib
+import os
 import signal
 import socket
 import sys
 from collections.abc import Iterator
+from pathlib import Path
 
 import structlog
 import uvicorn
@@ -38,6 +40,7 @@ from harvester.backup import (
     BackupFailedError,
     UnfinishedRestoreError,
     back_up_before_update,
+    remove_leftovers,
     require_whole_data,
 )
 from harvester.chat.service import ChatService
@@ -46,6 +49,7 @@ from harvester.db import (
     DataDirInUseError,
     create_db_engine,
     hold_data_dir,
+    is_from_newer,
     migrate,
     prepare_data_dir,
     utcnow,
@@ -63,6 +67,7 @@ from harvester.secrets import SecretBox, SecretKeyError
 from harvester.selection.service import SelectionService
 from harvester.settings import ConfigError, Settings, load_settings
 from harvester.sources.discovery import DiscoveryService
+from harvester.ui.uploads import receive_on_disk
 from harvester.updates.service import UpdateService
 from harvester.workers import service as workers
 
@@ -70,6 +75,11 @@ EXIT_DATA_ERROR = 1
 EXIT_CONFIG_ERROR = 2
 GRACEFUL_SHUTDOWN_SECONDS = 5
 
+_RESERVE_EVERY = 600.0  # seconds
+_NEWER = (
+    "the data are from a newer version of the harvester. Start that one, or go back to the data "
+    "from before with harvester-admin restore"
+)
 _HANDLED_SIGNALS = (signal.SIGTERM, signal.SIGINT)
 
 _log = structlog.get_logger(__name__)
@@ -206,6 +216,7 @@ async def _run(settings: Settings, database: Database, secrets: SecretBox) -> No
     exports.start()
     feeds.start()
     metadata.start()
+    reserve = asyncio.create_task(_keep_reserve(settings.data_dir))
     try:
         await _serve(
             public,
@@ -221,9 +232,17 @@ async def _run(settings: Settings, database: Database, secrets: SecretBox) -> No
             drain_seconds=settings.shutdown_drain_seconds,
         )
     finally:
+        reserve.cancel()
         metadata.stop()  # nothing else runs any more, so these may block
         exports.stop()
         feeds.stop()
+
+
+async def _keep_reserve(data_dir: Path) -> None:
+    """Set it aside again after it was needed, as soon as there is room."""
+    while True:
+        await asyncio.to_thread(disk.keep_reserve, data_dir)
+        await asyncio.sleep(_RESERVE_EVERY)
 
 
 def main() -> None:
@@ -232,12 +251,15 @@ def main() -> None:
     belongs to another process, a restore of it was interrupted, the disk is full, also
     for the backup before an update, the database cannot be opened or migrated, or the secret key
     is lost."""
+    os.umask(0o077)  # the data are for nobody else on the server
     configure_logging("INFO", "json")  # until the settings are known
     try:
         settings = load_settings()
         configure_logging(settings.log_level, settings.log_format)
         prepare_data_dir(settings.data_dir)
         with hold_data_dir(settings.data_dir):
+            disk.make_way(settings.data_dir)
+            remove_leftovers(settings.data_dir)
             require_whole_data(settings.data_dir)
             back_up_before_update(settings.data_dir, utcnow())
             _start(settings)
@@ -257,7 +279,7 @@ def main() -> None:
         )
         sys.exit(EXIT_DATA_ERROR)
     except (OSError, SQLAlchemyError) as error:
-        if not disk.is_full_error(error):
+        if not disk.is_why(error, settings.data_dir):
             raise
         _log.error("disk_full", message=f"there is no space left in {settings.data_dir}")
         sys.exit(EXIT_DATA_ERROR)
@@ -267,11 +289,19 @@ def main() -> None:
 
 
 def _start(settings: Settings) -> None:
+    if is_from_newer(settings.database_path):
+        _log.error("database_start_failed", path=str(settings.database_path), message=_NEWER)
+        sys.exit(EXIT_DATA_ERROR)
+    receive_on_disk(settings.data_dir)
     engine = create_db_engine(settings.database_path)
     try:
         try:
+            for path in settings.data_dir.glob(f"{settings.database_path.name}*"):
+                path.chmod(0o600)  # older versions let others read it
             migrate(engine)
-        except Exception:  # corrupt, locked, not writable, disk full, from a newer version
+        except Exception as error:  # corrupt, locked, not writable, disk full
+            if disk.is_why(error, settings.data_dir):
+                raise
             _log.exception("database_start_failed", path=str(settings.database_path))
             sys.exit(EXIT_DATA_ERROR)
         database = Database(engine)

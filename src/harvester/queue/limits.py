@@ -58,7 +58,8 @@ class RateBook:
         bucket = self._buckets.get(key)
         if bucket is None:
             return limit.burst
-        seconds = max((now - bucket.at).total_seconds(), 0.0)
+        bucket.at = min(bucket.at, now)  # the clock may have been set back
+        seconds = (now - bucket.at).total_seconds()
         tokens = min(limit.burst, bucket.tokens + seconds * limit.pages_per_minute / 60)
         return math.ceil(tokens) if math.ceil(tokens) - tokens < 1 - _ALMOST_ONE else tokens
 

@@ -55,3 +55,20 @@ def test_a_change_without_any_room_has_a_page_of_its_own(app: FastAPI, anna: Tes
     assert anna.get("/users").status_code == 200  # looking goes on
     disk.full = False
     assert anna.post("/users", data={"name": "Zoe", "role": "user"}).status_code == 200
+
+
+def test_the_reserve_lets_an_admin_make_room(
+    app: FastAPI, anna: TestClient, tmp_path: Path
+) -> None:
+    disk = DiskOfDatabase(app.state.database)
+    disk.full = True
+    (tmp_path / "reserve").write_bytes(b"x")
+    answers = (
+        anna.post("/users", data={"name": f"{'x' * 50}{n}", "role": "user"}) for n in range(200)
+    )
+    full = next(one for one in answers if one.status_code != 200)
+    assert full.status_code == 507
+    assert "There is a small reserve, so try again now." in text_of(full.text)
+    assert not (tmp_path / "reserve").exists()
+    again = anna.post("/users", data={"name": "y" * 60, "role": "user"})
+    assert (again.status_code, "reserve" in again.text) == (507, False)

@@ -117,3 +117,40 @@ def test_errors_of_a_full_disk(tmp_path: Path) -> None:
     assert not disk.is_full_error(PermissionError(errno.EACCES, "no"))
     assert not disk.is_full_error(sqlite3.OperationalError("locked"))
     assert not disk.is_full_error(ValueError())
+
+
+def test_the_reserve(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    reserve = tmp_path / "reserve"
+    set_free(monkeypatch, 139_000_000)
+    disk.keep_reserve(tmp_path)
+    assert not reserve.exists()  # else it would be why nothing is read any more
+    assert not disk.give_up_reserve(tmp_path)
+
+    set_free(monkeypatch, 141_000_000)
+    disk.keep_reserve(tmp_path)
+    assert reserve.stat().st_blocks * 512 >= 20_000_000  # no hole
+    disk.make_way(tmp_path)
+    assert reserve.exists()
+    set_free(monkeypatch, 0)
+    disk.make_way(tmp_path)
+    assert not reserve.exists()
+
+
+def test_no_room_for_the_reserve_after_all(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def full(*_: object) -> None:
+        raise no_space()
+
+    monkeypatch.setattr("os.posix_fallocate", full)
+    disk.keep_reserve(tmp_path)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_an_error_that_does_not_name_the_full_disk(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    error = OperationalError("COMMIT", None, sqlite3.OperationalError("disk I/O error"))
+    assert not disk.is_why(error, tmp_path)
+    set_free(monkeypatch, 4096)
+    assert disk.is_why(error, tmp_path)
+    monkeypatch.setattr(shutil, "disk_usage", unreadable)
+    assert not disk.is_why(error, tmp_path)

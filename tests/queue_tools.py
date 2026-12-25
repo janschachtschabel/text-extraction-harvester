@@ -112,10 +112,12 @@ class FastTime:
 
     def __init__(self, scale: float) -> None:
         self.scale = scale
+        self.set_back = timedelta()  # what someone has turned the clock back by
         self._began = time.monotonic()
 
     def __call__(self) -> datetime:
-        return START + timedelta(seconds=(time.monotonic() - self._began) * self.scale)
+        passed = timedelta(seconds=(time.monotonic() - self._began) * self.scale)
+        return START + passed - self.set_back
 
     def timestamp(self) -> float:
         return self().timestamp()

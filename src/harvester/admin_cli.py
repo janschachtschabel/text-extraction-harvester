@@ -7,6 +7,7 @@ done, 1 failed, 2 wrong arguments or settings.
 """
 
 import argparse
+import os
 import sqlite3
 import sys
 from pathlib import Path
@@ -17,6 +18,7 @@ from harvester.accounts.errors import AccountError
 from harvester.accounts.service import recover_access
 from harvester.backup import (
     BACKUPS,
+    NewerBackupError,
     NotABackupError,
     UnfinishedRestoreError,
     file_stamp,
@@ -149,6 +151,7 @@ def _fail(message: str, code: int = 1) -> int:
 def main(argv: list[str] | None = None) -> int:
     """Run one command and return the exit code."""
     arguments = _parser().parse_args(argv)
+    os.umask(0o077)  # what it writes is for nobody else on the server
     try:
         settings = load_settings()
     except ConfigError as error:
@@ -179,6 +182,11 @@ def main(argv: list[str] | None = None) -> int:
         return _fail(str(error), 2)
     except NotABackupError:
         return _fail(f"{arguments.file} is not a backup of the harvester, or it is damaged")
+    except NewerBackupError:
+        return _fail(
+            f"{arguments.file} is from a newer version of the harvester. Install that version "
+            "first; nothing was changed"
+        )
     except OSError as error:
         where = "" if error.filename is None else f"{error.filename}: "
         return _fail(f"{where}{error.strerror}")

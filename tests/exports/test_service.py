@@ -15,6 +15,7 @@ from typing import Any, NamedTuple
 
 import pytest
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 
 from conftest import Clock
 from harvester.app import create_public_app
@@ -511,6 +512,24 @@ def test_removing_an_export(source_id: int, exports: ExportService, tmp_path: Pa
     for call in (exports.file, exports.remove):
         with pytest.raises(ExportNotFoundError):
             call(export_id)
+
+
+def test_removing_an_export_makes_room_first(
+    source_id: int, exports: ExportService, tmp_path: Path, database: Database
+) -> None:
+    """On a full disk the row may stay, but the file gives room for the next try."""
+    export_id = exports.begin(source_id, "json", ExportOptions(), 1)
+    finished(exports, export_id)
+
+    with database.engine.connect() as connection:
+        connection.exec_driver_sql(
+            "CREATE TRIGGER no_room BEFORE DELETE ON exports BEGIN SELECT RAISE(ABORT, 'full'); END"
+        )
+        connection.commit()
+    with pytest.raises(IntegrityError):
+        exports.remove(export_id)
+
+    assert names(tmp_path) == []
 
 
 def test_removing_an_export_in_work(

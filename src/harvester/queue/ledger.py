@@ -27,6 +27,7 @@ LONGEST_PAUSE: Final = 900
 _NEVER_AGAIN: Final = "bot_protection"  # a refusal is respected, whatever the worker says
 _MAX_MESSAGE: Final = 500
 _JOBS_LAST: Final = timedelta(days=1)  # at a worker, which then drops them by itself
+_LONGEST_WAIT: Final = timedelta(hours=1)  # from a start on; the clock may have been set back
 _KEEP_PAUSES: Final = timedelta(days=1)  # after their end; then a website begins anew
 
 type PageOutcome = Literal["done", "partial", "failed", "retried"]
@@ -71,10 +72,10 @@ class Ledger:
         self._handler = handler
         self._now = now
 
-    def recover(self) -> int:
+    def recover(self, set_back: timedelta = timedelta()) -> int:
         """After a start: give back what was being sent when the process ended, and return the
         number of pages. A worker may have such a batch; nobody knows its id, and its results are
-        lost."""
+        lost. ``set_back``: so far the clock has just gone back; waits end that much earlier."""
         with self._database.write() as session:
             rows = session.scalars(
                 select(WorkerJob.id).where(
@@ -83,7 +84,20 @@ class Ledger:
             ).all()
             count, _ = self._give_back(session, rows, None)
             count += self._give_back_orphans(session)
+            self._bring_near(session, set_back)
         return count
+
+    def _bring_near(self, session: Session, set_back: timedelta) -> None:
+        """No wait outlasts a clock that was set back, also while the process did not run."""
+        now = self._now()
+        latest = now + _LONGEST_WAIT
+        after = now if set_back else latest
+        waiting = select(Task).where(Task.state == "queued", Task.not_before > after)
+        for task in session.scalars(waiting):
+            if task.not_before is not None:
+                task.not_before = min(task.not_before - set_back, latest)
+        for pause in session.scalars(select(SitePause).where(SitePause.until > after)):
+            pause.until = min(pause.until - set_back, latest)
 
     def give_back_orphans(self) -> int:
         """Give back the pages whose worker has been removed; return their number."""
