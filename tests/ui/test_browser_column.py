@@ -238,7 +238,6 @@ def test_the_whole_way_without_leaving_the_chat(
             expect(row).to_have_count(0)
             assert is_same_page(page)
             in_column(page)
-            page.locator(f"{COLUMN} .proposal-buttons button").first.click(timeout=20_000)
             get = page.locator(f"{COLUMN} a[download]")
             expect(get).to_be_visible(timeout=20_000)
             with page.expect_download() as download:

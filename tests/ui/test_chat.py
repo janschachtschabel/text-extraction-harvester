@@ -563,6 +563,8 @@ def test_every_kind_of_card_can_be_confirmed(
     source_id = add_website(app, database)
     sources_of(app).decide_node(source_id, "school.example/", "", True)
     chat_id = new_chat(app, source_id=source_id)
+    if kind == "stop":  # else there is nothing to press
+        sources_of(app).start_run(source_id, 1, only_unread=False)
     payload, words, by_hand = cards(source_id)[kind]
     card = add_card(app, chat_id, kind, payload, source_id=source_id)
 

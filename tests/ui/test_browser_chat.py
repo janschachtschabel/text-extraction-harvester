@@ -467,7 +467,11 @@ def test_nobody_has_to_leave_the_chat(
             page.click(f"#chat-reading-{run_id}-stop")
             page.click("#confirm-yes")
             expect(line).to_have_count(0)
-            for card in (stop, change, copy):
+            # What the card would have stopped has ended in its row, so it closes by itself.
+            over = page.locator(f"#chat-proposal-{stop}")
+            expect(over).to_contain_text(text("proposal_problem.job_over"))
+            expect(over.locator("button")).to_have_count(0)
+            for card in (change, copy):
                 page.click(f"#chat-proposal-{card}-confirm")
                 expect(page.locator(f"#chat-proposal-{card} .pill-good")).to_be_visible()
             page.click(f"#chat-proposal-{file}-confirm")

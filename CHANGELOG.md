@@ -12,7 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 - "Jobs" in the menu, in place of the queue: every search for pages, reading, update and work of the AI, of all
   sources, in one table with "Pause", "Go on" and "Stop". "Stop all" ends everything after a question. The start
-  page, the source and the chat show the same rows with the same buttons.
+  page, the source and the chat show the same rows with the same buttons. "Pause" at a reading holds the AI that
+  fills its fields, too, and both count the same pages.
 - An admin can choose which workers find and read the pages of a source, at the job or in the settings of the
   source. If none of them can, the job waits and says so.
 - "New source" asks first what you want: a whole website, one area, single pages on a topic, or a list of
