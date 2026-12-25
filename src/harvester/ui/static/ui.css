@@ -992,6 +992,342 @@ button.link {
   font-size: 15px;
 }
 
+/* Jobs: _jobs.html. Each one is a card, as in the column of a chat; where there is room they are the
+   rows of a table. */
+.jobs {
+  container: jobs / inline-size;
+}
+
+.jobs table,
+.jobs tbody,
+.jobs th,
+.jobs td {
+  display: block;
+  width: 100%;
+  padding: 0;
+  font-size: 15px;
+  text-align: left;
+}
+
+.jobs thead {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.job {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 12px;
+  align-items: baseline;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+
+.jobs tbody .job:first-child {
+  border-top: 0;
+}
+
+.jobs .job > .job-source,
+.jobs .job > .job-state,
+.jobs .job > .job-worker,
+.jobs .job > .job-actions {
+  grid-column: 1 / -1;
+}
+
+.jobs .job > .job-source,
+.jobs .of-source .job-kind {
+  font-size: 16px;
+  font-weight: 600;
+}
+
+.jobs .job-kind,
+.jobs .job-time {
+  grid-row: 2;
+  font-weight: 400;
+}
+
+.jobs .job-time {
+  grid-column: 2;
+  font-size: 14px;
+}
+
+.jobs .job-time,
+.jobs .job-worker {
+  color: var(--muted);
+}
+
+.jobs .job-worker.is-empty {
+  display: none;
+}
+
+.jobs .job-state {
+  margin-top: 4px;
+}
+
+.job-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+
+.job-words {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.jobs progress {
+  height: 8px;
+  margin: 6px 0 2px;
+}
+
+.job-note {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.job-waiting .job-note,
+.job-paused .job-note {
+  color: var(--warn);
+}
+
+.job-failed .job-note {
+  color: var(--error);
+}
+
+.job-actions .row {
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.job-actions form,
+.jobs-head form {
+  margin: 0;
+}
+
+.job-details {
+  padding: 6px 4px;
+  font-size: 14px;
+}
+
+.job-worker summary {
+  min-height: 32px;
+}
+
+.job-worker form {
+  padding: 4px 0 8px;
+}
+
+.worker-names {
+  margin: 0 0 12px 32px;
+}
+
+.card > form > .worker-names + button,
+.job-worker .worker-names + button {
+  margin-top: 8px;
+}
+
+/* A browser that does not know :has() shows them all the time. */
+form:has([name="which"][value="all"]:checked) .worker-names {
+  display: none;
+}
+
+.jobs-head {
+  align-items: center;
+}
+
+.jobs-head > form:only-child {
+  margin-left: auto;
+}
+
+.source-jobs {
+  margin-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.source-jobs .job {
+  padding-bottom: 8px;
+}
+
+.jobs .count-failed {
+  white-space: nowrap;
+}
+
+#running {
+  margin-bottom: 24px;
+}
+
+.run-errors {
+  align-items: center;
+  margin-top: 20px;
+}
+
+.jobs + .counts {
+  margin: 12px 0 0;
+}
+
+@container jobs (min-width: 560px) {
+  .jobs .job {
+    grid-template-columns: minmax(0, 1fr) auto;
+    column-gap: 24px;
+  }
+
+  .jobs .job > .job-source,
+  .jobs .job > .job-kind,
+  .jobs .job > .job-state,
+  .jobs .job > .job-worker,
+  .jobs .job > .job-time {
+    grid-row: auto;
+    grid-column: 1;
+  }
+
+  .jobs .job > .job-actions {
+    grid-column: 2;
+    grid-row: 1 / span 5;
+    align-self: center;
+  }
+}
+
+@container jobs (min-width: 1080px) {
+  .jobs table {
+    display: table;
+    table-layout: fixed;
+    border-collapse: collapse;
+  }
+
+  .jobs thead {
+    position: static;
+    display: table-header-group;
+    clip-path: none;
+  }
+
+  .jobs tbody {
+    display: table-row-group;
+  }
+
+  .job {
+    display: table-row;
+  }
+
+  .jobs .job-worker.is-empty {
+    display: table-cell;
+  }
+
+  .jobs th,
+  .jobs td {
+    display: table-cell;
+    width: auto;
+    margin: 0;
+    padding: 10px 16px 10px 0;
+    border-top: 1px solid var(--line);
+    vertical-align: middle;
+  }
+
+  .jobs thead th {
+    padding-top: 0;
+    border-top: 0;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--muted);
+  }
+
+  .jobs tbody tr:first-child > * {
+    border-top: 0;
+  }
+
+  .jobs .job > .job-source {
+    font-size: 15px;
+  }
+
+  /* There is one row, or few, and each says what it is. */
+  .source-jobs .jobs thead th {
+    padding: 0;
+    font-size: 0;
+    line-height: 0;
+  }
+
+  .jobs th:first-child {
+    width: 16%;
+  }
+
+  .jobs table:not(.of-source) th:nth-child(2) {
+    width: 13%;
+  }
+
+  .jobs thead th:nth-last-child(2) {
+    width: 13%;
+  }
+
+  .jobs thead th:last-child {
+    width: 18.5rem;
+  }
+
+  .jobs thead th:nth-last-child(3):nth-child(n + 3) {
+    width: 13%;
+  }
+
+  .jobs table:not(.of-source) thead th:nth-child(3) {
+    width: auto;
+  }
+
+  .jobs td:last-child {
+    padding-right: 0;
+  }
+
+  /* The head of the column says it. */
+  .job-begun {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  /* The same button stands below the same one. */
+  .job-actions .row {
+    display: grid;
+    grid-template-columns: 6rem 5.75rem 6rem;
+    gap: 4px;
+    margin: 0;
+  }
+
+  .job-actions .job-stop {
+    grid-column: 2;
+  }
+
+  .job-actions .job-details {
+    grid-column: 3;
+  }
+}
+
+/* The start: an address in one line */
+#begin h2 label {
+  margin: 0;
+  font: inherit;
+}
+
+.begin {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px 12px;
+}
+
+.begin .field {
+  flex: 0 1 var(--field);
+  margin: 0;
+}
+
+.confirm-choice,
+#confirm-choice {
+  margin-bottom: 16px;
+}
+
 /* Long lists: _list.html and _pager.html */
 .pager {
   display: flex;
@@ -3142,6 +3478,11 @@ form:has(#take-all:checked) .only-fitting {
 
 .llm-more {
   margin: 8px 0 0 32px;
+}
+
+.card > form > .worker-names + button,
+.job-worker .worker-names + button {
+  margin-top: 8px;
 }
 
 /* A browser that does not know :has() shows it all the time. */

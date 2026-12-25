@@ -215,7 +215,7 @@ def test_nothing_is_lost_while_the_page_loads_itself(
         with database.write() as session:
             session.execute(update(Discovery).values(found=77))
         polled()
-        expect(page.locator(".source-news").first).to_contain_text("77")
+        expect(page.locator("#head-jobs")).to_contain_text("77")
         expect(page.locator("#suggest-wish")).to_have_value("Alles über Bienen")
 
         app.state.judgements.begin(source_id, 1, "Alle Artikel")
@@ -235,7 +235,7 @@ def test_nothing_is_lost_while_the_page_loads_itself(
         with database.write() as session:
             session.execute(update(Discovery).values(found=88))
         polled()
-        expect(page.locator(".source-news").first).to_contain_text("88")
+        expect(page.locator("#head-jobs")).to_contain_text("88")
         expect(club.locator("[aria-pressed=true]")).to_have_text("nehmen")
         expect(fit).to_be_checked()
 

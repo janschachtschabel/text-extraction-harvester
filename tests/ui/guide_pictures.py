@@ -345,7 +345,7 @@ def take_all(browser: Browser, language: Language, data_dir: Path) -> None:
         describe_soup(app, source_id, language, words)
         camera.take("record", f"/sources/{source_id}/results/1", "main h1", "#live-metadata")
         keep_reading(database, clock)
-        camera.take("queue", "/queue", "main h1", "#pages")
+        camera.take("queue", "/jobs", "main h1", "#jobs")
         add_model(app, database, clock)
         camera.take("ai", "/llm", "#llm-1")
         chat_id = add_chat(app, source_id, words)

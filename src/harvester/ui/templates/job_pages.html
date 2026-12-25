@@ -1,19 +1,34 @@
-{#- What queue.html shows once there is a run. In an empty queue htmx brings it all at once. -#}
+{#- The single pages: of one job, which stands above them, or of all. -#}
+{% extends "frame.html" %}
+{% from "fields.html" import form_problem %}
 {% from "_list.html" import filter_fold %}
-<section aria-labelledby="runs-title">
-  <h2 class="visually-hidden" id="runs-title">{{ t("queue.runs_title") }}</h2>
-  <div class="live form-grid" id="live-runs" tabindex="-1" data-live hx-get="{{ runs_part }}" hx-trigger="every 5s, refresh" hx-swap="innerHTML">
-  {% include "_queue_runs.html" %}
+{% block title %}{{ t("nav.jobs") }}{% endblock %}
+{% block heading %}{{ t("jobs.one") if query.filter.run_id is not none else t("jobs.pages") }}{% endblock %}
+{% block actions %}<p class="page-actions"><a id="jobs-all" href="/jobs">{{ t("jobs.show_all") }}</a></p>{% endblock %}
+{% block content %}
+{% if nothing_retried %}<p class="notice notice-warn" role="status">{{ t("queue.no_retry") }}</p>{% endif %}
+{{ form_problem(problem) }}
+<p class="notice notice-warn" data-stale hidden>{{ t("live.stale") }}</p>
+<p class="visually-hidden" role="status" id="live-status"></p>
+{% if query.filter.run_id is not none %}
+<section class="card">
+  <div class="live" id="live-jobs" tabindex="-1" data-live hx-get="{{ live_path }}" hx-trigger="every 5s, refresh, jobs-changed from:body" hx-swap="innerHTML">
+  {% include "_job_run.html" %}
   </div>
 </section>
+{% endif %}
 <section class="card" id="pages" aria-labelledby="pages-title">
   <h2 id="pages-title">{{ t("queue.pages_title") }}</h2>
   {% call filter_fold(t, tn, filters_set) %}
-  <form class="filters task-filters" method="get" action="/queue#pages">
+  <form class="filters task-filters" method="get" action="/jobs#pages">
+    {% if query.filter.run_id is not none %}
+    <input type="hidden" name="run" value="{{ query.filter.run_id }}">
+    {% else %}
+    <input type="hidden" name="view" value="pages">
     {% if source_names %}
     <div class="field">
       <label for="filter-source">{{ t("sources.source") }}</label>
-      <select id="filter-source" name="source" hx-get="/queue/choices" hx-target="#filter-run" hx-swap="innerHTML">
+      <select id="filter-source" name="source">
         <option value="">{{ t("queue.all") }}</option>
         {% for id, name in source_names %}
         <option value="{{ id }}"{% if id == query.filter.source_id %} selected{% endif %}>{{ name }}</option>
@@ -21,12 +36,7 @@
       </select>
     </div>
     {% endif %}
-    <div class="field">
-      <label for="filter-run">{{ t("queue.run") }}</label>
-      <select id="filter-run" name="run">
-        {% include "_run_choices.html" %}
-      </select>
-    </div>
+    {% endif %}
     {% if user.role == "admin" %}
     <div class="field">
       <label for="filter-worker">{{ t("queue.worker") }}</label>
@@ -62,11 +72,13 @@
     </div>
     <div class="row filter-actions">
       <button class="secondary">{{ t("queue.show") }}</button>
-      {% if filters_set %}<a class="button secondary" href="/queue#pages">{{ t("queue.show_all") }}</a>{% endif %}
+      {% if filters_set %}<a class="button secondary" href="{{ all_pages }}#pages">{{ t("queue.show_all") }}</a>{% endif %}
     </div>
   </form>
   {% endcall %}
-  <div class="live" id="live-tasks" tabindex="-1" data-live hx-get="{{ tasks_part }}" hx-trigger="every 5s, refresh" hx-swap="innerHTML">
-  {% include "_queue_tasks.html" %}
+  <div class="live" id="live-tasks" tabindex="-1" data-live hx-get="{{ tasks_part }}" hx-trigger="every 5s, refresh, jobs-changed from:body" hx-swap="innerHTML">
+  {% include "_job_tasks.html" %}
   </div>
 </section>
+{% include "_confirm.html" %}
+{% endblock %}

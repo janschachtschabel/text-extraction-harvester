@@ -1,0 +1,12 @@
+{#- The live part of start.html: what runs now, with its buttons. -#}
+{% from "_jobs.html" import job_table, stop_all with context %}
+{% if found.total %}
+<section class="card" id="running" aria-labelledby="running-title">
+  <div class="card-head jobs-head">
+    <h2 id="running-title">{{ t("start.running") }}</h2>
+    <div class="row">{{ stop_all(found.total, "/") }}<a id="to-jobs" href="/jobs">{{ t("jobs.show_all") }}</a></div>
+  </div>
+  {{ job_table(jobs) }}
+  {% if found.total > jobs.rows | length %}<p class="aside"><a id="more-jobs" href="/jobs">{{ tn("start.more", found.total - jobs.rows | length) }}</a></p>{% endif %}
+</section>
+{% endif %}

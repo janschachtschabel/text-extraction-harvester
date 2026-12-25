@@ -32,7 +32,7 @@ def test_the_menu_of_a_phone(chromium: Browser, still: tuple[FastAPI, str], widt
     app, origin = still
     with browsing(chromium, "de", width, java_script_enabled=False) as page:
         enter(page, app, origin)
-        page.goto(f"{origin}/queue")
+        page.goto(f"{origin}/jobs")
         menu, nav = page.locator(".menu > summary"), page.locator("nav.navigation")
         expect(menu).to_be_visible()
         expect(nav).to_be_hidden()
@@ -49,7 +49,7 @@ def test_the_menu_of_a_phone(chromium: Browser, still: tuple[FastAPI, str], widt
         expect(nav).to_be_hidden()
     with browsing(chromium, "de", width) as page:
         enter(page, app, origin)
-        page.goto(f"{origin}/queue")
+        page.goto(f"{origin}/jobs")
         page.locator(".menu > summary").click()
         look(page, "menu")
 
@@ -114,11 +114,11 @@ def test_high_contrast(
             "one => getComputedStyle(one, '::before').content"
         )
         look(page, "high-contrast")
-        page.goto(f"{origin}/queue")
+        page.goto(f"{origin}/jobs")
         look(page, "high-contrast-queue")
 
 
-@pytest.mark.parametrize(("width", "most"), [(1440, 3000), (390, 4600)])
+@pytest.mark.parametrize(("width", "most"), [(1440, 3000), (390, 5600)])
 def test_many_runs_and_many_users_stay_short(
     chromium: Browser, still: tuple[FastAPI, str], width: int, most: int
 ) -> None:
@@ -129,7 +129,7 @@ def test_many_runs_and_many_users_stay_short(
         enter(page, app, origin)
         for number in range(60):
             app.state.accounts.create_user(f"nutzer{number:02}", "user")
-        for path in ("queue", "users"):
+        for path in ("jobs", "users"):
             page.goto(f"{origin}/{path}")
             look(page, f"{path}-many")
             height = page.evaluate("document.documentElement.scrollHeight")
@@ -141,7 +141,7 @@ def test_a_list_that_goes_on_says_so(chromium: Browser, still: tuple[FastAPI, st
     app, origin = still
     with browsing(chromium, "de") as page:
         enter(page, app, origin)
-        page.goto(f"{origin}/queue")
+        page.goto(f"{origin}/jobs?view=pages")
         rows = page.locator(".list-rows").first
         assert rows.evaluate("one => one.scrollHeight > one.clientHeight")
         image = rows.evaluate("one => getComputedStyle(one).backgroundImage")

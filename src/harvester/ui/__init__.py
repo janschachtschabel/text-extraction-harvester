@@ -10,12 +10,12 @@ from harvester.ui import (
     routes_chat,
     routes_check,
     routes_feeds,
+    routes_jobs,
     routes_llm,
     routes_llm_jobs,
     routes_previews,
     routes_proposals,
     routes_public,
-    routes_queue,
     routes_results,
     routes_selection,
     routes_selection_ai,
@@ -35,7 +35,7 @@ from harvester.ui.security import HeadMiddleware, SecurityMiddleware
 def add_ui(app: FastAPI) -> None:
     """Add all pages, their error pages and the security headers to ``app``."""
     for module in (
-        *(routes_public, routes_account, routes_users, routes_workers, routes_llm, routes_queue),
+        *(routes_public, routes_account, routes_users, routes_workers, routes_llm, routes_jobs),
         *(routes_sources, routes_selection),  # "/sources/new" before an id
         *(routes_selection_ai, routes_proposals, routes_chat),
         routes_updates,

@@ -58,14 +58,6 @@ def begin_update(request: Request, user: CurrentUser, source_id: RowId, form: Se
     return _back(source_id, form)
 
 
-@router.post("/sources/{source_id}/update/{update_id}/cancel")
-def cancel_update(
-    request: Request, _user: CurrentUser, source_id: RowId, update_id: SecondId, form: SentForm
-) -> Response:
-    updates_of(request).cancel(_update(request, source_id, update_id).id)
-    return _back(source_id, form)
-
-
 @router.get("/sources/{source_id}/runs/updates")
 def updates_live(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
     """The live part of the tab with the runs."""

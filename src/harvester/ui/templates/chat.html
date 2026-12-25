@@ -1,12 +1,13 @@
 {#- A chat on a page of its own. -#}
 {% extends "frame.html" %}
+{% from "_chat_remove.html" import remove_chat %}
 {% set user_title = true %}
 {% block title %}{{ talk.chat.title or t("chat.title") }}{% endblock %}
 {% block heading %}{{ talk.chat.title or t("chat.title") }}{% endblock %}
 {% block actions %}
 <div class="row page-actions">
   <a href="/chats">{{ t("chat.all") }}</a>
-  <form method="post" action="/chats/{{ talk.chat.id }}/remove" data-confirm-title="{{ t('chat.remove_title') }}" data-confirm-text="{{ t('chat.remove_text') }}" data-confirm-yes="{{ t('chat.remove_yes') }}"><input type="hidden" name="sure" value=""><button class="secondary small" id="chat-remove">{{ t("chat.remove") }}</button></form>
+  {{ remove_chat(t, tn, talk.chat, running, "chat-remove") }}
 </div>
 {% endblock %}
 {% block content %}

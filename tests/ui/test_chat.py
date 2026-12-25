@@ -45,7 +45,8 @@ from ui.chatting import (
 )
 from ui.conftest import PASSWORD, browse, text_of
 from ui.judging import connect, finish
-from ui.source_data import HTMX, add_discovery, add_website, sources_of
+from ui.queue_data import queue_of
+from ui.source_data import HTMX, add_discovery, add_list, add_website, sources_of
 from ui.test_search import add_searcher
 
 
@@ -307,6 +308,41 @@ def test_the_own_chats_are_listed_and_removed(
     assert "cannot be undone" in text_of(asked.text)
     assert anna.post("/chats/27/remove", data={"sure": "yes"}).headers["location"] == "/chats"
     assert anna.get("/chats/27").status_code == 404
+
+
+@pytest.mark.parametrize("answer", ["yes", "no"])
+def test_a_removed_chat_can_take_what_runs_along(
+    app: FastAPI, llm: FakeLlm, anna: TestClient, answer: str
+) -> None:
+    source_id = add_list(app, ["https://a.example/1", "https://a.example/2"], "Recipes")
+    chat_id = new_chat(app, source_id=source_id)
+    sentence = "Also stop running jobs: 1 at “Recipes”"
+    for page in (anna.get("/chats").text, anna.get(f"/chats/{chat_id}").text):
+        assert "data-confirm-box" not in page
+        assert 'name="stop_jobs"' not in page
+    run_id = sources_of(app).start_run(source_id, 1, only_unread=True)
+    other_list = add_list(app, ["https://b.example/1"], "Other")
+    other = sources_of(app).start_run(other_list, 1, only_unread=True)
+    for page in (anna.get("/chats").text, anna.get(f"/chats/{chat_id}").text):
+        assert f'data-confirm-box="{sentence}"' in page
+
+    path = f"/chats/{chat_id}/remove"
+    asked = anna.post(path).text
+    box = re.search(r"<input[^>]*type=\"checkbox\"[^>]*>", asked)
+    assert box
+    assert 'name="stop_jobs"' in box[0]
+    assert " checked" in box[0]
+    assert sentence in text_of(asked)
+    # Something began after the question was put: it is put again.
+    assert sentence in text_of(anna.post(path, data={"sure": "yes"}).text)
+    assert anna.get(f"/chats/{chat_id}").status_code == 200
+
+    # Without a script a ticked box sends its word after that of the field in front of it.
+    sent = {"sure": "yes", "stop_jobs": ["no", "yes"] if answer == "yes" else "no"}
+    assert anna.post(path, data=sent).headers["location"] == "/chats"
+    assert anna.get(f"/chats/{chat_id}").status_code == 404
+    states = {one.id: one.state for one in queue_of(app).runs()}
+    assert states == {run_id: "cancelled" if answer == "yes" else "active", other: "active"}
 
 
 # What the model writes is only text

@@ -84,7 +84,7 @@ def test_no_page_has_an_id_twice(
     # The links lead to all that matters.
     source = "/sources/{source_id}"
     assert kinds >= {
-        *("/", "/account", "/queue", "/sources", "/sources/new", "/statistics", "/users"),
+        *("/", "/account", "/jobs", "/sources", "/sources/new", "/statistics", "/users"),
         *("/workers", "/workers/new", "/workers/{worker_id}/edit", "/llm", "/llm/new"),
         *("/metadata", "/metadata/lists", "/metadata/sets/{set_id}", "/metadata/lists/{list_id}"),
         *(source, f"{source}/metadata", f"{source}/results", f"{source}/results/{{record_id}}"),
@@ -118,7 +118,7 @@ def test_the_order_of_the_menu(app: FastAPI, anna: TestClient, ben: TestClient) 
     names = ["Start", "Chat", "Sources", "Jobs", "Metadata", "Workers", "AI", "Users"]
     assert re.findall(r"<a [^>]*>(.*?)</a>", menu) == names
     assert re.findall(r'<a class="apart" [^>]*>(.*?)</a>', menu) == ["Workers"]
-    assert '<a href="/queue">Jobs</a>' in menu
+    assert '<a href="/jobs">Jobs</a>' in menu
     menu = ben.get("/").text.partition("<nav")[2].partition("</nav>")[0]
     assert re.findall(r"<a [^>]*>(.*?)</a>", menu) == names[:5]
     assert "apart" not in menu

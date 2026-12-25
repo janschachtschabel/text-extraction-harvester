@@ -76,7 +76,7 @@ def test_what_is_shown_is_also_found(
     add_records(database, clock, source_id, [url, f"{SITE}other"])
     compute(app)
     queue_of(app).create_run("Run", [url, f"{SITE}other"], OPTIONS)
-    paths = (f"/sources/{source_id}", f"/sources/{source_id}/results", "/queue")
+    paths = (f"/sources/{source_id}", f"/sources/{source_id}/results", "/jobs")
     for path, text in [(path, text) for path in paths for text in ("über", "Über", "ÜBER-UNS")]:
         page = ben.get(path, params={"text": text}).text
         assert "1 page" in page, path

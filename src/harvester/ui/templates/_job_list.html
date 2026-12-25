@@ -1,0 +1,16 @@
+{#- The live part of jobs.html: one page of the jobs. -#}
+{% from "_jobs.html" import job_table, stop_all with context %}
+{% from "_list.html" import rows_box %}
+{% from "_pager.html" import pager_bar %}
+{% if found.total %}
+<div class="card-head jobs-head">
+  <h2>{{ tn("jobs.open", found.open) if found.open else t("start.runs_none") }}</h2>
+  {{ stop_all(found.open, return_to, query.filter.source_id) }}
+</div>
+{{ pager_bar(t, num, pager, above=true) }}
+{% call rows_box(t, return_to) %}{{ job_table(jobs) }}{% endcall %}
+{{ pager_bar(t, num, pager) }}
+<p class="aside"><a id="to-pages" href="/jobs?view=pages{% if query.filter.source_id is not none %}&amp;source={{ query.filter.source_id }}{% endif %}">{{ t("jobs.to_pages") }}</a></p>
+{% else %}
+<p>{{ t("queue.empty") }}</p>
+{% endif %}

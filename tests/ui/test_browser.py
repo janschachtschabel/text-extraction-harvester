@@ -470,12 +470,13 @@ def test_from_the_first_worker_to_a_finished_run(
         engine.dispose()
         page.locator("#worker-1-check").click()  # wakes the dispatcher, as a new run will do
         page.click("nav >> text=Vorgänge")
-        expect(page.locator("#run-1 .counts")).to_contain_text("5 in Arbeit", timeout=WAIT * 1000)
+        page.click("#job-reading-1-details")
+        expect(page.locator(".counts")).to_contain_text("5 in Arbeit", timeout=WAIT * 1000)
         fake.release()
-        expect(page.locator("#run-1 .pill")).to_have_text("Fertig", timeout=WAIT * 1000)
-        expect(page.locator("#live-status")).to_have_text("Mein Vorgang ist fertig.")
+        expect(page.locator("#job-reading-1 .pill")).to_have_text("Fertig", timeout=WAIT * 1000)
+        expect(page.locator("#live-status")).to_have_text("Seiten lesen: Mein Vorgang ist fertig.")
         expect(page.locator("#task-5-more")).to_have_count(1, timeout=WAIT * 1000)
-        expect(page.locator("tbody tr").first).to_contain_text("nur nach einer Anmeldung")
+        expect(page.locator("#pages tbody tr").last).to_contain_text("nur nach einer Anmeldung")
         look(page, "queue-finished")
 
 
@@ -562,15 +563,15 @@ def test_a_worker_dies_while_a_run_is_under_way(
         harness.dispatcher.wake()
         north.wait_for(lambda: bool(north.visits))
         south.wait_for(lambda: bool(south.visits))
-        page.goto(f"{origin}/queue")
-        expect(page.locator("#run-1 .pill")).to_have_text("Läuft")
-        expect(page.locator("#run-1 .counts")).to_contain_text("in Arbeit")
+        page.goto(f"{origin}/jobs?run=1")
+        expect(page.locator("#job-reading-1 .pill")).to_have_text("Läuft")
+        expect(page.locator(".counts")).to_contain_text("in Arbeit")
 
         south.die()
         north.release()
-        expect(page.locator("#run-1 .pill")).to_have_text("Fertig", timeout=WAIT * 1000)
-        expect(page.locator("#run-1 .progress-text")).to_have_text("40 von 40 Seiten fertig")
-        expect(page.locator("#run-1 .counts")).to_have_text("40 gelesen")
+        expect(page.locator("#job-reading-1 .pill")).to_have_text("Fertig", timeout=WAIT * 1000)
+        expect(page.locator("#job-reading-1 .job-words")).to_have_text("40 von 40 Seiten fertig")
+        expect(page.locator(".counts")).to_have_text("40 gelesen")
         assert harness.counts(run_id) == {"done": 40}
         page.goto(f"{origin}/workers")
         cards = page.locator("article.card")
@@ -584,13 +585,12 @@ def test_the_first_run_fills_an_empty_queue(chromium: Browser, app: FastAPI, clo
     clock.time = utcnow()
     with served(app) as origin, browsing(chromium, "de") as page:
         enter(page, app, origin)
-        page.goto(f"{origin}/queue")
+        page.goto(f"{origin}/jobs?view=pages")
         look(page, "queue-empty")
         page.evaluate("window.sameVisit = true")
         store = app.state.queue
         store.create_run("Der erste", urls(3), OPTIONS)
         expect(page.locator("#live-tasks tbody tr")).to_have_count(3, timeout=WAIT * 1000)
-        expect(page.locator("#filter-run")).to_contain_text("Der erste")
         look(page, "queue-first-run")
 
         # From now on only the parts are live, and what somebody types stays.
@@ -600,16 +600,15 @@ def test_the_first_run_fills_an_empty_queue(chromium: Browser, app: FastAPI, clo
         store.create_run("Der zweite", urls(2), OPTIONS)
         refresh(page)
         expect(page.locator("#live-tasks tbody tr")).to_have_count(5)
-        expect(page.locator("#run-2")).to_be_visible()
         page.wait_for_timeout(5_500)
-        assert set(asked) == {"/queue/runs", "/queue/tasks"}
+        assert set(asked) == {"/jobs/pages?view=pages"}
         expect(page.locator("#filter-text")).to_have_value("halb getippt")
         assert page.evaluate("window.sameVisit")
 
 
 def refresh(page: Page) -> None:
     """Do not wait for the next five seconds."""
-    with page.expect_response(re.compile("/queue/tasks|/workers/live")):
+    with page.expect_response(re.compile("/jobs/(live|pages)|/workers/live")):
         page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
 
 
@@ -626,20 +625,19 @@ def test_the_pages_with_a_lot_in_them(
         look(page, "workers")
         page.goto(f"{origin}/workers/2/edit")
         look(page, "worker-edit")
-        page.goto(f"{origin}/queue")
+        page.goto(f"{origin}/jobs")
         look(page, "queue")
-        page.goto(f"{origin}/queue?run=3&state=failed")
-        page.locator("#run-3-errors-summary").click()
+        page.goto(f"{origin}/jobs?run=3&state=failed")
         page.locator("#task-19-summary").click()
         look(page, "queue-errors")
         long = "Unterrichtsmaterialien für die Sekundarstufe eins: Mathematik, Biologie, " * 2
         source_id = add_list(app, ["https://a.example/1"], name=long.strip())
-        page.goto(f"{origin}/queue?source={source_id}")
+        page.goto(f"{origin}/jobs?view=pages&source={source_id}")
         if width < 720:
             page.locator("#filter-fold-summary").click()
         expect(page.locator("#filter-source")).to_have_value(str(source_id))
         look(page, "queue-source")
-        page.goto(f"{origin}/queue?text=nirgends")
+        page.goto(f"{origin}/jobs?text=nirgends")
         look(page, "queue-nothing-found")
 
 
@@ -649,35 +647,32 @@ def test_a_refresh_does_not_disturb(
     app, origin = still
     waiting = [task.id for task in tasks_of(database, 3) if task.state == "queued"]
     with browsing(chromium, "de") as page:
-        enter(page, app, origin, "user")
-        page.goto(f"{origin}/queue?run=3&state=queued")
-        rows = page.locator("tbody tr")
+        enter(page, app, origin)
+        page.goto(f"{origin}/jobs?run=3&state=queued")
+        rows = page.locator("#pages tbody tr")
         expect(rows).to_have_count(8)
-        page.locator("#run-3-errors-summary").click()
-        page.locator("#run-3-pause").focus()
         page.fill("#filter-text", "halb getippt")
-        page.locator("#run-3-pause").focus()
+        page.locator("#job-reading-3-pause").focus()
         page.evaluate("scrollTo(0, 300)")
 
         set_task(database, waiting[0], state="done")
         refresh(page)
         expect(rows).to_have_count(7)
-        expect(page.locator("#run-3 .counts")).to_contain_text("15 gelesen")
-        expect(page.locator("#run-3-pause")).to_be_focused()
-        assert page.locator("#run-3-errors").get_attribute("open") is not None
+        expect(page.locator(".counts")).to_contain_text("15 gelesen")
+        expect(page.locator("#job-reading-3-pause")).to_be_focused()
         expect(page.locator("#filter-text")).to_have_value("halb getippt")
         assert page.evaluate("scrollY") == 300
         assert page.url.endswith("?run=3&state=queued")
 
         # The second step stays open, and works for the form that it was opened for.
-        page.locator("#run-3-cancel").click()
+        page.locator("#job-reading-3-stop").click()
         look(page, "queue-cancel")
         set_task(database, waiting[1], state="done")
         refresh(page)
         expect(page.locator("#confirm")).to_be_visible()
-        expect(page.locator("#run-3 .counts")).to_contain_text("15 gelesen")
+        expect(page.locator(".counts")).to_contain_text("15 gelesen")
         page.locator("#confirm-yes").click()
-        expect(page.locator("#run-3 .pill")).to_have_text("Abgebrochen")
+        expect(page.locator("#job-reading-3 .pill")).to_have_text("Gestoppt")
         assert page.url.endswith("?run=3&state=queued")
 
 
@@ -698,10 +693,10 @@ def test_live_parts_by_themselves(
         enter(page, app, origin)
         page.on(
             "request",
-            lambda one: asked.append(time.monotonic()) if "/queue/tasks" in one.url else None,
+            lambda one: asked.append(time.monotonic()) if "/jobs/pages" in one.url else None,
         )
         began = time.monotonic()
-        page.goto(f"{origin}/queue?state=sent")
+        page.goto(f"{origin}/jobs?state=sent")
         wait_for_more(page, 2)
         assert asked[0] - began > 4
         assert 4 < asked[1] - asked[0] < 9
@@ -715,7 +710,7 @@ def test_live_parts_by_themselves(
 
         app.state.accounts.set_active(1, True)
         app.state.accounts.reset_password(1)  # ends all sessions
-        page.wait_for_url(f"{origin}/login?next=%2Fqueue%3Fstate%3Dsent", timeout=WAIT * 1000)
+        page.wait_for_url(f"{origin}/login?next=%2Fjobs%3Fstate%3Dsent", timeout=WAIT * 1000)
         expect(page.locator("form[action='/login']")).to_have_count(1)
 
 
@@ -744,14 +739,14 @@ def test_the_queue_without_a_script(chromium: Browser, still: tuple[FastAPI, str
     app, origin = still
     with browsing(chromium, "de", java_script_enabled=False) as page:
         enter(page, app, origin)
-        page.goto(f"{origin}/queue")
+        page.goto(f"{origin}/jobs?run=3")
         page.select_option("#filter-state", "failed")
         page.locator(".filter-actions button").click()
-        expect(page.locator("tbody tr")).to_have_count(9)
-        page.locator("#run-3-cancel").click()
-        expect(page.locator("h1")).to_have_text("Lernportal Mathematik abbrechen?")
-        page.click("text=Vorgang abbrechen")
-        expect(page.locator("#run-3 .pill")).to_have_text("Abgebrochen")
+        expect(page.locator("#pages tbody tr")).to_have_count(7)
+        page.locator("#job-reading-3-stop").click()
+        expect(page.locator("h1")).to_have_text("„Seiten lesen“ für Lernportal Mathematik stoppen?")
+        page.click("main button.danger")
+        expect(page.locator("#job-reading-3 .pill")).to_have_text("Gestoppt")
         assert "state=failed" in page.url
         page.goto(f"{origin}/workers")
         page.locator("#worker-3-remove").click()
@@ -835,8 +830,8 @@ def test_from_an_address_to_a_file(
         page.fill("#pages_per_minute", "6000")
         look(page, "source-start-more")
         page.locator("#start-submit").click()
-        expect(page.locator("#run-1 .pill")).to_have_text(
-            translate(language, "run_state.finished"), timeout=WAIT * 1000
+        expect(page.locator("#job-reading-1 .pill")).to_have_text(
+            translate(language, "job_state.finished"), timeout=WAIT * 1000
         )
         look(page, "source-runs")
         page.click("#tab-results")
@@ -1212,7 +1207,7 @@ def test_long_lists_stay_short(
         "sources": (f"{origin}/sources", 1.5, 3),
         "pages": (base, 1.5, 4),
         "results": (f"{base}/results", 2.05, 4.5),
-        "queue": (f"{origin}/queue", 1.5, 4),
+        "queue": (f"{origin}/jobs?view=pages", 1.5, 4),
     }
     with browsing(chromium, "de", width) as page:
         page.set_viewport_size({"width": width, "height": height})
@@ -1249,7 +1244,7 @@ def test_long_lists_stay_short(
                 page.locator("#filter-fold-summary").click()
                 expect(page.locator("#filter-text")).to_be_visible()
                 look(page, f"long-{name}-filters")
-        page.goto(f"{origin}/queue?state=failed")
+        page.goto(f"{origin}/jobs?state=failed")
         expect(page.locator(".list-rows tbody tr")).to_have_count(9)
         if width < 720:
             expect(page.locator("#filter-fold-summary")).to_have_text("Filtern (1 gesetzt)")
@@ -1320,7 +1315,7 @@ def test_the_numbers(
             expect(page.locator("#chart-spread .chart").locator("visible=true")).to_have_count(0)
             screens = page.evaluate("document.documentElement.scrollHeight / innerHeight")
             if width != 320:
-                assert screens <= (2 if width == 1440 else 4), (name, screens)
+                assert screens <= (2 if width == 1440 else 4.6), (name, screens)
             page.locator("#values-1-summary").click()
             expect(page.locator("#values-1 tbody tr").first).to_be_visible()
             look(page, f"statistics-{name}-values")
@@ -1406,9 +1401,9 @@ def test_updates_stay_short(
     base = f"{origin}/sources/{source_id}"
     width, height = size
     most = {  # in screens
-        "start": (origin, 1.25, 2.2),
+        "start": (origin, 1.5, 2.6),
         "pages": (base, 1.6, 4.3),
-        "runs": (f"{base}/runs", 1.6, 4),
+        "runs": (f"{base}/runs", 1.75, 4.7),
         "one": (f"{base}/updates/3", 1, 1.7),
         "settings": (f"{base}/settings", 2.8, 4),
         "results": (f"{base}/results?update=41&status=changed", 2, 2.5),
@@ -1468,14 +1463,16 @@ def test_an_update_without_a_script(chromium: Browser, updated: tuple[FastAPI, s
         enter(page, app, origin, "user")
         page.goto(base)
         page.click("#source-update")
-        expect(page.locator("#update-now")).to_contain_text("The update begins")
-        page.click("#source-to-runs")
-        page.click("#update-cancel")
+        expect(page.locator("#head-jobs")).to_contain_text("The update begins")
+        page.click("#tab-runs")
+        page.click("#live-jobs .job-stop button")
+        page.click("main button.danger")
         expect(page).to_have_url(f"{base}/runs")
-        expect(page.locator("#live-updates .pill").first).to_have_text("Cancelled")
+        expect(page.locator("#live-updates .pill").first).to_have_text("Stopped")
         page.locator("#source-more-summary").click()
         page.click("#update-all")
-        page.click("#update-cancel")
+        page.click("#live-jobs .job-stop button")
+        page.click("main button.danger")
         page.locator("[id$=-link]").first.click()
         expect(page.locator("article")).to_have_count(1)
         page.goto(f"{base}/settings")
@@ -1602,7 +1599,7 @@ def test_through_a_long_list(
         assert titles.first.inner_text() == before
         assert page.evaluate("window.sameVisit")
 
-        page.goto(f"{origin}/queue?state=queued&page=2")
+        page.goto(f"{origin}/jobs?state=queued&page=2")
         box.evaluate("one => one.scrollTop = 250")
         task = tasks_of(database, 1)[0]
         set_task(database, task.id, state="done")
@@ -1647,7 +1644,7 @@ def test_long_lists_without_a_script(chromium: Browser, large: tuple[FastAPI, st
     app, origin, source_id = large
     with browsing(chromium, "de", java_script_enabled=False) as page:
         enter(page, app, origin)
-        for path in ("/queue?state=queued", "/sources", f"/sources/{source_id}?show=read"):
+        for path in ("/jobs?state=queued", "/sources", f"/sources/{source_id}?show=read"):
             page.goto(origin + path)
             rows = page.locator(".list-rows tbody tr")
             page.locator("#rows-50").click()
@@ -1744,7 +1741,7 @@ def test_a_new_search(chromium: Browser, hits: tuple[FastAPI, str, int], width: 
         page.fill("#allowed", "")
         page.locator("#with-search form > button").click()
         expect(page.locator("h1")).to_have_text("Solarenergie Unterricht")
-        expect(page.locator(".live")).to_contain_text("Die Suche")
+        expect(page.locator("#head-jobs")).to_contain_text("Seiten suchen")
         look(page, "search-begun")
 
 
@@ -2119,9 +2116,9 @@ def test_a_model_fills_the_fields(
             page.locator("#needs a").click()
             page.fill("#ai-1-cap", "0,03")
             page.click("#ai-1-resume")
-            expect(page.locator("#ai-1-pause")).to_be_visible()
+            expect(page.locator("#job-describing-1-pause")).to_be_visible()
             expect(page.locator("#ai-1-cap")).to_be_visible(timeout=WAIT * 1000)
-            page.click("#ai-1-stop")
+            page.click("#job-describing-1-stop")
             expect(page.locator("#confirm")).to_be_visible()
             look(page, "ai-stop")
             page.locator("#confirm-yes").click()
@@ -2196,11 +2193,11 @@ def test_a_model_fills_without_a_script(
         page.goto(f"{base}/recompute")
         page.check("#how-all")
         page.click("#recompute-start")
-        page.click("#ai-1-pause")
-        page.click("#ai-1-resume")
-        page.click("#ai-1-stop")
-        page.click("main button")
-        expect(page.locator("#ai-1 .pill")).to_have_text("Beendet")
+        page.click("#job-describing-1-pause")
+        page.click("#job-describing-1-resume")
+        page.click("#job-describing-1-stop")
+        page.click("main button.danger")
+        expect(page.locator("#ai-1 .pill")).to_have_text("Gestoppt")
         page.goto(f"{base}/results")
         page.locator("#records table a").first.click()
         page.click("#ask-again")

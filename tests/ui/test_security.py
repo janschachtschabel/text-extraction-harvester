@@ -93,7 +93,7 @@ def test_no_page_has_inline_code(
         "/workers/new",
         "/llm",
         "/llm/new",
-        "/queue",
+        "/jobs",
         "/account",
         "/nowhere",
     ]

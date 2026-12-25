@@ -89,13 +89,13 @@ def test_a_search_begins_at_once(app: FastAPI, ben: TestClient) -> None:
         allowed=("a.example", "b.example"),
         blocked=("c.example",),
     )
-    assert "The search is running" in text_of(page)
+    assert "Find pages Waiting" in text_of(page)
     assert "Search of the web: climate, weather" in text_of(page)
     assert "Search of the web: climate, weather" in text_of(ben.get("/sources").text)
     assert "climate" in text_of(ben.get("/sources/live?text=WEATHER", headers=HTMX).text)
     # A second click is no error, and a search can be stopped and begun again.
     assert ben.post("/sources/1/discover").headers["location"] == "/sources/1"
-    page = go(ben, ben.post("/sources/1/discover/cancel"))
+    page = go(ben, ben.post("/jobs/search/1/stop", data={"next": "/sources/1"}))
     assert "There are no hits yet" in text_of(page)
     assert 'id="source-search"' in page
 

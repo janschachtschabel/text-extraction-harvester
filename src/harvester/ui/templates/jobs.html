@@ -1,6 +1,6 @@
+{#- All jobs of all kinds in one table. -#}
 {% extends "frame.html" %}
 {% from "fields.html" import form_problem %}
-{% from "_llm_open.html" import llm_working %}
 {% block title %}{{ t("nav.jobs") }}{% endblock %}
 {% block heading %}{{ t("nav.jobs") }}{% endblock %}
 {% block content %}
@@ -8,14 +8,11 @@
 {{ form_problem(problem) }}
 <p class="notice notice-warn" data-stale hidden>{{ t("live.stale") }}</p>
 <p class="visually-hidden" role="status" id="live-status"></p>
-{{ llm_working(t, tn, open_jobs) }}
-{% if any_run %}
-{% include "_queue_content.html" %}
-{% else %}
-{# No filter without a page: the first run brings it. #}
-<div class="live" id="live-queue" tabindex="-1" data-live hx-get="{{ first_part }}" hx-trigger="every 5s, refresh" hx-swap="innerHTML">
-{% include "_queue_runs.html" %}
-</div>
-{% endif %}
+{% if source_name %}<p class="lead">{{ t("jobs.of_source", name=source_name) }} <a id="jobs-all" href="/jobs">{{ t("jobs.show_all") }}</a></p>{% endif %}
+<section class="card" id="jobs">
+  <div class="live" id="live-jobs" tabindex="-1" data-live hx-get="{{ live_path }}" hx-trigger="every 5s, refresh, jobs-changed from:body" hx-swap="innerHTML">
+  {% include "_job_list.html" %}
+  </div>
+</section>
 {% include "_confirm.html" %}
 {% endblock %}

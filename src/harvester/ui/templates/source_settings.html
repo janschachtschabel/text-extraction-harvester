@@ -1,5 +1,6 @@
 {#- What can be changed about a source, and its end. -#}
 {% from "fields.html" import field, text_area, radios, select %}
+{% from "_jobs.html" import worker_fields with context %}
 {% if saved %}<p class="notice notice-good" role="status">{{ t("saved.title") }}</p>{% endif %}
 {% if source.contract and user.role != "admin" %}
 <p class="notice notice-warn">{{ t("source_settings.contract") }}</p>
@@ -69,6 +70,17 @@
     <button>{{ t("worker_form.save") }}</button>
   </form>
 </section>
+{% if workers %}
+<section class="card settings-workers" id="workers" aria-labelledby="workers-title">
+  <h2 id="workers-title">{{ t("jobs.workers") }}</h2>
+  <p>{{ t("jobs.workers_text") }}</p>
+  <form method="post" action="/sources/{{ source.id }}/workers">
+    {{ worker_fields(workers, "worker") }}
+    {% if problem is not none and problem.field == "workers" %}<p class="field-problem">{{ problem.text }}</p>{% endif %}
+    <button id="workers-save">{{ t("jobs.save_workers") }}</button>
+  </form>
+</section>
+{% endif %}
 <section class="card settings-end" aria-labelledby="remove-title">
   <h2 id="remove-title">{{ t("source.remove") }}</h2>
   <p>{{ t("source.remove_text") }}</p>

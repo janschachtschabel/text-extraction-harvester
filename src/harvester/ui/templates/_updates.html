@@ -4,7 +4,7 @@
 {% from "_report.html" import report_text %}
 {% from "_update_card.html" import update_card with context %}
 {% if newest.report.is_open %}
-<div hidden data-poll hx-get="/sources/{{ source.id }}/runs/updates{{ '?page=' ~ earlier.page if earlier.page > 1 }}" hx-target="#live-updates" hx-trigger="every 5s, refresh"></div>
+<div hidden data-poll hx-get="/sources/{{ source.id }}/runs/updates{{ '?page=' ~ earlier.page if earlier.page > 1 }}" hx-target="#live-updates" hx-trigger="every 5s, refresh, jobs-changed from:body"></div>
 {% endif %}
 {{ update_card(newest) }}
 {% if earlier.total %}

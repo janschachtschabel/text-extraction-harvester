@@ -2,7 +2,7 @@
 go, how its jobs stand, and why one has paused."""
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, Final, Literal
@@ -19,7 +19,8 @@ from harvester.llm.profiles import ProfileView
 from harvester.metadata.service import SetView, offered
 from harvester.queue.store import RunState
 from harvester.sources.service import SourceView
-from harvester.ui.i18n import CATALOGUES, format_number, translate, translate_count
+from harvester.ui.i18n import format_number, translate, translate_count
+from harvester.ui.job_rows import FOR_LLM_ADMINS, known_text, pause_text
 from harvester.ui.metadata_words import metadata_of
 from harvester.ui.routes_llm import profiles_of
 from harvester.ui.routes_workers import queue_of
@@ -28,15 +29,7 @@ from harvester.ui.source_page import may_change
 from harvester.ui.templating import cap_text
 
 USUAL_CAP: Final = Decimal(5)  # USD, for a source that has none yet
-_MOST_NAMES: Final = 5  # sources in one sentence or list
 _NOTE_SIGN: Final = " | "  # between two notes, see `values.as_note`
-
-# What only an admin can solve, on the page of the language models. Everybody sees the same
-# sentence (`llm_pause.<reason>`), and then either the way there or whom to tell.
-_FOR_ADMINS: Final = frozenset(
-    {"no_profile", "no_key", "key_unreadable", "profile_off", "auth", "quota"}
-    | {"not_found", "bad_request", "useless"}
-)
 
 
 def jobs_of(request: Request) -> JobService:
@@ -149,16 +142,8 @@ def duration_text(language: Language, seconds: float) -> str:
     )
 
 
-def pause_text(language: Language, job: JobView) -> str:
-    """Why a job stands still and what to do. A newer reason may have no text yet."""
-    reason: str = job.reason or "other"
-    if reason == "cap" and not job.calls:
-        reason = "cap_small"
-    return _known(language, f"llm_pause.{reason}", "llm_pause.other")
-
-
 def failure_text(language: Language, error: str | None) -> str:
-    return _known(language, f"llm_record.{error}", "llm_record.other")
+    return known_text(language, f"llm_record.{error}", "llm_record.other")
 
 
 def note_text(language: Language, note: str) -> str:
@@ -171,10 +156,6 @@ def note_text(language: Language, note: str) -> str:
             if part.startswith(f"{german}: "):
                 parts[number] = translate(language, f"answer_note.{key}") + part[len(german) :]
     return _NOTE_SIGN.join(parts)
-
-
-def _known(language: Language, key: str, fallback: str) -> str:
-    return translate(language, key if key in CATALOGUES[language] else fallback)
 
 
 @dataclass(frozen=True)
@@ -204,7 +185,7 @@ def _card(request: Request, job: JobView, *, with_figures: bool = True) -> JobCa
         job,
         duration_text(language, (until - job.created_at).total_seconds()),
         pause_text(language, job) if job.state == "paused" else "",
-        str(job.reason) in _FOR_ADMINS,
+        str(job.reason) in FOR_LLM_ADMINS,
         asks_cap,
         cap_text(language, (job.cap or Decimal(0)) + USUAL_CAP) if asks_cap else "",
         failure_text(language, job.error) if job.failed else "",
@@ -248,26 +229,11 @@ def line_values(request: Request, source: SourceView) -> dict[str, Any]:
     }
 
 
-@dataclass(frozen=True)
-class OpenJobs:
-    """The jobs of all sources that are not over, for the start page and the queue."""
-
-    paused: Sequence[tuple[str, JobCard]]  # each with the name of its source
-    more_paused: int
-    working: Sequence[tuple[str, int]]  # names and ids of sources
-    more_working: int
-
-
-def open_jobs(request: Request, names: Mapping[int, str]) -> OpenJobs:
-    jobs = [one for one in jobs_of(request).list() if one.source_id in names]
-    paused = [one for one in jobs if one.state == "paused" and one.reason != "filling"]
-    working = dict.fromkeys(one.source_id for one in jobs if one not in paused)
-    return OpenJobs(
-        [
-            (names[one.source_id], _card(request, one, with_figures=False))
-            for one in paused[:_MOST_NAMES]
-        ],
-        max(len(paused) - _MOST_NAMES, 0),
-        [(names[one], one) for one in list(working)[:_MOST_NAMES]],
-        max(len(working) - _MOST_NAMES, 0),
-    )
+def paused_reasons(request: Request) -> dict[int, str]:
+    """Why the model of a source has paused, by the id of the source, for the start page."""
+    language = language_of(request)
+    return {
+        one.source_id: pause_text(language, one)
+        for one in jobs_of(request).list()
+        if one.state == "paused" and one.reason != "filling"
+    }

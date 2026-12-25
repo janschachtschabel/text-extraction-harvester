@@ -29,6 +29,8 @@ from selection.oracle import answer, asks_for, between, user_text
 from test_done_when_llm import KEY, _connect
 from test_done_when_v01 import Reader
 
+READ = 'id="job-reading-1" class="job job-finished"'  # the row of the first reading
+
 PAGES: Final = 300
 TEXT: Final = "Kein Wort hiervon steht im Protokoll"  # of every page
 SAID: Final = "Das hat das Modell gesagt"
@@ -332,7 +334,7 @@ def test_from_a_sentence_to_the_right_pages(
     assert len(re.findall(r'action="/proposals/\d+/confirm"', page)) == 2
     page = service.confirm(page, 0)
     page = service.confirm(page)
-    service.reader.wait("/sources/1/runs", lambda page: "Finished" in page)
+    service.reader.wait("/sources/1/runs", lambda page: READ in page)
     read = Counter(url for batch in worker.batches for url in batch["urls"])
     assert read == Counter(wanted)
     assert {visit.url for visit in worker.visits} <= wanted  # with those for the pictures

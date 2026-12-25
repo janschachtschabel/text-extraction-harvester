@@ -376,7 +376,7 @@ def test_remove_asks_first(anna: TestClient, workers: WorkerService, wakes: list
     answer = anna.post("/workers/1/remove", data={"sure": ""})
     assert answer.status_code == 200
     assert "Remove One?" in text_of(answer.text)
-    assert "go back to the queue" in text_of(answer.text)
+    assert "Another worker takes over the pages" in text_of(answer.text)
     assert len(workers.list_workers()) == 1
 
     answer = anna.post("/workers/1/remove", data={"sure": "yes"})
@@ -472,7 +472,7 @@ def test_no_key_and_no_markup_in_an_answer(
     workers.record_check(worker.id, CheckResult(info=found, address="192.0.2.1"))
     sealed = workers.client_data(worker.id).sealed
 
-    for path in ("/workers", "/workers/live", "/workers/1/edit", "/", "/queue"):
+    for path in ("/workers", "/workers/live", "/workers/1/edit", "/", "/jobs"):
         page = anna.get(path, headers=HTMX if path.endswith("live") else {}).text
         assert KEY not in page
         assert sealed not in page

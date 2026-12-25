@@ -8,13 +8,14 @@ import pytest
 from fakes import contract
 from harvester.accounts.service import Language
 from harvester.exports.service import ExportProblem
+from harvester.jobs.views import JobKind, JobState
 from harvester.llm.errors import AskReason
 from harvester.metadata import definition
 from harvester.metadata import errors as metadata_errors
 from harvester.proposals.errors import ProposalProblem, ProposalState
 from harvester.proposals.kinds import Kind, LineNote
 from harvester.queue import ledger, store
-from harvester.queue.store import TASK_STATES, RunState, WaitReason
+from harvester.queue.store import TASK_STATES, WaitReason
 from harvester.records.service import PAGE_FIELDS, SAME_TEXT
 from harvester.sources import discovery, site
 from harvester.sources import errors as source_errors
@@ -67,8 +68,10 @@ def test_every_word_of_the_application_has_a_text(language: Language) -> None:
         assert f"wait.{reason}" in texts
     for state in TASK_STATES:
         assert {f"task_state.{state}", f"queue.count.{state}"} <= texts.keys()
-    for state in get_args(RunState.__value__):
-        assert f"run_state.{state}" in texts
+    for state in get_args(JobState.__value__):
+        assert f"job_state.{state}" in texts
+    for job_kind in get_args(JobKind.__value__):
+        assert {f"job_kind.{job_kind}", f"jobs.stop_text.{job_kind}"} <= texts.keys()
 
 
 @pytest.mark.parametrize("language", LANGUAGES)

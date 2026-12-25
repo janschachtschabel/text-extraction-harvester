@@ -15,7 +15,7 @@ from starlette.responses import Response
 
 from harvester.accounts.service import UserView
 from harvester.chat.errors import ChatBusyError, ChatInputError
-from harvester.chat.service import MAX_MESSAGE, PAGE_SIZE
+from harvester.chat.service import MAX_MESSAGE, PAGE_SIZE, ChatLine
 from harvester.ui.change_cards import chats_of
 from harvester.ui.chat_words import (
     Talk,
@@ -27,7 +27,8 @@ from harvester.ui.chat_words import (
     talk_of,
 )
 from harvester.ui.forms import Form, Problem, RowId, SentForm, whole_number
-from harvester.ui.i18n import format_number, translate
+from harvester.ui.i18n import format_number, translate, translate_count
+from harvester.ui.job_rows import jobs_service
 from harvester.ui.lists import Pager
 from harvester.ui.metadata_words import ask
 from harvester.ui.proposal_cards import caller_of, judgements_of
@@ -59,6 +60,13 @@ def _back(request: Request, user: UserView, chat_id: int, form: Form) -> Respons
     return see_other(chat_path(chat_id, beside) + _END)
 
 
+def _running(request: Request, chat: ChatLine) -> int:
+    """How many jobs of its source are not over."""
+    if chat.source_id is None:
+        return 0
+    return jobs_service(request).open_of([chat.source_id]).get(chat.source_id, 0)
+
+
 # The pages
 
 
@@ -79,6 +87,9 @@ def _chats_page(
         status_code=problem.status if problem else 200,
         found=found,
         pager=pager,
+        running=jobs_service(request).open_of(
+            one.source_id for one in found.items if one.source_id is not None
+        ),
         **values,
     )
 
@@ -98,6 +109,7 @@ def _chat_page(
             chat_problem=problem.text if problem else "",
             is_past=before is not None,
         ),
+        running=0 if talk.chat is None else _running(request, talk.chat),
         others=chats_of(request).list(user.id).items[:_OTHERS],
     )
 
@@ -305,9 +317,13 @@ def raise_cap(request: Request, user: CurrentUser, chat_id: RowId, form: SentFor
 
 @router.post("/chats/{chat_id}/remove")
 def remove_chat(request: Request, user: CurrentUser, chat_id: RowId, form: SentForm) -> Response:
+    """With ``stop_jobs`` also what runs for its source. Whoever has not been asked about that yet,
+    since it has begun meanwhile, is asked now."""
     service, language = chats_of(request), language_of(request)
     chat = service.get(chat_id, user.id)
-    if form["sure"] != "yes":
+    running = _running(request, chat)
+    if form["sure"] != "yes" or (running and not form["stop_jobs"]):
+        box = translate_count(language, "chat.stop_jobs", running, name=chat.source_name)
         return ask(
             request,
             changed=False,
@@ -316,6 +332,11 @@ def remove_chat(request: Request, user: CurrentUser, chat_id: RowId, form: SentF
             yes=translate(language, "chat.remove_yes"),
             action=f"/chats/{chat_id}/remove",
             return_to=chat_path(chat.id),
+            box=box if running else "",
+            box_name="stop_jobs",
         )
+    # First the chat, which would go on when its source is found.
     service.remove(chat_id, user.id)
+    if chat.source_id is not None and form["stop_jobs"] == "yes":
+        jobs_service(request).stop_source(chat.source_id)
     return see_other("/chats")

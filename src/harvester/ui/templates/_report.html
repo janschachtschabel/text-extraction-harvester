@@ -9,7 +9,3 @@
 {% endmacro %}
 {#- One that is past was missed, and is made up in some minutes. -#}
 {% macro next_time(t, at, moment, now) %}{{ at(moment) if moment > now else t("time.ahead.now") }}{% endmacro %}
-{#- How long a run still takes, as the end of a sentence. -#}
-{% macro time_left(tn, run) %}
-{%- if run.minutes_left is none %}{% elif run.minutes_left < 120 %}, {{ tn("queue.left.minutes", run.minutes_left) }}{% else %}, {{ tn("queue.left.hours", run.minutes_left // 60) }}{% endif -%}
-{% endmacro %}

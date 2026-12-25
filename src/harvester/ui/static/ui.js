@@ -46,6 +46,11 @@ document.addEventListener("submit", (event) => {
   document.getElementById("confirm-title").textContent = form.dataset.confirmTitle;
   document.getElementById("confirm-text").textContent = form.dataset.confirmText;
   document.getElementById("confirm-yes").textContent = form.dataset.confirmYes;
+  const { confirmBox } = form.dataset; // a second question, with a box
+  const box = document.getElementById("confirm-box");
+  box.parentElement.hidden = confirmBox === undefined;
+  box.checked = true;
+  box.labels[0].textContent = confirmBox ?? "";
   dialog.returnValue = "no"; // what the Escape key means
   dialog.showModal();
 });
@@ -56,6 +61,9 @@ dialog?.addEventListener("close", () => {
   if (dialog.returnValue === "yes") {
     if (form.elements.sure) {
       form.elements.sure.value = "yes";
+    }
+    if (form.elements.stop_jobs) {
+      form.elements.stop_jobs.value = document.getElementById("confirm-box").checked ? "yes" : "no";
     }
     form.submit(); // sends no "submit" event, so it does not ask again
   }

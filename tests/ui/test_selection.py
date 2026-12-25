@@ -246,7 +246,7 @@ def test_it_refreshes_only_while_something_changes(
     add_discovery(database, clock, source_id, state="running", finished_at=None, found=67)
     page = ben.get(f"/sources/{source_id}").text
     assert "every 5s" in page
-    assert "67 pages found. You can choose already." in text_of(page)
+    assert "Find pages Running 67 pages found." in text_of(page)
     assert 'id="source-search"' not in page
 
 

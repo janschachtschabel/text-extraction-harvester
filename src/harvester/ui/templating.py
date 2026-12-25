@@ -9,8 +9,9 @@ can be shown), ``is_picture`` (whether a text is the address of a screenshot her
 ``user`` (None before the login), ``version`` (of this service),
 ``guide`` (the address of a page of the user guide),
 ``navigation`` (a function, since only whole pages need it),
-``here`` (the page to come back to) and ``problem`` (what is wrong with the form that was sent, or
-None). A page may set ``return_to`` when ``here`` is not enough, since it lacks the query.
+``here`` (the page to come back to), ``job_over`` (whether a button for a job came too late, see
+routes_jobs.py) and ``problem`` (what is wrong with the form that was sent, or None). A page
+may set ``return_to`` when ``here`` is not enough, since it lacks the query.
 """
 
 import re
@@ -57,7 +58,7 @@ NAVIGATION: Final = (
     NavigationItem("start", "/"),
     NavigationItem("chats", "/chats"),
     NavigationItem("sources", "/sources"),
-    NavigationItem("jobs", "/queue"),
+    NavigationItem("jobs", "/jobs"),
     NavigationItem("metadata", "/metadata"),
     NavigationItem("workers", "/workers", admin_only=True, is_apart=True),
     NavigationItem("llm", "/llm", admin_only=True),
@@ -312,10 +313,9 @@ def about_text(language: Language, amount: Decimal) -> str:
 
 
 def wait_text(language: Language, is_admin: bool, reason: str) -> str:
-    """Why something waits, and for whoever is no admin, whom to tell. The workers of a source
-    everybody can choose."""
+    """Why something waits, and for whoever is no admin, whom to tell."""
     text = translate(language, f"wait.{reason}")
-    if is_admin or not reason.startswith("no_") or reason == "no_chosen_worker":
+    if is_admin or not reason.startswith("no_"):
         return text
     return f"{text} {translate(language, 'queue.tell_admin')}"
 
@@ -376,6 +376,7 @@ def render(
         "user": user,
         "navigation": partial(_navigation, request, user),
         "here": page_path(request),
+        "job_over": request.query_params.get("note") == "job_over",
         "problem": problem,
         **context,
     }

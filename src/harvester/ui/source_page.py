@@ -8,6 +8,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from harvester.accounts.service import UserView
+from harvester.jobs.views import Job
 from harvester.queue.store import RunView, WaitReason
 from harvester.records.service import RecordService
 from harvester.sources.discovery import DiscoveryService, DiscoveryView
@@ -15,6 +16,7 @@ from harvester.sources.reading import least_minutes
 from harvester.sources.service import SourceCard, SourceService, SourceView
 from harvester.ui.forms import Problem
 from harvester.ui.i18n import CATALOGUES
+from harvester.ui.job_rows import JobTable, job_table, jobs_service
 from harvester.ui.routes_workers import queue_of, workers_of
 from harvester.ui.session import language_of, see_other, visitor
 from harvester.ui.templating import has_chat, render
@@ -157,6 +159,18 @@ def _has_chat(request: Request) -> bool:
     return user is not None and has_chat(request, user)
 
 
+def _head_jobs(request: Request, source_id: int, tab: Tab) -> JobTable:
+    """What runs for the source, with its buttons. One tab has them all below the head, and on some
+    the judgement has a place of its own."""
+    found: Sequence[Job] = ()
+    if tab != "runs":
+        found = jobs_service(request).list(source_id=source_id, is_open=True).items
+    if tab in ("pages", "chat"):
+        found = [one for one in found if one.kind != "choosing"]
+    path = f"/sources/{source_id}" + ("" if tab == "pages" else f"/{tab}")
+    return job_table(request, found, path, with_source=False, prefix="head")
+
+
 def head_values(request: Request, source_id: int, tab: Tab) -> dict[str, Any]:
     card = sources_of(request).card(source_id)
     stage = stage_of(request, card)
@@ -180,6 +194,7 @@ def head_values(request: Request, source_id: int, tab: Tab) -> dict[str, Any]:
         "update": updates[0] if updates and updates[0].state in OPEN else None,
         "last_update": report_of(language_of(request), over) if over else None,
         "tab": tab,
+        "head_jobs": _head_jobs(request, source_id, tab),
         "tabs": [one for one in TABS if one != "chat" or _has_chat(request)],
     }
 

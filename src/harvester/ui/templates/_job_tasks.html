@@ -1,4 +1,4 @@
-{#- The live part of queue.html with one page of tasks. Every control has an id, by which the focus
+{#- The live part of job_pages.html with one page of tasks. Every control has an id, by which the focus
     and the open details survive. -#}
 {% from "_list.html" import both_ends, rows_box %}
 {% from "_pager.html" import pager_bar %}
@@ -48,7 +48,7 @@
           {% if task.error_code or shown.shortened %}
           <div class="row task-extras">
             {% if task.state == "failed" and task.host and task.run_state != "cancelled" %}
-            <form method="post" action="/queue/runs/{{ task.run_id }}/retry">
+            <form method="post" action="/jobs/reading/{{ task.run_id }}/retry">
               <input type="hidden" name="next" value="{{ return_to }}">
               <input type="hidden" name="task" value="{{ task.id }}">
               <button class="link" id="{{ name }}-retry">{{ t("queue.retry") }}<span class="visually-hidden"> {{ shown.text }}</span></button>

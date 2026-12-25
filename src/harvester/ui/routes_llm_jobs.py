@@ -33,7 +33,6 @@ from harvester.ui.llm_words import (
     offer_of,
     read_cap,
 )
-from harvester.ui.metadata_words import ask
 from harvester.ui.routes_sources import runs_page
 from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other, visitor
 from harvester.ui.source_page import (
@@ -72,7 +71,7 @@ def line_live(request: Request, _user: CurrentUser, source_id: RowId) -> Respons
     return render(request, "_llm_line.html", **line_values(request, source))
 
 
-# Steering a job
+# A higher limit. What else can be done with a job is in routes_jobs.py.
 
 
 def _job(request: Request, source_id: int, job_id: int) -> JobView:
@@ -80,12 +79,6 @@ def _job(request: Request, source_id: int, job_id: int) -> JobView:
     if job.source_id != source_id:
         raise JobNotFoundError
     return job
-
-
-@router.post("/sources/{source_id}/ai/{job_id}/pause")
-def pause_job(request: Request, _user: CurrentUser, source_id: RowId, job_id: SecondId) -> Response:
-    jobs_of(request).pause(_job(request, source_id, job_id).id)
-    return _to_jobs(source_id)
 
 
 @router.post("/sources/{source_id}/ai/{job_id}/resume")
@@ -114,26 +107,6 @@ def resume_job(
     except NoProfileError:
         text = translate(language, "llm_pause.no_profile")
         return runs_page(request, source_id, Problem(409, text))
-    return _to_jobs(source_id)
-
-
-@router.post("/sources/{source_id}/ai/{job_id}/stop")
-def stop_job(
-    request: Request, _user: CurrentUser, source_id: RowId, job_id: SecondId, form: SentForm
-) -> Response:
-    job = _job(request, source_id, job_id)
-    if form["sure"] != "yes":
-        language = language_of(request)
-        return ask(
-            request,
-            changed=False,
-            question=translate(language, "llm_job.stop_title"),
-            consequence=translate(language, "llm_job.stop_text"),
-            yes=translate(language, "llm_job.stop"),
-            action=f"/sources/{source_id}/ai/{job_id}/stop",
-            return_to=f"/sources/{source_id}/runs#ai",
-        )
-    jobs_of(request).stop(job.id)
     return _to_jobs(source_id)
 
 

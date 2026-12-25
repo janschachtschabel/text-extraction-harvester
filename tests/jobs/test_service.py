@@ -347,6 +347,19 @@ def test_the_order_and_the_pages(jobs: Jobs) -> None:
     assert keys(service.list(is_open=True)) == [("choosing", new_open), ("search", old_open)]
     over = service.list(is_open=False, page=2)
     assert (over.total, over.open, len(over.items)) == (32, 0, 7)
+    short = service.list(page=2, rows=5)
+    assert (short.pages, keys(short)) == (7, keys(page)[5:10])
+
+
+def test_how_many_are_open(jobs: Jobs) -> None:
+    first, second, third = (jobs.list_of("a", name=name) for name in "ABC")
+    jobs.search(first)
+    jobs.run(first, "paused")
+    jobs.run(first, "finished")
+    jobs.run(second, "finished")
+    jobs.judgement(third)
+    assert jobs.service.open_of([first, first, second]) == {first: 2}
+    assert jobs.service.open_of([]) == {}
 
 
 # The buttons
@@ -436,6 +449,7 @@ def test_everything_of_a_source_is_stopped(jobs: Jobs) -> None:
     jobs.judgement(source_id)
     left = jobs.sources.start_run(other, 1, only_unread=False)
 
+    assert jobs.service.open_of([source_id]) == {source_id: 4}
     assert jobs.service.stop_source(source_id) == 4  # the search belongs to the update
     assert jobs.service.list(source_id=source_id, is_open=True).total == 0
     assert jobs.state_of(Run, left) == "active"

@@ -295,27 +295,39 @@ class JobsService:
                 found |= {one for one in session.scalars(query) if one is not None}
         return found
 
+    def open_of(self, source_ids: Iterable[int]) -> dict[int, int]:
+        """How many jobs of these sources are not over; those without one are left out."""
+        with self._database.read() as session:
+            counts = {id: _count(session, id, is_open=True) for id in set(source_ids)}
+        return {id: count for id, count in counts.items() if count}
+
     # The last method: inside of the class its name hides the type.
     def list(
-        self, *, source_id: int | None = None, is_open: bool | None = None, page: int = 1
+        self,
+        *,
+        source_id: int | None = None,
+        is_open: bool | None = None,
+        page: int = 1,
+        rows: int = PAGE_SIZE,
     ) -> JobPage:
         """One page of the jobs of a source, or of all: first those that are not over, the newest
         of them first, then the others, the last that ended first. ``is_open`` True: only the
-        first ones; False: only the others. A ``page`` beyond the last one is the last."""
+        first ones; False: only the others. A ``page`` has as many as ``rows``; one beyond the last
+        is the last."""
         with self._database.read() as session:
             counts = [
                 0 if is_open is (not wanted) else _count(session, source_id, is_open=wanted)
                 for wanted in (True, False)
             ]
             total = sum(counts)
-            pages = max((total + PAGE_SIZE - 1) // PAGE_SIZE, 1)
+            pages = max((total + rows - 1) // rows, 1)
             page = min(max(page, 1), pages)
-            first = (page - 1) * PAGE_SIZE
+            first = (page - 1) * rows
             keys: list[_Key] = []
             if first < counts[0]:
-                query = _ordered(source_id, is_open=True).limit(PAGE_SIZE).offset(first)
+                query = _ordered(source_id, is_open=True).limit(rows).offset(first)
                 keys += [(row.kind, row.id) for row in session.execute(query)]
-            room = PAGE_SIZE - len(keys)
+            room = rows - len(keys)
             if room and counts[1]:
                 query = _ordered(source_id, is_open=False).limit(room)
                 query = query.offset(max(first - counts[0], 0))

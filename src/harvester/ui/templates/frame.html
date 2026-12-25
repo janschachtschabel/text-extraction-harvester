@@ -48,6 +48,7 @@
     {% block actions %}{% endblock %}
 
   </div>
+  {% if job_over %}<p class="notice" role="status" id="job-over">{{ t("jobs.over") }}</p>{% endif %}
   {% block content %}{% endblock %}
 </main>
 </div>

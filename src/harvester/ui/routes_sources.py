@@ -14,6 +14,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from harvester.accounts.service import UserView
+from harvester.jobs.views import JobKind
 from harvester.previews.paths import PreviewMode
 from harvester.proposals.kinds import MAX_WISH
 from harvester.selection.service import CAP
@@ -58,16 +59,17 @@ from harvester.ui.forms import (
     whole_number,
 )
 from harvester.ui.i18n import translate
+from harvester.ui.job_rows import job_table, jobs_service, worker_choice, worker_names
 from harvester.ui.lists import Place, other_rows, pager_of, place_of, sheet_of
 from harvester.ui.llm_words import job_values, offer_of
 from harvester.ui.proposal_cards import caller_of
 from harvester.ui.removals import begin_removal
-from harvester.ui.routes_queue import run_cards, runs_of
+from harvester.ui.routes_jobs import way_back
 from harvester.ui.routes_selection import NAMED_ROWS, pages_page
 from harvester.ui.routes_workers import wake_dispatcher
 from harvester.ui.security import is_local_path
 from harvester.ui.sent_forms import SentForms
-from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other
+from harvester.ui.session import AdminUser, CurrentUser, for_live_part, language_of, see_other
 from harvester.ui.source_list import GROUPS, ListedSource, listed_sources
 from harvester.ui.source_page import (
     OPEN_DISCOVERY,
@@ -133,6 +135,7 @@ _CHOICES: Final[dict[str, tuple[str, ...]]] = {
 }
 assert set(_CHOICES["mode"]) == set(get_args(Mode.__value__))  # noqa: S101 - in our order
 _MAX_TEXT: Final = 200  # of a search
+_JOBS_SHOWN: Final = 5  # on the tab of a source; the others have a page of their own
 _SAME_SHOWN: Final = 3  # sources for the same website
 _FULL: Final = 507  # the status when the disk is
 _LIST_NOTES: Final = frozenset({"removed", "removing", "upload_gone"})  # texts `sources.note.<key>`
@@ -536,14 +539,6 @@ def discover_with_http(
     return see_other(form["next"] if is_local_path(form["next"]) else f"/chats/{chat_id}")
 
 
-@router.post("/sources/{source_id}/discover/cancel")
-def cancel_discovery(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
-    latest = discoveries_of(request).latest(source_id)
-    if latest is not None:
-        discoveries_of(request).cancel(latest.id)
-    return see_other(f"/sources/{source_id}")
-
-
 # How the pages are read
 
 
@@ -690,11 +685,12 @@ def start_run(request: Request, user: CurrentUser, source_id: RowId, form: SentF
 
 
 def _run_values(request: Request, source_id: int) -> dict[str, Any]:
-    runs = runs_of(request, source_id=source_id)
-    card = sources_of(request).card(source_id)
-    # What the AI does has a card of its own; then "nothing to do" would be wrong.
-    values = {"ai_open": card.ai_active or card.ai_paused}
-    return run_cards(*runs, f"/sources/{source_id}/runs") | values
+    found = jobs_service(request).list(source_id=source_id, rows=_JOBS_SHOWN)
+    path = f"/sources/{source_id}/runs"
+    # The cards of the update and of the language model below say it of these.
+    quiet: tuple[JobKind, ...] = ("update", "describing")
+    rows = job_table(request, found.items, path, with_source=False, quiet=quiet)
+    return {"found": found, "job_rows": rows}
 
 
 def runs_page(request: Request, source_id: int, problem: Problem | None = None) -> Response:
@@ -720,7 +716,8 @@ def source_runs(request: Request, _user: CurrentUser, source_id: RowId) -> Respo
 def source_runs_live(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
     if not for_live_part(request):
         return see_other(f"/sources/{source_id}/runs")
-    return render(request, "_queue_runs.html", **_run_values(request, source_id))
+    source = sources_of(request).get(source_id)
+    return render(request, "_source_jobs.html", source=source, **_run_values(request, source_id))
 
 
 @router.get("/sources/{source_id}/head")
@@ -751,8 +748,14 @@ def settings_page(
         "hit_languages": _LANGUAGES,
         **{"judge": caller_of(request).state(), "judge_calls": CAP.calls},
         "schedule": schedule,
+        "workers": worker_choice(worker_names(request), source_id, values["source"].worker_ids),
         "saved": next(
-            (one for one in ("1", "schedule") if one == request.query_params.get("saved")), ""
+            (
+                one
+                for one in ("1", "schedule", "workers")
+                if one == request.query_params.get("saved")
+            ),
+            "",
         ),
     }
     return source_page(request, "source_settings.html", values, problem)
@@ -784,6 +787,25 @@ def change_source(
     except SourceBusyError:
         return settings_page(request, source_id, form, _busy(request))
     return see_other(f"/sources/{source_id}/settings?saved=1")
+
+
+@router.post("/sources/{source_id}/workers")
+def change_workers(
+    request: Request, _user: AdminUser, source_id: RowId, form: SentForm
+) -> Response:
+    """From the settings, or from a job, to which it leads back. Only admins see the workers."""
+    wanted: list[int] | None = None
+    if form["which"] != "all":
+        wanted = [id for one in form.all("workers") if (id := whole_number(one)) is not None]
+    try:
+        sources_of(request).set_workers(source_id, wanted)
+    except SourceInputError as error:
+        return settings_page(request, source_id, problem=_input_problem(request, error))
+    except SourceBusyError:
+        return settings_page(request, source_id, problem=_busy(request))
+    if form["next"]:
+        return see_other(way_back(form))
+    return see_other(f"/sources/{source_id}/settings?saved=workers#workers")
 
 
 @router.post("/sources/{source_id}/remove")

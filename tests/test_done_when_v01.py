@@ -19,6 +19,8 @@ from fakes.worker import FakeWorker, done, failed
 from processes import environment, running, wait_for
 from speed import WAIT
 
+READ = 'id="job-reading-1" class="job job-finished"'  # the row of the first reading
+
 SITE: Final = "https://school.example"
 TITLES: Final = {f"{SITE}/maths/fractions/{n}": f"Brüche {n}" for n in range(1, 6)}
 WANTED: Final = {f"{SITE}/maths/{n}": f"Mathe {n}" for n in range(1, 26)} | TITLES
@@ -113,7 +115,7 @@ def read(reader: Reader, source: str) -> None:
     assert "takes at least 1 minute" in page
     form = {"which": "unread", "format": "markdown", "mode": "auto", "languages": ""}
     reader.send(f"{source}/start", **form, pages_per_minute="6000", pages_at_once="50")
-    reader.wait(f"{source}/runs", lambda page: "Finished" in page)
+    reader.wait(f"{source}/runs", lambda page: READ in page)
 
 
 def check_files(reader: Reader, source: str, title_column: str = "", **columns: str) -> None:
