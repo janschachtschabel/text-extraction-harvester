@@ -43,7 +43,7 @@ from harvester.sources.service import (
     SourceService,
     note_fit,
 )
-from processes import environment, running
+from processes import environment, running, wait_for
 from queue_tools import bad, good
 from sourcing import add_users, insert_records
 from speed import WAIT
@@ -611,6 +611,8 @@ def test_the_server_runs_it(
 
     with running(env) as process:
         assert finished(exports, export_id).state == "ready"
+        # The file can be there before the server listens for the signal.
+        wait_for(env["INTERNAL_PORT"], "/ready", 200)
         process.terminate()
         assert process.wait(WAIT) == 0
 
