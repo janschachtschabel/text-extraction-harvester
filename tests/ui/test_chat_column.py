@@ -16,6 +16,7 @@ from ui.conftest import set_cookie, text_of
 from ui.judging import connect
 from ui.source_data import HTMX, add_website, sources_of
 from ui.test_chat import new_chat
+from ui.test_search import add_search
 
 COOKIE = "harvester_chat"
 SELECTION: dict[str, Any] = {
@@ -255,6 +256,21 @@ def test_a_new_chat_begins_where_the_reader_is(
     assert wrong.status_code == 422
     assert 'id="chat-text"' in column_of(wrong.text)
     assert 'id="tree"' in main_of(wrong.text)
+
+
+def test_the_answer_to_a_form_says_its_own_address(
+    app: FastAPI, database: Database, anna: TestClient
+) -> None:
+    """That of the form cannot be opened, so nothing may lead back to it."""
+    source_id = add_search(app, database)
+    path = f"/sources/{source_id}"
+    assert "data-address" not in anna.get(path).text
+    wrong = anna.post(f"{path}/terms", data={"terms": " "})
+    assert wrong.status_code == 422
+    assert f'data-address="{path}"' in wrong.text
+    wrong = anna.post(f"{path}/settings", data={"name": " "})
+    assert wrong.status_code == 422
+    assert f'data-address="{path}/settings"' in wrong.text
 
 
 def test_the_tree_of_a_proposal_stands_beside_its_chat(

@@ -145,9 +145,7 @@ def test_the_whole_website_after_all(app: FastAPI, ben: TestClient, database: Da
     assert 'id="topic-terms"' not in ben.get(f"/sources/{add_search(app, database)}").text
 
 
-def test_other_words_while_a_search_runs(
-    app: FastAPI, ben: TestClient, database: Database
-) -> None:
+def test_other_words_while_a_search_runs(app: FastAPI, ben: TestClient, database: Database) -> None:
     """It has read its words when it began, so new ones would never be searched for."""
     source_id = add_search(app, database, *HITS[:2], allowed=("a.example",))
     path = f"/sources/{source_id}/terms"

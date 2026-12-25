@@ -23,6 +23,7 @@ from harvester.db import Database
 from harvester.llm.caller import Cap
 from harvester.metadata.definition import SetDefinition, parse_definition
 from harvester.proposals.kinds import Kind
+from harvester.proposals.models import Proposal
 from harvester.queue.models import Task
 from harvester.queue.store import finish_idle_runs
 from harvester.selection import service as selection_service
@@ -726,6 +727,13 @@ def test_the_card_switches_how_much_of_the_website(
     assert answer.headers["location"] == f"/chats/{chat_id}#chat-proposal-{card}"
     assert "a.example/blog/" in text_of(german.get(f"/chats/{chat_id}").text)
     assert german.post(path, data={"extent": "all"}).status_code == 404
+    # What went wrong before says nothing about an address that is of another website.
+    with app.state.database.write() as session:
+        session.get_one(Proposal, card).result = {"problem": "internal_error"}
+    answer = german.post(path, data={"extent": "area", "address": "b.example/x"}, headers=HTMX)
+    assert answer.status_code == 200
+    assert "schiefgegangen" not in text_of(answer.text)
+    assert "Das ist keine Adresse einer Website" in text_of(answer.text)
     german.post(f"/proposals/{card}/confirm")
     assert sources_of(app).get(1).start_url == "https://a.example/blog/"
     part = german.post(path, data={"extent": "whole"}, headers=HTMX).text

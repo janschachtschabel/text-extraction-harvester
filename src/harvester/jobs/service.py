@@ -26,6 +26,7 @@ from sqlalchemy import (
     exists,
     func,
     literal,
+    or_,
     select,
     text,
     union_all,
@@ -355,7 +356,9 @@ def _wanted(table: _Table, source_id: int | None, *, is_open: bool) -> list[Colu
         wanted.append(table.model.source_id == source_id)
     if table.of_update is not None:
         part = exists().where(table.of_update).correlate(table.model)
-        wanted.append(~(part.where(_IS_OPEN_UPDATE) if is_open else part))
+        # What has ended after its update was a row of its own by then, and stays one.
+        ended = or_(_IS_OPEN_UPDATE, Update.finished_at >= table.model.finished_at)
+        wanted.append(~part.where(_IS_OPEN_UPDATE if is_open else ended))
     return wanted
 
 

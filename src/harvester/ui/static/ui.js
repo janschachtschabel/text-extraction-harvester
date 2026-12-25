@@ -180,6 +180,8 @@ document.addEventListener("visibilitychange", () => {
 // Another list of pages is a step to go back to. Its address is all that is kept of it: the server
 // makes the page again.
 const address = () => location.pathname + location.search;
+// The page after a form that was refused has the address of the form, and says its own.
+const pageAddress = () => document.getElementById("main")?.dataset.address ?? address();
 let shownAt = address();
 let isLeaving = false;
 
@@ -288,6 +290,7 @@ document.addEventListener("htmx:afterSwap", (event) => {
     const isStep = isView && !elt.matches(ASKING) && path.value !== shownAt;
     if (isStep || !location.pathname.startsWith("/chats/")) { // where the pages are beside it
       history[isStep ? "pushState" : "replaceState"](null, "", path.value);
+      delete document.getElementById("main").dataset.address;
       shownAt = address();
     }
   }
@@ -559,7 +562,7 @@ document.addEventListener("submit", (event) => {
 // A form in the column leads back to the page beside it, which may be another one by now.
 document.addEventListener("submit", (event) => {
   for (const field of event.target.querySelectorAll("[data-here]")) {
-    field.value = isBeside() || !field.closest(".chat-body") ? address() : "";
+    field.value = isBeside() || !field.closest(".chat-body") ? pageAddress() : "";
   }
 }, true);
 
@@ -826,7 +829,7 @@ async function openBeside(path, { isAsked = false } = {}) {
 async function loadWorkAgain() {
   let found;
   try {
-    found = await getPage(address());
+    found = await getPage(pageAddress());
   } catch {
     return; // it is as old as before, and every button of it says so
   }

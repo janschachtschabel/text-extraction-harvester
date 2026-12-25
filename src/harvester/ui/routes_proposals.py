@@ -113,12 +113,14 @@ def _decide(
     proposal_id: int,
     form: Form,
     action: Callable[[], object],
+    mistakes: tuple[type[Exception], ...] = (),
 ) -> Response | None:
-    """None: it went well. `ProposalNotFoundError` becomes a 404."""
+    """None: it went well. `ProposalNotFoundError` becomes a 404. ``mistakes`` are those in the
+    words of this form: they are raised, whatever has gone wrong with the card before."""
     service, language = proposals_of(request), language_of(request)
     try:
         action()
-    except ProposalNotFoundError:
+    except (ProposalNotFoundError, *mistakes):
         raise
     except UserInactiveError as error:
         raise HTTPException(403) from error
@@ -198,7 +200,7 @@ def set_extent(request: Request, user: CurrentUser, proposal_id: RowId, form: Se
         )
 
     try:
-        answer = _decide(request, user, proposal_id, form, action)
+        answer = _decide(request, user, proposal_id, form, action, (SourceInputError,))
     except SourceInputError as error:
         view = service.get(proposal_id, user.id)
         if not for_live_part(request):  # the browser has not let an empty field pass

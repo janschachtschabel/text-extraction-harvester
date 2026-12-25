@@ -282,11 +282,18 @@ def test_an_update_with_its_parts_is_one_job(jobs: Jobs) -> None:
     assert keys(page) == [("describing", ai_job), ("update", update)]
     assert (page.items[0].waits, page.items[0].state) == ("quota", "paused")
     assert (page.items[1].done, page.items[1].total, page.items[1].step) == (4, None, None)
+    jobs.jump(seconds=1)
     jobs.service.stop("describing", ai_job)
-    assert keys(jobs.service.list()) == [("update", update)]
+    assert keys(jobs.service.list()) == [("describing", ai_job), ("update", update)]
     # Its failed pages are asked for once more.
     move(Run, run_id, state="active", finished_at=None)
     assert keys(jobs.service.list(is_open=True)) == [("reading", run_id)]
+    # What has ended after the update tells so itself, as it did while it went on.
+    jobs.jump(seconds=1)
+    move(Run, run_id, state="finished", finished_at=jobs.time())
+    page = jobs.service.list()
+    assert keys(page) == [("reading", run_id), ("describing", ai_job), ("update", update)]
+    assert (page.total, page.open) == (3, 0)
 
 
 def test_the_states_of_what_is_over_or_waits(jobs: Jobs) -> None:

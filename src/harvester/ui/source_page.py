@@ -201,6 +201,9 @@ def source_page(
     """A page of a source around the template ``part``."""
     if values["source"].removing_at is not None:
         return see_other("/sources")
+    if request.method != "GET":
+        tab = "" if values["tab"] == "pages" else f"/{values['tab']}"
+        values = {"return_to": f"/sources/{values['source'].id}{tab}"} | values
     return render(request, "source.html", part=part, problem=problem, **values)
 
 

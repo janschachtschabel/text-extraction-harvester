@@ -58,7 +58,8 @@
 {% elif column %}
 {% include "_chat_aside.html" %}
 {% endif %}
-<main id="main" class="column" tabindex="-1">
+{# The answer to a form has the address of the form, which nobody can open: it says its own. #}
+<main id="main" class="column" tabindex="-1"{% if is_answer %} data-address="{{ return_to | default(here) }}"{% endif %}>
   <div class="page-head">
     <h1{% if user_title is defined %} class="one-line" title="{{ self.heading() }}"{% endif %}>{% block heading %}{% endblock %}</h1>
     {% block actions %}{% endblock %}

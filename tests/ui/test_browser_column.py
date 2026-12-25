@@ -28,7 +28,7 @@ from ui.test_browser import browsing, chromium, clock, enter, look, served
 from ui.test_browser_chat import Held, old_chat, selection
 from ui.test_browser_frame import full, resize
 from ui.test_browser_selection_ai import school_pages
-from ui.test_search import add_searcher
+from ui.test_search import HITS, add_search, add_searcher
 
 __all__ = ["chromium", "clock", "full"]
 pytestmark = pytest.mark.browser
@@ -362,6 +362,26 @@ def test_a_new_chat_begins_at_the_top(chromium: Browser, app: FastAPI, origin: s
         assert box
         assert box["y"] - title["y"] < 200
         assert column["height"] < 350
+
+
+def test_a_chat_begins_beside_a_form_that_was_refused(
+    chromium: Browser, app: FastAPI, database: Database, origin: str
+) -> None:
+    """The address of the form cannot be opened: 405."""
+    source_id = add_search(app, database, *HITS, allowed=("a.example",))
+    with browsing(chromium, "de", 1440) as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/sources/{source_id}")
+        form = page.locator(f'form[action="/sources/{source_id}/terms"]')
+        form.evaluate("one => { one.noValidate = true; one.terms.value = ' '; one.submit(); }")
+        page.wait_for_url(f"**/sources/{source_id}/terms")
+        page.click("#open-chat")
+        page.fill("#chat-text", "Alle Artikel")
+        page.press("#chat-text", "Enter")
+        expect(page.locator(THERE)).to_be_visible()
+        expect(page.locator("#tree, #pages-table").first).to_be_attached()
+        page.reload()
+        assert "405" not in page.content()
 
 
 def test_open_and_close_keep_what_is_typed(
