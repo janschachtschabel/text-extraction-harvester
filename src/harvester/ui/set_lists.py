@@ -39,6 +39,10 @@ class EntryRow:
         """Typed for an entry that is not in the list any more."""
         return self.seen == NOT_YET
 
+    @property
+    def is_unsaved(self) -> bool:
+        return is_typed({**self.form, "seen": self.seen})
+
 
 def entry_form(entry: Entry, language: Language) -> dict[str, str]:
     """What the inputs of a row show for it."""

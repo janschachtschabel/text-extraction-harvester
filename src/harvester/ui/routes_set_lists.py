@@ -182,6 +182,12 @@ class _ConflictError(Exception):
         self.key = key
 
 
+def _trimmed(row: Typed) -> dict[str, str]:
+    """As it would be stored: a space at the end is no other word."""
+    lines = "\n".join(one.strip() for one in row["synonyms"].splitlines() if one.strip())
+    return {**{name: one.strip() for name, one in row.items()}, "synonyms": lines}
+
+
 def _changed_rows(
     entries: Sequence[Entry], rows: Sequence[Typed], form: Form, language: Language
 ) -> dict[int, Typed]:
@@ -199,7 +205,7 @@ def _changed_rows(
                 conflicts.add("field_list.gone")
             continue
         now = seen_row(entry_form(entries[number], language))
-        if row["seen"] != now and (is_removed or seen_row(row) != now):
+        if row["seen"] != now and (is_removed or seen_row(_trimmed(row)) != now):
             conflicts.add("field_list.changed_remove" if is_removed else "entry_form.changed")
         elif not is_removed:
             found[number] = row
@@ -253,8 +259,8 @@ def save_list(request: Request, user: CurrentUser, set_id: RowId, form: SentForm
         nonlocal undo, was_edits
         vocabulary = view.vocabulary
         found, undo = _with_changes(vocabulary.entries, rows, form, language)
-        if form["edits"] == str(view.edits):
-            was_edits = ""
+        # Another try may meet another state than the first one.
+        was_edits = "" if form["edits"] == str(view.edits) else form["edits"]
         return vocabulary.name, found, vocabulary.closed
 
     def again(problem: Problem, typed: Sequence[Typed]) -> Response:

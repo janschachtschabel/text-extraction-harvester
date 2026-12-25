@@ -145,7 +145,7 @@ function unsent(part, asking) {
   const sent = asking.matches("[data-clears]") ? asking : null;
   return [...part.querySelectorAll("[data-keep]")]
     .filter((one) => !sent?.contains(one))
-    .filter(isChanged)
+    .filter((one) => isChanged(one) || one.closest("li[data-unsaved]")) // refused by the server
     .map((one) => ({ id: one.id, value: one.value, checked: one.checked, mark: seenMark(one)?.value }));
 }
 

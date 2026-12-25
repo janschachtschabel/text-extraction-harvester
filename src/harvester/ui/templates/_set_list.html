@@ -52,7 +52,7 @@
   <ul class="entry-rows">
     {% for row in list_rows %}
     {% set word = row.form["label"] %}
-    <li id="{{ row.id }}">
+    <li id="{{ row.id }}"{% if row.is_unsaved %} data-unsaved{% endif %}>
       <input type="hidden" name="old" value="{{ row.old }}"><input type="hidden" name="seen" value="{{ row.seen }}">
       <input class="entry-word" id="{{ row.id }}-label" name="label" type="text" value="{{ word }}" autocomplete="off" aria-label="{{ t('entry_form.word') }}" data-keep>
       <div class="moves">

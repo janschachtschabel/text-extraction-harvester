@@ -346,6 +346,29 @@ def test_the_list_and_the_groups_beside_the_field(
         expect(page.locator(".entry-word").first).to_have_value("Alles")
 
 
+def test_an_own_copy_keeps_what_was_refused(
+    chromium: Browser, filled: tuple[FastAPI, str, int]
+) -> None:
+    """The server sends such a word back, so it is no change on the page any more."""
+    app, origin, recipes = filled
+    with browsing(chromium, "de") as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/metadata/sets/{recipes}?at=-/ccm:taxonid")
+        page.locator("#list-copy").click()
+        words = page.locator(".entry-word")
+        expect(words.first).to_be_visible()
+        app.state.metadata.copy(recipes, "Zweites", 1)  # uses the list, too
+        page.reload()
+        words.first.fill("Alles")
+        words.nth(1).fill("x" * 1000)  # too long
+        words.first.press("Enter")
+        expect(page.locator("#list-form li[data-unsaved]")).to_have_count(2)
+        page.locator("#list-copy").click()
+        expect(page.locator("#list-copy")).to_have_count(0)
+        expect(words.first).to_have_value("Alles")
+        expect(words.nth(1)).to_have_value("x" * 1000)
+
+
 def test_typed_values_are_not_lost_without_a_question(
     chromium: Browser, filled: tuple[FastAPI, str, int]
 ) -> None:

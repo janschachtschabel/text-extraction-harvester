@@ -11,8 +11,9 @@ from starlette.testclient import TestClient
 from harvester.metadata.definition import Label, SetDefinition, parse_definition
 from harvester.metadata.editing import replace_field
 from harvester.metadata.vocabulary import Entry, Vocabulary
-from harvester.ui import routes_set_editor
+from harvester.ui import routes_set_editor, routes_set_lists
 from harvester.ui.metadata_words import mark
+from harvester.ui.routes_vocabularies import update_list
 from harvester.ui.security import MAX_TYPED_BYTES
 from metadata.test_skos import TREE
 from ui.conftest import text_of
@@ -170,6 +171,42 @@ def test_a_value_that_somebody_else_has_changed(
     page = ben.post(path_of(set_id), data=mine, headers=HTMX).text
     assert "Somebody has changed this entry" in text_of(page)
     assert form_in(page, "/list?at")["label"][0] == "Rosa"
+
+
+def test_a_space_at_the_end_is_no_other_change(
+    app: FastAPI, ben: TestClient, colours: tuple[int, int]
+) -> None:
+    set_id, list_id = colours
+    form = rows(ben, set_id)
+    form["label"][0] = "Rosa "
+    for _ in range(2):  # the same form once more
+        assert "Saved." in ben.post(path_of(set_id), data=form, headers=HTMX).text
+    assert entries_of(app, list_id)[0].label.get("en") == "Rosa"
+
+
+def test_a_change_just_during_the_saving_is_not_replaced_unseen(
+    ben: TestClient,
+    anna: TestClient,
+    colours: tuple[int, int],
+    app: FastAPI,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    set_id, list_id = colours
+    form = rows(ben, set_id)
+    form["label"][0] = "Weinrot"
+    real = update_list
+
+    def late(request: Any, number: int, change: Any) -> Any:
+        monkeypatch.setattr(routes_set_lists, "update_list", real)
+        change(service_of(app).get_vocabulary(list_id))
+        add(anna, set_id, text="Gelb")
+        return real(request, number, change)  # which has to try again
+
+    monkeypatch.setattr(routes_set_lists, "update_list", late)
+    page = ben.post(path_of(set_id), data=form, headers=HTMX).text
+    after = form_in(page, "/list/upload")
+    page = add(ben, set_id, after, text="Neu", replace="on")
+    assert "Nothing is replaced yet." in text_of(page)
 
 
 def test_a_mistake_in_one_row_does_not_undo_the_change_of_another_one(
