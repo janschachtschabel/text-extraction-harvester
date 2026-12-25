@@ -154,7 +154,9 @@ If the new version changes the database, the harvester first writes a backup by 
 computer](#backup) all the same: the server could fail. If there is no room for it, nothing is
 updated, and the log says how much is missing.
 
-After an update, log in and look at the start page. The version stands at the very bottom.
+After an update, log in and look at the start page. The version stands at the very bottom,
+for example `0.0.1 (0cc4a20)`. Write it down before every update: the part in brackets leads you
+[back to the version from before](#go-back-to-the-version-from-before).
 
 On a command line:
 
@@ -171,12 +173,12 @@ Docker Manager with the [current one](../../../docker-compose.yml).
 Something does not work any more since an update? Then you can go back. What has been added since the update is
 lost. An older version cannot use the data of a newer one, so the backup from before the update belongs to it.
 
-1. Find the number of the old version on the page of the
-   [releases](https://github.com/janschachtschabel/text-extraction-harvester/releases). As long as none is
-   there, take a name that begins with `sha-` from the
+1. Find the old version. If you have written down `0.0.1 (0cc4a20)`, it is called `sha-0cc4a20`. Otherwise it is
+   on the page of the [releases](https://github.com/janschachtschabel/text-extraction-harvester/releases) or,
+   as long as none is there, in the
    [list of images](https://github.com/janschachtschabel/text-extraction-harvester/pkgs/container/text-extraction-harvester).
 2. Enter it at `HARVESTER_VERSION` in the `.env` and deploy again. The harvester may not start now, and the log
-   says `database_start_failed`. That is all right.
+   says `database_from_newer_version` or, with older versions, `database_start_failed`. That is all right.
 3. Open the web console and have the backups shown:
 
 ```bash
@@ -247,10 +249,10 @@ docker compose up -d --wait
 ```
 
 The harvester has to be stopped for this, else the command refuses. It keeps the replaced files and
-shows their names. When all is well, delete them to save room, with the names that you have seen:
+shows their names. When all is well, delete them to save room:
 
 ```bash
-docker compose run --rm harvester rm /data/harvester.db.before-restore-DATE /data/secret.key.before-restore-DATE
+docker compose exec harvester harvester-admin delete-replaced --yes
 ```
 
 Everybody has to log in again. The users, roles, passwords and stable links are those of the day of the
@@ -351,6 +353,7 @@ Old images of Docker can take much more: `docker image prune` deletes those that
 | The harvester restarts now and then in the middle of its work | It may need more memory than it is allowed: enter `2g` at `HARVESTER_MEMORY`, if the server has that much |
 | A warning about the certificate | Wait a minute. Does the A record of your domain point to the VPS? |
 | At `http://<your domain>:8090` the login page comes back after the login | You have logged in there over HTTPS before, and the browser keeps the secure cookie. Use `https://<your domain>` |
-| The harvester restarts again and again, and the log says `database_start_failed` | Mostly this is an older version with the data of a newer one: [Go back to the version from before](#go-back-to-the-version-from-before) |
+| The harvester restarts again and again, and the log says `database_from_newer_version` | An older version has the data of a newer one. Nothing has been changed: enter the newer one again, or [go all the way back to the version from before](#go-back-to-the-version-from-before) |
+| The harvester restarts again and again, and the log says `database_start_failed` | The database cannot be opened. [Restore a backup](#restore-a-backup). With a version that you have just gone back to, it is as in the line above |
 | "The time for the setup is over" | Restart the project, then create the account within 60 minutes |
 | The page does not open at all | The web console shows the messages: `cd /docker/text-extraction-harvester && docker compose logs --tail 50` |

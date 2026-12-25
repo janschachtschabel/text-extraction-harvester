@@ -5,7 +5,8 @@
 #   http_flow.sh first ORIGIN STATE   on an empty harvester: create all of that
 #   http_flow.sh again ORIGIN STATE   later: both users can still log in, and the rest is there
 #
-# ORIGIN is http://<host:port> or https://<domain>; STATE is a new folder that keeps the start password between the two.
+# ORIGIN is http://<host:port> or https://<domain>; STATE is a new folder that keeps the start
+# password between the two.
 set -euo pipefail
 
 step="$1" origin="$2" state="$3"

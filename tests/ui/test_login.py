@@ -280,3 +280,15 @@ def test_the_version_is_for_those_who_are_logged_in(ben: TestClient, app: FastAP
     for path in ("/", "/sources", "/nowhere"):
         assert said in text_of(ben.get(path).text), path
     assert version("text-extraction-harvester") not in browse(app).get("/login").text
+
+
+def test_the_commit_tells_two_builds_of_a_version_apart(
+    ben: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As in the tag ``sha-0cc4a20`` of the image."""
+    said = f"Harvester {version('text-extraction-harvester')}"
+    monkeypatch.setenv("HARVESTER_COMMIT", "0cc4a20" + "e" * 33)
+    assert f"{said} (0cc4a20)" in text_of(ben.get("/").text)
+    for unknown in ("", "main", "<b>0cc4a20"):
+        monkeypatch.setenv("HARVESTER_COMMIT", unknown)
+        assert text_of(ben.get("/").text).endswith(said)

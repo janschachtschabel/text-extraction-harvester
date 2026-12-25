@@ -3,7 +3,8 @@ name: evaluate
 # How well a real language model chooses pages and understands users: scripts/evaluate_selection.py,
 # without and with --chat. Only by hand (Actions, "evaluate", "Run workflow"), since it costs what the
 # endpoint asks for. The key is the secret LLM_KEY of the environment `evaluation` (Settings,
-# "Environments"). The page of the run shows the tables; a run is red when a goal is missed.
+# "Environments"). Whoever may start this can send the key to any address, so give the environment a
+# required reviewer. The page of the run shows the tables; a run is red when a goal is missed.
 on:
   workflow_dispatch:
     inputs:

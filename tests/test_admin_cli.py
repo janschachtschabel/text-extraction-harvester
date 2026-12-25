@@ -571,6 +571,32 @@ def test_what_a_killed_restore_leaves(archive: Path, engine: Engine, data_dir: P
     assert not in_use.exists()
 
 
+def test_delete_what_a_restore_has_set_aside(
+    archive: Path, engine: Engine, data_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    engine.dispose()
+    assert main(["delete-replaced", "--yes"]) == 0
+    assert "nothing to delete" in capsys.readouterr().out
+    assert main(["restore", str(archive)]) == 0
+    assert "harvester-admin delete-replaced --yes" in capsys.readouterr().out
+    kept = {path.name: path.stat().st_size for path in data_dir.glob("*.before-restore-*")}
+    others = {path.name for path in data_dir.iterdir()} - kept.keys()
+    assert len(kept) == 2
+
+    assert main(["delete-replaced"]) == 2  # names them first
+    said = capsys.readouterr()
+    assert "--yes" in said.err
+    assert all(name in said.err for name in kept)
+    assert len(list(data_dir.glob("*.before-restore-*"))) == 2
+
+    assert main(["delete-replaced", "--yes"]) == 0
+    said = capsys.readouterr()
+    assert all(name in said.out for name in kept)
+    assert not list(data_dir.glob("*.before-restore-*"))
+    assert {path.name for path in data_dir.iterdir()} == others
+    assert names_in(data_dir / "harvester.db")
+
+
 def test_forget_worker_keys(
     archive: Path, engine: Engine, data_dir: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

@@ -118,16 +118,28 @@ def test_an_unusable_database_ends_the_start(tmp_path: Path, spoil: Callable[[Pa
     assert line["exception"]
 
 
-def test_data_of_a_newer_version_end_the_start(tmp_path: Path) -> None:
-    newer_version(tmp_path / "harvester.db")
-    before = (tmp_path / "harvester.db").read_bytes()
+def test_data_of_a_newer_version_end_the_start_with_the_way_out(tmp_path: Path) -> None:
+    path = tmp_path / "harvester.db"
+    newer_version(path)
+    before = path.read_bytes()
+    env = environment(DATA_DIR=str(tmp_path))
 
-    code, line = failed_start(environment(DATA_DIR=str(tmp_path)))
+    code, line = failed_start(env)
 
-    assert (code, line["event"], line["level"]) == (1, "database_start_failed", "error")
+    assert code == 1
+    assert (line["event"], line["level"]) == ("database_from_newer_version", "error")
     assert "newer version of the harvester" in line["message"]
-    assert "exception" not in line
-    assert (tmp_path / "harvester.db").read_bytes() == before
+    assert "Nothing was changed" in line["message"]
+    assert "Start the newer version again" in line["message"]
+    assert "harvester-admin restore FILE" in line["message"]
+
+    (tmp_path / "backups").mkdir()
+    for day in ("20261223", "20261224"):
+        (tmp_path / "backups" / f"before-update-{day}T103000Z.tar.gz").touch()
+    _, line = failed_start(env)
+    file = tmp_path / "backups" / "before-update-20261224T103000Z.tar.gz"
+    assert f"harvester-admin restore {file}" in line["message"]
+    assert path.read_bytes() == before
 
 
 def test_the_data_are_for_nobody_else(tmp_path: Path) -> None:

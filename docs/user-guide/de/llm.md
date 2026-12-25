@@ -13,7 +13,7 @@ Anbieter mit der gleichen Schnittstelle. Auch ein eigener Server geht.
 
 1. Öffne oben „KI“ und drücke „KI verbinden“.
 2. Trage den Schlüssel ein. OpenAI und eins seiner Modelle sind schon eingetragen; bei einem anderen Anbieter
-   oder Modell änderst du auch Adresse, Modell und Preise. Drücke „Verbindung testen“.
+   oder Modell änderst du auch Adresse, Modell und Preise. Drücke „Verbindung prüfen“.
 3. Klappt der Test, drücke „Speichern“.
 
 ![Die Karte einer KI: ihre Adresse, ihr Modell, wofür sie benutzt wird und was sie gekostet hat](../images/de/ai.webp)
@@ -58,8 +58,8 @@ KI kann sich irren. Alle ihre Werte haben die Herkunft „KI“, und du findest 
 
 ## Kosten und Grenze
 
-Unter „Vorgänge“ siehst du, wie weit die KI ist, was sie bisher gekostet hat und wie viele Felder sie
-im Schnitt füllt. Unter „Genaue Zahlen“ stehen auch die Kosten für 1.000 Seiten. Lies zuerst etwa 100
+Auf dem Tab „Vorgänge“ der Quelle siehst du, wie weit die KI ist, was sie bisher gekostet hat und wie
+viele Felder sie im Schnitt füllt. Unter „Genaue Zahlen“ stehen auch die Kosten für 1.000 Seiten. Lies zuerst etwa 100
 Seiten: Dann weißt du, was der Rest kostet und ob dir das Ergebnis gefällt.
 
 Die Schätzung vor dem Start ist ungefähr. Nach den ersten Antworten rechnet sie mit deinen echten

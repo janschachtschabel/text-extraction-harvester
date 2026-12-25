@@ -187,8 +187,27 @@ def _migrations() -> Config:
     return config
 
 
+def pending_migration(path: Path) -> tuple[str, str] | None:
+    """The version of the database at ``path`` and the newest one, if ``migrate`` would change it.
+    None also for a file that is missing, new, broken or from a newer harvester: ``migrate``
+    creates or refuses these."""
+    found = _version_of(path)
+    known = _known_versions()  # the newest first
+    return (found, known[0]) if found in known[1:] else None
+
+
+def is_newer(path: Path) -> bool:
+    """Whether the database at ``path`` has a version that this harvester does not know."""
+    found = _version_of(path)
+    return found is not None and found not in _known_versions()
+
+
+def _known_versions() -> list[str]:
+    scripts = ScriptDirectory.from_config(_migrations())
+    return [one.revision for one in scripts.walk_revisions()]
+
+
 def _version_of(path: Path) -> str | None:
-    """The version of the database; None for a file that is missing, new or broken."""
     if not path.is_file():
         return None
     try:
@@ -199,24 +218,6 @@ def _version_of(path: Path) -> str | None:
     except sqlite3.Error:
         return None
     return None if found is None else str(found[0])
-
-
-def is_from_newer(path: Path) -> bool:
-    """Whether a harvester that is newer than this one has changed the database at ``path``."""
-    found = _version_of(path)
-    known = {one.revision for one in ScriptDirectory.from_config(_migrations()).walk_revisions()}
-    return found is not None and found not in known
-
-
-def pending_migration(path: Path) -> tuple[str, str] | None:
-    """The version of the database at ``path`` and the newest one, if ``migrate`` would change it.
-    None also for a file that is missing, new, broken or from a newer harvester: the start creates
-    or refuses these."""
-    found = _version_of(path)
-    newest = ScriptDirectory.from_config(_migrations()).get_current_head()
-    if found is None or newest is None or found == newest or is_from_newer(path):
-        return None
-    return found, newest
 
 
 def migrate(engine: Engine) -> None:

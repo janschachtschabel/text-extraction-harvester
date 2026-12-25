@@ -44,7 +44,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The statistics show the most frequent values of every field with a list, such as the subjects.
 - The queue can be filtered by source, and the page of a result says since when its page is gone. The start
   page no longer counts such pages among those that could not be read.
-- The version of the harvester stands at the end of every page for everybody who is logged in.
+- The version of the harvester stands at the end of every page for everybody who is logged in, with the
+  commit it was built from, such as `0.0.1 (0cc4a20)`: the image `sha-0cc4a20` is this one.
+- An older version that finds the data of a newer one says so in the log, with the way out, and changes
+  nothing. `harvester-admin delete-replaced --yes` deletes the files that a restore has set aside.
 - Two clicks on the form for a new website or search make one source, also without a script.
 - An admin can hide a template, so that nobody is offered it any more. In the choice of a source your own sets
   come first, the default is marked, and of more than six sets the rest is folded.

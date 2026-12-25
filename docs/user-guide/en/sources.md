@@ -74,8 +74,9 @@ The guide [Metadata](metadata.md) says more.
 1. Choose what the text should look like. If in doubt, leave everything as it is.
 2. Below that you see how long it takes at least. Press "Start reading".
 
-The Harvester reads slowly, so that the website is not overloaded. Under "Runs" you see how far it
-is. There you can also pause, resume and cancel.
+The Harvester reads slowly, so that the website is not overloaded. On the tab "Runs" of the
+source you see how far it is. There you can also pause, resume and cancel. The runs of all sources are in
+the menu under "Queue".
 
 ### 5. Download the file
 
@@ -161,7 +162,7 @@ For those who write the program:
 
 The tab "Statistics" of a source shows how many pages were read and why some were not, how often every
 field is filled and by whom, and what the AI has cost. "What the fields say" has the most frequent values
-of every field with a list of values, such as the subjects. A click on a field opens them. You find the same for everything under "Sources",
+of every field with a list, such as the subjects. A click on a field opens them. You find the same for everything under "Sources",
 "Statistics of all sources". With very many pages counting takes a moment. Such numbers are kept for 10
 minutes, and below them you see when they were counted. The pages per day and per worker are those of the
 last 30 days. If your harvester removes the lists of old runs sooner (`KEEP_TASKS_DAYS`), it says from

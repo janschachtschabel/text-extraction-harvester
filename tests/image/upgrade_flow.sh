@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
-# Update a harvester from one image to another on the same volume: upgrade_flow.sh OLD NEW
+# Update a harvester from one image to another on the same volume:
+#
+#   upgrade_flow.sh OLD NEW           the database may change or not
+#   upgrade_flow.sh OLD NEW changed   it has to, else this fails
 #
 # OLD gets a main admin, a second user, a worker and a source through the pages (http_flow.sh), with
 # the forms of this checkout. NEW takes over the volume: all of that is still there. If NEW has
 # changed the database, it has written a backup before, and OLD lives on from that one.
-# The container and the volume go afterwards.
+# The container and the volume go afterwards. Exit code 3: OLD itself does not start or does not
+# know these forms, so nothing is said about NEW.
 set -euo pipefail
 
-old="$1" new="$2"
+old="$1" new="$2" expected="${3:-}"
+stage=
 here="$(cd "$(dirname "$0")" && pwd)"
 name="harvester-upgrade-$$"
 state="$(mktemp -d)"
@@ -19,6 +24,7 @@ finish() {
   if ((code)); then docker logs "$name" 2>&1 | tail -n 40 >&2 || true; fi
   docker container rm --force "$name" > /dev/null 2>&1 || true
   docker volume rm "$name" > /dev/null 2>&1 || true
+  if ((code)) && [[ "$stage" == old ]]; then exit 3; fi
 }
 trap finish EXIT
 
@@ -55,10 +61,12 @@ print(database.execute('SELECT version_num FROM alembic_version').fetchone()[0])
 }
 
 docker volume create "$name" > /dev/null
+stage=old
 start "$old"
 flow first
 before="$(schema)"
 remove
+stage=new
 
 start "$new"
 flow again
@@ -67,6 +75,7 @@ backups="$(docker exec "$name" sh -c 'ls /data/backups/before-update-*.tar.gz 2>
 remove
 
 if [[ "$after" == "$before" ]]; then
+  [[ "$expected" != changed ]] || fail "the database stays at $before, so no backup was tried"
   [[ -z "$backups" ]] || fail "a backup although the database stayed at $before: $backups"
   echo "upgrade_flow: $old to $new ok, the database stays at $before"
   exit

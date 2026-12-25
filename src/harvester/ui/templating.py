@@ -16,7 +16,6 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from functools import partial
-from importlib.metadata import version
 from math import floor
 from pathlib import Path
 from typing import Any, Final, Literal
@@ -36,6 +35,7 @@ from harvester.previews.paths import is_path
 from harvester.ui.forms import Problem
 from harvester.ui.i18n import CATALOGUES, LANGUAGES, format_number, translate, translate_count
 from harvester.ui.session import language_of, page_path, settings_of, visitor
+from harvester.version import build
 
 
 @dataclass(frozen=True)
@@ -58,7 +58,6 @@ NAVIGATION: Final = (
     NavigationItem("users", "/users", admin_only=True),
 )
 
-_VERSION: Final = version("text-extraction-harvester")
 _LONGEST_SHOWN: Final = 90  # letters of an address
 
 # StrictUndefined: a misspelt name in a template is an error, not an empty text.
@@ -309,7 +308,7 @@ def render(
         "now": now,
         "lang": language,
         "languages": LANGUAGES,
-        "version": _VERSION,
+        "version": build(),
         "user": user,
         "navigation": partial(_navigation, request, user),
         "here": page_path(request),

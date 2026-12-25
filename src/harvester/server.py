@@ -38,9 +38,11 @@ from harvester import disk
 from harvester.app import create_public_app
 from harvester.backup import (
     BackupFailedError,
+    NewerDatabaseError,
     UnfinishedRestoreError,
     back_up_before_update,
     remove_leftovers,
+    require_known_version,
     require_whole_data,
 )
 from harvester.chat.service import ChatService
@@ -49,7 +51,6 @@ from harvester.db import (
     DataDirInUseError,
     create_db_engine,
     hold_data_dir,
-    is_from_newer,
     migrate,
     prepare_data_dir,
     utcnow,
@@ -77,10 +78,6 @@ EXIT_CONFIG_ERROR = 2
 GRACEFUL_SHUTDOWN_SECONDS = 5
 
 _RESERVE_EVERY = 600.0  # seconds
-_NEWER = (
-    "the data are from a newer version of the harvester. Start that one, or go back to the data "
-    "from before with harvester-admin restore"
-)
 _HANDLED_SIGNALS = (signal.SIGTERM, signal.SIGINT)
 
 _log = structlog.get_logger(__name__)
@@ -250,8 +247,8 @@ def main() -> None:
     """Start the service. An invalid configuration is logged and ends the process with
     ``EXIT_CONFIG_ERROR`` (2). ``EXIT_DATA_ERROR`` (1) is for data that cannot be used: the folder
     belongs to another process, a restore of it was interrupted, the disk is full, also
-    for the backup before an update, the database cannot be opened or migrated, or the secret key
-    is lost."""
+    for the backup before an update, the database is from a newer version or cannot be opened or
+    migrated, or the secret key is lost."""
     give_back_large_blocks()
     os.umask(0o077)  # the data are for nobody else on the server
     configure_logging("INFO", "json")  # until the settings are known
@@ -263,6 +260,7 @@ def main() -> None:
             disk.make_way(settings.data_dir)
             remove_leftovers(settings.data_dir)
             require_whole_data(settings.data_dir)
+            require_known_version(settings.data_dir)
             back_up_before_update(settings.data_dir, utcnow())
             _start(settings)
     except ConfigError as error:
@@ -273,6 +271,9 @@ def main() -> None:
         sys.exit(EXIT_DATA_ERROR)
     except UnfinishedRestoreError as error:
         _log.error("restore_unfinished", message=str(error))
+        sys.exit(EXIT_DATA_ERROR)
+    except NewerDatabaseError as error:
+        _log.error("database_from_newer_version", message=str(error))
         sys.exit(EXIT_DATA_ERROR)
     except BackupFailedError as error:
         _log.error(
@@ -291,9 +292,6 @@ def main() -> None:
 
 
 def _start(settings: Settings) -> None:
-    if is_from_newer(settings.database_path):
-        _log.error("database_start_failed", path=str(settings.database_path), message=_NEWER)
-        sys.exit(EXIT_DATA_ERROR)
     receive_on_disk(settings.data_dir)
     engine = create_db_engine(settings.database_path)
     try:

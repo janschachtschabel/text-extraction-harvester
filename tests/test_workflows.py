@@ -1,6 +1,7 @@
 """The workflows pin every action to a commit and publish only what every check has passed."""
 
 import re
+import shutil
 import subprocess
 from pathlib import Path
 from typing import Any, Final
@@ -24,6 +25,10 @@ def _load(name: str) -> dict[Any, Any]:
 def _triggers(name: str) -> dict[str, Any]:
     triggers: dict[str, Any] = _load(name)[True]  # YAML reads the key `on` as True
     return triggers
+
+
+def _image_steps() -> dict[str, dict[str, Any]]:
+    return {step.get("name"): step for step in _load("image.yml")["jobs"]["image"]["steps"]}
 
 
 def _commands(job: dict[str, Any]) -> str:
@@ -108,15 +113,119 @@ def test_a_tag_is_checked_before_anything_is_pushed() -> None:
 
 
 def test_the_update_from_what_is_published_is_tried() -> None:
-    steps = {step.get("name"): step for step in _load("image.yml")["jobs"]["image"]["steps"]}
+    steps = _image_steps()
     latest = steps["Update from the published latest"]
     release = steps["Update from the newest release"]
     for step in (latest, release):
         assert step["if"] == "github.ref_type != 'tag'"
         assert "tests/image/upgrade_flow.sh" in step["run"]
         assert '"$CHECK_TAG"' in step["run"]
+        # What is published cannot be repaired, if that keeps the repair from being published.
+        assert "|| code=$?" in step["run"]
+        assert "code == 3" in step["run"]
+        assert "::warning::" in step["run"]
+        assert 'exit "$code"' in step["run"]
     assert '"$IMAGE:latest"' in latest["run"]
     assert "--exclude-pre-releases" in release["run"]  # those before 1.0.0
+
+
+def test_the_backup_before_an_update_is_tried_with_an_image_that_never_changes() -> None:
+    """``latest`` mostly has the same database as the new image, so it would prove nothing."""
+    step = _image_steps()["Update that changes the database, and back"]
+    assert "if" not in step
+    old = re.search(r"\bold=\"\$IMAGE:sha-[0-9a-f]{7}\"", step["run"])
+    assert old
+    assert 'tests/image/upgrade_flow.sh "$old" "$CHECK_TAG" changed' in step["run"]
+    assert "code" not in step["run"]  # this one stays red: another image can be named here
+
+
+# Stands for Docker in upgrade_flow.sh: an image named broken does not run, the database of an
+# image is the part behind its colon, and only an update that changes it writes a backup.
+_DOCKER: Final = """#!/usr/bin/env bash
+cd "$(dirname "$0")"
+case "$1" in
+  run)
+    [[ "$*" != *broken* ]] || exit 1
+    if [[ "$*" == *restore* ]]; then exit; fi
+    new="${!#}"
+    if [[ -e volume && "$(cat volume)" != "${new#*:}" ]]; then touch backup; fi
+    echo "${new#*:}" > volume ;;
+  exec)
+    case "$*" in
+      *backups*) if [[ -e backup ]]; then echo /data/backups/before-update-1.tar.gz; fi ;;
+      *sqlite3*) cat volume ;;
+    esac ;;
+  port) echo 127.0.0.1:1 ;;
+esac
+"""
+
+
+def _upgrade(folder: Path, *arguments: str, flow: str = "exit 0") -> tuple[int, str]:
+    folder.mkdir()
+    shutil.copy(IMAGE_TESTS / "upgrade_flow.sh", folder)
+    for name, text in (("docker", _DOCKER), ("http_flow.sh", f"#!/usr/bin/env bash\n{flow}\n")):
+        (folder / name).write_text(text)
+        (folder / name).chmod(0o755)
+    done = subprocess.run(  # noqa: S603
+        [folder / "upgrade_flow.sh", *arguments],
+        env={"PATH": f"{folder}:/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return done.returncode, done.stdout + done.stderr
+
+
+def test_an_old_image_that_fails_is_told_from_a_new_one(tmp_path: Path) -> None:
+    assert _upgrade(tmp_path / "same", "old:1", "new:1") == (
+        0,
+        "upgrade_flow: old:1 to new:1 ok, the database stays at 1\n",
+    )
+    code, said = _upgrade(tmp_path / "changed", "old:1", "new:2", "changed")
+    assert (code, "from 1 to 2" in said) == (0, True)
+
+    assert _upgrade(tmp_path / "old", "broken:1", "new:1")[0] == 3
+    assert _upgrade(tmp_path / "forms", "old:1", "new:1", flow='[[ "$1" != first ]]')[0] == 3
+    assert _upgrade(tmp_path / "new", "old:1", "broken:1")[0] == 1
+    assert _upgrade(tmp_path / "lost", "old:1", "new:1", flow='[[ "$1" != again ]]')[0] == 1
+
+
+def test_an_update_that_was_to_change_the_database_must_do_so(tmp_path: Path) -> None:
+    code, said = _upgrade(tmp_path / "flow", "old:1", "new:1", "changed")
+    assert (code, "the database stays at 1" in said) == (1, True)
+
+
+def test_every_image_knows_its_commit() -> None:
+    """Shown beside the version. In both builds alike, so the second one is the first one."""
+    jobs = _load("image.yml")["jobs"]
+    given = [
+        step["with"].get("build-args")
+        for name in ("image", "push")
+        for step in jobs[name]["steps"]
+        if "docker/build-push-action@" in step.get("uses", "")
+    ]
+    assert given == ["HARVESTER_COMMIT=${{ github.sha }}"] * 2
+    assert _image_steps()["Check the image"]["env"] == {"COMMIT": "${{ github.sha }}"}
+    runtime = (ROOT / "Dockerfile").read_text("utf-8").split(" AS runtime\n")[1]
+    assert "ARG HARVESTER_COMMIT\nENV HARVESTER_COMMIT=$HARVESTER_COMMIT\n" in runtime
+
+
+def test_a_release_page_needs_the_image_of_its_own_commit() -> None:
+    """If a tag is set again on another commit, the old image is still there for a while."""
+    (job,) = _load("release.yml")["jobs"].values()
+    names = [step.get("name") for step in job["steps"]]
+    steps = {step.get("name"): step for step in job["steps"]}
+    wait = steps["Wait for the image"]["run"]
+    assert "org.opencontainers.image.revision" in wait
+    assert 'git rev-parse "refs/tags/$TAG^{commit}"' in wait
+    check = steps["Check the published image"]["run"]
+    assert "git worktree add" in check  # with the forms of the tag, not those of main
+    assert "tests/image/check_image.sh" in check
+    assert (
+        names.index("Wait for the image")
+        < names.index("Check the published image")
+        < names.index("Create or update the release page")
+    )
 
 
 def test_a_clean_machine_installs_what_was_published_on_main() -> None:

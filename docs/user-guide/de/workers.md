@@ -204,7 +204,7 @@ Internet“ sehen.
 - Er fragt Wikipedia und andere freie Quellen, einige davon für Wissenschaft, und dazu Bing und DuckDuckGo.
 - Bing und DuckDuckGo sperren einen Server manchmal für eine Weile. Dann gibt es weniger Treffer, vor allem
   deutsche. Warte einen Tag und suche noch einmal.
-- Fehlt „Sucht im Internet“, setze `SEARCH_ENABLED=true` in der `.env` des Workers und stelle ihn noch einmal
+- Fehlt „Sucht im Netz“, setze `SEARCH_ENABLED=true` in der `.env` des Workers und stelle ihn noch einmal
   bereit.
 - Fehlt es dann immer noch, dürfen dort nur Schlüssel mit der Rolle `admin` suchen (`SEARCH_ALLOW_USERS`).
 

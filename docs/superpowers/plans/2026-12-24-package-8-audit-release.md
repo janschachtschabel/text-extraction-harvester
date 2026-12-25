@@ -244,7 +244,7 @@ There today: `install` (deploy, settings, backup, restore, move, lost password a
 1. **Branch protection** (once, 2 minutes): GitHub, "Settings", "Branches", rule for `main`: pull request needed, checks `ci`, `browser`, `compose`, `image (amd64)` needed, no force push. A second rule for tags `v*`: only he creates them.
 2. **Deploy at Hostinger** by the guide, beside text-extraction or on a VPS of its own, with `DOMAIN` and `SETUP_CODE`.
 3. **The check** of Task 10 with his key, and a monthly limit at the provider before it. Never send the key in a chat or a report.
-4. Optional: the key as secret `LLM_KEY` of an environment `evaluation` in the repository, then "Actions", "evaluate", "Run workflow".
+4. Optional: the key as secret `LLM_KEY` of an environment `evaluation` in the repository, with himself as "Required reviewer" (whoever may start the workflow can send the key to any address), then "Actions", "evaluate", "Run workflow".
 5. **The tag**, after the release pull request: "Releases", "Draft a new release", tag `v1.0.0` on `main`, "Publish"; or `git tag v1.0.0 && git push origin v1.0.0`. The workflow fills in the notes.
 6. Ten minutes with VoiceOver or NVDA over start page, tree and results, or a person who uses one. Not needed for the tag.
 7. In text-extraction, as separate small tasks: pass on a target's `Retry-After`; `GET /v1/queue`.

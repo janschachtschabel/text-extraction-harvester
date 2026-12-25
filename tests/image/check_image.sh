@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Check a built image as a new server would run it: check_image.sh IMAGE
 #
-# Without a variable, with the memory of the compose file, on a read-only file system and an empty volume: it gets ready, runs as uid
-# 10001, creates the main admin and a second user through the pages (http_flow.sh), knows both
-# after a restart, writes a backup and lives on from it, keeps passwords out of its log and stops
-# in time.
+# Without a variable, with the memory of the compose file, on a read-only file system and an empty
+# volume: it gets ready, runs as uid 10001, creates the main admin and a second user through the
+# pages (http_flow.sh), knows both after a restart, writes a backup and lives on from it, keeps
+# passwords out of its log and stops in time. With COMMIT set, it was built from that commit.
 # Its container and volume go afterwards; a folder with the pages it saw stays in /tmp.
 set -euo pipefail
 
@@ -51,6 +51,9 @@ wait_until_ready
   || fail "/data does not belong to uid 10001"
 [[ "$(docker exec "$name" stat -c %a /data/secret.key)" == 600 ]] || fail "secret.key is not private"
 [[ "$(docker exec "$name" cat /proc/1/comm)" == tini ]] || fail "tini is not process 1"
+
+[[ -z "${COMMIT:-}" || "$(docker exec "$name" printenv HARVESTER_COMMIT)" == "$COMMIT" ]] \
+  || fail "does not know that it was built from $COMMIT"
 
 "$here/http_flow.sh" first "$(origin)" "$state"
 docker restart "$name" > /dev/null

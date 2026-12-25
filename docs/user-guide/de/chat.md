@@ -76,7 +76,7 @@ Eine Quelle öffnet den Chat, den du zuletzt benutzt hast. „Neuer Chat“ begi
 - Er löscht nichts und setzt nichts zurück.
 - Er ändert keine Nutzer, Worker, Vereinbarungen, festen Links und nicht die Verbindung zur KI.
 - Er korrigiert keine einzelnen Werte. Das machst du beim Ergebnis.
-- Er kann keine Wertelisten anlegen, zum Beispiel eine Liste von Fächern.
+- Er kann keine Auswahllisten anlegen, zum Beispiel eine Liste von Fächern.
 
 Bittest du ihn trotzdem darum, sagt er dir, auf welcher Seite es geht. Die KI kann sich irren. Sieh dir
 darum die Karte an, bevor du drückst, vor allem die Zahlen.

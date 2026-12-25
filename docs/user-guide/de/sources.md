@@ -76,8 +76,9 @@ Mehr dazu steht in der Anleitung [Metadaten](metadata.md).
 1. Wähle, wie der Text aussehen soll. Im Zweifel lässt du alles, wie es ist.
 2. Darunter steht, wie lange es mindestens dauert. Drücke „Lesen starten“.
 
-Der Harvester liest langsam, damit die Website nicht überlastet wird. Unter „Vorgänge“ siehst du,
-wie weit er ist. Dort kannst du auch anhalten, fortsetzen und abbrechen.
+Der Harvester liest langsam, damit die Website nicht überlastet wird. Auf dem Tab
+„Vorgänge“ der Quelle siehst du, wie weit er ist. Dort kannst du auch anhalten, fortsetzen und abbrechen.
+Die Vorgänge aller Quellen stehen im Menü unter „Warteschlange“.
 
 ### 5. Datei herunterladen
 
@@ -165,7 +166,7 @@ Für alle, die das Programm schreiben:
 
 Der Tab „Statistik“ einer Quelle zeigt, wie viele Seiten gelesen wurden und warum manche nicht, wie oft
 jedes Feld gefüllt ist und von wem, und was die KI gekostet hat. Unter „Was in den Feldern steht“ siehst
-du die häufigsten Werte jedes Felds mit einer Werteliste, etwa der Fächer. Ein Klick auf ein Feld klappt
+du die häufigsten Werte jedes Felds mit einer Auswahlliste, etwa der Fächer. Ein Klick auf ein Feld klappt
 sie auf. Dasselbe für alles findest du unter
 „Quellen“, „Statistik aller Quellen“. Bei sehr vielen Seiten dauert das Zählen einen Moment. Solche Zahlen
 bleiben 10 Minuten stehen, und darunter steht, wann gezählt wurde. Die Seiten pro Tag und pro Worker sind

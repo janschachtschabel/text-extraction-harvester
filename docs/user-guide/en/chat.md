@@ -74,7 +74,7 @@ You find all your chats under "Chat" at the top.
 - It deletes nothing and resets nothing.
 - It does not change users, workers, agreements, stable links or the connection to the AI.
 - It does not correct single values. You do this at the result.
-- It cannot create lists of values, such as a list of subjects.
+- It cannot create lists for fields, such as a list of subjects.
 
 If you ask for it all the same, it tells you on which page to do it. The AI can be wrong. So look at the
 card before you press the button, above all at the numbers.

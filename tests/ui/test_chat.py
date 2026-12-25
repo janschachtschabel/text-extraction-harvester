@@ -221,7 +221,7 @@ def test_what_it_does_now_in_words(app: FastAPI, llm: FakeLlm, german: TestClien
     add_message(app, chat_id, "assistant", calls=asks)
     set_chat(app, chat_id, state="working")
     page = german.get(f"/chats/{chat_id}").text
-    assert "Sucht im Web: Vulkane &lt;b&gt;" in page
+    assert "Sucht im Netz: Vulkane &lt;b&gt;" in page
     assert "Anhalten" in page
 
     german.post(f"/chats/{chat_id}/stop")

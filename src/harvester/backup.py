@@ -26,7 +26,7 @@ from typing import IO, Final
 
 import structlog
 
-from harvester.db import hold_data_dir, is_from_newer, pending_migration
+from harvester.db import hold_data_dir, is_newer, pending_migration
 from harvester.secrets import KEY_FILE, MissingKeyError, is_key
 
 _DATABASE: Final = "harvester.db"
@@ -64,6 +64,19 @@ class UnfinishedRestoreError(Exception):
         )
 
 
+class NewerDatabaseError(Exception):
+    """The data were written by a newer harvester; the text says what to do."""
+
+    def __init__(self, data_dir: Path) -> None:
+        known = _before_updates(data_dir / BACKUPS)
+        file = str(known[-1]) if known else "FILE"
+        super().__init__(
+            f"the data in {data_dir} come from a newer version of the harvester. Nothing was "
+            "changed. Start the newer version again, or stop the harvester and go back to the "
+            f"data from before the update: harvester-admin restore {file}"
+        )
+
+
 class BackupFailedError(Exception):
     """There is no backup from before the update, so nothing was updated."""
 
@@ -86,6 +99,12 @@ def require_whole_data(data_dir: Path) -> None:
     missing or not belong together, and without a database anybody could create the main admin."""
     if (data_dir / _MARKER).exists():
         raise UnfinishedRestoreError(data_dir)
+
+
+def require_known_version(data_dir: Path) -> None:
+    """Raise ``NewerDatabaseError`` when this version cannot know the database."""
+    if is_newer(data_dir / _DATABASE):
+        raise NewerDatabaseError(data_dir)
 
 
 def file_stamp(now: datetime) -> str:
@@ -316,7 +335,7 @@ def _check(folder: Path) -> None:
         raise NotABackupError from None
     if not whole:
         raise NotABackupError
-    if is_from_newer(folder / _DATABASE):
+    if is_newer(folder / _DATABASE):
         raise NewerBackupError
 
 
@@ -362,6 +381,16 @@ def _replace(data_dir: Path, folder: Path, suffix: str) -> list[Path]:
     marker.unlink()
     _sync(data_dir)
     return [kept for _, kept in present]
+
+
+def replaced_files(data_dir: Path) -> list[Path]:
+    """What every restore has set aside so far."""
+    return sorted(
+        path
+        for name in _MEMBERS
+        for path in data_dir.glob(f"{name}.before-restore-*")
+        if path.is_file()
+    )
 
 
 def _sync(folder: Path) -> None:

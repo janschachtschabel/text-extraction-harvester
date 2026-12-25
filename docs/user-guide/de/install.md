@@ -157,7 +157,9 @@ selbst eine Sicherung namens `before-update-DATE.tar.gz` und behält die letzten
 sie trotzdem auf deinen eigenen Computer](#sicherung), denn der Server könnte ausfallen. Fehlt der
 Platz dafür, wird nichts aktualisiert, und im Log steht, wie viel fehlt.
 
-Melde dich nach einer Aktualisierung an und sieh dir die Startseite an. Ganz unten steht die Version.
+Melde dich nach einer Aktualisierung an und sieh dir die Startseite an. Ganz unten steht die
+Version, zum Beispiel `0.0.1 (0cc4a20)`. Notiere sie dir vor jeder Aktualisierung: Mit dem Teil in Klammern
+findest du [zur Version von vorher](#zurück-zur-version-von-vorher) zurück.
 
 Auf der Befehlszeile:
 
@@ -175,12 +177,13 @@ Geht seit einer Aktualisierung etwas nicht mehr? Dann kannst du zurück. Was sei
 dazugekommen ist, geht dabei verloren. Eine ältere Version kann die Daten einer neueren nicht benutzen, deshalb
 gehört die Sicherung von vor der Aktualisierung dazu.
 
-1. Such die Nummer der alten Version auf der Seite der
-   [Releases](https://github.com/janschachtschabel/text-extraction-harvester/releases). Solange dort keines
-   steht, nimm einen Namen, der mit `sha-` beginnt, aus der
+1. Such die alte Version. Hast du dir `0.0.1 (0cc4a20)` notiert, heißt sie `sha-0cc4a20`. Sonst steht sie auf
+   der Seite der [Releases](https://github.com/janschachtschabel/text-extraction-harvester/releases) oder,
+   solange dort keines steht, in der
    [Liste der Images](https://github.com/janschachtschabel/text-extraction-harvester/pkgs/container/text-extraction-harvester).
 2. Trage sie in der `.env` bei `HARVESTER_VERSION` ein und stelle noch einmal bereit. Vielleicht startet der
-   Harvester jetzt nicht, und im Log steht `database_start_failed`. Das ist in Ordnung.
+   Harvester jetzt nicht, und im Log steht `database_from_newer_version` oder, bei älteren Versionen,
+   `database_start_failed`. Das ist in Ordnung.
 3. Öffne die Webkonsole und lass dir die Sicherungen zeigen:
 
 ```bash
@@ -254,11 +257,10 @@ docker compose up -d --wait
 ```
 
 Der Harvester muss dafür angehalten sein, sonst weigert sich der Befehl. Er bewahrt die ersetzten
-Dateien auf und zeigt ihre Namen. Ist alles in Ordnung, lösche sie, um Platz zu sparen. Nimm dafür die Namen,
-die du gesehen hast:
+Dateien auf und zeigt ihre Namen. Ist alles in Ordnung, lösche sie, um Platz zu sparen:
 
 ```bash
-docker compose run --rm harvester rm /data/harvester.db.before-restore-DATE /data/secret.key.before-restore-DATE
+docker compose exec harvester harvester-admin delete-replaced --yes
 ```
 
 Alle müssen sich neu anmelden. Nutzer, Rollen, Passwörter und feste Links sind die vom Tag der
@@ -360,6 +362,7 @@ Alte Images von Docker können viel mehr belegen: `docker image prune` löscht d
 | Der Harvester startet ab und zu mitten in der Arbeit neu | Vielleicht braucht er mehr Arbeitsspeicher, als er darf: Trage bei `HARVESTER_MEMORY` den Wert `2g` ein, wenn der Server so viel hat |
 | Eine Warnung zum Zertifikat | Warte eine Minute. Zeigt der A-Eintrag deiner Domain auf den VPS? |
 | Unter `http://<deine Domain>:8090` kommt nach dem Anmelden wieder die Anmeldeseite | Du warst dort schon einmal über HTTPS angemeldet, und der Browser behält das sichere Cookie. Nimm `https://<deine Domain>` |
-| Der Harvester startet immer wieder neu, und im Log steht `database_start_failed` | Meist ist das eine ältere Version mit den Daten einer neueren: [Zurück zur Version von vorher](#zurück-zur-version-von-vorher) |
+| Der Harvester startet immer wieder neu, und im Log steht `database_from_newer_version` | Eine ältere Version hat die Daten einer neueren. Geändert wurde nichts: Trage wieder die neuere ein, oder geh ganz [zurück zur Version von vorher](#zurück-zur-version-von-vorher) |
+| Der Harvester startet immer wieder neu, und im Log steht `database_start_failed` | Die Datenbank lässt sich nicht öffnen. [Spiele eine Sicherung zurück](#eine-sicherung-zurückspielen). Bei einer Version, die du gerade zurückgeholt hast, ist es wie in der Zeile darüber |
 | „Die Zeit zum Einrichten ist abgelaufen“ | Starte das Projekt neu und lege das Konto innerhalb von 60 Minuten an |
 | Die Seite öffnet sich gar nicht | Die Webkonsole zeigt die Meldungen: `cd /docker/text-extraction-harvester && docker compose logs --tail 50` |

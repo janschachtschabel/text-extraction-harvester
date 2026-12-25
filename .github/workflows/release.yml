@@ -5,7 +5,8 @@ name: release
 # a tag that already exists (Actions, "release", "Run workflow"). A second run only updates the
 # text. A 0.x version is a prototype and is marked as a pre-release.
 # The page appears only for a tag that fits its commit (scripts/check_release.py) and once anybody
-# can pull its image, which the workflow `image` publishes when every check is green.
+# can pull the image of this commit, which the workflow `image` publishes when every check is green,
+# and that image has passed the check once more, as it was pulled.
 on:
   push:
     tags: ["v*.*.*"]
@@ -41,16 +42,27 @@ jobs:
 
       - name: Wait for the image
         run: |
+          set -euo pipefail
           image="ghcr.io/$GITHUB_REPOSITORY:${TAG#v}"
+          commit="$(git rev-parse "refs/tags/$TAG^{commit}")"
+          label='{{index .Config.Labels "org.opencontainers.image.revision"}}'
           end=$((SECONDS + 40 * 60))
-          until docker pull --quiet "$image"; do
+          # A tag that was set again on another commit still has its old image at first.
+          until docker pull --quiet "$image" \
+            && [[ "$(docker image inspect --format "$label" "$image")" == "$commit" ]]; do
             if ((SECONDS >= end)); then
-              echo "::error::$image cannot be pulled after 40 minutes, so there is no release page." \
+              echo "::error::$image of $commit cannot be pulled after 40 minutes: no release page." \
                 "Look at the run of the workflow image for $TAG, then start this one again."
               exit 1
             fi
             sleep 30
           done
+
+      # The image is built a second time to be published. The script comes from the tag, too.
+      - name: Check the published image
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/tag" "refs/tags/$TAG"
+          "$RUNNER_TEMP/tag/tests/image/check_image.sh" "ghcr.io/$GITHUB_REPOSITORY:${TAG#v}"
 
       - name: Create or update the release page
         env:

@@ -155,7 +155,7 @@ def test_the_workflow_creates_or_updates_the_page() -> None:
 
 def test_the_page_comes_after_the_check_of_the_tag_and_with_an_image_to_pull() -> None:
     (job,) = _workflow()["jobs"].values()
-    checkout, check, wait, page = job["steps"]
+    checkout, check, wait, image, page = job["steps"]
     # The notes of main, and the tag with its way to main.
     assert checkout["with"]["ref"] == "main"
     assert checkout["with"]["fetch-depth"] == 0
@@ -163,6 +163,7 @@ def test_the_page_comes_after_the_check_of_the_tag_and_with_an_image_to_pull() -
     assert 'until docker pull --quiet "$image"' in wait["run"]
     assert "40 * 60" in wait["run"]
     assert "::error::" in wait["run"]
+    assert "tests/image/check_image.sh" in image["run"]
     assert "login" not in str(job)  # like anybody
     assert "gh release create" in page["run"]
     assert job["timeout-minutes"] > 40
