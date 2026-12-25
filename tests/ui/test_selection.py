@@ -417,6 +417,7 @@ def test_a_flat_website_with_many_kinds_is_fast(
         ),
         "find": lambda: ben.get(base, params={"find": "Posts"}),
     }
+    assert ben.get(base).status_code == 200  # not measured, as in the test above
     seconds = {}
     for name, call in calls.items():
         begun = time.process_time()
