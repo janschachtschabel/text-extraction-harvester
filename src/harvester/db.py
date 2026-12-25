@@ -190,8 +190,10 @@ def in_address(
     """`contains` for an address: the pages show "über" where it says ``%C3%BCber``."""
     if text.isascii():
         return contains(column, text)
-    encoded = re.sub(r"[^\x00-\x7f]+", lambda found: quote(found[0]), text)
-    return or_(contains(column, text), contains(column, encoded))
+    # The case of an encoded letter is out of the database's sight, so the usual ones are tried.
+    spellings = {text, text.lower(), text.upper(), text[:1].upper() + text[1:].lower()}
+    encoded = {re.sub(r"[^\x00-\x7f]+", lambda found: quote(found[0]), one) for one in spellings}
+    return or_(contains(column, text), *(contains(column, one) for one in sorted(encoded)))
 
 
 def _migrations() -> Config:

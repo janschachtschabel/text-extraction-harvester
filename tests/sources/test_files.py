@@ -577,6 +577,19 @@ def test_the_rows_without_an_address_are_named_as_in_the_file(
     assert found_pages(table, len(table.columns) - 1, None, [])[1] == numbers
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"Links\n{A}\n\t{B}\n\t{A}2\n{B}2\n",  # as a program for outlines writes it
+        f'"Notiz\n{A}\n{B}\t\n{A}2\n{B}2\n',
+        f'"Notiz\toffen\n{A}\n{B}\n{A}2\n{B}2\n',
+    ],
+)
+def test_a_list_with_a_tab_is_still_a_list(text: str) -> None:
+    table = read_table("a.txt", text.encode())
+    assert {page.url for page in found_pages(table, 0, None, [])[0]} == {A, B, f"{A}2", f"{B}2"}
+
+
 def linked(rows: Sequence[list[Any]], links: dict[str, str]) -> bytes:
     book = Workbook()
     for row in rows:
@@ -603,6 +616,22 @@ def test_a_cell_that_leads_to_the_address() -> None:
     # What the cell says counts, if it is an address.
     assert [(page.url, page.title) for page in pages] == [(A, "Eins"), (B, "Zwei")]
     assert without == [4, 5]
+
+
+def test_a_header_that_leads_somewhere_is_still_one() -> None:
+    """Such as one of a website, to sort its table."""
+    rows = [["Titel", "URL"], ["Eins", A], ["Zwei", B]]
+    table = read_table("a.xlsx", linked(rows, {"B1": "https://x.example/?sort=url", "B2": A}))
+    assert (table.columns, table.url_column, table.title_column) == (["Titel", "URL"], 1, 0)
+    assert [page.url for page in found_pages(table, 1, 0, [])[0]] == [A, B]
+
+
+def test_only_links_to_pages_make_a_column_of_addresses() -> None:
+    rows = [["Mail", "Seite"], ["Anna", "Klick"], ["Ben", "Klick"]]
+    links = {"A2": "mailto:a@example.org", "A3": "mailto:b@example.org", "B2": A, "B3": B}
+    assert read_table("a.xlsx", linked(rows, links)).url_column == 1
+    beside = read_table("a.xlsx", linked([["Titel"], ["Eins"], ["Zwei"]], {"D2": A}))
+    assert (beside.columns, beside.url_column) == (["Titel", "B", "C", "D"], 3)
 
 
 def test_linked_cells_alone() -> None:

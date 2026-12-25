@@ -72,8 +72,10 @@ keys. You can exchange it at any time: make a new one there, and enter it here w
 
 You should see a card like this one now. "In work" counts the pages that it is reading at the moment.
 
-`localhost` does not work as the address, even if both programs run on the same server. For the
-Harvester this word means itself.
+If the Harvester runs in Docker, `localhost` does not work as the address, even if both programs run on the
+same computer: for the Harvester this word means itself. On a server take its IP address. On your own computer
+with Docker Desktop take `http://host.docker.internal:8080`. If you run the Harvester
+[without Docker](install.md#run-it-on-your-own-computer-without-docker), `http://localhost:8080` is right.
 
 ## What the card says
 
@@ -188,7 +190,7 @@ queue says what is missing.
 
 When the agreement ends, an admin takes the tick away. From this moment the Harvester keeps to the rules of
 the website again, also with what has begun before: readings and searches for pages that are still going on,
-preview images, and "Try again" on an old reading. Pages that a worker is reading just then are cancelled and
+preview images, and "Try again" on an old run. Pages that a worker is reading just then are cancelled and
 asked for again by the rules. What was read before stays. It works the other way round, too: once the tick is
 set, "Try again" uses full extraction for pages that were refused before.
 

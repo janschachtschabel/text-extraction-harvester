@@ -21,7 +21,7 @@ Die Zeiten sind grob. Insgesamt brauchst du etwa eine Stunde, und vieles davon i
 1. Öffne im Browser `https://<deine Domain>`.
 2. Gib einen Namen und zweimal ein Passwort mit mindestens 10 Zeichen ein. Drücke „Konto anlegen“.
 
-**Das solltest du sehen:** „Hallo“ mit deinem Namen und darunter „Verbinde deinen ersten Worker“.
+**Das solltest du sehen:** die Seite „Start“ mit deinem Namen oben und darauf „Verbinde deinen ersten Worker“.
 
 **Etwas anderes?** [Den Hauptadmin anlegen](install.md#3-den-hauptadmin-anlegen)
 

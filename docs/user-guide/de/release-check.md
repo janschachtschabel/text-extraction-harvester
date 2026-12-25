@@ -95,11 +95,11 @@ das Wort „Fertig“. Erst dann mach mit Schritt 5 weiter. Auf die Vorschaubild
 1. Öffne bei der ersten Quelle den Reiter „Ergebnisse“ und drücke auf den Titel einer Seite. Sieh dir so vier
    Seiten an, bei den anderen beiden Quellen je drei.
 2. Vergleiche Fach, Bildungsstufe und Lizenz mit der Seite selbst: Der Link unter der Überschrift öffnet sie. Steht
-   „KI“ unter der Lizenz, bringt dich „Im Text zeigen“ zu dem Satz, aus dem sie kommt.
+   „KI“ bei der Lizenz, bringt dich „Im Text zeigen“ zu dem Satz, aus dem sie kommt.
 3. Zähle je Website drei Zahlen: wie oft das Fach falsch ist, wie oft die Stufe und wie oft die Lizenz. Ein leeres
    Feld ist nicht falsch. Mit „Zurück zu …“ kommst du wieder zur Liste.
 
-**Das solltest du sehen:** unter jeder Lizenz einen Beleg oder „von der Seite“.
+**Das solltest du sehen:** bei jeder Lizenz einen Beleg oder „von der Seite“.
 
 **Etwas anderes?** Notiere es. Korrigiere noch nichts, sonst zählt der Bericht deine Werte mit.
 

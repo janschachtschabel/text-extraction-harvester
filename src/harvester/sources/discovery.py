@@ -296,7 +296,9 @@ class DiscoveryService:
         orders = {order.id: order for order in work.orders}
         for one, task in self._tasks.items():
             # Its end rings. Then its job is deleted, or a new task begins by the website's rules.
-            if one not in orders or (one in self._agreed and not orders[one].contract):
+            is_stale = one not in orders or (one in self._agreed and not orders[one].contract)
+            # Only once: it may be waiting for the id of the job that it has just ordered.
+            if is_stale and not task.cancelling():
                 task.cancel()
         self._workers = {
             one: worker_id

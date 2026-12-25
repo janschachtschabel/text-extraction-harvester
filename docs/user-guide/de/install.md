@@ -51,7 +51,7 @@ Das Zertifikat für HTTPS kommt von selbst. Das kann eine Minute dauern.
 
 ![Die erste Seite: unter Willkommen! stehen Felder für den Namen und zweimal das Passwort und der Knopf Konto anlegen](../images/de/first-account.webp)
 
-Jetzt solltest du „Hallo“ und deinen Namen sehen.
+Jetzt solltest du die Seite „Start“ sehen und oben deinen Namen.
 
 Diese Seite ist nach jedem Start 60 Minuten lang offen. Ist die Zeit abgelaufen, starte das Projekt
 im Docker Manager neu.
@@ -156,7 +156,7 @@ Du kannst alles lassen, wie es ist. Um eine Einstellung zu ändern, trage sie al
 | `SETUP_WINDOW_MINUTES` | `60` | Wie viele Minuten nach einem Start sich der Hauptadmin anlegen lässt (1 bis 1440) |
 | `SESSION_DAYS` | `14` | Wie viele Tage eine Anmeldung gilt (1 bis 90) |
 | `EXPORT_DAYS` | `30` | Wie viele Tage eine Datei zum Herunterladen auf dem Server bleibt (1 bis 365) |
-| `KEEP_TASKS_DAYS` | `90` | Wie viele Tage die Liste der Seiten eines fertigen Laufs bleibt, ebenso die erledigten Vorschläge der KI (0 bis 3650, 0 für immer). Zahlen, Kosten und deine Ergebnisse bleiben in jedem Fall. Unter 30 reicht die Statistik pro Tag und pro Worker nur so weit zurück |
+| `KEEP_TASKS_DAYS` | `90` | Wie viele Tage die Liste der Seiten eines fertigen Vorgangs bleibt, ebenso die erledigten Vorschläge der KI (0 bis 3650, 0 für immer). Zahlen, Kosten und deine Ergebnisse bleiben in jedem Fall. Unter 30 reicht die Statistik pro Tag und pro Worker nur so weit zurück |
 | `KEEP_CHANGES_DAYS` | `365` | Wie viele Tage der Verlauf der Ergebnisse bleibt: was eine Aktualisierung geändert hat (0 bis 3650, 0 für immer) |
 | `HARVESTER_MEMORY` | `1g` | Wie viel Arbeitsspeicher der Harvester nehmen darf, etwa `2g`. Braucht er mehr, startet nur er neu, und die anderen Programme auf dem Server laufen weiter |
 | `TIME_ZONE` | `Europe/Berlin` | Die Zeitzone der Uhrzeiten, zu denen Quellen aktualisiert werden, und der Tage bei „Geändert seit einem bestimmten Tag“, etwa `Europe/Vienna` |

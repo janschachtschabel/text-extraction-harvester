@@ -149,7 +149,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The start page marks what has gone wrong with "Problem", and the workers with a problem come first.
 - The lists of values can be searched by name and come in pages. In a set, a group whose fields are all off
   is folded.
-- The head of a source says how many pages are gone, and why "Start reading" cannot be pressed yet. Names with
+- The head of a source says how many pages are gone, and why "Continue" cannot be pressed yet. Names with
   numbers are sorted as people count: "Source 2" before "Source 10".
 - Addresses are shown with their real letters, such as "Übung" instead of "%C3%9Cbung", and can be searched
   either way. Links and files keep the address as it is.

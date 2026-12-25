@@ -152,7 +152,8 @@ def _table(
         row += [""] * (width - len(row))
     if columns is None:
         columns = []
-        if _has_header(kept, found):
+        has_text = any(clean_url(cell) for row in kept[1 : _SAMPLE + 1] for cell in row)
+        if _has_header(kept, None if has_text else found):
             columns = kept.pop(0)
             numbers.pop(0)
             found = {index - 1: row for index, row in found.items() if index}
@@ -174,7 +175,8 @@ def _has_header(
 ) -> bool:
     """A header names the columns, so none of its cells is an address. One like ``dc.title``
     looks like a host name; it counts as one only above another, or with ``www.`` or a path. And
-    a cell that leads somewhere, as the one below it does, is no name."""
+    a cell that leads somewhere, as the one below it does, is no name: ``links`` are given only
+    where no text is an address, for a header may lead somewhere, too, such as to sort."""
     if not rows:
         return False
     links = links or {}
@@ -217,8 +219,13 @@ def _url_column(
         candidate = (points, hint in _URL_NAMES, -index)
         best = candidate if best is None else max(best, candidate)
     if best is None and links:  # no text is an address, but some cells lead to one
-        led = Counter(column for row in links.values() for column in row)
-        return min(led, key=lambda column: (-led[column], column))
+        led = Counter(
+            column
+            for row in links.values()
+            for column, target in row.items()
+            if column < len(hints) and clean_url(target)
+        )
+        return min(led, key=lambda column: (-led[column], column), default=None)
     return None if best is None else -best[2]
 
 
@@ -307,11 +314,24 @@ def _tsv(content: bytes) -> Table:
 
 def _txt(content: bytes) -> Table:
     text = _text(content)
-    if "\t" in text:  # which is in no address: the "Unicode Text" of Excel is a table
-        return _tsv(content)
     # `splitlines` knows more ends of a line than files have.
     lines = (one for line in _lines(text) for one in line.splitlines())
-    return _table(((number, [line]) for number, line in enumerate(lines, 1)), ["url"])
+    rows = ((number, [line]) for number, line in enumerate(lines, 1))
+    # The "Unicode Text" of Excel is a table. But a list may be indented, or have a stray tab.
+    if not any("\t" in line.strip() for line in _lines(text)):
+        return _table(rows, ["url"])
+    try:
+        table = _tsv(content)
+    except FileError:
+        return _table(rows, ["url"])
+    whole = sum(clean_url(line) is not None for line in _lines(text))
+    return _table(rows, ["url"]) if whole and whole >= _addresses(table) else table
+
+
+def _addresses(table: Table) -> int:
+    if table.url_column is None:
+        return 0
+    return sum(table.address(at, table.url_column) is not None for at in range(len(table.rows)))
 
 
 def _json_text(content: bytes) -> str:

@@ -50,7 +50,7 @@ The certificate for HTTPS arrives by itself. That can take a minute.
 
 ![The first page: under Welcome! there are fields for the name and twice the password, and the button Create account](../images/en/first-account.webp)
 
-You should see "Hello" with your name now.
+You should see the page "Start" now, with your name at the top.
 
 This page is open for 60 minutes after each start. If the time is over, restart the project in the
 Docker Manager.

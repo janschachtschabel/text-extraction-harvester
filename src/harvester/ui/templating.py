@@ -217,6 +217,8 @@ def _is_plain(char: str, before: str) -> bool:
     No to blanks, controls and whatever is invisible, to what looks like another sign or like a
     letter with an accent that is one sign usually, and to writing from right to left, which would
     change the order of the parts around it."""
+    if char == "\ufe0f":  # it only gives the sign before it its colours
+        return unicodedata.category(before or " ") == "So"
     kind = unicodedata.category(char)
     if kind == "So":
         return 0x2600 <= ord(char) <= 0x27BF or 0x1F300 <= ord(char) <= 0x1FAFF

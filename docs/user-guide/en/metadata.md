@@ -116,7 +116,7 @@ pages are not read again for that.
 ## Lists of your own
 
 Fields such as the subject take only values from a list. Under "Metadata" and "Lists" you see all of
-them. You can copy and change the lists of the templates, or make one of your own, also from a file. Enter other
+them. Look for one by its name; the lists come in pages. You can copy and change the lists of the templates, or make one of your own, also from a file. Enter other
 ways to write an entry, such as "Maths" for "Mathematics". Then the Harvester knows these, too.
 
 ## Metadata in the files

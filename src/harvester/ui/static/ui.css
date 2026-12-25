@@ -974,7 +974,8 @@ button.link {
 /* A shadow at the edge as long as there is more: some systems show no scroll bar. The two covers
    move with the rows, the shadows do not. */
 .list-rows,
-.tree-rows {
+.tree-rows,
+.record-text {
   background:
     linear-gradient(var(--paper) 40%, transparent) center top / 100% 36px local,
     linear-gradient(transparent, var(--paper) 60%) center bottom / 100% 36px local,

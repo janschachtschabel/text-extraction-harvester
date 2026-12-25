@@ -20,7 +20,7 @@ BASE = "https://school.example/"
     "readable",
     [
         *("über-uns", "straße/größe", "школа", "学校/ノート", "ελλάδα", "हिन्दी", "Việt-Nam"),
-        *("fest-🎉", "herz-❤", "?q=müll&seite=2", "a#übersicht"),
+        *("fest-🎉", "herz-❤", "wolke-☁️", "?q=müll&seite=2", "a#übersicht"),
     ],
 )
 def test_words_are_shown_as_words(readable: str) -> None:
@@ -76,8 +76,9 @@ def test_what_is_shown_is_also_found(
     add_records(database, clock, source_id, [url, f"{SITE}other"])
     compute(app)
     queue_of(app).create_run("Run", [url, f"{SITE}other"], OPTIONS)
-    for path in (f"/sources/{source_id}", f"/sources/{source_id}/results", "/queue"):
-        page = ben.get(path, params={"text": "über"}).text
+    paths = (f"/sources/{source_id}", f"/sources/{source_id}/results", "/queue")
+    for path, text in [(path, text) for path in paths for text in ("über", "Über", "ÜBER-UNS")]:
+        page = ben.get(path, params={"text": text}).text
         assert "1 page" in page, path
         assert unquote(url).partition(SITE)[2] in page.replace("</span><span>", ""), path
         assert f'href="{url}"' in page or path.endswith("results"), path

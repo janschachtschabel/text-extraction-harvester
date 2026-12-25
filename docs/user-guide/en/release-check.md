@@ -98,7 +98,7 @@ fields". Go on with step 5 only then. You need not wait for the preview images.
 3. Count three numbers for each website: how often the subject is wrong, how often the level, and how often the
    licence. An empty field is not wrong. "Back to …" takes you to the list again.
 
-**You should see:** some evidence below every licence, or "from the page".
+**You should see:** some evidence at every licence, or "from the page".
 
 **Something else?** Write it down. Do not correct anything yet, or the report counts your values too.
 

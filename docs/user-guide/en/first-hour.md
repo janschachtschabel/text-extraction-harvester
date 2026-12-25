@@ -20,7 +20,7 @@ The times are rough. The whole way takes about an hour, and much of that is wait
 1. Open `https://<your domain>` in the browser.
 2. Enter a name and a password of at least 10 characters twice, and press "Create account".
 
-**You should see:** "Hello" with your name, and below it "Connect your first worker".
+**You should see:** the page "Start" with your name at the top, and on it "Connect your first worker".
 
 **Something else?** [Create the main admin](install.md#3-create-the-main-admin)
 

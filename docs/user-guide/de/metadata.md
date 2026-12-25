@@ -115,8 +115,8 @@ wenn du so weit bist. Die Seiten werden dafür nicht noch einmal gelesen.
 
 ## Eigene Listen
 
-Felder wie das Fach nehmen nur Werte aus einer Liste an. Unter „Metadaten“ und „Listen“ siehst du sie
-alle. Die Listen der Vorlagen kannst du kopieren und ändern, oder du legst eine eigene an, auch aus einer
+Felder wie das Fach nehmen nur Werte aus einer Liste an. Unter „Metadaten“ und „Auswahllisten“ siehst du
+sie alle. Such eine über ihren Namen; die Übersicht hat mehrere Seiten. Die Listen der Vorlagen kannst du kopieren und ändern, oder du legst eine eigene an, auch aus einer
 Datei. Trage bei einem Eintrag andere Schreibweisen ein, etwa „Mathe“ bei „Mathematik“. Dann erkennt
 der Harvester auch diese.
 

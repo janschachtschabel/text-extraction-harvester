@@ -99,12 +99,12 @@ sollte mindestens 8 GB Arbeitsspeicher haben.
 
 1. **Worker verbinden.** Öffne „Worker“, drücke „Worker verbinden“ und gib Adresse und Schlüssel ein.
 2. **Wenn du willst, eine KI verbinden.** Öffne „KI“ und gib Adresse, Modell und deinen Schlüssel ein. Das brauchst du nur für
-   den Chat und zum Füllen leerer Felder.
+   den Chat, für Vorschläge zur Auswahl der Seiten und zum Füllen leerer Felder.
 3. **Quelle anlegen.** Drücke „Neue Quelle“ und gib die Adresse einer Website ein oder lade eine Liste hoch. Oder schreib im
    Chat, was du willst.
 4. **Seiten auswählen,** und zwar im Baum. Drücke dann „Weiter“.
 5. **Metadaten auswählen,** dazu das Format der Texte, und ob die KI ergänzen darf, was fehlt. Du siehst vorher, was das
-   höchstens kostet.
+   ungefähr kostet, und setzt eine Grenze.
 6. **Lesen starten.** Die Warteschlange zeigt den Fortschritt. Den Browser kannst du solange schließen.
 7. **Prüfen und herunterladen.** Korrigiere Werte, wo es nötig ist, und erstelle eine Tabelle, JSON oder ein ZIP.
 8. **Aktuell halten.** Stell bei der Quelle einen Zeitplan ein oder drücke „Aktualisieren“.

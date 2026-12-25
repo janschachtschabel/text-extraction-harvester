@@ -99,12 +99,12 @@ have at least 8 GB of memory.
 
 1. **Connect a worker.** Open "Workers", press "Connect a worker" and enter its address and key.
 2. **Connect an AI, if you like.** Open "AI" and enter the address, the model and your key. This is needed only for the
-   chat and for filling empty fields.
+   chat, for suggestions which pages to read, and for filling empty fields.
 3. **Create a source.** Press "New source" and enter the address of a website, or upload a list. Or write in the chat what
    you want.
 4. **Choose the pages** in the tree and press "Continue".
-5. **Choose the metadata,** the format of the texts and whether the AI may fill in what is missing. You see beforehand what
-   it will cost at most.
+5. **Choose the metadata,** the format of the texts and whether the AI may fill in what is missing. You see beforehand
+   roughly what it will cost, and you set a limit.
 6. **Start reading.** The queue shows the progress. You can close the browser meanwhile.
 7. **Check and download.** Correct values where needed and create a table, JSON or ZIP.
 8. **Keep it up to date.** Set a schedule at the source, or press "Update".

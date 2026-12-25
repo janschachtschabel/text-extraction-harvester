@@ -26,6 +26,7 @@ from harvester.sources.service import (
     SourceDraft,
     SourceService,
 )
+from harvester.workers.client import WorkerClient
 from queue_tools import OPTIONS, Harness, SimulatedTime, urls
 from sourcing import add_users
 from speed import WHOLE
@@ -882,5 +883,45 @@ def test_an_agreement_that_ends_during_the_search(tools: Tools, is_off: bool) ->
             assert [body["compliance"] for body in fake.structures] == ["ignore", "enforce"]
             assert {body["compliance"] for body in fake.extracts} == {"enforce"}
             assert set(tools.pages(source_id)) >= FOUND
+
+    run(test)
+
+
+def test_an_agreement_that_ends_while_a_job_is_ordered(
+    tools: Tools, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Its id is waited for, also when other discoveries begin meanwhile, and it is deleted."""
+    draft = SourceDraft("website", start_url=HOME)
+    agreed = replace(draft, contract=True, contract_note="Mail")
+    order = WorkerClient.site_structure
+
+    async def test() -> None:
+        arrives, ordered = asyncio.Event(), list[str]()
+
+        async def slow(self: WorkerClient, *args: Any, **kwargs: Any) -> str:
+            job_id: str = await order(self, *args, **kwargs)
+            ordered.append(job_id)
+            if len(ordered) == 1:
+                await arrives.wait()
+            return job_id
+
+        monkeypatch.setattr(WorkerClient, "site_structure", slow)
+        with one_site(tools) as fake:
+            tools.register(fake)
+            fake.hold()
+            source_id = tools.sources.create(agreed, 1)
+            async with tools.running():
+                tools.discoveries.begin(source_id, 1)
+                await tools.until(lambda: ordered)
+                await asyncio.to_thread(tools.sources.update, source_id, draft, 1)
+                for _ in range(2):
+                    await asyncio.sleep(0.05)
+                    tools.discoveries.wake()
+                await asyncio.sleep(0.05)
+                arrives.set()
+                await tools.until(lambda: len(ordered) == 2)
+                await tools.until(lambda: ordered[0] not in fake.job_ids)
+                fake.release()
+                await tools.until(lambda: tools.over(source_id))
 
     run(test)
