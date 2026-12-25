@@ -889,6 +889,16 @@ class SourceService:
                 found += count
         return found
 
+    def page_to_try(self, source_id: int) -> str | None:
+        """The first selected page that was read as HTML, in which a selector can find something;
+        else the first one."""
+        query = select(Page.url).where(*_selected(source_id)).order_by(Page.id).limit(1)
+        kind = Record.content_type
+        html = kind.like("text/html%") | kind.like("application/xhtml%")
+        with self._database.read() as session:
+            read = query.join(Record, Record.page_id == Page.id).where(html)
+            return session.scalar(read) or session.scalar(query)
+
     def get(self, source_id: int) -> SourceView:
         with self._database.read() as session:
             return _view(_source(session, source_id))
