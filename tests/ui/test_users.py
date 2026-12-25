@@ -8,7 +8,7 @@ from starlette.testclient import TestClient
 
 from conftest import Clock
 from harvester.accounts.service import AccountService
-from ui.conftest import PASSWORD, browse, error_at, text_of
+from ui.conftest import PASSWORD, browse, error_at, sheet_of, text_of
 
 START = re.compile(r"\b(?:[a-z0-9]{4}-){3}[a-z0-9]{4}\b")
 
@@ -205,3 +205,24 @@ def test_only_admins_remove_and_nobody_the_own_account(
     assert ben.post("/users/3/remove", data={"sure": "yes"}).status_code == 403
     assert anna.post("/users/1/remove", data={"sure": "yes"}).status_code == 409
     assert len(accounts.list_users()) == 3
+
+
+def test_many_users(anna: TestClient, accounts: AccountService) -> None:
+    page = anna.get("/users").text
+    assert '<details id="new-user" open>' in page  # there is nothing else to do yet
+    for number in range(40):
+        accounts.create_user(f"user{number:02}", "user")
+    page = anna.get("/users").text
+    assert page.index('id="new-user"') < page.index('id="list"')
+    assert '<details id="new-user">' in page
+    assert page.count('class="user-actions"') == 25
+    assert sheet_of(page) == (1, 2)
+    assert anna.get("/users?page=2").text.count('class="user-actions"') == 16
+
+    page = anna.get("/users?text=USER3").text
+    assert page.count('class="user-actions"') == 10
+    assert "user07" not in page
+    assert "Nobody has this name" in text_of(anna.get("/users?text=%3Cb%3E").text)
+    # A mistake in the form is not folded away.
+    page = anna.post("/users", data={"name": "ANNA", "role": "user"}).text
+    assert '<details id="new-user" open>' in page

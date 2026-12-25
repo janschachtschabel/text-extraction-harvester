@@ -18,6 +18,7 @@ from harvester.ui.i18n import (
     translate,
     translate_count,
 )
+from harvester.ui.templating import wait_text
 from ui.conftest import MakeApp, browse, set_cookie
 
 UI = Path(__file__).parents[2] / "src" / "harvester" / "ui"
@@ -164,3 +165,10 @@ def test_numbers() -> None:
     assert format_number("de", 12345.67, 1) == "12.345,7"
     assert format_number("en", 12345.67, 1) == "12,345.7"
     assert translate_count("de", "queue.found", 20000) == "20.000 Seiten"
+
+
+def test_whom_to_tell_what_an_admin_can_do() -> None:
+    whom = CATALOGUES["en"]["queue.tell_admin"]
+    assert wait_text("en", False, "no_worker").endswith(whom)
+    assert whom not in wait_text("en", True, "no_worker")
+    assert whom not in wait_text("en", False, "soon")  # nobody has to do anything

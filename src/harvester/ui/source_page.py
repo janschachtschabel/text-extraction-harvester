@@ -176,6 +176,7 @@ def head_values(request: Request, source_id: int, tab: Tab) -> dict[str, Any]:
         "run": runs[0] if runs else None,
         "fresh": max(card.unread - card.failed, 0),  # to be read for the first time
         "undecided": undecided_of(card),
+        "has_file": request.app.state.exports.last_ready(source_id) is not None,
         "update": updates[0] if updates and updates[0].state in OPEN else None,
         "last_update": report_of(language_of(request), over) if over else None,
         "tab": tab,

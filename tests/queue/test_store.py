@@ -199,6 +199,55 @@ def test_retry(store: QueueStore, database: Database, clock: Clock) -> None:
     assert store.tasks(TaskFilter()).items[0].run_state == "cancelled"
 
 
+def test_a_page_that_is_gone_is_not_asked_for_again(
+    store: QueueStore, database: Database, clock: Clock
+) -> None:
+    run_id = store.create_run("Run", urls(4), OPTIONS)
+    ids = [task.id for task in tasks_of(database)]
+    for task_id, code in zip(ids, ("page_gone", "invalid_url", "timeout", None), strict=True):
+        change(database, task_id, state="failed", error_code=code, finished_at=clock())
+    assert view(store, run_id).retryable == 2
+    assert store.retry_failed(run_id) == 2
+    assert view(store, run_id).errors == {"invalid_url": 1, "page_gone": 1}
+    assert store.retry_failed(run_id) == 0
+    # The website may have it again, and somebody who asks for this page knows that.
+    assert store.retry_failed(run_id, task_id=ids[0]) == 1
+
+
+def test_how_long_a_run_still_takes(
+    store: QueueStore, database: Database, workers: WorkerService, clock: Clock
+) -> None:
+    ready_worker(workers)
+    run_id = store.create_run("Run", urls(100), OPTIONS)
+    ids = [task.id for task in tasks_of(database)]
+    assert view(store, run_id).minutes_left is None  # nothing is known yet
+
+    begun = clock()
+    clock.advance(minutes=2)
+    for task_id in ids[:4]:
+        change(database, task_id, state="done", sent_at=begun, finished_at=clock())
+    change(database, ids[5], state="sent", sent_at=clock())
+    assert view(store, run_id).minutes_left is None  # four pages say too little
+    change(database, ids[4], state="failed", sent_at=begun, finished_at=clock())
+    assert view(store, run_id).minutes_left == 38  # 95 pages, 5 in two minutes
+
+    store.pause(run_id)
+    assert view(store, run_id).minutes_left is None
+    store.resume(run_id)
+    clock.advance(minutes=11)  # what was so long ago says nothing about now
+    assert view(store, run_id).minutes_left is None
+
+
+def test_the_sources_that_have_pages(store: QueueStore, database: Database, clock: Clock) -> None:
+    add_users(database)
+    sources = SourceService(database, clock, queue=store)
+    first, _second = (sources.create(SourceDraft("list", name=name), 1) for name in "AB")
+    store.create_run("-", urls(1), OPTIONS)
+    assert store.source_ids() == set()
+    store.create_run("A", urls(1), OPTIONS, source_id=first)
+    assert store.source_ids() == {first}
+
+
 def test_the_tasks_of_a_source(store: QueueStore, database: Database, clock: Clock) -> None:
     add_users(database)
     sources = SourceService(database, clock, queue=store)

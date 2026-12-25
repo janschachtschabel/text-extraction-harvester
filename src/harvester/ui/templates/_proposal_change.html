@@ -8,6 +8,7 @@
   {% if change.address %}<p class="muted">{{ address(change.address).text }}</p>{% endif %}
   {% if card.text %}<p class="notice notice-warn">{{ card.text }}</p>{% endif %}
   {% for one in change.warnings %}<p class="notice notice-warn">{{ one }}</p>{% endfor %}
+  {% if change.same %}<p class="notice notice-warn">{{ t("source_new.same") }} {% for one in change.same %}<a id="proposal-{{ proposal.id }}-same-{{ one.id }}" href="/sources/{{ one.id }}">{{ one.name }}</a>{{ ", " if not loop.last }}{% endfor %}</p>{% endif %}
   {% if change.wish %}<p class="proposal-wish">{{ t("proposal_card.wish", wish=change.wish) }}</p>{% endif %}
   {% if change.facts %}
   <dl class="proposal-facts">

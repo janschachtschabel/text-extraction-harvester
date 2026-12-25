@@ -3,9 +3,11 @@
 Every template gets ``t`` and ``tn`` (texts), ``when`` (a moment), ``num``, ``size`` (of a file),
 ``at`` (a moment as a day and a time of the clock: "today 6:00"),
 ``usd`` (an amount of money), ``about`` (an estimated one),
-``error`` (what a page failed with), ``warning`` (of a worker), ``address`` (a foreign address as it
+``error`` (what a page failed with), ``warning`` (of a worker),
+``wait`` (why something waits), ``address`` (a foreign address as it
 can be shown), ``is_picture`` (whether a text is the address of a screenshot here), ``lang``,
 ``user`` (None before the login), ``version`` (of this service),
+``guide`` (the address of a page of the user guide),
 ``navigation`` (a function, since only whole pages need it),
 ``here`` (the page to come back to) and ``problem`` (what is wrong with the form that was sent, or
 None). A page may set ``return_to`` when ``here`` is not enough, since it lacks the query.
@@ -58,6 +60,9 @@ NAVIGATION: Final = (
     NavigationItem("users", "/users", admin_only=True),
 )
 
+_GUIDE: Final = (
+    "https://github.com/janschachtschabel/text-extraction-harvester/blob/main/docs/user-guide"
+)
 _LONGEST_SHOWN: Final = 90  # letters of an address
 
 # StrictUndefined: a misspelt name in a template is an error, not an empty text.
@@ -222,6 +227,11 @@ def size_text(language: Language, size: int) -> str:
     return f"{size} B"
 
 
+def guide_address(language: Language, page: str = "index") -> str:
+    """Where the user guide says more: the file ``docs/user-guide/<language>/<page>.md``."""
+    return f"{_GUIDE}/{language}/{page}.md"
+
+
 def usd_text(language: Language, amount: Decimal) -> str:
     """An amount in US dollars, to the cent."""
     if 0 < amount < Decimal("0.01"):
@@ -256,6 +266,14 @@ def about_text(language: Language, amount: Decimal) -> str:
         rounded = (amount * size).quantize(Decimal(1), ROUND_HALF_UP) / size
     text = format_number(language, float(rounded), 0 if size == 1 else 2)
     return translate(language, "money.about", amount=text)
+
+
+def wait_text(language: Language, is_admin: bool, reason: str) -> str:
+    """Why something waits, and for whoever is no admin, whom to tell."""
+    text = translate(language, f"wait.{reason}")
+    if is_admin or not reason.startswith("no_"):
+        return text
+    return f"{text} {translate(language, 'queue.tell_admin')}"
 
 
 def warning_text(language: Language, code: str) -> str:
@@ -302,7 +320,9 @@ def render(
         "usd": partial(usd_text, language),
         "limit": partial(limit_text, language),
         "about": partial(about_text, language),
+        "guide": partial(guide_address, language),
         "is_picture": is_path,
+        "wait": partial(wait_text, language, user is not None and user.role == "admin"),
         "warning": partial(warning_text, language),
         "license_place": partial(license_place, language),
         "now": now,

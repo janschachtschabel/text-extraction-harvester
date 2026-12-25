@@ -13,7 +13,15 @@
   <form method="post" action="/sources">
     <input type="hidden" name="mark" value="{{ mark }}">
     {{ field("start_url", t("source_new.address"), problem, value=form["start_url"], hint=t("source_new.address_hint"), required=false) }}
+    {% if same %}
+    <div class="notice notice-warn" id="same-website" role="alert">
+      <p>{{ t("source_new.same") }}</p>
+      <ul>{% for one in same %}<li><a href="/sources/{{ one.id }}">{{ one.name }}</a>, {{ t("queue.created") }} {{ when(one.created_at) }}</li>{% endfor %}</ul>
+    </div>
+    <button class="secondary" name="again" value="{{ form['start_url'] }}">{{ t("source_new.again") }}</button>
+    {% else %}
     <button>{{ t("source.search") }}</button>
+    {% endif %}
   </form>
 </section>
 <section class="card" aria-labelledby="list-title">

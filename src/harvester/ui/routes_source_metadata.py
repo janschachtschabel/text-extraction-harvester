@@ -45,7 +45,7 @@ from harvester.ui.forms import Form, Problem, RowId, SentForm, incomplete, whole
 from harvester.ui.i18n import translate, translate_count
 from harvester.ui.llm_words import USUAL_CAP, offer_for, read_cap, set_for_ai
 from harvester.ui.metadata_words import metadata_of, set_name
-from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other
+from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other, visitor
 from harvester.ui.source_page import (
     head_values,
     may_change,
@@ -53,7 +53,7 @@ from harvester.ui.source_page import (
     source_page,
     sources_of,
 )
-from harvester.ui.templating import cap_text, error_text, render
+from harvester.ui.templating import cap_text, error_text, render, wait_text
 from harvester.ui.update_words import ScheduleCost, schedule_cost
 from harvester.ui.value_inputs import ValueInput, checked, input_for, raw_of
 from harvester.workers.client import (
@@ -589,7 +589,9 @@ def _test(
     try:
         result = from_thread.run(read)
     except NoWorkerError as error:
-        return failed(f"wait.{error.reason}")
+        user = visitor(request)
+        is_admin = user is not None and user.role == "admin"
+        return _Tested(problem=wait_text(language, is_admin, error.reason))
     except TimeoutError:
         return failed("selector.too_slow")
     except WorkerError as error:

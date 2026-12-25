@@ -41,6 +41,7 @@ class Step:
     key: str
     text: str
     link: str = ""
+    nothing_read: bool = False  # as the website says that nothing has changed
 
 
 @dataclass(frozen=True)
@@ -56,14 +57,19 @@ def update_card(request: Request, source: SourceView, view: UpdateView) -> Updat
     if view.run_id is not None:
         run = next(iter(queue_of(request).runs(run_id=view.run_id)), None)
     link = "" if run is None or run.is_cleaned_up else f"/queue?run={run.id}#pages"
-    steps.append(Step("read", _read(language, view, run), link))
+    steps.append(
+        Step("read", _read(language, view, run), link, run is None and view.state == "done")
+    )
     if view.llm_job_id is not None or source.llm_enabled:
         steps.append(Step("describe", _described(request, language, view)))
     return UpdateCard(report_of(language, view), steps)
 
 
 def _not_yet(language: Language, view: UpdateView) -> str:
-    return translate(language, "update_step.later" if view.state in OPEN else "update_step.none")
+    if view.state in OPEN:
+        return translate(language, "update_step.later")
+    is_done = view.state == "done"
+    return translate(language, "update_step.none" if is_done else "update_step.not_reached")
 
 
 def _found(request: Request, language: Language, view: UpdateView) -> str:

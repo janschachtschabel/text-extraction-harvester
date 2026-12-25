@@ -128,8 +128,14 @@ def test_a_failed_check_can_be_saved(
 def test_what_a_check_says(anna: TestClient, fake: FakeWorker) -> None:
     fake.role = "user"
     fake.features |= {"compliance_choice": False, "compliance_default": "ignore"}
-    page = text_of(anna.post("/workers", data=entry(fake, "check")).text)
-    assert "Full extraction is not possible with this key" in page
+    checked = anna.post("/workers", data=entry(fake, "check")).text
+    page = text_of(checked)
+    assert "ull extraction" not in page  # hardly anybody needs it, so it is no news here
+    # What the news asks for is right below them, and the rest is folded away.
+    news = checked.partition('id="result"')[2].partition("</section>")[0]
+    assert '<button form="worker" name="action" value="save">' in news.partition("<details")[0]
+    assert "Version" in news.partition("<details")[2]
+    assert '<form id="worker"' in checked
     assert "robots.txt" in page
 
     fake.features["jobs"] = False
@@ -147,11 +153,26 @@ def test_what_a_check_says(anna: TestClient, fake: FakeWorker) -> None:
     assert "localhost" in page  # which means the harvester itself in a container
 
 
+def test_an_address_without_https(
+    anna: TestClient, fake: FakeWorker, workers: WorkerService
+) -> None:
+    bare = fake.url.removeprefix("http://")
+    page = anna.post("/workers", data=entry(fake, "check", base_url=f" {bare} ")).text
+    assert f'value="https://{bare}"' in page
+    assert "write http:// before it" in text_of(page)  # the fake has no encryption
+    assert fake.calls == []
+    page = anna.post("/workers", data=entry(fake, "check", base_url=f"https://{bare}")).text
+    assert "write http:// before it" not in text_of(page)
+
+    anna.post("/workers", data=entry(fake, "save", base_url="extract.example.org"))
+    assert workers.list_workers()[0].base_url == "https://extract.example.org"
+
+
 @pytest.mark.parametrize(
     ("changes", "field", "message"),
     [
         ({"name": ""}, "name", "Enter a name"),
-        ({"base_url": "localhost:8080"}, "base_url", "https://"),
+        ({"base_url": "ftp://localhost:8080"}, "base_url", "https://"),
         ({"base_url": ""}, "base_url", "https://"),
         ({"base_url": "https://u:p@a.example"}, "base_url", "password"),
         ({"base_url": "https://a.example/?x=1"}, "base_url", "question mark"),
@@ -401,7 +422,8 @@ def test_the_filled_page(app: FastAPI, anna: TestClient, database: Database, clo
     page = anna.get("/workers").text
     assert "Counts as one address for websites, together with Hetzner Zweitdienst" in card(page, 1)
     assert "together with Hetzner Falkenstein" in card(page, 2)
-    assert "Full extraction is not possible with this key" in card(page, 2)
+    assert "Not full extraction. You need that only for websites that have agreed" in card(page, 2)
+    assert "Not full" not in card(page, 1)
     assert "robots.txt" in card(page, 2)
     assert "robots.txt" not in card(page, 1)
     assert "together" not in card(page, 3)

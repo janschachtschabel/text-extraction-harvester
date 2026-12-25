@@ -186,3 +186,23 @@ def test_the_columns_of_the_own_list(
     page = ben.get(f"/sources/{source_id}/results/1").text
     assert "&lt;b&gt;Fach" in page
     assert "=1+1" in page
+
+
+def test_the_first_result_appears_by_itself(
+    app: FastAPI, ben: TestClient, database: Database, clock: Clock
+) -> None:
+    source_id = add_website(app, database)
+    sources_of(app).decide_node(source_id, "school.example/", "", True)
+    path = f"/sources/{source_id}/results"
+    sources_of(app).start_run(source_id, 2, only_unread=True)
+    page = ben.get(path).text
+    assert f'hx-get="{path}/first" hx-trigger="every 5s, refresh"' in page
+    assert ben.get(f"{path}/first").headers["location"] == path
+    assert ben.get(f"{path}/first", headers=HTMX).status_code == 204  # nothing changes yet
+
+    add_records(database, clock, source_id, URLS[:1])
+    part = ben.get(f"{path}/first", headers=HTMX)
+    assert part.status_code == 286  # htmx: take it and stop asking
+    assert "<html" not in part.text
+    assert "Title" in text_of(part.text)
+    assert f"{path}/first" not in part.text

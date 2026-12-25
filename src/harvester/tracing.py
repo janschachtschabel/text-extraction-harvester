@@ -92,7 +92,12 @@ class TraceMiddleware:
         try:
             await self.app(scope, receive, send_wrapper)
         finally:
-            _access_log.info(
+            # Pages ask again every few seconds for as long as they are open (htmx), and what goes
+            # well there would hide everything else.
+            asks = scope["method"] == "GET" or scope["path"].endswith("/view")
+            is_quiet = asks and "hx-request" in headers and status < 400
+            log = _access_log.debug if is_quiet else _access_log.info
+            log(
                 "request",
                 method=scope["method"],
                 path=_shown(scope["path"]),

@@ -96,13 +96,38 @@ def test_two_clicks_make_one_source(app: FastAPI, anna: TestClient, ben: TestCli
     # Another address, another form and another user are not the second click.
     other = ben.post("/sources", data=sent | {"start_url": "b.example"})
     assert other.headers["location"] == "/sources/2"
-    again = sent | {"mark": mark_in(ben.get("/sources/new").text)}
+    again = sent | {"mark": mark_in(ben.get("/sources/new").text), "again": "school.example"}
     assert ben.post("/sources", data=again).headers["location"] == "/sources/3"
-    assert anna.post("/sources", data=sent).headers["location"] == "/sources/4"
+    assert anna.post("/sources", data=again).headers["location"] == "/sources/4"
     # Nor is the same form once the source is gone.
     app.state.discoveries.cancel(1)
-    sources_of(app).remove(1, 1)
-    assert ben.post("/sources", data=sent).headers["location"] == "/sources/5"
+    app.state.discoveries.cancel(3)
+    sources_of(app).remove(3, 1)
+    assert ben.post("/sources", data=again).headers["location"] == "/sources/5"
+
+
+def test_a_website_that_is_there_already(app: FastAPI, ben: TestClient) -> None:
+    sources = sources_of(app)
+
+    def send(address: str, **more: str) -> Any:
+        return ben.post("/sources", data={"start_url": address} | more)
+
+    first = send("school.example").headers["location"]
+    for same in ("school.example", "http://www.school.example/", " https://School.example "):
+        page = send(same)
+        assert page.status_code == 200
+        assert "This website is here already" in text_of(page.text)
+        assert f'<a href="{first}">school.example</a>' in page.text
+    assert len(sources.list_sources()) == 1
+    # Another part of the website, or another address than the one that was asked about.
+    assert send("school.example/blog").status_code == 303
+    assert send("school.example", again="b.example").status_code == 200
+
+    asked = re.search(r'name="again" value="([^"]+)"', send("school.example").text)
+    assert asked
+    assert send("school.example", again=asked[1]).status_code == 303
+    names = {one.source.name for one in sources.list_sources()}
+    assert names == {"school.example", "school.example/blog", "school.example (2)"}
 
 
 def test_a_refused_form_is_not_remembered(app: FastAPI, ben: TestClient) -> None:

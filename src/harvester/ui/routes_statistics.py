@@ -137,16 +137,21 @@ def _values(language: Language, one: Spread) -> FieldValues:
             return value.get(language)
         return value if len(value) <= _MAX_VALUE else f"{value[:_MAX_VALUE]}…"
 
-    named = [(name_of(value), number) for value, number in one.values]
-    rows = [Bar(name, format_number(language, number), number, one.of) for name, number in named]
-    for key, number in (("statistics.others", one.others), ("statistics.empty", one.empty)):
-        if number:
-            rows.append(Bar(translate(language, key), format_number(language, number), 0, 0))
-    short = []
-    for name, number in named:
+    def share(number: int) -> str:
         percent = _percent(language, min(number, one.of), one.of)
-        # The sign stays on the line of its number.
-        short.append(f"{name} {percent.replace(' ', '\N{NO-BREAK SPACE}')}")
+        return percent.replace(" ", "\N{NO-BREAK SPACE}")  # the sign stays with its number
+
+    def both(number: int) -> str:
+        return f"{format_number(language, number)} ({share(number)})"
+
+    named = [(name_of(value), number) for value, number in one.values]
+    rows = [Bar(name, both(number), number, one.of) for name, number in named]
+    if one.others:  # a page can have several of them, so this is no share of the pages
+        number = format_number(language, one.others)
+        rows.append(Bar(translate(language, "statistics.others"), number, 0, 0))
+    if one.empty:
+        rows.append(Bar(translate(language, "statistics.empty"), both(one.empty), 0, 0))
+    short = [f"{name} {share(number)}" for name, number in named]
     return FieldValues(one.label.get(language) or one.key, ", ".join(short[:_IN_SHORT]), rows)
 
 

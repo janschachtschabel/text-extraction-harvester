@@ -45,6 +45,7 @@ from harvester.metadata.service import MetadataService, Recipe, Tools
 from harvester.metadata.values import read_boolean, read_number
 from harvester.previews.service import want_preview
 from harvester.queue.models import Run, Task
+from harvester.queue.store import PAGE_GONE
 from harvester.records.models import Record, RecordText
 from harvester.sources.errors import SourceNotFoundError
 from harvester.sources.models import Page, Source
@@ -112,8 +113,10 @@ def store_result(session: Session, task: Task, result: PageResult) -> None:
             # What looks like an error page is read again, whatever date the website names.
             is_shared = _have_got(session, task.run_id, texts[1])
             page.read_lastmod = None if is_shared else page.lastmod
-    elif page.gone_at is None and _says_gone(result):
-        page.gone_at, page.gone_by = now, "answer"
+    elif _says_gone(result):
+        code = task.error_code = PAGE_GONE
+        if page.gone_at is None:
+            page.gone_at, page.gone_by = now, "answer"
     page.read_at, page.read_state, page.error_code = now, state, code
 
 

@@ -6,10 +6,14 @@
 {% else %}{{ t("workers.no_features") }}{% endif %}
 {% endmacro %}
 
-{% macro limits_of_key(t, abilities) %}
+{#- Only for whoever wonders: hardly anybody needs it. -#}
+{% macro full_extraction(t, abilities) %}
 {% if abilities.full_extraction != "yes" %}
-<p class="muted">{{ t("workers.no_full_key") if abilities.full_extraction == "key" else t("workers.no_full_off") }}</p>
+<span class="aside-line">{{ t("workers.no_full_key") if abilities.full_extraction == "key" else t("workers.no_full_off") }}</span>
 {% endif %}
+{% endmacro %}
+
+{% macro limits_of_key(t, abilities) %}
 {% if abilities.may_ignore_robots %}
 <p class="notice notice-warn">{{ t("workers.robots") }}</p>
 {% endif %}

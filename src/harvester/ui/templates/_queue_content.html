@@ -13,7 +13,7 @@
     {% if source_names %}
     <div class="field">
       <label for="filter-source">{{ t("sources.source") }}</label>
-      <select id="filter-source" name="source">
+      <select id="filter-source" name="source" hx-get="/queue/choices" hx-target="#filter-run" hx-swap="innerHTML">
         <option value="">{{ t("queue.all") }}</option>
         {% for id, name in source_names %}
         <option value="{{ id }}"{% if id == query.filter.source_id %} selected{% endif %}>{{ name }}</option>
@@ -24,10 +24,7 @@
     <div class="field">
       <label for="filter-run">{{ t("queue.run") }}</label>
       <select id="filter-run" name="run">
-        <option value="">{{ t("queue.all") }}</option>
-        {% for run in all_runs %}
-        <option value="{{ run.id }}"{% if run.id == query.filter.run_id %} selected{% endif %}>{{ run.title }}</option>
-        {% endfor %}
+        {% include "_run_choices.html" %}
       </select>
     </div>
     {% if user.role == "admin" %}

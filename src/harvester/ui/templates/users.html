@@ -1,13 +1,48 @@
 {% extends "frame.html" %}
 {% from "fields.html" import field, form_problem %}
+{% from "_list.html" import rows_box %}
+{% from "_pager.html" import pager_bar %}
 {% block title %}{{ t("users.title") }}{% endblock %}
 {% block heading %}{{ t("users.title") }}{% endblock %}
 {% block content %}
 {% if saved %}<p class="notice notice-good" role="status">{{ t("saved.title") }}</p>{% endif %}
 {% if removed %}<p class="notice notice-good" role="status">{{ t("users.removed") }}</p>{% endif %}
 {{ form_problem(problem) }}
-<section class="card" aria-labelledby="list-title">
+<section class="card" aria-labelledby="new-title">
+  <details id="new-user"{% if is_alone or problem is not none and problem.field %} open{% endif %}>
+  <summary><h2 id="new-title">{{ t("users.new_title") }}</h2></summary>
+  <p>{{ t("users.new_intro") }}</p>
+  <form class="new-user" method="post" action="/users">
+    {{ field("name", t("field.name"), problem, value=name, hint=t("hint.name")) }}
+    {% set wrong = problem is not none and problem.field == "role" %}
+    <div class="field">
+      <label for="role">{{ t("field.role") }}</label>
+      <select id="role" name="role"{% if wrong %} aria-invalid="true" autofocus{% endif %} aria-describedby="{{ 'role-problem ' if wrong }}role-hint">
+        <option value="user">{{ t("role.user") }}</option>
+        <option value="admin"{% if role == "admin" %} selected{% endif %}>{{ t("role.admin") }}</option>
+      </select>
+      {% if wrong %}<p class="field-problem" id="role-problem">{{ problem.text }}</p>{% endif %}
+      <p class="hint" id="role-hint">{{ t("users.role_hint") }}</p>
+    </div>
+    <button>{{ t("users.new_submit") }}</button>
+  </form>
+  </details>
+</section>
+<section class="card" id="list" aria-labelledby="list-title">
   <h2 id="list-title">{{ t("users.list_title") }}</h2>
+  {% if has_filter %}
+  <form class="page-filter user-filter" method="get" action="/users#list">
+    <div class="field">
+      <label for="filter-text">{{ t("field.name") }}</label>
+      <input id="filter-text" name="text" type="search" value="{{ text }}" autocomplete="off" autocapitalize="none" spellcheck="false">
+    </div>
+    <button class="secondary">{{ t("lists.search") }}</button>
+    {% if text %}<a class="button secondary" href="/users#list">{{ t("sources.show_all") }}</a>{% endif %}
+  </form>
+  {% endif %}
+  {% if users.items %}
+  {{ pager_bar(t, num, pager, above=true) }}
+  {% call rows_box(t, pager.link(users.page)) %}
   {# The roles are explicit: on narrow screens the rows are shown as cards, which would take the
      meaning of a table away from screen readers. #}
   <table class="users" role="table" aria-labelledby="list-title">
@@ -21,7 +56,7 @@
       </tr>
     </thead>
     <tbody role="rowgroup">
-      {% for one in users %}
+      {% for one in users.items %}
       {% set named %}<span class="visually-hidden"> {{ one.name }}</span>{% endset %}
       <tr role="row">
         <th role="rowheader" scope="row">{{ one.name }}{% if one.id == user.id %} <span class="pill">{{ t("users.you") }}</span>{% endif %}</th>
@@ -34,6 +69,8 @@
         </td>
         <td role="cell" data-label="{{ t('users.last_login') }}"><span>{{ when(one.last_login_at) if one.last_login_at else t("users.never") }}</span></td>
         <td role="cell" class="actions">
+          <details class="user-actions" id="user-{{ one.id }}">
+          <summary>{{ t("users.actions") }}{{ named }}</summary>
           <div class="row">
             {% if one.id != user.id %}
             <form method="post" action="/users/{{ one.id }}/reset-password"><button class="secondary">{{ t("users.reset") }}{{ named }}</button></form>
@@ -53,29 +90,15 @@
             </form>
             {% endif %}
           </div>
+          </details>
         </td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
-</section>
-<section class="card" aria-labelledby="new-title">
-  <h2 id="new-title">{{ t("users.new_title") }}</h2>
-  <p>{{ t("users.new_intro") }}</p>
-  <form class="new-user" method="post" action="/users">
-    {{ field("name", t("field.name"), problem, value=name, hint=t("hint.name")) }}
-    {% set wrong = problem is not none and problem.field == "role" %}
-    <div class="field">
-      <label for="role">{{ t("field.role") }}</label>
-      <select id="role" name="role"{% if wrong %} aria-invalid="true" autofocus{% endif %} aria-describedby="{{ 'role-problem ' if wrong }}role-hint">
-        <option value="user">{{ t("role.user") }}</option>
-        <option value="admin"{% if role == "admin" %} selected{% endif %}>{{ t("role.admin") }}</option>
-      </select>
-      {% if wrong %}<p class="field-problem" id="role-problem">{{ problem.text }}</p>{% endif %}
-      <p class="hint" id="role-hint">{{ t("users.role_hint") }}</p>
-    </div>
-    <button>{{ t("users.new_submit") }}</button>
-  </form>
+  {% endcall %}
+  {{ pager_bar(t, num, pager) }}
+  {% else %}<p>{{ t("users.none_found") }}</p>{% endif %}
 </section>
 {% include "_confirm.html" %}
 {% endblock %}

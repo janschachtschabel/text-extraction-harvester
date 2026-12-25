@@ -41,6 +41,9 @@ def see_other(path: str) -> Response:
     return RedirectResponse(path, status_code=303)
 
 
+STOP_POLLING: Final = 286  # for htmx a good answer, after which it does not ask again
+
+
 def for_live_part(request: Request) -> bool:
     """Whether htmx asks, for a part of a page that is open already."""
     return request.headers.get("hx-request") == "true"

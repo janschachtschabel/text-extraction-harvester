@@ -4,8 +4,9 @@ All methods use the database and block, so async code calls them in a thread. Af
 sends or stops pages, call ``Dispatcher.wake()``; without it the change counts a little later.
 """
 
+import math
 from collections import Counter
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Final, Literal, Protocol, cast
@@ -48,9 +49,13 @@ TASK_STATES: Final[tuple[TaskState, ...]] = (
 )
 PAGE_SIZE: Final = 50
 INVALID_URL: Final = "invalid_url"  # such a page fails at once and cannot be tried again
+PAGE_GONE: Final = "page_gone"  # the website has said 404 or 410
+FINAL_ERRORS: Final = (INVALID_URL, PAGE_GONE)  # another attempt at all pages leaves these out
 UNREADABLE_ANSWER: Final = "unreadable_answer"  # a page that waits with it is sent alone
 _CHUNK: Final = 5000
 _RATE_MINUTES: Final = 10
+_LEAST_PAGES: Final = 5  # of a run in this time, before they tell how fast it is
+_LEAST_SECONDS: Final = 20
 _LAST_TASKS: Final = 200
 
 _log = structlog.get_logger(__name__)
@@ -99,6 +104,7 @@ class RunView:
     paused_until: datetime | None = None
     paused_host: str | None = None
     next_retry_at: datetime | None = None
+    minutes_left: int | None = None  # about; None: it is not reading, or nobody can say yet
 
     @property
     def total(self) -> int:
@@ -107,6 +113,13 @@ class RunView:
     @property
     def open(self) -> int:
         return self.counts["queued"] + self.counts["sent"]
+
+    @property
+    def retryable(self) -> int:
+        """The failed pages for which another attempt makes sense."""
+        if self.is_cleaned_up:
+            return 0
+        return self.counts["failed"] - sum(self.errors.get(one, 0) for one in FINAL_ERRORS)
 
 
 @dataclass(frozen=True)
@@ -344,9 +357,9 @@ class QueueStore:
         """Queue failed pages again, with all attempts: all of the run, those with one error, or
         a single one. A finished run goes on with them. Returns their number, which is 0 for a
         cancelled run and for one whose pages were cleaned up. An address that no worker can read
-        stays failed, and a page whose answer was unreadable keeps this error, so that it is sent
-        alone. `SourceBusyError` when the
-        run is finished and its source is in use by another run or change."""
+        stays failed, and one that is gone as well, unless it is asked for by itself. A page whose
+        answer was unreadable keeps this error, so that it is sent alone. `SourceBusyError` when
+        the run is finished and its source is in use by another run or change."""
         with self._database.write() as session:
             run = _run(session, run_id)
             if run.state == "cancelled" or run.counts is not None:
@@ -360,6 +373,8 @@ class QueueStore:
             ]
             if error_code is not None:
                 wanted.append(Task.error_code == error_code)
+            elif task_id is None:
+                wanted.append(func.coalesce(Task.error_code, "").not_in(FINAL_ERRORS))
             if task_id is not None:
                 wanted.append(Task.id == task_id)
             count = len(
@@ -448,6 +463,7 @@ class QueueStore:
                 for run in runs
                 if run.state == "active" and counts[run.id]["queued"] and not counts[run.id]["sent"]
             }
+            left = self._minutes_left(session, counts, waits, runs)
             return [
                 RunView(
                     id=run.id,
@@ -468,10 +484,42 @@ class QueueStore:
                     paused_until=wait.paused_until,
                     paused_host=wait.paused_host,
                     next_retry_at=wait.next_retry_at,
+                    minutes_left=left.get(run.id),
                 )
                 for run in runs
                 for wait in [waits.get(run.id, _Wait())]
             ]
+
+    def _minutes_left(
+        self,
+        session: Session,
+        counts: Mapping[int, Mapping[TaskState, int]],
+        waits: Mapping[int, _Wait],
+        runs: Sequence[Run],
+    ) -> dict[int, int]:
+        """About how long the runs that are being read still take, as fast as their last pages
+        have come."""
+        now = self._now()
+        asked = [
+            run.id
+            for run in runs
+            if run.state == "active" and waits.get(run.id, _Wait()).reason is None
+        ]
+        if not asked:
+            return {}
+        query = (
+            select(Task.run_id, func.count(), func.min(Task.sent_at))
+            .where(Task.run_id.in_(asked), Task.state.in_(("done", "partial", "failed")))
+            .where(Task.finished_at >= now - timedelta(minutes=_RATE_MINUTES))
+            .group_by(Task.run_id)
+        )
+        left = {}
+        for run_id, pages, sent_at in session.execute(query):
+            rest = counts[run_id]["queued"] + counts[run_id]["sent"]
+            seconds = 0.0 if sent_at is None else (now - sent_at).total_seconds()
+            if rest and pages >= _LEAST_PAGES and seconds >= _LEAST_SECONDS:
+                left[run_id] = math.ceil(rest * seconds / pages / 60)
+        return left
 
     def _why_it_waits(self, session: Session, run: Run) -> _Wait:
         if not self._has_room():
@@ -550,6 +598,14 @@ class QueueStore:
             for state, count in session.execute(query):
                 counts[cast(TaskState, state)] = count
         return counts
+
+    def source_ids(self) -> set[int]:
+        """The sources that have pages here."""
+        query = select(Run.source_id).where(
+            Run.source_id.is_not(None), exists().where(Task.run_id == Run.id)
+        )
+        with self._database.read() as session:
+            return {one for one in session.scalars(query) if one is not None}
 
     def failed_pages(self) -> int:
         """The failed pages that somebody can still do something about: those of a cancelled run

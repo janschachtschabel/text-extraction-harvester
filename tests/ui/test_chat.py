@@ -961,3 +961,13 @@ def test_the_judging_that_goes_on_says_how_far_it_came(
     german.post(f"{path}/cap", data={"seen": "0.50"})
     assert 'id="chat-cap"' not in german.get(path).text
     assert chats_of(app).get(chat_id, 1).state == "idle"
+
+
+def test_the_card_of_a_website_that_is_there_already(app: FastAPI, ben: TestClient) -> None:
+    draft = SourceDraft("website", start_url="https://neu.example/blog/", name="New blog")
+    source_id = sources_of(app).create(draft, 1)
+    chat_id = new_chat(app, user_id=2)
+    add_card(app, chat_id, "source", SOURCE_CARD, user_id=2)
+    page = ben.get(f"/chats/{chat_id}").text
+    assert "This website is here already" in text_of(page)
+    assert f'href="/sources/{source_id}">New blog</a>' in page

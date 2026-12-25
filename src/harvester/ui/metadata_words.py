@@ -86,7 +86,8 @@ def file_problem(
     language = language_of(request)
     if isinstance(error, MetadataFileError):
         return Problem(422, translate(language, f"metadata_file.{error.code}"), field)
-    return Problem(422, sentences(language, error.problems), field)
+    advice = translate(language, "metadata_file.compare")
+    return Problem(422, f"{sentences(language, error.problems)} {advice}", field)
 
 
 def in_use(request: Request, error: InUseError, key: str) -> Problem:

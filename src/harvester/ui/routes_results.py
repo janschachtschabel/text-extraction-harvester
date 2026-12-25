@@ -46,6 +46,7 @@ from harvester.ui.metadata_words import metadata_of
 from harvester.ui.record_metadata import evidence_in, record_ai, shown_metadata, value_texts
 from harvester.ui.routes_previews import preview_values, previews_of
 from harvester.ui.session import (
+    STOP_POLLING,
     CurrentUser,
     base_url,
     for_live_part,
@@ -319,7 +320,10 @@ def _since_text(request: Request, since: str | None) -> str | None:
     return day_text(request, datetime.fromisoformat(since)) if since else None
 
 
-def _results_page(request: Request, source_id: int, problem: Problem | None = None) -> Response:
+def _results_page(
+    request: Request, source_id: int, problem: Problem | None = None, *, first: bool = False
+) -> Response:
+    """``first``: only what `source_results.html` shows, as soon as there is something."""
     values = head_values(request, source_id, "results")
     groups = _field_groups(request, values["source"])
     fields = {one.key: one for group in groups for one in group.fields}
@@ -347,6 +351,10 @@ def _results_page(request: Request, source_id: int, problem: Problem | None = No
         "feed_count": len(feeds_of(request).list(source_id)),
         "return_to": values["query"].path(page=values["records"].page),
     }
+    if first:
+        if values["reading"] and not values["counts"].total:
+            return Response(status_code=204)  # htmx leaves everything as it is
+        return render(request, "source_results.html", status_code=STOP_POLLING, **values)
     response = source_page(request, "source_results.html", values, problem)
     if "column" in request.query_params:
         response.set_cookie(
@@ -369,6 +377,14 @@ def _choices(request: Request, field: FieldDef) -> list[str]:
 @router.get("/sources/{source_id}/results")
 def results(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
     return _results_page(request, source_id)
+
+
+@router.get("/sources/{source_id}/results/first")
+def results_first(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
+    """The live part while nothing is read yet: with the first page it becomes the whole content."""
+    if not for_live_part(request):
+        return see_other(f"/sources/{source_id}/results")
+    return _results_page(request, source_id, first=True)
 
 
 @router.get("/sources/{source_id}/results/live")

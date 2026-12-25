@@ -192,6 +192,12 @@ button.plain[aria-current] {
   white-space: nowrap;
 }
 
+/* Only a phone folds the menu away. It stands before what it folds, so this needs neither a script
+   nor a new browser. */
+.menu {
+  display: none;
+}
+
 /* The page */
 .column {
   max-width: 1120px;
@@ -408,6 +414,14 @@ button.danger:hover {
   background: var(--ink);
 }
 
+button:disabled,
+button:disabled:hover {
+  border-color: var(--line);
+  background: var(--line);
+  color: var(--muted);
+  cursor: default;
+}
+
 .row {
   display: flex;
   flex-wrap: wrap;
@@ -504,6 +518,22 @@ button.danger:hover {
   margin-top: 4px;
   font-size: 13px;
   color: var(--muted);
+}
+
+.user-actions > .row {
+  margin-top: 8px;
+}
+
+.users .user-actions > summary {
+  min-height: 32px;
+}
+
+#new-user > summary h2 {
+  margin: 0;
+}
+
+#new-user > summary + p {
+  margin-top: 8px;
 }
 
 .new-user {
@@ -927,6 +957,18 @@ button.link {
 
 .list-rows {
   position: relative; /* what is hidden in it does not make the page longer */
+}
+
+/* A shadow at the edge as long as there is more: some systems show no scroll bar. The two covers
+   move with the rows, the shadows do not. */
+.list-rows,
+.tree-rows {
+  background:
+    linear-gradient(var(--paper) 40%, transparent) center top / 100% 36px local,
+    linear-gradient(transparent, var(--paper) 60%) center bottom / 100% 36px local,
+    linear-gradient(rgb(31 35 40 / 18%), transparent) center top / 100% 12px scroll,
+    linear-gradient(transparent, rgb(31 35 40 / 18%)) center bottom / 100% 12px scroll;
+  background-repeat: no-repeat;
 }
 
 .one-line {
@@ -3066,6 +3108,10 @@ mark:target {
     order: 1;
   }
 
+  .menu ~ .language {
+    order: 1;
+  }
+
   .language ~ .user-menu,
   .navigation {
     order: 2;
@@ -3104,6 +3150,35 @@ mark:target {
 
   .column {
     padding-top: 24px;
+  }
+
+  .menu {
+    display: block;
+    margin-left: auto;
+  }
+
+  .masthead-inner > .brand:not(:last-child) {
+    flex: 0 1 auto;
+  }
+
+  .menu:not([open]) ~ * {
+    display: none;
+  }
+
+  .menu ~ .navigation {
+    flex: 1 0 100%;
+    order: 0;
+    margin: 0 0 4px;
+    padding: 4px 0;
+    border-block: 1px solid var(--line);
+  }
+
+  .menu ~ .navigation a {
+    flex: 1 0 40%;
+  }
+
+  .menu ~ .language {
+    margin-left: -8px !important;
   }
 
   h1 {
@@ -3457,5 +3532,54 @@ mark:target {
     transition:
       background-color 120ms,
       border-color 120ms;
+  }
+}
+
+/* High contrast, as in Windows: no background colour is left, so what only a background shows has
+   to be drawn. */
+@media (forced-colors: active) {
+  .tick::before {
+    display: grid;
+    place-items: center;
+    border-color: ButtonText;
+    font: 700 18px/1 var(--font-ui);
+  }
+
+  .tick[aria-checked="true"]::before,
+  .tick[aria-checked="mixed"]::before {
+    forced-color-adjust: none;
+    border-color: Highlight;
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .tick[aria-checked="true"]::before {
+    content: "\2713" / "";
+  }
+
+  .tick[aria-checked="mixed"]::before {
+    content: "\2013" / "";
+  }
+
+  progress {
+    forced-color-adjust: none;
+    border: 1px solid CanvasText;
+    background: Canvas;
+  }
+
+  progress::-webkit-progress-bar {
+    background: Canvas;
+  }
+
+  progress::-webkit-progress-value {
+    background: Highlight;
+  }
+
+  progress::-moz-progress-bar {
+    background: Highlight;
+  }
+
+  .tabs a:not([aria-current]) {
+    border-bottom-color: Canvas;
   }
 }

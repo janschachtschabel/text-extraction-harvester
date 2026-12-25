@@ -2,6 +2,7 @@
 
 import dataclasses
 import secrets
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from http import HTTPStatus
 from pathlib import PurePath
@@ -131,6 +132,7 @@ _CHOICES: Final[dict[str, tuple[str, ...]]] = {
 }
 assert set(_CHOICES["mode"]) == set(get_args(Mode.__value__))  # noqa: S101 - in our order
 _MAX_TEXT: Final = 200  # of a search
+_SAME_SHOWN: Final = 3  # sources for the same website
 _FULL: Final = 507  # the status when the disk is
 _LIST_NOTES: Final = frozenset({"removed", "removing", "upload_gone"})  # texts `sources.note.<key>`
 
@@ -230,14 +232,28 @@ def sources_live(request: Request, _user: CurrentUser) -> Response:
 # A new one
 
 
+class _ThereAlreadyError(Exception):
+    """The website has been added before, and nobody has said yet that it is meant twice."""
+
+    def __init__(self, sources: Sequence[SourceView]) -> None:
+        super().__init__("such a source exists")
+        self.sources = sources
+
+
 def _new_page(
-    request: Request, form: Form, problem: Problem | None = None, *, search_sent: bool = False
+    request: Request,
+    form: Form,
+    problem: Problem | None = None,
+    *,
+    search_sent: bool = False,
+    same: Sequence[SourceView] = (),
 ) -> Response:
     return render(
         request,
         "source_new.html",
         form=Form(_search_form(SearchOrder(())) | form),
         search_sent=search_sent,
+        same=same[:_SAME_SHOWN],
         problem=problem,
         limits=_LIMITS,
         hit_languages=_LANGUAGES,
@@ -258,10 +274,14 @@ def _create_once(
     request: Request, user: UserView, form: Form, draft: SourceDraft, wish: str | None = None
 ) -> Response:
     """The new source, for whose pages the search begins at once; the second one of two clicks
-    goes where the first one goes. `SourceInputError`."""
+    goes where the first one goes. `SourceInputError`, and `_ThereAlreadyError` unless the form
+    says ``again`` about this address."""
     service, sent = sources_of(request), cast(SentForms, request.app.state.sent_forms)
 
     def make() -> int:
+        address = draft.start_url or ""
+        if address and form["again"] != address and (same := service.with_address(address)):
+            raise _ThereAlreadyError(same)
         source_id = service.create(draft, user.id, wish=wish)
         discoveries_of(request).begin(source_id, user.id)
         return source_id
@@ -283,6 +303,8 @@ def add_website(request: Request, user: CurrentUser, form: SentForm) -> Response
         return _create_once(request, user, form, draft)
     except SourceInputError as error:
         return _new_page(request, form, _input_problem(request, error))
+    except _ThereAlreadyError as error:
+        return _new_page(request, form, same=error.sources)
 
 
 def _search_form(order: SearchOrder) -> dict[str, str]:

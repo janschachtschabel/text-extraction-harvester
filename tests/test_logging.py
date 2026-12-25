@@ -140,6 +140,23 @@ def test_access_line_has_the_trace_and_no_secrets(capsys: pytest.CaptureFixture[
         assert secret not in json.dumps(lines)
 
 
+def test_pages_that_ask_again_and_again_are_quiet(capsys: pytest.CaptureFixture[str]) -> None:
+    configure_logging("INFO", "json")
+
+    with traced_client() as client:
+        client.get("/openapi.json", headers={"hx-request": "true"})
+        client.get("/openapi.json")
+        client.get("/nowhere", headers={"hx-request": "true"})  # trouble is always said
+        client.post("/login", headers={"hx-request": "true"})  # and so is what changes something
+
+    lines = [json.loads(line) for line in stdout_lines(capsys) if '"request"' in line]
+    assert [(one["path"], one["status"]) for one in lines] == [
+        ("/openapi.json", 200),
+        ("/nowhere", 404),
+        ("/login", 200),
+    ]
+
+
 def test_an_invalid_trace_id_is_replaced(capsys: pytest.CaptureFixture[str]) -> None:
     configure_logging("INFO", "json")
 

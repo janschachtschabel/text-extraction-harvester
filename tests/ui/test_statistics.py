@@ -103,6 +103,12 @@ def test_every_chart(
     assert "style=" not in page
 
 
+def test_the_table_says_how_many(app: FastAPI, ben: TestClient, clock: Clock, school: int) -> None:
+    app.state.statistics = Stub(clock)
+    text = text_of(ben.get(f"/sources/{school}/statistics").text)
+    assert "Sweet 700 (58%)" in text
+
+
 def test_the_spread_of_the_values(app: FastAPI, ben: TestClient, clock: Clock, school: int) -> None:
     """Some fields have a line about their values, which opens, and the rest is in one fold."""
     app.state.statistics = Stub(clock)

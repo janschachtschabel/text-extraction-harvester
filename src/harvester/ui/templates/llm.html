@@ -1,6 +1,6 @@
 {% extends "frame.html" %}
 {% from "fields.html" import form_problem %}
-{% from "llm_facts.html" import good_words, problem_words %}
+{% from "llm_facts.html" import check_details, good_words, problem_words %}
 {% set pills = {"ready": "pill-good", "faulty": "pill-off", "no_key": "pill-warn", "unchecked": "pill-warn"} %}
 {% macro who(has_prices=true) %}
 {{ t("llm.chat_who") }} {{ t("llm.chat_most", chat=limit(chat_cap.usd), selection=limit(selection_cap.usd)) if has_prices else t("llm.chat_most_tokens", chat=num(chat_cap.tokens), selection=num(selection_cap.tokens)) }} {{ t("llm.chat_more") }}
@@ -60,7 +60,7 @@
     <div><dt>{{ t("llm.prices") }}</dt><dd>{{ t("llm.no_prices") }}</dd></div>
     {% endif %}
     {% if profile.checked_at %}
-    <div><dt>{{ t("llm.last_check") }}</dt><dd>{% if profile.state == "ready" %}{{ good_words(t, num, profile.check) }} {% endif %}<span class="muted">({{ when(profile.checked_at) }})</span></dd></div>
+    <div><dt>{{ t("llm.last_check") }}</dt><dd>{% if profile.state == "ready" %}{{ good_words(t, num, profile.check) }} {% endif %}<span class="muted">({{ when(profile.checked_at) }})</span>{% if profile.state == "ready" %}{{ check_details(t, profile.check, name ~ "-details") }}{% endif %}</dd></div>
     {% endif %}
   </dl>
   <div class="row card-action">
