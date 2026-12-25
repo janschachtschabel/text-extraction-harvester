@@ -32,12 +32,13 @@ harvester = "harvester.server:main"
 harvester-admin = "harvester.admin_cli:main"
 
 [build-system]
-requires = ["uv_build>=0.11,<0.12"]
+requires = ["uv_build>=0.11,<0.14"]
 build-backend = "uv_build"
 
 [tool.uv]
-# One uv minor for CI, the image and a developer's machine.
-required-version = ">=0.11,<0.12"
+# CI and the image use 0.13. No upper bound: Dependabot refuses to work when its own, newer uv is
+# not allowed.
+required-version = ">=0.11"
 # No dependency younger than 14 days (supply-chain caution). The relative span does not outdate
 # the lock; it is evaluated again when uv resolves.
 exclude-newer = "14 days"

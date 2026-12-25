@@ -19,7 +19,8 @@ One container, SQLite in one volume, a user interface in German and English.
    `src/harvester/ui/locales/en.json` and `de.json`, with identical keys and placeholders. German
    addresses the reader with "du". `README.md` and `docs/user-guide/en/` have German partners with
    the same structure (tested).
-2. **Dependencies:** Python `>=3.13,<3.14`, uv `>=0.11,<0.12`. No dependency younger than 14 days
+2. **Dependencies:** Python `>=3.13,<3.14`, uv `>=0.11` (0.13 in CI and the
+   image; no upper bound, or Dependabot stops). No dependency younger than 14 days
    (`exclude-newer`). No AGPL or GPL dependency; `scripts/check_licenses.py` proves it.
 3. **Two ports:** public 8080; internal 9090 with `/health`, `/ready` and `/metrics`, which never
    appear on the public port.

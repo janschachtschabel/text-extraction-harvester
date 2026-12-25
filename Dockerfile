@@ -14,9 +14,12 @@ RUN case "$TARGETARCH" in \
     && echo "$sum  /tini" | sha256sum -c - \
     && chmod 0755 /tini
 
+# A stage of its own, so that Dependabot raises it.
+FROM ghcr.io/astral-sh/uv:0.13.14 AS uv
+
 # The locked dependencies and the project in /app/.venv.
 FROM python:3.13-slim AS build
-COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /uvx /bin/
+COPY --from=uv /uv /uvx /bin/
 ENV UV_PROJECT_ENVIRONMENT=/app/.venv \
     UV_LINK_MODE=copy \
     UV_COMPILE_BYTECODE=1 \
