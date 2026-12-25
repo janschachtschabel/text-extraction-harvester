@@ -6,7 +6,7 @@
 {% if llm_job and llm_job.job.state == "paused" and not llm_working %}
 <div class="notice notice-warn"><p>{{ t("llm_line.paused") }} {{ llm_job.reason }} <a id="ai-line-jobs" href="{{ base }}/runs#ai">{{ t("llm_line.to_job") }}</a></p></div>
 {% elif llm_job %}
-<div class="notice notice-good"><p>{{ t("llm_line.working") }} {{ t("queue.progress", done=num(llm_job.settled), total=num(llm_job.job.records)) }}. <a id="ai-line-jobs" href="{{ base }}/runs#ai">{{ t("llm_line.to_job") }}</a></p></div>
+<div class="notice notice-good"><p>{{ t("llm_line.working") }} {{ t("queue.progress", done=num(llm_job.settled), total=num(llm_job.total)) }}. <a id="ai-line-jobs" href="{{ base }}/runs#ai">{{ t("llm_line.to_job") }}</a></p></div>
 {% elif llm_on %}
 <p class="llm-line"><a id="ai-line-again" href="{{ base }}/recompute">{{ t("llm_line.again") }}</a></p>
 {% endif %}

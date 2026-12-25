@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable, Iterator
 from datetime import timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -422,6 +423,72 @@ def test_pause_and_go_on(jobs: Jobs) -> None:
     without = jobs.ai_job(source_id, "paused", reason="no_profile")
     with pytest.raises(NoProfileError):
         jobs.service.resume("describing", without)
+
+
+def states(**counts: int) -> dict[str, Any]:
+    known = dict.fromkeys(("queued", "sent", "done", "partial", "failed", "cancelled"), 0)
+    return {"states": known | counts, "errors": {}}
+
+
+def test_the_ai_of_a_reading_counts_the_pages_of_the_reading(jobs: Jobs) -> None:
+    """Its own number grows with every page that is read, and so its end would move."""
+    source_id = jobs.list_of("a")
+    run_id = jobs.run(source_id, counts=states(queued=18, sent=4, done=6, failed=2))
+    ai_job = jobs.ai_job(source_id, kind="run", run_id=run_id, records=5, done=3)
+
+    def now() -> tuple[int, int | None]:
+        one = jobs.service.get("describing", ai_job)
+        assert one is not None
+        return one.done, one.total
+
+    assert now() == (6, 30)  # eight pages are over, and two of them wait for the AI
+    with jobs.database.write() as session:
+        run = session.get_one(Run, run_id)
+        run.state, run.finished_at = "finished", jobs.time()
+        run.counts = states(done=28, failed=2)
+        session.get_one(LlmJob, ai_job).records = 28
+    assert now() == (5, 30)
+    with jobs.database.write() as session:
+        job = session.get_one(LlmJob, ai_job)
+        job.state, job.done, job.finished_at = "done", 28, jobs.time()
+    assert now() == (30, 30)
+    # The pages of a stopped reading will never come.
+    with jobs.database.write() as session:
+        session.get_one(Run, run_id).state = "cancelled"
+    assert now() == (28, 28)
+
+
+def test_a_reading_pauses_with_its_ai(jobs: Jobs) -> None:
+    source_id = jobs.list_of("a")
+    run_id = jobs.run(source_id)
+    ai_job = jobs.ai_job(source_id, kind="run", run_id=run_id, calls=1)
+    other = jobs.ai_job(source_id, calls=1)
+    jobs.service.pause("reading", run_id)
+    assert [jobs.state_of(LlmJob, one) for one in (ai_job, other)] == ["paused", "active"]
+    jobs.service.resume("reading", run_id)
+    assert jobs.state_of(Run, run_id) == jobs.state_of(LlmJob, ai_job) == "active"
+
+    # What waits for something else than a user goes on waiting for it.
+    with jobs.database.write() as session:
+        job = session.get_one(LlmJob, ai_job)
+        job.state, job.reason = "paused", "quota"
+    jobs.service.pause("reading", run_id)
+    jobs.service.resume("reading", run_id)
+    assert (jobs.state_of(Run, run_id), jobs.state_of(LlmJob, ai_job)) == ("active", "paused")
+    # Its limit was reached meanwhile: that is no reason not to read.
+    with jobs.database.write() as session:
+        job = session.get_one(LlmJob, ai_job)
+        job.reason, job.cap, job.cost = "user", Decimal(1), Decimal(1)
+    jobs.service.pause("reading", run_id)
+    jobs.service.resume("reading", run_id)
+    assert jobs.state_of(Run, run_id) == "active"
+    found = jobs.service.get("describing", ai_job)
+    assert found is not None
+    assert (found.state, found.waits) == ("paused", "cap")
+
+    jobs.service.stop("reading", run_id)
+    assert (jobs.state_of(Run, run_id), jobs.state_of(LlmJob, ai_job)) == ("cancelled", "stopped")
+    assert jobs.state_of(LlmJob, other) == "active"
 
 
 def test_a_stopped_reading_ends_its_update(jobs: Jobs, fake: FakeWorker) -> None:

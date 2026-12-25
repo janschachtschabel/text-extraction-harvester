@@ -29,6 +29,7 @@ from harvester.llm.errors import (
     PauseReason,
 )
 from harvester.llm.models import LlmJob, LlmProfile, LlmTask
+from harvester.queue.models import Run
 from harvester.records.models import Record
 from harvester.sources.errors import SourceNotFoundError
 from harvester.sources.models import Source
@@ -101,7 +102,8 @@ def add_for_run(
     session: Session, source_id: int, run_id: int, record_id: int, now: datetime
 ) -> None:
     """After a new or changed record was stored: have the model asked about it, in the job of this
-    run, if the source wants it. Without a profile the job waits for one."""
+    run, if the source wants it. Without a profile the job waits for one, and in a paused run it
+    pauses with it."""
     source = session.get_one(Source, source_id)
     if not source.llm_enabled:
         return
@@ -109,6 +111,8 @@ def add_for_run(
     job = session.scalar(select(LlmJob).where(LlmJob.run_id == run_id, LlmJob.kind == "run"))
     if job is None:
         job = _new_job(session, source, now, kind="run", run_id=run_id, cap=source.llm_cap)
+        if job.state == "active" and session.get_one(Run, run_id).state == "paused":
+            job.state, job.reason = "paused", "user"
         session.flush()
         _log.info("llm_job_created", job_id=job.id, source_id=source_id, run_id=run_id)
     elif job.state == "stopped":

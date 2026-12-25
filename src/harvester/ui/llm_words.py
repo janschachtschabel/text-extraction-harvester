@@ -20,7 +20,7 @@ from harvester.metadata.service import SetView, offered
 from harvester.queue.store import RunState
 from harvester.sources.service import SourceView
 from harvester.ui.i18n import format_number, translate, translate_count
-from harvester.ui.job_rows import FOR_LLM_ADMINS, known_text, pause_text
+from harvester.ui.job_rows import FOR_LLM_ADMINS, jobs_service, known_text, pause_text
 from harvester.ui.metadata_words import metadata_of
 from harvester.ui.routes_llm import profiles_of
 from harvester.ui.routes_workers import queue_of
@@ -169,10 +169,8 @@ class JobCard:
     failure: str  # why some have failed, mostly
     filled: float | None  # fields per page
     per_thousand: Decimal | None  # USD
-
-    @property
-    def settled(self) -> int:
-        return self.job.records - self.job.waiting
+    settled: int  # pages, as the list of the jobs counts them
+    total: int
 
 
 def _card(request: Request, job: JobView, *, with_figures: bool = True) -> JobCard:
@@ -181,6 +179,8 @@ def _card(request: Request, job: JobView, *, with_figures: bool = True) -> JobCa
     until = job.finished_at or request.app.state.now()
     paid = job.cost is not None and job.done and job.cost
     asks_cap = job.state == "paused" and job.reason == "cap"
+    is_shown = with_figures or job.state in OPEN
+    row = jobs_service(request).get("describing", job.id) if is_shown else None
     return JobCard(
         job,
         duration_text(language, (until - job.created_at).total_seconds()),
@@ -191,6 +191,8 @@ def _card(request: Request, job: JobView, *, with_figures: bool = True) -> JobCa
         failure_text(language, job.error) if job.failed else "",
         figures_of(request).filled_per_page(job.id) if with_figures and job.done else None,
         paid * 1000 / job.done if paid else None,
+        job.records - job.waiting if row is None else row.done,
+        job.records if row is None or row.total is None else row.total,
     )
 
 

@@ -80,6 +80,19 @@ def test_a_page_that_comes_twice_in_a_run(setting: LlmSetting) -> None:
     assert setting.tasks() == [("waiting", None)]
 
 
+def test_the_last_pages_of_a_paused_reading(setting: LlmSetting) -> None:
+    """They were in work when it paused, and the AI begins with them only when it goes on."""
+    source_id = setting.add(1, enabled=False)
+    run_id = setting.read(source_id, content="Neu.")
+    with setting.database.write() as session:
+        session.get_one(Run, run_id).state = "paused"
+    setting.set_source(source_id, llm_enabled=True)
+    setting.read(source_id, run_id=run_id, content="Noch neuer.")
+    assert (setting.job().state, setting.job().reason) == ("paused", "user")
+    setting.jobs.resume(1)
+    assert setting.job().state == "active"
+
+
 def test_a_stopped_job_takes_no_more(setting: LlmSetting) -> None:
     source_id = setting.add(2)
     run_id = setting.read(source_id, slice(0, 1), content="Neu.")

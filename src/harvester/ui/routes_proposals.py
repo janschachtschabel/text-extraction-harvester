@@ -120,7 +120,9 @@ def _decide(
     service, language = proposals_of(request), language_of(request)
     try:
         action()
-    except (ProposalNotFoundError, *mistakes):
+    except ProposalNotFoundError:
+        raise
+    except mistakes:
         raise
     except UserInactiveError as error:
         raise HTTPException(403) from error

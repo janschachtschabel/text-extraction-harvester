@@ -170,7 +170,12 @@ def of_judgement(view: Judging, source: Source) -> Job:
     )
 
 
-def of_llm_job(view: LlmJobView, source: Source) -> Job:
+def of_llm_job(view: LlmJobView, source: Source, run: RunView | None = None) -> Job:
+    """``run``: the reading whose pages it is asked about. Then its pages are the total, since the
+    records of the job grow with each of them."""
+    done, total = view.records - view.waiting, view.records
+    if run is not None:
+        done, total = max(run.total - run.open - view.waiting, 0), run.total
     is_filling = view.reason == "filling"
     state: JobState
     match view.state:
@@ -188,8 +193,8 @@ def of_llm_job(view: LlmJobView, source: Source) -> Job:
         source_id=source.id,
         source_name=source.name,
         state=state,
-        done=view.done + view.skipped + view.failed,
-        total=view.records,
+        done=done,
+        total=total,
         worker_ids=(),
         waits=view.reason,
         begun_at=view.created_at,

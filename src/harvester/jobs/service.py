@@ -37,7 +37,7 @@ from harvester.db import Database
 from harvester.jobs import views
 from harvester.jobs.kinds import JobKind
 from harvester.jobs.views import Job, JobPage, Judging
-from harvester.llm.errors import JobNotFoundError
+from harvester.llm.errors import CapTooLowError, JobNotFoundError, NoProfileError
 from harvester.llm.jobs import JobService as LlmJobs
 from harvester.llm.models import LlmJob
 from harvester.queue.models import Run, Task
@@ -74,6 +74,7 @@ _TABLES: Final[Mapping[JobKind, _Table]] = {
     # By the run: the update learns of this job only when the reading is over.
     "describing": _Table(LlmJob, ("active", "paused"), Update.run_id == LlmJob.run_id),
 }
+_IS_PAUSED: Final = Run.state == "paused"
 _IS_OPEN_UPDATE: Final = Update.state.in_(_TABLES["update"].open)
 
 _log = structlog.get_logger(__name__)
@@ -107,13 +108,16 @@ class JobsService:
 
     def pause(self, kind: JobKind, id: int) -> None:
         """Begin nothing more for now. Only a reading, also that of an update, and the work of a
-        language model can pause; the others go on."""
+        language model can pause; the others go on. With a reading pauses the language model that
+        is asked about its pages, and with it that goes on again."""
         if kind == "describing":
             with contextlib.suppress(JobNotFoundError):
                 self._llm_jobs.pause(id)
         elif (run_id := self._run_of(kind, id)) is not None:
             with contextlib.suppress(RunNotFoundError):
                 self._queue.pause(run_id)
+            if (ai_job := self._ai_of(run_id, _IS_PAUSED, LlmJob.state == "active")) is not None:
+                self.pause("describing", ai_job)
             self._on_runs()
 
     def resume(self, kind: JobKind, id: int) -> None:
@@ -124,6 +128,10 @@ class JobsService:
             with contextlib.suppress(JobNotFoundError):
                 self._llm_jobs.resume(id)
         elif (run_id := self._run_of(kind, id)) is not None:
+            if (ai_job := self._ai_of(run_id, _IS_PAUSED, LlmJob.reason == "user")) is not None:
+                # Its row says then what it lacks; the pages can be read without it.
+                with contextlib.suppress(NoProfileError, CapTooLowError):
+                    self.resume("describing", ai_job)
             with contextlib.suppress(RunNotFoundError):
                 self._queue.resume(run_id)
             self._on_runs()
@@ -169,8 +177,12 @@ class JobsService:
             case "search":
                 self._discoveries.cancel(id)
             case "reading":
+                ai_job = self._ai_of(id, Run.state.in_(_TABLES["reading"].open))
                 with contextlib.suppress(RunNotFoundError):
                     self._queue.cancel(id)
+                if ai_job is not None:
+                    with contextlib.suppress(JobNotFoundError):
+                        self._llm_jobs.stop(ai_job)
             case "choosing":
                 with contextlib.suppress(JudgementNotFoundError):
                     self._judgements.cancel(id)
@@ -201,6 +213,12 @@ class JobsService:
         with self._database.read() as session:
             return session.scalar(query)
 
+    def _ai_of(self, run_id: int, *wanted: ColumnElement[bool]) -> int | None:
+        """The job of the language model for the pages of this run, if both are as ``wanted``."""
+        query = select(LlmJob.id).join(Run, LlmJob.run_id == Run.id).where(Run.id == run_id)
+        with self._database.read() as session:
+            return session.scalar(query.where(*wanted).limit(1))
+
     # Views
 
     def get(self, kind: JobKind, id: int) -> Job | None:
@@ -217,13 +235,24 @@ class JobsService:
             with contextlib.suppress(UpdateNotFoundError):
                 updates[id] = self._updates.get(id)
         reading = [one.run_id for one in updates.values() if one.state == "reading"]
-        runs = self._runs([*ids["reading"], *(one for one in reading if one is not None)])
+        ai_jobs = {}
+        asking = [one.llm_job_id for one in updates.values() if one.state == "describing"]
+        for id in (*ids["describing"], *(one for one in asking if one is not None)):
+            with contextlib.suppress(JobNotFoundError):
+                ai_jobs[id] = self._llm_jobs.get(id)
+        described = [one.run_id for one in ai_jobs.values()]
+        runs = self._runs(
+            [one for one in (*ids["reading"], *reading, *described) if one is not None]
+        )
         judging = [id for id, one in updates.items() if one.is_judging]
         with self._database.read() as session:
             judgements = _judgements(session, Judgement.id.in_(ids["choosing"]))
             of_updates = select(Update.judgement_id).where(Update.id.in_(judging))
             parts = _judgements(session, Judgement.id.in_(of_updates)) if judging else {}
             at_work = _at_work(session, [one.id for one in runs.values() if one.open])
+            # An update asks only about what has changed, and takes over what others have left.
+            of_updates = select(Update.run_id).where(Update.run_id.in_(described))
+            updated = set(session.scalars(of_updates)) if described else set()
             sources = _sources(session, self._source_ids(session, keys))
         of_source = {one.source_id: one for one in parts.values()}
 
@@ -244,14 +273,14 @@ class JobsService:
             return None if view is None or source is None else views.of_judgement(view, source)
 
         def describing(id: int | None) -> Job | None:
-            if id is None:
+            view = None if id is None else ai_jobs.get(id)
+            source = None if view is None else sources.get(view.source_id)
+            if view is None or source is None:
                 return None
-            try:
-                view = self._llm_jobs.get(id)
-            except JobNotFoundError:
-                return None
-            source = sources.get(view.source_id)
-            return None if source is None else views.of_llm_job(view, source)
+            of_run = None if view.run_id in updated else runs.get(view.run_id or 0)
+            if of_run is not None and of_run.state == "cancelled":  # not all of its pages came
+                of_run = None
+            return views.of_llm_job(view, source, of_run)
 
         def update(id: int) -> Job | None:
             view = updates.get(id)
