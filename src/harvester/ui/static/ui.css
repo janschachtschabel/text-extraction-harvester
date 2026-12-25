@@ -4164,6 +4164,7 @@ button.remove-link {
 .put-in {
   display: flex;
   flex: 1 0 100%;
+  min-width: 0; /* or a long name of a group widens the page */
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
