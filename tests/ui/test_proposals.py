@@ -68,6 +68,11 @@ def ticked(database: Database, source_id: int) -> dict[str, set[str]]:
     return found
 
 
+def card_end(card: str) -> str:
+    """What stands with the buttons, below all lines."""
+    return text_of(card[card.index('class="proposal-end"') :])
+
+
 def test_the_card(app: FastAPI, ben: TestClient, source_id: int, proposal_id: int) -> None:
     page = ben.get(f"/sources/{source_id}").text
     text = text_of(page)
@@ -77,7 +82,8 @@ def test_the_card(app: FastAPI, ben: TestClient, source_id: int, proposal_id: in
     card = page[page.index('id="suggestion"') : page.index('id="tree"')]
     folders = [f"{HOST}/{one}" for one in ("wer", "misc", "blog", "shop")]
     assert names(card) == folders
-    assert "Leave out (1)" in text
+    assert "Leave out (1 area, 3 pages)" in text
+    assert "Still open: 1 area, 4 pages." in card_end(card)  # beside the button
     pressed = re.findall(r'value="(\d+ \w+)" aria-pressed="true"', card)
     wer = line_of(app, proposal_id, f"{HOST}/wer/")
     assert pressed == [f"{wer.number} ask"]
@@ -173,6 +179,16 @@ def test_unsure_untouched_stays_open(
     assert answer.status_code == 303
     page = ben.get(answer.headers["location"]).text
     assert "Taken over: 6 pages selected" in text_of(page)
+
+
+def test_nothing_is_said_to_be_open_once_it_is_decided(
+    app: FastAPI, ben: TestClient, source_id: int, proposal_id: int
+) -> None:
+    line = line_of(app, proposal_id, f"{HOST}/wer/").number
+    ben.post(f"/proposals/{proposal_id}/choose", data={"choice": f"{line} leave"})
+    page = ben.get(f"/sources/{source_id}").text
+    assert "Still open" not in card_end(page)
+    assert "Leave out (1 area, 3 pages)" in text_of(page)  # it stays where the model has put it
 
 
 def test_decline(

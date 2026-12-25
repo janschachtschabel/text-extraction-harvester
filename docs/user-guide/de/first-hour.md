@@ -108,9 +108,9 @@ Website.
 ## 9. Die Tabelle in Excel öffnen (3 Minuten)
 
 1. Drücke „Ergebnisse ansehen“.
-2. Nimm unter „Herunterladen“ den Haken bei „Mit dem Text der Seiten“ weg. Lange Texte passen nicht in Excel.
-3. Ist dein Excel englisch, öffne „Weitere Einstellungen“ und wähle bei „Trennzeichen“ das Komma. Für ein
-   deutsches Excel stimmt das Semikolon, das dort steht.
+2. Lass unter „Herunterladen“ die Tabelle für Excel, wie sie ist, ohne den Text der Seiten.
+3. Hat dein Excel eine andere Sprache als diese Seite, öffne „Weitere Einstellungen“ und sieh bei
+   „Trennzeichen“ nach. Ein deutsches Excel nimmt das Semikolon, ein englisches das Komma.
 4. Drücke „Datei erstellen“, warte einen Moment und drücke „Herunterladen“.
 5. Öffne die Datei mit einem Doppelklick.
 

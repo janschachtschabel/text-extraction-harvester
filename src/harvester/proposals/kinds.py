@@ -8,6 +8,7 @@ from typing import Annotated, Any, Final, Literal, Self
 
 from pydantic import BaseModel, Field, model_validator
 
+from harvester.exports.service import ExportFormat
 from harvester.metadata.definition import SetDefinition, Strict, parse_definition
 from harvester.previews.paths import PreviewMode
 from harvester.sources.search import Period, SearchOrder
@@ -23,6 +24,7 @@ type LineChoice = Literal["take", "leave", "ask"]
 type LineNote = Literal[
     "limit",  # the cap was reached before
     "unread",  # its pages could not be looked at
+    "untried",  # its pages had no turn to be looked at, so nobody knows whether they can
     "no_answer",  # nothing usable came
     "crowded",  # so many folders lie in it that a few samples say little, and too many pages
     "new",  # it was found after the judgement
@@ -194,6 +196,7 @@ class Reading(Strict):
     pages: int = Field(ge=0)  # as it was shown, with the next two
     minutes: int = Field(ge=0)
     cost: Decimal | None = Field(default=None, ge=0)  # USD; None: unknown, or no model is asked
+    file: ExportFormat | None = None  # that the user wants to have at the end
 
 
 type Payload = Selection | NewSource | MetadataChange | NewSet | SettingsChange | Reading

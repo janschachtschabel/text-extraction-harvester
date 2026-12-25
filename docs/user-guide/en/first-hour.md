@@ -104,8 +104,9 @@ possible with this key is fine: you do not need it.
 ## 9. Open the table in Excel (3 minutes)
 
 1. Press "Show the results".
-2. Under "Download" take out the tick at "With the text of the pages". Long texts do not fit into Excel.
-3. If your Excel is an English one, open "More settings" and choose the comma at "Separator".
+2. Under "Download" leave the table for Excel as it is, without the text of the pages.
+3. If your Excel speaks another language than this page, open "More settings" and look at "Separator". An
+   English Excel takes the comma, a German one the semicolon.
 4. Press "Create the file", wait a moment and press "Download".
 5. Open the file with a double click.
 

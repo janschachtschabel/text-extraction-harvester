@@ -595,7 +595,7 @@ def test_a_card_about_reading_follows_another_card(
     if kind == "settings":
         payload = {"pages_per_minute": 1}
     change = add_card(app, chat_id, kind, payload, source_id=source_id)
-    old = {"what": "new", "pages": 999, "minutes": 1}
+    old = {"what": "new", "pages": 999, "minutes": 1, "file": "zip"}
     reading = add_card(app, chat_id, "reading", old, source_id=source_id)
     other_chat = new_chat(app, source_id=source_id)
     other = add_card(app, other_chat, "reading", old, source_id=source_id)
@@ -603,7 +603,7 @@ def test_a_card_about_reading_follows_another_card(
     german.post(f"/proposals/{change}/confirm")
 
     renewed = app.state.proposals.get(reading, 1).payload
-    assert renewed.pages == pages
+    assert (renewed.pages, renewed.file) == (pages, "zip")
     if kind == "metadata":
         assert renewed.cost  # with the AI that the card has switched on
     else:
@@ -782,6 +782,104 @@ def test_the_end_of_the_reading_leads_to_the_file(
     assert "data-poll" not in part
     assert chats_of(app).get(chat_id, 1).state == "idle"
     assert not llm.bodies  # it has cost nothing
+
+
+@pytest.mark.parametrize(
+    ("file", "name"),
+    [("csv", "Tabelle für Excel (CSV)"), ("json", "Daten für Programme (JSON)"), (None, "")],
+)
+def test_the_file_that_was_asked_for_is_one_click_away(
+    app: FastAPI, database: Database, llm: FakeLlm, german: TestClient, file: str | None, name: str
+) -> None:
+    """The model has only passed on the kind; the harvester makes the file after the click."""
+    source_id = add_website(app, database)
+    sources_of(app).decide_node(source_id, "school.example/articles/old/", "", True)
+    chat_id = new_chat(app, source_id=source_id)
+    reading = {"what": "new", "pages": 5, "minutes": 1, "file": file}
+    card = add_card(app, chat_id, "reading", reading, source_id=source_id)
+    page = german.get(f"/chats/{chat_id}").text
+    assert ("Danach als Datei" in text_of(page)) == (file is not None)
+    assert name in text_of(page)
+    german.post(f"/proposals/{card}/confirm")
+    assert "Datei erstellen" not in german.get(f"/chats/{chat_id}").text
+    with database.write() as session:
+        session.execute(update(Task).values(state="done", finished_at=app.state.now()))
+        finish_idle_runs(session, [1], app.state.now())
+    chats_of(app).tell_readings()
+
+    page = german.get(f"/chats/{chat_id}").text
+    form = re.search(r'<form method="post" action="(/sources/\d+/files)">(.*?)</form>', page)
+    if file is None:
+        assert form is None
+        return
+    assert form
+    assert text_of(form[2]) == f"Datei erstellen: {name}"
+    sent = dict(re.findall(r'name="(\w+)" value="(\w+)"', form[2]))
+    answer = german.post(form[1], data=sent)
+    assert answer.headers["location"] == f"/sources/{source_id}/results#files"
+    (made,) = app.state.exports.list_exports(source_id)
+    assert made.format == file
+
+
+def test_no_file_of_a_reading_that_has_brought_nothing(
+    app: FastAPI, database: Database, llm: FakeLlm, german: TestClient
+) -> None:
+    source_id = add_website(app, database)
+    chat_id = new_chat(app, source_id=source_id)
+    over: dict[str, Any] = {
+        "code": "reading_over",
+        "source_id": source_id,
+        "file": "csv",
+        "failed": 3,
+    }
+    add_message(app, chat_id, "event", **over, what="run", state="done", read=0)
+    failed = {"what": "update", "state": "failed", "read": 0, "error": None}
+    add_message(app, chat_id, "event", **(over | failed))
+    assert "Datei erstellen" not in german.get(f"/chats/{chat_id}").text
+
+
+def test_a_website_without_encryption_is_searched_again_from_the_chat(
+    app: FastAPI, database: Database, llm: FakeLlm, german: TestClient, clock: Clock
+) -> None:
+    source_id = add_website(app, database, [])
+    chat_id = new_chat(app, source_id=source_id)
+    path = f"/chats/{chat_id}"
+    failed: dict[str, Any] = {"code": "search_over", "state": "failed", "found": 0}
+    add_discovery(database, clock, source_id, state="failed", error_code="connection_error")
+
+    add_message(app, chat_id, "event", **failed, error="bot_protection")
+    assert "Mit http:// suchen" not in german.get(path).text
+    add_message(app, chat_id, "event", **failed, error="connection_error")
+    page = german.get(path).text
+    assert page.count("Mit http:// suchen") == 1
+    assert "Vielleicht antwortet die Website nur unter http://" in text_of(page)
+    form = re.search(r'<form method="post" action="([^"]*/discover/http)">(.*?)</form>', page)
+    assert form
+    sent = dict(re.findall(r'name="(\w+)" value="([^"]*)"', form[2]))
+    answer = german.post(form[1], data=sent)
+    assert answer.headers["location"] == path
+
+    # The chat waits for the pages as after the first search, and goes on by itself.
+    source = sources_of(app).get(source_id)
+    assert (source.start_url or "").startswith("http://")
+    chat = chats_of(app).get(chat_id, 1)
+    assert (chat.state, chat.waits) == ("waiting", "discovery")
+    assert "Mit http:// suchen" not in german.get(path).text
+
+
+def test_the_card_names_the_set_that_stays(
+    app: FastAPI, database: Database, llm: FakeLlm, german: TestClient
+) -> None:
+    source_id = add_website(app, database)
+    chat_id = new_chat(app, source_id=source_id)
+    source = sources_of(app).get(source_id)
+    values = {"set_id": source.metadata_set_id, "extension": source.extension, "llm": True}
+    add_card(app, chat_id, "metadata", values, source_id=source_id)
+    page = german.get(f"/chats/{chat_id}").text
+    facts = [text_of(one) for one in re.findall(r"<dt>.*?</dd>", page)]
+    assert facts[0].startswith(CATALOGUES["de"]["change.set"])
+    assert "bisher" not in facts[0]
+    assert "bisher" in facts[1]
 
 
 def test_the_tab_with_the_chat_leads_to_the_results(

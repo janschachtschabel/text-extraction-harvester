@@ -3,6 +3,7 @@
 import dataclasses
 import secrets
 from dataclasses import dataclass, replace
+from http import HTTPStatus
 from pathlib import PurePath
 from typing import Any, Final, cast, get_args
 from urllib.parse import urlencode
@@ -44,6 +45,7 @@ from harvester.sources.service import (
     SourceView,
 )
 from harvester.sources.tree import host_name
+from harvester.ui.change_cards import chats_of
 from harvester.ui.forms import (
     Form,
     Problem,
@@ -62,6 +64,7 @@ from harvester.ui.removals import begin_removal
 from harvester.ui.routes_queue import run_cards, runs_of
 from harvester.ui.routes_selection import pages_page
 from harvester.ui.routes_workers import wake_dispatcher
+from harvester.ui.security import is_local_path
 from harvester.ui.sent_forms import SentForms
 from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other
 from harvester.ui.source_list import GROUPS, ListedSource, listed_sources
@@ -487,8 +490,11 @@ def discover(request: Request, user: CurrentUser, source_id: RowId) -> Response:
 
 
 @router.post("/sources/{source_id}/discover/http")
-def discover_with_http(request: Request, user: CurrentUser, source_id: RowId) -> Response:
-    """Look for the pages at http://, for a website that has nothing at https://."""
+def discover_with_http(
+    request: Request, user: CurrentUser, source_id: RowId, form: SentForm
+) -> Response:
+    """Look for the pages at http://, for a website that has nothing at https://. A chat that has
+    asked for it goes on once they are found."""
     service = sources_of(request)
     source = service.get(source_id)
     address = source.start_url or ""
@@ -498,7 +504,12 @@ def discover_with_http(request: Request, user: CurrentUser, source_id: RowId) ->
             service.update(source_id, draft, user.id)
         except SourceBusyError:
             return pages_page(request, source_id, _busy(request))
-    return discover(request, user, source_id)
+    answer = discover(request, user, source_id)
+    chat_id = whole_number(form["chat"])
+    if chat_id is None or answer.status_code != HTTPStatus.SEE_OTHER:
+        return answer
+    chats_of(request).follow_search(chat_id, user.id, source_id)
+    return see_other(form["next"] if is_local_path(form["next"]) else f"/chats/{chat_id}")
 
 
 @router.post("/sources/{source_id}/discover/cancel")

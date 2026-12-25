@@ -92,19 +92,24 @@ wie weit er ist. Dort kannst du auch anhalten, fortsetzen und abbrechen.
 | Daten, eine Zeile pro Seite (JSONL) | Dasselbe für sehr viele Seiten |
 | Eine Textdatei pro Seite (ZIP) | Zum Lesen der Texte, mit einer Datei für alle Angaben |
 
-Lange Texte passen in Excel nicht in ein Feld. Nimm den Haken bei „Mit dem Text der Seiten“ heraus,
-wenn du nur die Tabelle brauchst. Fertige Dateien werden nach 30 Tagen gelöscht. Die Ergebnisse
-bleiben, du kannst also jederzeit eine neue Datei erstellen.
+In der Tabelle für Excel stehen von jeder Seite die Adresse, der Titel und die Metadaten, und am Ende, wann sie
+gelesen wurde und was sich geändert hat. Die Texte fehlen, weil lange in Excel nicht in ein Feld passen; setz den
+Haken bei „Auch der Text der Seiten“, wenn du sie trotzdem willst. Ein anderes Programm wählt unter „Weitere
+Einstellungen“ „Technische Namen“: Dann hat die Tabelle alle Spalten. Die anderen Formate enthalten die Texte,
+solange der Haken bei „Mit dem Text der Seiten“ gesetzt ist.
+
+Fertige Dateien werden nach 30 Tagen gelöscht. Die Ergebnisse bleiben, du kannst also jederzeit eine neue Datei
+erstellen. Erstellst du eine, während noch gelesen wird, steht es dabei: Diese Seiten fehlen darin.
 
 In einer Tabelle hat jede Spalte einen eigenen Namen. Hätten zwei denselben, bekommt die zweite eine
-Nummer: Heißt ein Feld „title“ wie eine Spalte des Harvesters, steht es in der Spalte „title 2“.
+Nummer: Heißt mit technischen Namen ein Feld „title“ wie eine Spalte des Harvesters, steht es in der Spalte „title 2“.
 
 Werden gerade noch Metadaten berechnet, wartet die Datei darauf, höchstens 10 Minuten. Dauert es
 länger, entsteht sie trotzdem, und daneben steht, wie viele Seiten noch nicht fertig waren.
 
 Öffne eine Tabelle für Excel nur mit dem Trennzeichen, das du unter „Weitere Einstellungen“ gewählt
 hast. Nur damit ist sicher, dass Excel nichts aus fremden Seiten als Formel ausführt. Ein englisches Excel
-braucht das Komma. Steht alles in einer Spalte oder sehen Umlaute seltsam aus, hilft
+braucht das Komma, ein deutsches das Semikolon; das zur Sprache deiner Seiten ist schon gewählt. Steht alles in einer Spalte oder sehen Umlaute seltsam aus, hilft
 [Hilfe](help.md#ergebnisse-und-dateien).
 
 Die Website ändert sich später? Dann drücke „Aktualisieren“, oder lass das den Harvester von selbst
@@ -122,7 +127,8 @@ Auch in einer Datei mit allen Seiten fehlen die, die es nicht mehr gibt, außer 
 
 Setze den Haken bei „Mit Seiten, die es nicht mehr gibt“, wenn ein anderes Programm auch diese löschen
 soll. Sie haben in der Datei den Status `gone`. In einer Datei mit Änderungen stehen dann auch die
-Seiten, die du abgewählt hast, mit dem Status `deselected` und ohne ihren Text.
+Seiten, die du abgewählt hast, mit dem Status `deselected` und ohne ihren Text. Eine Tabelle ohne technische
+Namen sagt es in Worten: „Nicht mehr auf der Website“ und „Nicht ausgewählt“.
 
 ### Feste Links für andere Programme
 

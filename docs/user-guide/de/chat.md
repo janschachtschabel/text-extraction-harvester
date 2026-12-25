@@ -23,7 +23,9 @@ Zum Lesen braucht er auch einen [Worker](workers.md). Geht etwas nicht weiter, s
    Metadaten; willst du ein anderes, nenne es, zum Beispiel „Nimm das Set Rezepte und fang an“. Dann kommt zuerst eine
    Karte für die Metadaten.
 6. Ist alles gelesen, sagt es der Chat. Drücke „Ergebnisse ansehen“. Dort findest du die Texte und kannst sie als
-   Datei herunterladen.
+   Datei herunterladen. Hast du vorher gesagt, welche Datei du willst, etwa „und danach als Tabelle für Excel“?
+   Dann steht gleich ein Knopf da, der sie erstellt. Es gibt Tabellen (CSV), Daten für Programme (JSON) und eine
+   Textdatei pro Seite (ZIP), aber kein Word und kein PDF.
 
 ## Karten
 
@@ -112,8 +114,10 @@ Das Füllen der Felder kostet extra und hat eine [eigene Grenze](llm.md#kosten-u
 |---|---|
 | Es ist noch eine Antwort unterwegs | Warte kurz, oder drücke „Anhalten“ |
 | Das waren schon viele Schritte | Drücke „Weitermachen“, oder sag genauer, was du willst |
+| Zu einigen Seiten kam der Harvester nicht | Die Website war mit anderen Seiten beschäftigt. Drücke später „Weiter prüfen“, oder entscheide selbst |
 | Es sind noch nicht alle Seiten geprüft | Drücke „Weiter prüfen“, oder entscheide den Rest selbst |
 | Die Karte gilt nicht mehr | Seitdem hat sich etwas geändert. Bitte um einen neuen Vorschlag |
+| Die Website war nicht erreichbar | Vielleicht antwortet sie nur unter http://. Drücke „Mit http:// suchen“; der Chat geht dann von selbst weiter |
 | Statt des Feldes steht dort ein Satz | Die KI ist ausgeschaltet oder geht nicht. Deine alten Chats bleiben. Der Satz sagt, wer helfen kann |
 
 ## Für Admins: Ist mein Modell gut genug?

@@ -17,6 +17,7 @@ from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from functools import partial
 from importlib.metadata import version
+from math import floor
 from pathlib import Path
 from typing import Any, Final, Literal
 from urllib.parse import urlsplit
@@ -113,14 +114,23 @@ def time_words(language: Language, relation: Relation, seconds: float) -> str:
 
 
 def moment_element(
-    language: Language, zone: ZoneInfo, now: datetime, moment: datetime, *, since: bool = False
+    language: Language,
+    zone: ZoneInfo,
+    now: datetime,
+    moment: datetime,
+    *,
+    since: bool = False,
+    up: bool = False,
 ) -> Markup:
     """``moment`` in words, with the exact time behind it. That is in the time zone of the
-    settings, since the server does not know that of the reader; `ui.js` does."""
+    settings, since the server does not know that of the reader; `ui.js` does. ``up``: a day that
+    has begun counts, as for a time that something is kept for."""
     seconds = (now - moment).total_seconds()
     if since:
         words = time_words(language, "since", seconds)
     elif seconds < 0:
+        if up and -seconds > _DAY:
+            seconds = _DAY * floor(seconds / _DAY)
         words = time_words(language, "ahead", -seconds)
     else:
         words = time_words(language, "ago", seconds)
@@ -142,6 +152,7 @@ def _time_element(language: Language, zone: ZoneInfo, moment: datetime, words: s
     return element.format(moment.isoformat(timespec="seconds"), exact, words)
 
 
+_DAY: Final = 86400
 _NEAR_DAYS: Final = {-1: "yesterday", 0: "today", 1: "tomorrow"}
 
 

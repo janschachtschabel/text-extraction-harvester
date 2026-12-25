@@ -317,9 +317,20 @@ function chatEnd() {
   scroller.scrollBy(0, chatBox.firstElementChild.getBoundingClientRect().bottom - bottom);
 }
 
+// A card that waits for its button and does not fit is read from its beginning.
+function chatOpenCard() {
+  const messages = [...chatBox.querySelectorAll(".message")];
+  const card = messages.findLast((one) => one.matches(".message-card, .message-user"));
+  if (card?.querySelector(".proposal-end, .proposal-buttons")) {
+    const { top, scroller } = chatView();
+    scroller.scrollBy(0, Math.min(0, card.getBoundingClientRect().top - top - 8));
+  }
+}
+
 if (chatBox) {
   if (chatForm) {
     chatEnd();
+    chatOpenCard();
   }
 
   let wasAtEnd = false;

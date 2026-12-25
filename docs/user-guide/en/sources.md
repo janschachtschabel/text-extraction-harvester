@@ -90,19 +90,24 @@ is. There you can also pause, resume and cancel.
 | Data, one line per page (JSONL) | The same for a very large number of pages |
 | One text file per page (ZIP) | To read the texts, with one file for all the details |
 
-Long texts do not fit into a cell of Excel. Remove the tick at "With the text of the pages" if you
-only need the table. Finished files are deleted after 30 days. The results stay, so you can create a
-new file at any time.
+The table for Excel has the address, the title and the metadata of each page, and at the end when it was read
+and what has changed. The texts are not in it, since long ones do not fit into a cell of Excel; tick "Also
+the text of the pages" if you want them all the same. Another program takes "Technical names" under "More
+settings": then the table has every column. The other formats have the texts as long as the tick at "With the
+text of the pages" is there.
+
+Finished files are deleted after 30 days. The results stay, so you can create a new file at any time. If you
+create one while pages are still being read, it says so: these pages are missing in it.
 
 In a table every column has a name of its own. If two would have the same one, the second gets a
-number: a field called "title", like a column of the Harvester, is in the column "title 2".
+number: with technical names a field called "title", like a column of the Harvester, is in the column "title 2".
 
 While metadata are still being computed the file waits for them, at most 10 minutes. If it takes
 longer, the file is made all the same, and beside it you see how many pages were not finished.
 
 A table for Excel is safe to open only with the separator that you have chosen under "More settings".
 Only then is it certain that Excel runs nothing from foreign pages as a formula. An English Excel needs the
-comma. If everything is in one column, or umlauts look strange, see [Help](help.md#results-and-files).
+comma, a German one the semicolon; the one for the language of your pages is chosen already. If everything is in one column, or umlauts look strange, see [Help](help.md#results-and-files).
 
 Will the website change later? Then press "Update", or let the Harvester do it by itself:
 [Keep sources up to date](updates.md).
@@ -118,7 +123,8 @@ A file with all pages leaves out those that no longer exist, too, unless you ask
 
 Tick "With pages that no longer exist" if another program is to delete those as well. They have the
 status `gone` in the file. A file with changes then also has the pages that you have left out, with
-the status `deselected` and without their text.
+the status `deselected` and without their text. A table without technical names says it in words: "No longer on
+the website" and "Not selected".
 
 ### Stable links for other programs
 

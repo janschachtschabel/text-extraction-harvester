@@ -259,7 +259,8 @@ page field; for the LLM the model and set version) and, where asked for, the evi
   tokens of answer comes to about 0.0006 USD, so roughly 0.60 USD per 1,000 pages. This is
   arithmetic, not a measurement; package 5 measures it.
 - **Licences are never guessed.** Licence, licence version, image licence and author from the LLM
-  need a verbatim quote that occurs in the page text; without it the field stays empty.
+  need a verbatim quote that occurs in the page text; without it the field stays empty. This also
+  goes for fields of own and drafted sets whose label names a licence or an author.
 
 ### Templates delivered
 
@@ -309,6 +310,8 @@ status and errors, search the web (when a worker offers it), prepare a run or an
   opens it in the editor, and it is saved as a template from there.
 - Page content reaches the model marked as foreign data, and tools carry the user's own rights, so
   a page's text cannot start or change anything.
+- The chat makes no file itself: a kind of file that the user names goes onto the card for the reading,
+  and at the end of the reading a button makes it.
 - Everything the chat does is also possible by hand; without an LLM profile the chat is hidden.
 - Chat Completions with tool calls, because other endpoints offer that; `reasoning_effort: none`,
   which OpenAI requires there for tool calls with this model.
@@ -333,7 +336,9 @@ Exports can hold everything or only what changed since a run or a date.
   detail view with text beside metadata, editing, history.
 - Formats: JSON (with a head: source, run, set, time), JSONL, CSV (UTF-8 with BOM, separator
   semicolon or comma, lists joined with ` | `, one extra column `<field>__origin` each, formula
-  characters neutralised), each with or without full text; ZIP with one Markdown or text file per
+  characters neutralised), each with or without full text. The CSV that a person orders has only the
+  address, the title, the fields and a few columns in the words of the page; origins and texts are a
+  tick away, and technical names or a stable link give every column. ZIP with one Markdown or text file per
   page, `metadata.json` and the screenshots.
 - Large exports are built in the background and stay on the server for 30 days.
 - A stable link per source gives the newest data to other systems, with a revocable token.

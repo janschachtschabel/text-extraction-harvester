@@ -106,7 +106,9 @@ def test_the_tools_have_strict_schemas() -> None:
     for spec in SPECS:
         assert not _breaks_strict_rules(spec.parameters), spec.name
         text = json.dumps(spec.parameters)
-        assert not any(word in text for word in ('"$ref"', '"default"', '"title"', '"maxLength"'))
+        # As names; "title" is also a value, for what a page says itself.
+        names = ("$ref", "default", "title", "maxLength")
+        assert not any(f'"{name}":' in text for name in names)
         assert spec.description
 
 

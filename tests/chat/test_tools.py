@@ -14,6 +14,8 @@ from fakes.worker import done, failed
 from harvester.chat.specs import SPECS
 from harvester.chat.tools import MAX_RESULT, READS, SEARCHES
 from harvester.metadata.definition import SetDefinition
+from harvester.metadata.engine import compute
+from harvester.metadata.page_values import Facts
 from harvester.sources.models import Page, Source
 from harvester.sources.service import SourceDraft
 
@@ -33,7 +35,11 @@ def source(address: str | None, wish: str = "alle Artikel") -> Step:
 
 def field(**values: Any) -> dict[str, Any]:
     usual = {"label_de": "Thema", "label_en": "Topic", "type": "text", "several": False}
-    return usual | {"required": False, "instruction": None, "vocabulary": None} | values
+    return (
+        usual
+        | {"required": False, "instruction": None}
+        | ({"vocabulary": None, "page_source": None} | values)
+    )
 
 
 def select_all(stage: Stage, **more: Any) -> None:
@@ -103,7 +109,7 @@ def test_every_tool_only_reads(live: LiveStage) -> None:
         use("suggest_metadata", {"set": 2, "extension": None, "with_ai": True, "cap": 2.5}),
         use("suggest_settings", _settings(name="Neu", every="weekly", at="03:00", day=1)),
         use("draft_set", {"name": "Klima", "fields": [field()]}),
-        use("suggest_reading", {"what": "new"}),
+        use("suggest_reading", {"what": "new", "file": "csv"}),
     ]
     assert {step.calls[0][0] for step in steps} == {one.name for one in SPECS} == NAMES
     steps = [Step(one.text, one.calls, same) for one in steps]
@@ -123,6 +129,7 @@ def test_every_tool_only_reads(live: LiveStage) -> None:
     )
     assert [one.key for one in new_set.definition.fields] == ["thema"]
     assert (reading.what, reading.pages, reading.cost) == ("new", 6, None)
+    assert reading.file == "csv"
 
 
 EVIL = "https://evil.example/?d=geheim"
@@ -366,7 +373,10 @@ def test_the_same_call_again(stage: Stage) -> None:
             use("suggest_metadata", {"set": None, "extension": None, "with_ai": True, "cap": 1e99}),
             "",
         ),
-        (use("suggest_reading", {"what": "new"}), "No page of this source is selected"),
+        (
+            use("suggest_reading", {"what": "new", "file": None}),
+            "No page of this source is selected",
+        ),
         (use("suggest_selection", {"wish": "", "among": "all"}), "1 to "),
         (source(None), "no address"),
         (
@@ -465,3 +475,31 @@ def test_the_sets_that_a_source_can_get(live: LiveStage) -> None:
     assert "Rezepte" in sets[0]
     assert "(what the pages say themselves)" in sets[1]
     assert "(the default of new sources)" in sets[2]
+
+
+def test_a_drafted_set_takes_what_the_page_declares_and_nothing_invented(stage: Stage) -> None:
+    fields = [
+        field(label_de="Titel", label_en="Title", page_source="title"),
+        field(label_de="Autor", label_en="Author", page_source="authors"),
+        field(label_de="Lizenz", label_en="Licence", page_source="license"),
+        # The page declares only the licence of its text.
+        field(label_de="Bildlizenz", label_en="Image licence", page_source="license"),
+    ]
+    stage.talk(use("draft_set", {"name": "Rezepte", "fields": fields}), say("Bitte."))
+    (card,) = stage.cards()
+    made = card.payload.definition
+    declared = {"url": "https://creativecommons.org/licenses/by-sa/4.0/", "source": "json-ld"}
+    invented = {
+        "titel": {"value": "Falsch"},
+        "autor": {"value": "Max Erfunden"},
+        "lizenz": {"value": "CC BY 4.0"},
+        "bildlizenz": {"value": "CC0"},
+    }
+    page_data = {"title": "Kuchen", "authors": ["Erika Muster"], "license": declared}
+    for data, values in (
+        (page_data, {"titel": "Kuchen", "autor": "Erika Muster", "lizenz": "CC BY-SA 4.0"}),
+        ({}, {"titel": "Falsch"}),
+    ):
+        facts = Facts("https://e.example/k", page_data=data, answers={"base": invented})
+        found = compute(made, None, facts, {}, {}).values
+        assert {key: one.value for key, one in found.items()} == values

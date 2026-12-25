@@ -37,7 +37,7 @@ from harvester.ui.proposal_cards import (
 )
 from harvester.ui.proposal_words import ask_error_text, title_of
 from harvester.ui.session import language_of
-from harvester.ui.source_page import OPEN_DISCOVERY, discoveries_of, sources_of
+from harvester.ui.source_page import OPEN_DISCOVERY, discoveries_of, may_have_http, sources_of
 from harvester.ui.templating import error_text, limit_text, usd_text
 from harvester.ui.update_report import figure_texts
 
@@ -62,6 +62,16 @@ type _Titles = Callable[[int], str]
 
 
 @dataclass(frozen=True)
+class Offer:
+    """What the user can do about an event, without asking for it."""
+
+    action: str
+    fields: Mapping[str, str]
+    text: str
+    note: str = ""
+
+
+@dataclass(frozen=True)
 class Item:
     """What a reader sees of a message."""
 
@@ -71,6 +81,7 @@ class Item:
     steps: Sequence[str] = ()  # that led to this answer
     card: ProposalCard | None = None
     results: str = ""  # the page with what was read
+    offer: Offer | None = None
     name: str = ""  # of its place on the page; a message can have a sentence and a card
 
 
@@ -232,6 +243,7 @@ def _items(
     language = language_of(request)
     titles = _titles(request, user, chat_id)
     steps = list[str]()
+    searches = [one.id for one in messages if one.event == "search_over"]
     for one in messages:
         if one.role == "user":
             steps = []
@@ -246,7 +258,12 @@ def _items(
         elif one.role == "event":
             text = event_text(language, one, is_admin=user.role == "admin")
             if text and one.event in WITH_MORE:
-                yield Item(one.id, "event", text, results=_results(request, one))
+                results, offer = _results(request, one), None
+                if results:
+                    offer = _file_offer(language, one, results)
+                elif one.id == max(searches, default=0):
+                    offer = _http_offer(request, user, chat_id, one, next)
+                yield Item(one.id, "event", text, results=results, offer=offer)
             elif text:
                 yield Item(one.id, "event", text, tuple(steps))
                 steps = []
@@ -266,6 +283,47 @@ def _results(request: Request, one: MessageView) -> str:
     except SourceNotFoundError:
         return ""
     return f"/sources/{source_id}/results"
+
+
+def _file_offer(language: Language, one: MessageView, results: str) -> Offer | None:
+    """The file that the user has wished for in the chat, with all that it can have in it."""
+    values = one.values
+    format = values.get("file")
+    if format is None or values["state"] == "failed":
+        return None
+    if values["what"] == "run" and not values["read"]:
+        return None
+    return Offer(
+        action=f"{results.removesuffix('/results')}/files",
+        fields={"format": format, "content": "on", "origins": "on"},
+        text=translate(
+            language, "chat.make_file", format=translate(language, f"file_format.{format}")
+        ),
+    )
+
+
+def _http_offer(
+    request: Request, user: UserView, chat_id: int, one: MessageView, next: str
+) -> Offer | None:
+    """For a website that has nothing at https://, as on the page of the source."""
+    source_id = chats_of(request).get(chat_id, user.id).source_id
+    if one.values["state"] != "failed" or source_id is None:
+        return None
+    try:
+        source = sources_of(request).get(source_id)
+    except SourceNotFoundError:
+        return None
+    if not may_have_http(source, one.values.get("error")):
+        return None
+    if source.contract and user.role != "admin":
+        return None
+    language = language_of(request)
+    return Offer(
+        action=f"/sources/{source_id}/discover/http",
+        fields={"chat": str(chat_id), "next": next},
+        text=translate(language, "search.use_http"),
+        note=translate(language, "search.try_http"),
+    )
 
 
 def _card(request: Request, user: UserView, proposal_id: int, next: str) -> ProposalCard | None:
@@ -376,8 +434,10 @@ def _judged_text(language: Language, one: MessageView) -> str:
     why = one.values["left_out"]
     has_card = one.event == "proposal_added"
     parts = ["some" if has_card else "none"]
-    if why == "chat_cap" or not has_card:
-        parts.append("chat_cap" if why == "chat_cap" else "cap")
+    if why in ("chat_cap", "untried"):
+        parts.append(why)
+    elif not has_card:
+        parts.append("cap")
     return " ".join(translate(language, f"chat_judged.{part}") for part in parts)
 
 

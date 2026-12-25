@@ -3,6 +3,7 @@
 import html
 import re
 from collections.abc import Callable
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
 
@@ -114,3 +115,38 @@ def error_at(page: str, field: str) -> str:
     found = [re.search(rf'id="{one}"[^>]*>(.*?)<', page, re.DOTALL) for one in described[1].split()]
     assert all(found)
     return html.unescape(" ".join(match[1] for match in found if match))
+
+
+class _FormValues(HTMLParser):
+    def __init__(self, marks: str) -> None:
+        super().__init__()
+        self._marks, self._is_in, self._select = marks, False, ""
+        self.values: dict[str, str] = {}
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        found = {name: value or "" for name, value in attrs}
+        if tag == "form":
+            self._is_in = self._marks in (found.get("class"), found.get("action"))
+        if not self._is_in:
+            return
+        name, value = found.get("name", ""), found.get("value", "")
+        if tag == "select":
+            self._select = name
+        elif tag == "option" and ("selected" in found or self._select not in self.values):
+            self.values[self._select] = value
+        elif tag == "input" and (
+            found.get("type") not in ("checkbox", "radio") or "checked" in found
+        ):
+            self.values[name] = value
+
+    def handle_endtag(self, tag: str) -> None:
+        self._is_in = self._is_in and tag != "form"
+
+
+def usual_values(page: str, marks: str) -> dict[str, str]:
+    """What a browser sends from a form that nobody has touched. ``marks``: its class or its
+    action."""
+    parser = _FormValues(marks)
+    parser.feed(page)
+    assert parser.values
+    return parser.values

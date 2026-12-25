@@ -666,3 +666,47 @@ def test_a_page_with_a_licence_needs_no_question_for_the_other_one() -> None:
         assert not wanted(set_, None, facts(page_data=data), {}, matchers, "base")
     assert wanted(set_, None, facts(), {}, matchers, "base")
     assert not wanted(set_, None, facts(), {"key": "CC_BY"}, matchers, "base")
+
+
+DECLARED = {
+    **{"id": "CC-BY-SA-4.0", "label": "CC BY-SA 4.0", "url": f"{CC}/licenses/by-sa/4.0/"},
+    **{"source": "json-ld", "confidence": "high"},
+}
+PORT = DECLARED | {"id": None, "label": None, "url": f"{CC}/licenses/by-sa/3.0/de/"}
+
+
+@pytest.mark.parametrize(
+    ("value", "label"),
+    [
+        (f"{CC}/licenses/by-sa/4.0/", "Offen"),
+        ("4", "CC BY-SA 4.0"),
+        ("by-sa", "CC BY-SA"),
+        ("CC_BY_SA", "Offen"),
+    ],
+)
+def test_the_licence_of_the_page_in_any_list(value: str, label: str) -> None:
+    """The entries of a list outside of WLO are often addresses, or names with a version."""
+    entries = [{"value": value, "label": {"de": label}}]
+    own = Matcher(parse_vocabulary({"key": "own", "name": LABEL, "entries": entries}))
+    one = definition(field(type_="vocabulary", vocabulary="own", page_sources=["license"]))
+    found = compute(one, None, facts(page_data={"license": DECLARED}), {}, {"own": own})
+    assert (found.values["a"].value, found.values["a"].origin) == (value, "page")
+    assert found.notes == {}
+
+
+@pytest.mark.parametrize(
+    ("type_", "declared", "value"),
+    [
+        ("text", DECLARED, "CC BY-SA 4.0"),
+        ("text", PORT, "CC BY-SA"),
+        ("url", DECLARED, f"{CC}/licenses/by-sa/4.0/"),
+        ("url", DECLARED | {"url": None}, f"{CC}/licenses/by-sa/4.0/"),
+        ("url", PORT, f"{CC}/licenses/by-sa/3.0/de/"),
+        ("url", DECLARED | {"id": None, "url": None, "label": "CC0"}, None),
+    ],
+)
+def test_the_licence_of_the_page_without_a_list(
+    type_: str, declared: dict[str, Any], value: str | None
+) -> None:
+    found = computed(field(type_=type_, page_sources=["license"]), page_data={"license": declared})
+    assert (found.values["a"].value if "a" in found.values else None) == value

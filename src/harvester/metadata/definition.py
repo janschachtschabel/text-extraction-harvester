@@ -59,6 +59,10 @@ MAX_INSTRUCTION: Final = 4000
 MAX_LEVELS: Final = 2  # of sub-fields
 ORIGINS: Final[tuple[Origin, ...]] = get_args(Origin.__value__)
 _PROVEN: Final = ("license", "license_version", "custom_license", "authors")
+# What a label calls them. The law ("Urheberrecht") and an authority are something else.
+_LICENSE_WORDS: Final = re.compile(r"lizenz|licen[cs]e", re.IGNORECASE)
+_AUTHOR_WORDS: Final = re.compile(r"(?:autor|author)(?!i[tz])|urheber(?!recht)", re.IGNORECASE)
+_WORDY: Final = ("text", "long_text", "vocabulary")
 _MAX_PATTERN: Final = 500
 _MAX_PROBLEMS: Final = 50
 KEY: Final = r"^[A-Za-z0-9@][A-Za-z0-9_:.@-]*$"
@@ -130,7 +134,16 @@ class FieldDef(Strict):
         """Whether an answer of the LLM counts only with a quote: also for a licence and an
         author of a set that does not ask for it, and for an object with such a sub-field."""
         is_proven = bool(self.page_sources) and self.page_sources[0] in _PROVEN
+        is_proven = is_proven or self.names_license or self._names(_AUTHOR_WORDS)
         return self.quote or is_proven or any(one.needs_quote for one in self.fields)
+
+    @property
+    def names_license(self) -> bool:
+        """Whether the label says that a licence belongs here."""
+        return self._names(_LICENSE_WORDS)
+
+    def _names(self, words: re.Pattern[str]) -> bool:
+        return self.type in _WORDY and bool(words.search(f"{self.label.de} {self.label.en}"))
 
 
 class Extension(Strict):

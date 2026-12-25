@@ -2485,7 +2485,10 @@ form:has(#take-all:checked) .only-fitting {
 }
 
 /* As above: without :has() the day is there all the time. */
-.order:has(#changes option:checked:not([value="day"])) .only-day {
+.order:has(#changes option:checked:not([value="day"])) .only-day,
+.order:has(#format option:checked:not([value="csv"])) .only-table,
+.order:has(#headings option:checked:not([value="names"])) .only-table,
+.order:has(#format option[value="csv"]:checked):has(#headings option[value="names"]:checked) .not-table {
   display: none;
 }
 

@@ -59,7 +59,7 @@ class Row:
 @dataclass(frozen=True)
 class CardPart:
     key: Part
-    count: int  # of its rows
+    extent: str  # of all its rows, in words
     rows: Sequence[Row]
     more: Sequence[Row] = ()  # folded away
     is_folded: bool = False  # as a whole
@@ -72,6 +72,7 @@ class SelectionCard:
     wish: str
     is_misfits: bool
     parts: Sequence[CardPart]
+    still_open: str  # how much of it nobody has decided; empty: nothing
     may_check_fit: bool  # the pages can also be checked while they are read
     checks_fit: bool  # as it was chosen, else what would be possible
     goes_on: int | None  # the judgement that can go on with what it has not looked at
@@ -198,16 +199,35 @@ def _selection_card(
         heading = translate(language, "proposal_card.heading_none", all=shown["all"])
 
     by_part: dict[Part, list[Row]] = {}
+    extents: dict[Part, tuple[int, int]] = {}
     keys: tuple[Part, ...] = ("unsure", "take", "leave", "yours")
     if is_misfits:
         keys = ("misfits", "misfits_unsure", "yours")
     for line in lines:
-        by_part.setdefault(_part_of(line, is_misfits), []).append(_row(language, view, line, next))
+        part = _part_of(line, is_misfits)
+        by_part.setdefault(part, []).append(_row(language, view, line, next))
+        areas, among = extents.get(part, (0, 0))
+        extents[part] = areas + 1, among + line.pages
+
+    def extent(areas: int, pages: int) -> str:
+        """The hits of a search lie in no areas."""
+        words = translate_count(language, "queue.found", pages)
+        if source.kind == "search":
+            return words
+        return ", ".join((translate_count(language, "proposal_card.areas", areas), words))
+
+    # What a click on the button would leave as it is.
+    asked = [] if is_misfits else [one for one in lines if one.choice == "ask"]
+    asked = [one for one in asked if one.verdict == "unsure" and one.note != "yours"]
+    still = sum(one.pages - taken_of(one) - _left_of(one) for one in asked)
     return SelectionCard(
         heading=heading,
         wish="" if is_misfits else payload.wish,
         is_misfits=is_misfits,
-        parts=[_card_part(key, by_part[key]) for key in keys if key in by_part],
+        parts=[
+            _card_part(key, extent(*extents[key]), by_part[key]) for key in keys if key in by_part
+        ],
+        still_open=extent(len(asked), still) if still else "",
         # What a user has decided about hits and misfits, page by page, is not questioned again.
         may_check_fit=not is_misfits
         and source.kind != "search"
@@ -227,15 +247,15 @@ def _part_of(line: Line, is_misfits: bool) -> Part:
     return "unsure"
 
 
-def _card_part(key: Part, rows: Sequence[Row]) -> CardPart:
+def _card_part(key: Part, extent: str, rows: Sequence[Row]) -> CardPart:
     shown = rows[:_MOST]
     beyond = len(rows) - len(shown)
     if key not in _OPEN:
-        return CardPart(key, len(rows), shown, is_folded=True, beyond=beyond)
+        return CardPart(key, extent, shown, is_folded=True, beyond=beyond)
     most = _OPEN[key]
     if len(shown) <= most + 1:  # nobody folds a single row away
         most = len(shown)
-    return CardPart(key, len(rows), shown[:most], shown[most:], beyond=beyond)
+    return CardPart(key, extent, shown[:most], shown[most:], beyond=beyond)
 
 
 def _goes_on(request: Request, view: ProposalView) -> int | None:

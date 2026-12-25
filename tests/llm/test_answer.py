@@ -607,3 +607,36 @@ def test_a_number_that_is_none(number: str) -> None:
     question = build(definition(field("n", "number")), "base", None, {}, 8000)
     of = PageText("Text.", {}, "https://a.example/")
     assert read(question, f'{{"f1": {number}}}', of).fields == {}
+
+
+# Fields of a set that only their labels tell about
+
+
+@pytest.mark.parametrize("type_", ["text", "long_text", "vocabulary"])
+@pytest.mark.parametrize("name", ["Lizenz", "Image licence", "Autor:in", "Buchautorin", "Urheber"])
+def test_a_licence_and_an_author_need_a_quote_in_every_set(type_: str, name: str) -> None:
+    more = {"vocabulary": "wlo:preview_origin"} if type_ == "vocabulary" else {}
+    one = field("a", type_, label={"de": name}, **more)
+    question = build(definition(one), "base", None, MATCHERS, 8000)
+    assert question.fields[0].needs_quote
+    of = PageText("Ein Rezept mit Mehl.", {}, "https://a.example/")
+    assert simple(one, "CC BY 4.0", of)["value"] is None
+    for quote in ("CC BY 4.0", "von Max Erfunden"):
+        assert simple(one, quoted("CC BY 4.0", quote), of)["value"] is None
+
+
+@pytest.mark.parametrize("name", ["Urheberrecht", "Authority", "Autorität", "Titel"])
+def test_other_fields_need_none(name: str) -> None:
+    one = field("a", label={"de": name})
+    assert simple(one, "Irgendwas", page("article"))["value"] == "Irgendwas"
+
+
+def test_a_licence_without_a_place_in_the_page_data_is_that_of_its_quote() -> None:
+    of = PageText("Text und Bild: CC BY-SA 4.0", {}, "https://a.example/")
+    for type_ in ("text", "long_text"):
+        one = field("a", type_, label={"de": "Lizenz"})
+        assert simple(one, quoted("CC BY 4.0", "CC BY-SA 4.0"), of)["value"] == "CC BY-SA 4.0"
+        assert simple(one, quoted("Pixabay", "Text und Bild"), of)["value"] is None
+    listed = field("a", "vocabulary", label={"de": "Lizenz"}, vocabulary="wlo:preview_origin")
+    assert simple(listed, quoted("CC_BY", "CC BY-SA 4.0"), of)["value"] is None
+    assert simple(listed, quoted("CC_BY_SA", "CC BY-SA 4.0"), of)["value"] == "CC_BY_SA"

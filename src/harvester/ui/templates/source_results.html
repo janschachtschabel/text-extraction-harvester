@@ -23,7 +23,8 @@
         {% for one in formats %}<option value="{{ one }}">{{ t("file_format." ~ one) }}</option>{% endfor %}
       </select>
     </div>
-    {{ checkbox("content", t("files.content"), true, t("files.content_hint")) }}
+    <div class="only-table">{{ checkbox("table_content", t("files.table_content"), false, t("files.table_content_hint")) }}</div>
+    <div class="not-table">{{ checkbox("content", t("files.content"), true) }}</div>
     <button>{{ t("files.order") }}</button>
     <details class="more" id="file-options">
       <summary>{{ t("worker_form.more") }}</summary>
@@ -40,7 +41,7 @@
         <input id="since" name="since" type="date" aria-describedby="since-hint">
         <p class="hint" id="since-hint">{{ t("files.since_hint") }}</p>
       </div>
-      {% include "_file_options.html" %}
+      {% with for_people = true %}{% include "_file_options.html" %}{% endwith %}
     </details>
   </form>
   <div class="live" id="live-files" tabindex="-1" data-live>

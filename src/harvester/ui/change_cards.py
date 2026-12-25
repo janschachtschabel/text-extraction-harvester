@@ -177,6 +177,8 @@ def _metadata(
     if payload.before is not None:
         before = _metadata_words(request, language, payload.before)
     facts = _changed(language, [(key, value, before.get(key)) for key, value in after.items()])
+    if after["set"] == before.get("set"):  # so that a reader sees that it was understood
+        facts = (Fact(translate(language, "change.set"), after["set"]), *facts)
     notes, warnings = [], []
     if payload.llm:
         profile = profile_for(request, source.llm_profile_id)
@@ -259,6 +261,9 @@ def _reading(
         if payload.cost is not None:
             cost = about_text(language, Decimal(payload.cost))
         facts.append(Fact(translate(language, "change.cost"), cost))
+    if payload.file is not None:
+        file = translate(language, f"file_format.{payload.file}")
+        facts.append(Fact(translate(language, "change.file"), file))
     missing = able_workers(request, browser=source.mode == "browser", contract=source.contract)[1]
     return _card(
         lead=translate(language, "change.at_most", what=pages) if is_all else pages,

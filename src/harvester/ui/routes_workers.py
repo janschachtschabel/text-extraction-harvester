@@ -51,7 +51,8 @@ _ENABLED: Final = {"true": True, "false": False}
 _DONE: Final = frozenset({"added", "changed", "removed"})  # texts `workers.done.<key>`
 _GOOD: Final = "good"  # the result of a check without a problem
 # In the order in which they are shown; `jobs` is no choice but a condition.
-_FEATURES: Final = ("browser", "ocr", "transcribe", "search", "unblock")
+# Of what the harvester uses: it never orders a transcript.
+_FEATURES: Final = ("browser", "ocr", "search", "unblock")
 _FIELDS: Final[dict[InputProblem, str]] = {
     "name_invalid": "name",
     "name_taken": "name",

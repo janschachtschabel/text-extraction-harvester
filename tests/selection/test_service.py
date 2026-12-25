@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from structlog.testing import capture_logs
 
 from fakes.llm import FakeLlm, Reply, failure
@@ -122,7 +122,7 @@ def test_from_the_button_to_the_selection(judges: Judges, llm: FakeLlm) -> None:
     ]
     wer, misc, blog, _ = selection.lines
     assert (blog.reason, len(blog.samples)) == ("blog", 3)
-    assert (wer.reason, wer.note) == ("wer", "unread")  # there is no worker
+    assert (wer.reason, wer.note) == ("wer", "untried")  # there is no worker
     assert [(one.verdict, one.take, one.reason) for one in misc.singles] == [
         *(("leave", False, "Nein"), ("leave", False, "Nein"), ("take", True, "")),
     ]
@@ -953,12 +953,12 @@ class Queue(Harness):
             async with self.judges.running():
                 yield
 
-    def judged(self, source_id: int, fakes: Iterable[Any]) -> module.JudgementView:
+    def judged(self, source_id: int, fakes: Iterable[Any], **more: Any) -> module.JudgementView:
         async def test() -> module.JudgementView:
             for number, fake in enumerate(fakes):
                 self.register(fake, f"W{number}")
             async with self.running():
-                one = self.judges.service.begin(source_id, ANNA, "x")
+                one = self.judges.service.begin(source_id, ANNA, "x", **more)
                 async with asyncio.timeout(WHOLE):
                     while self.judges.service.get(one).finished_at is None:
                         await self.time.sleep(0.5)
@@ -1033,7 +1033,35 @@ def test_what_cannot_be_read_stays_unsure(queue: Queue, llm: FakeLlm, trouble: s
     assert lines["e.example/blog/"].verdict == "take"
     for one in ("wer", "nummern"):  # also what it has guessed from numbers alone
         line = lines[f"e.example/{one}/"]
-        assert (line.verdict, line.choice, line.note) == ("unsure", "ask", "unread")
+        note = "unread" if trouble == "failing" else "untried"
+        assert (line.verdict, line.choice, line.note) == ("unsure", "ask", note)
+    # Whoever had no turn can have one later.
+    assert (view.can_go_on, view.left_out) == (
+        (False, None) if trouble == "failing" else (True, "untried")
+    )
+
+
+def test_pages_that_had_no_turn_are_read_later(queue: Queue, llm: FakeLlm) -> None:
+    judges = queue.judges
+    pages = many("blog", 9) + many("wer", 9)
+    source_id = judges.website(pages)
+    llm.reply = twice(wer="leave")
+    with queue.fake() as fake:
+        for page in pages:
+            fake.outcomes[page.url] = [done(content="Gelesen " * 50)]
+        with judges.database.write() as session:
+            until = queue.time() + timedelta(hours=1)
+            session.add(SitePause(host="e.example", until=until, step=1))
+        first = queue.judged(source_id, [fake])
+        assert fake.extracts == []
+        with judges.database.write() as session:
+            session.execute(delete(SitePause))
+        again = queue.judged(source_id, [], goes_on=first.id)
+        assert len(fake.extracts) == 3
+    assert (again.state, again.left_out, again.can_go_on) == ("done", None, False)
+    assert [asks_for(body) for body in llm.bodies] == ["groups", "groups"]
+    line = by_node(judges.selection(again.proposal_id))["e.example/wer/"]
+    assert (line.verdict, line.note) == ("leave", None)
 
 
 def test_a_contract_source_is_read_with_its_options(queue: Queue, llm: FakeLlm) -> None:

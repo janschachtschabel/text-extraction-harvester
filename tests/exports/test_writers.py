@@ -251,6 +251,30 @@ def test_the_values_in_cells(value: Any, cell: str) -> None:
     assert row["Titel"] == cell
 
 
+WORDS: Final = {
+    **{f"column.{name}": name.upper() for name in JSON_KEYS[:-5]},
+    **{"import": "Liste", "status.new": "Neu", "state.success": "Ganz", "origin.manual": "Hand"},
+}
+
+
+def test_a_table_for_people() -> None:
+    """No columns for programs, and no values either."""
+    content = written(write_csv, [RECORD], words=WORDS, content=False, origins=False)
+    (row,) = rows(content)
+    assert list(row) == [
+        *("URL", "TITLE", "Titel", "Fach", "o", "Fach (Liste)", "Stufe (Liste)"),
+        *("FINAL_URL", "STATUS", "STATE", "FIRST_SEEN", "LAST_CHECKED", "LAST_CHANGED"),
+        *("LANGUAGE", "WORD_COUNT", "METADATA_SET"),
+    ]
+    assert (row["STATUS"], row["STATE"], row["Fach (Liste)"]) == ("Neu", "Ganz", "Mathe")
+    (row,) = rows(written(write_csv, [RECORD], words=WORDS))
+    assert (row["CONTENT"], row["CONTENT_FORMAT"]) == (RECORD.content, "markdown")
+    assert (row["Titel (Herkunft)"], row["Fach (Herkunft)"]) == ("Hand", "page")
+    target = io.BytesIO()
+    write_csv([RECORD], replace(HEAD, has_title=True), target, ExportOptions(words=WORDS))
+    assert "TITLE" not in rows(target.getvalue())[0]  # a field says it
+
+
 def test_fields_of_the_same_name() -> None:
     keys = ("a", "b", "c", "d", "e")
     texts = ("Fach", "Fach", "Fach (Herkunft)", "title", "=1\n+1")
@@ -351,6 +375,15 @@ def test_zip() -> None:
     assert [one["file"] for one in document["records"]] == list(found)[:2]
     assert "content" not in document["records"][0]
     assert document["records"][0]["page"]["title"] == "Seite"
+
+
+def test_the_folders_of_an_english_archive(tmp_path: Path) -> None:
+    picture = tmp_path / "x.webp"
+    picture.write_bytes(b"a picture")
+    found = files(written(write_zip, [replace(RECORD, preview=picture)], language="en"))
+    assert list(found) == ["images/0001-brueche.webp", "texts/0001-brueche.md", "metadata.json"]
+    (one,) = json.loads(found["metadata.json"])["records"]
+    assert [one["file"], one["screenshot_file"]] == [*reversed(list(found)[:2])]
 
 
 def test_zip_without_the_texts() -> None:

@@ -46,7 +46,7 @@ once the cause is gone, and what has been read stays.
 
 | What you see | What helps |
 |---|---|
-| Excel has everything in one column | An English Excel needs the comma. Choose it under "More settings" at "Separator" and create the file again |
+| Excel has everything in one column | An English Excel needs the comma, a German one the semicolon. Choose it under "More settings" at "Separator" and create the file again |
 | Umlauts look strange | Open the file with a double click. If Excel asks, choose "UTF-8" |
 | Rows are very high, or texts stop in the middle | A cell of Excel holds 32,767 characters. Create the file without the text of the pages, or take the ZIP |
 | The file has only a few pages | Under "More settings" choose "All pages" and not only changes |

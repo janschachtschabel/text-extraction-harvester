@@ -125,7 +125,8 @@ def progress_of(language: Language, one: JudgementView, *, is_searching: bool) -
     elif one.step == "groups":
         text = translate_count(language, "suggest_step.groups", one.step_total)
     else:
-        text = translate(language, f"suggest_step.{one.step}", done=done, total=total)
+        step = "looking_waits" if one.step == "looking" and one.waits else one.step
+        text = translate(language, f"suggest_step.{step}", done=done, total=total)
     has_total = one.step in ("looking", "pages")
     return Progress(
         text,

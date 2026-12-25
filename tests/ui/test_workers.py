@@ -423,6 +423,16 @@ def test_the_live_part(anna: TestClient, workers: WorkerService) -> None:
     assert anna.get("/workers/live").headers["location"] == "/workers"
 
 
+def test_only_what_the_harvester_uses_is_named(anna: TestClient, app: FastAPI) -> None:
+    """A worker may write down videos, but the harvester never asks for it."""
+    worker = workers_of(app).add("One", "https://extract.example", "k" * 20)
+    found = info(transcribe=True, ocr=True)
+    workers_of(app).record_check(worker.id, CheckResult(info=found, address="203.0.113.7"))
+    shown = text_of(anna.get("/workers").text)
+    assert "Reads text in pictures" in shown
+    assert "video" not in shown.lower()
+
+
 def test_no_key_and_no_markup_in_an_answer(
     app: FastAPI, anna: TestClient, workers: WorkerService, tmp_path: Path
 ) -> None:

@@ -72,7 +72,7 @@ from harvester.selection.lines import proposed_lines
 from harvester.selection.models import Judgement
 from harvester.selection.progress import Key, Kind, OwnRule, Progress, Step
 from harvester.selection.question import Language, Question
-from harvester.selection.reading import CannotReadError, PageReader
+from harvester.selection.reading import CannotReadError, PageReader, Patience
 from harvester.sources.errors import SourceBusyError, SourceNotFoundError
 from harvester.sources.models import Discovery, Page, SelectionRule, Source
 from harvester.sources.search import SearchOrder
@@ -92,13 +92,15 @@ type LeftOut = Literal[
     "chat_cap",  # that of the chat was reached
     "cap",
     "no_answer",
+    "untried",  # pages that it wanted to read had no turn
 ]
 
 CAP: Final = Cap(usd=Decimal("0.25"), tokens=500_000, calls=40)
 # With those that a crowded group is divided into; each round is one more question.
 MOST_GROUPS: Final = 420
 MOST_VISITS: Final = 30  # pages that one judgement reads
-VISIT_TIME: Final = timedelta(minutes=3)  # for all of them
+VISIT_TIME: Final = timedelta(minutes=3)  # for all of them, without the time that they wait
+LONGEST_WAIT: Final = timedelta(minutes=30)  # for pages of others, which go first
 _OPEN: Final = ("waiting", "judging")
 _PER_GROUP: Final = 3  # pages that are looked at
 # The most of an answer, with what the model thinks.
@@ -138,6 +140,7 @@ class JudgementView:
     step: Step = "waiting"  # what it does now, and how far this is
     step_done: int = 0
     step_total: int = 0
+    waits: bool = False  # for its turn, while pages of others are read
     can_go_on: bool = False  # it is over and has left something out: see ``goes_on`` of `begin`
     left_out: LeftOut | None = None  # why it has, although it is done
     created_at: datetime | None = None
@@ -378,6 +381,7 @@ class SelectionService:
             step=progress.step,
             step_done=progress.done,
             step_total=progress.total,
+            waits=progress.waits,
             can_go_on=left_out is not None or row.state == "failed",
             left_out=left_out,
             created_at=row.created_at,
@@ -715,7 +719,7 @@ class SelectionService:
             for one in progress.groups
             if one.node
             and one.key not in progress.read
-            and progress.notes.get(one.key) not in ("unread", "crowded")
+            and progress.notes.get(one.key) not in ("unread", "untried", "crowded")
         ]
         if not unread:
             return
@@ -748,7 +752,9 @@ class SelectionService:
         judged = [one for one in unsure if any(page.text for page in shown[one.number])]
         for one in unsure:
             if one not in judged:
-                progress.notes[one.key] = "unread"
+                wanted = [page for page in chosen[one.number] if page.page_id in stored]
+                has_all = all(page.page_id in progress.texts for page in wanted)
+                progress.notes[one.key] = "unread" if has_all else "untried"
         await self._store(order)
         if judged:
             await self._put_groups(order, judged, shown, were_read=True)
@@ -776,12 +782,19 @@ class SelectionService:
         if not waiting:
             return
         source = await self._in_thread(self._sources.get, order.source_id)
-        until = self._now() + VISIT_TIME
+
+        async def on_wait(waits: bool) -> None:
+            if order.progress.waits != waits:
+                order.progress.waits = waits
+                await self._store(order)
+
+        patience = Patience(self._now() + VISIT_TIME, LONGEST_WAIT, on_wait)
         for page in waiting:
             try:
-                found = await self._reader.read(page.url, source, until)
+                found = await self._reader.read(page.url, source, patience)
             except CannotReadError:
                 _log.info("judgement_cannot_read", judgement_id=order.id)
+                order.progress.waits = False
                 return
             title, text = found or ("", "")
             text = " ".join(text[: 4 * question.READ_SIGNS].split())[: question.READ_SIGNS]
@@ -958,7 +971,8 @@ class SelectionService:
         # A button has begun it, so nothing in the chat waits for the card.
         chat_id = order.chat_id if progress.goes_on else None
         # Nothing was asked: a new card would say what the one before says.
-        is_same = progress.is_limited and not self._caller.used(judgement_id=order.id).calls
+        is_open = progress.is_limited or progress.has_untried
+        is_same = is_open and not self._caller.used(judgement_id=order.id).calls
         with self._database.write() as session:
             row = self._row(session, order)
             if order.automatic:
@@ -1049,6 +1063,8 @@ def _left_out(progress: Progress) -> LeftOut | None:
     """Why something has no verdict."""
     if progress.is_limited:
         return "chat_cap" if progress.at_chat_cap else "cap"
+    if progress.has_untried:
+        return "untried"
     return "no_answer" if progress.has_gaps else None
 
 

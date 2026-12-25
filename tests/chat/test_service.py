@@ -787,7 +787,7 @@ def test_the_end_of_a_reading_is_told_after_a_restart(stage: Stage) -> None:
     state = stage.app.state
     state.sources.decide_node(stage.source_id, "e.example/blog/", "", True)
     stage.play(
-        *(use("suggest_reading", {"what": "new"}), say("Bitte."), say("Es läuft.")),
+        *(use("suggest_reading", {"what": "new", "file": "csv"}), say("Bitte."), say("Es läuft.")),
         say("Unter Ergebnisse.", lambda sent: _has(sent, "Wo ist meine Datei?")),
     )
 
@@ -813,6 +813,7 @@ def test_the_end_of_a_reading_is_told_after_a_restart(stage: Stage) -> None:
     told = " ".join(stage.script.sent[-1].texts)
     assert "reading was cancelled" in told
     assert "Pages read: 0" in told
+    assert "button here that makes the csv file" in told
     assert '"Ergebnisse" ("Results")' in str(stage.script.sent[-1].messages[0])
 
 

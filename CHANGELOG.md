@@ -24,7 +24,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   you see the result before it counts. A search of the web can take the new hits that fit by itself.
 - While it reads for the fields, the AI can check whether each page fits. What may not fit stays out of the
   results until you decide.
-- When everything is read, the chat says so, with the figures and a link to the results.
+- When everything is read, the chat says so, with the figures and a link to the results. If you have named a kind
+  of file in the chat, such as a table for Excel, a button there makes it.
+- The table for Excel has only what a person reads: the address, the title, the metadata, and in words what has
+  changed. The text of the pages and the origin of each value are one tick away, and "Technical names" brings back
+  every column. Stable links stay as they are.
+- "Suggest pages" does not count the time that a website is busy with other pages, and says of pages that had no
+  turn that they were not tried. "Go on checking" looks at them.
 - Only you see your chats. Each one says to which address its texts go and what it has cost, and stops at
   0.50 USD until you allow more.
 - Everybody who can log in may use the chat and "Suggest pages", and so spends through the AI that is

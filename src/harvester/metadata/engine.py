@@ -14,8 +14,8 @@ from harvester.metadata.licenses import (
     read_license,
     read_version,
 )
-from harvester.metadata.page_values import Facts, doubt, port, read
-from harvester.metadata.values import ScreenshotPath, as_note, normalize
+from harvester.metadata.page_values import Facts, declared_license, doubt, port, read
+from harvester.metadata.values import ScreenshotPath, as_note, is_address, normalize
 from harvester.metadata.vocabulary import Matcher, fold
 from harvester.previews.paths import is_path
 
@@ -269,7 +269,7 @@ def _candidates(origin: Origin, field: FieldDef, facts: Facts) -> Iterator[_Cand
         yield facts.selected.get(field.key), None
     elif origin == "page":
         yield from filter(None, (read(name, facts) for name in field.page_sources))
-    elif role_of(field) not in _LICENSE and (answer := _answer(field, facts)):
+    elif role_of(field) not in LICENSE_PARTS and (answer := _answer(field, facts)):
         yield answer  # the parts of a licence are read together in `_said_by_model`
 
 
@@ -292,7 +292,7 @@ def _note_of_model(field: FieldDef, facts: Facts) -> str | None:
 # Fields that belong together: the parts of a licence, an image and where it comes from. Parts of
 # two licences would make a third one that nobody has named, so all come from the same origin.
 
-_LICENSE: Final = ("license", "license_version", "custom_license")
+LICENSE_PARTS: Final = ("license", "license_version", "custom_license")
 _IMAGE: Final = ("image", "image_origin")
 _NAMES: Final = ("license", "custom_license", "image")  # the others name nothing alone
 
@@ -300,14 +300,14 @@ _NAMES: Final = ("license", "custom_license", "image")  # the others name nothin
 def role_of(field: FieldDef) -> PageSource | None:
     """What the field is within its group; its first page source says it."""
     first = field.page_sources[0] if field.page_sources else None
-    return first if first in _LICENSE + _IMAGE else None
+    return first if first in LICENSE_PARTS + _IMAGE else None
 
 
 def _groups(
     fields: Iterable[FieldDef],
 ) -> Iterator[tuple[tuple[PageSource, ...], list[FieldDef]]]:
     fields = [one for one in fields if role_of(one)]
-    for sources in (_LICENSE, _IMAGE):
+    for sources in (LICENSE_PARTS, _IMAGE):
         members = [one for one in fields if role_of(one) in sources]
         if members:
             yield sources, members
@@ -338,7 +338,7 @@ def _compute_group(
         here = [one for one in members if origin in one.origins]
         said = _said(origin, sources, here, facts, matchers)
         found = {
-            one.key: _first(one, origin, _in_group(origin, one, said, facts), matchers)
+            one.key: _first(one, origin, _in_group(origin, one, said, facts, matchers), matchers)
             for one in here
         }
         is_named = any(found[one.key][0] for one in names if one in here)
@@ -351,7 +351,7 @@ def _compute_group(
         for one in here:
             value, notes = found[one.key]
             left[one.key] += notes
-            if value is not None and found is not chosen and sources is _LICENSE:
+            if value is not None and found is not chosen and sources is LICENSE_PARTS:
                 left[one.key].append(_in_words(value))
             if origin == "page":
                 left[one.key] += _doubts(one, facts)
@@ -361,7 +361,7 @@ def _compute_group(
         # A selector for the version or the origin alone corrects that of the page.
         for one in members:
             if one not in names and "selector" in one.origins:
-                found_there = _in_group("selector", one, {}, facts)
+                found_there = _in_group("selector", one, {}, facts, matchers)
                 value, notes = _first(one, "selector", found_there, matchers)
                 if value is not None:
                     chosen[one.key] = value, notes
@@ -392,7 +392,7 @@ def _said(
         if text := port(facts):
             found["port"] = text, None
         return found
-    if origin == "llm" and sources is _LICENSE:
+    if origin == "llm" and sources is LICENSE_PARTS:
         return _said_by_model(members, facts, matchers)
     if sources is _IMAGE:
         by_role = {role_of(one): one for one in members}
@@ -473,12 +473,21 @@ def _own_license(
 
 
 def _in_group(
-    origin: Origin, field: FieldDef, said: Mapping[str, _Candidate], facts: Facts
+    origin: Origin,
+    field: FieldDef,
+    said: Mapping[str, _Candidate],
+    facts: Facts,
+    matchers: Mapping[str, Matcher],
 ) -> Iterator[_Candidate]:
     """The candidates of a member: its own ones, then what was said as a whole."""
     role = role_of(field) or ""
     if origin != "page" and role == "license" and role in said:
         yield said[role]
+        return
+    if origin == "page" and role == "license" and (declared := declared_license(facts)):
+        found = read("license", facts)
+        license_, texts = declared
+        yield _as_field_has_it(field, texts, license_, matchers), found[1] if found else None
         return
     for raw, detail in _candidates(origin, field, facts):
         text = _text_of(raw) if role == "license_version" else None
@@ -509,7 +518,7 @@ def settled(
         if sources is _IMAGE:
             hidden = {"image_origin"} if "image" in by_hand else set()
         elif by_hand.get("license") is not None or by_hand.get("custom_license") is not None:
-            hidden = set(_LICENSE)
+            hidden = set(LICENSE_PARTS)
         else:
             hidden = {"license_version"} if "license" in by_hand else set()
         for one in members:
@@ -530,11 +539,23 @@ def version_in(field: FieldDef, raw: object) -> str | None:
 
 
 def _key_for(field: FieldDef, text: str, license_: License, matchers: Mapping[str, Matcher]) -> str:
-    """The licence as the field has it: a list of a user may have the whole text, or the name with
-    the version."""
-    matcher = matchers[field.vocabulary] if field.vocabulary else None
-    names = (text, license_.name) if matcher else ()
-    return next((one for one in names if matcher and matcher.match(one)), license_.key)
+    return _as_field_has_it(field, [text], license_, matchers)
+
+
+def _as_field_has_it(
+    field: FieldDef, texts: Sequence[str], license_: License, matchers: Mapping[str, Matcher]
+) -> str:
+    """The licence as the field has it: a list of a user may have a whole text, the address, or
+    the name with or without the version. A field for texts has the name as people write it."""
+    if field.type == "url":
+        addresses = (one for one in texts if is_address(one))
+        return next(addresses, None) or license_.address or license_.key
+    plain = replace(license_, version=None).name
+    if not field.vocabulary:
+        return plain if license_.is_port else license_.name  # the version is of that country
+    matcher = matchers[field.vocabulary]
+    names = [*texts, license_.name, license_.address, plain]
+    return next((one for one in names if one and matcher.match(one)), license_.key)
 
 
 def _text_of(raw: object) -> str | None:

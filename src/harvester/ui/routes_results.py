@@ -10,8 +10,9 @@ from fastapi import APIRouter
 from starlette.requests import Request
 from starlette.responses import FileResponse, Response
 
+from harvester.accounts.service import Language
 from harvester.exports.service import ExportFormat, ExportNotFoundError, ExportService, ExportView
-from harvester.exports.writers import ExportOptions
+from harvester.exports.writers import OWN_FIELDS, ExportOptions
 from harvester.feeds.service import FeedService, read_since
 from harvester.metadata.definition import ORIGINS, FieldDef, SetDefinition
 from harvester.metadata.engine import Value, ValueOrigin, role_of
@@ -72,6 +73,7 @@ _MOST_COLUMNS: Final = 4
 _MAX_CELL: Final = 120  # letters of a value in the list
 _COLUMNS_COOKIE: Final = "result_columns"  # what a user has chosen for a source, in this browser
 _COOKIE_SECONDS: Final = 365 * 86400
+_SEPARATORS: Final = (";", ",")
 FORMATS: Final[tuple[ExportFormat, ...]] = ("csv", "json", "jsonl", "zip")
 STATUSES: Final[tuple[RecordStatus, ...]] = get_args(RecordStatus.__value__)
 STATES: Final[tuple[RecordState, ...]] = get_args(RecordState.__value__)
@@ -495,23 +497,42 @@ def files(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
     return render(request, "_files.html", **_file_values(request, source_id))
 
 
-def options_of(request: Request, form: Form, format: ExportFormat) -> ExportOptions:
-    """What `_file_options.html` asks for."""
+def options_of(
+    request: Request, form: Form, format: ExportFormat, *, for_people: bool = False
+) -> ExportOptions:
+    """What `_file_options.html` asks for. ``for_people``: a table without technical names has
+    only what a person reads, and boxes of its own for more."""
     language = language_of(request)
+    usual = "," if language == "en" else ";"  # what Excel in this language takes
+    separator = form["separator"] if form["separator"] in _SEPARATORS else usual
+    is_table = for_people and format == "csv" and form["headings"] != "keys"
+    table = "table_" if is_table else ""
     return ExportOptions(
-        content=form["content"] == "on",
-        separator="," if form["separator"] == "," and format == "csv" else ";",
+        content=form[f"{table}content"] == "on",
+        separator="," if separator == "," and format == "csv" else ";",
         only="all" if form["only"] == "all" else "selected",
         gone=form["gone"] == "on",
         vocabulary="values" if form["vocabulary"] == "values" else "labels",
         language=language,
-        origins=form["origins"] == "on",
+        origins=form[f"{table}origins"] == "on",
         evidence=form["evidence"] == "on",
         headings="keys" if form["headings"] == "keys" else "names",
         origin_word=translate(language, "files.origin_word"),
         evidence_word=translate(language, "files.evidence_word"),
         base_url=base_url(request),
+        words=_table_words(language) if is_table else {},
     )
+
+
+def _table_words(language: Language) -> dict[str, str]:
+    """`ExportOptions.words`: as the pages call them."""
+    texts = {f"column.{one}": f"file_column.{one}" for one in OWN_FIELDS}
+    texts |= {"import": "file_column.import"}
+    texts |= {f"status.{one}": f"record_status.{one}" for one in STATUSES}
+    texts |= {"status.gone": "page_state.gone", "status.deselected": "page_state.unselected"}
+    texts |= {f"state.{one}": f"record_state.{one}" for one in STATES}
+    texts |= {f"origin.{one}": f"origin_badge.{one}" for one in VALUE_ORIGINS}
+    return {name: translate(language, key) for name, key in texts.items()}
 
 
 def _since(request: Request, source_id: int, form: Form) -> str | Problem | None:
@@ -536,7 +557,7 @@ def order_file(request: Request, user: CurrentUser, source_id: RowId, form: Sent
     since = _since(request, source_id, form)
     if isinstance(since, Problem):
         return _results_page(request, source_id, since)
-    options = replace(options_of(request, form, format_), since=since)
+    options = replace(options_of(request, form, format_, for_people=True), since=since)
     exports_of(request).begin(source_id, format_, options, user.id)
     return see_other(f"/sources/{source_id}/results#files")
 

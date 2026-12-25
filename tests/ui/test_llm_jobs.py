@@ -570,16 +570,19 @@ def test_a_value_of_the_model_has_its_evidence(
 
     # In a file, if somebody wants it.
     results = f"/sources/{school}/results"
-    choice = {"format": "csv", "only": "all", "separator": ";", "origins": "on", "evidence": "on"}
+    choice = {"format": "csv", "only": "all", "separator": ";", "evidence": "on"}
     app.state.exports.start()
     try:
-        ben.post(f"/sources/{school}/files", data=choice | {"vocabulary": "labels"})
+        ben.post(
+            f"/sources/{school}/files",
+            data=choice | {"vocabulary": "labels", "table_origins": "on"},
+        )
         until(lambda: app.state.exports.list_exports()[0].state == "ready")
         file = ben.get("/exports/1/file").content.decode("utf-8-sig")
     finally:
         app.state.exports.stop()
     row = next(csv.DictReader(io.StringIO(file, newline=""), delimiter=";"))
-    assert row["Licence version (origin)"] == "llm"
+    assert row["Licence version (origin)"] == "AI"
     assert "CC BY-SA 4.0" in row["Licence version (evidence)"]
     assert "Title (evidence)" not in row
 

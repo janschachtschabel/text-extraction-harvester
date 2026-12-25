@@ -91,6 +91,7 @@ class ExportView:
     size: int | None  # bytes
     rows: int | None
     outdated: int | None  # of the rows, those whose metadata were not computed in time
+    was_reading: bool  # the source was still being read when the file was made
     error_code: ExportProblem | None
     created_by: int | None
     created_at: datetime
@@ -160,11 +161,11 @@ class ExportService:
 
     def list_exports(self, source_id: int | None = None) -> list[ExportView]:
         """The newest first."""
-        query = select(Export, Source.name).join(Source).order_by(Export.id.desc())
+        query = select(Export, Source.name, _WAS_READING).join(Source).order_by(Export.id.desc())
         if source_id is not None:
             query = query.where(Export.source_id == source_id)
         with self._database.read() as session:
-            return [_view(export, name) for export, name in session.execute(query)]
+            return [_view(*row) for row in session.execute(query)]
 
     def last_ready(self, source_id: int) -> datetime | None:
         """A moment shortly before the newest file that is there was ordered: what has changed since
@@ -367,6 +368,7 @@ class RecordFiles:
                 fields=_fields(session, wanted, chosen, source.extension),
                 columns=_columns(session, wanted),
                 names=_names(session, chosen),
+                has_title=_has_title(chosen, source.extension),
                 quoted=_quoted(session, wanted) if options.evidence else (),
                 since=since,
             )
@@ -520,13 +522,21 @@ def _with_address(value: Value, base_url: str) -> Value:
     return replace(value, value=whole(value.value))
 
 
-def _view(export: Export, source_name: str) -> ExportView:
+# A run is over once its last page is stored, so none of its pages is missing in a later file.
+_WAS_READING: Final = exists().where(
+    *(Run.source_id == Export.source_id, Run.created_at < Export.finished_at),
+    or_(Run.finished_at.is_(None), Run.finished_at > Export.finished_at),
+)
+
+
+def _view(export: Export, source_name: str, was_reading: bool) -> ExportView:
     values = {
         name: getattr(export, name)
         for name in ExportView.__dataclass_fields__
-        if name not in ("source_name", "options")
+        if name not in ("source_name", "options", "was_reading")
     }
-    return ExportView(**values, source_name=source_name, options=ExportOptions(**export.options))
+    options = ExportOptions(**export.options)
+    return ExportView(**values, source_name=source_name, was_reading=was_reading, options=options)
 
 
 def _fields(
@@ -545,6 +555,11 @@ def _fields(
     every = (*definition.fields, *(one for more in definition.extensions for one in more.fields))
     known = dict.fromkeys(one.key for one in every if one.key in found | always)
     return [*known, *sorted(found - known.keys())]
+
+
+def _has_title(chosen: MetadataSet, extension: str | None) -> bool:
+    definition = SetDefinition.model_validate(chosen.definition)
+    return any(one.page_sources[:1] == ("title",) for one in definition.fields_for(extension))
 
 
 def _quoted(session: Session, wanted: Sequence[ColumnElement[bool]]) -> set[str]:

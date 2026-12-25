@@ -22,7 +22,9 @@ Reading also takes a [worker](workers.md). If something does not go on, look int
 5. Write "Begin". You get a card that starts the reading. The source has the default metadata set; for another
    one name it, for example "Use the set Recipes and begin". Then a card for the metadata comes first.
 6. When everything is read, the chat says so. Press "Show the results". There you find the texts and can
-   download them as a file.
+   download them as a file. Have you said before which file you want, such as "and then as a table for Excel"?
+   Then a button that makes this file is right there. There are tables (CSV), data for programs (JSON) and one text
+   file per page (ZIP), but no Word and no PDF.
 
 ## Cards
 
@@ -109,8 +111,10 @@ Filling the fields costs extra, and has a [limit of its own](llm.md#cost-and-lim
 |---|---|
 | There is still an answer on its way | Wait a moment, or press "Stop" |
 | These were many steps already | Press "Go on", or say more exactly what you want |
+| Some pages had no turn to be looked at | The website was busy with other pages. Press "Go on checking" later, or decide yourself |
 | Not all pages have been checked yet | Press "Go on checking", or decide the rest yourself |
 | The card does not count any more | Something has changed since. Ask for a new suggestion |
+| The website was not reached | It may only answer at http://. Press "Search with http://"; the chat goes on by itself |
 | Instead of the field there is a sentence | The AI is switched off or does not work. Your old chats stay. The sentence says who can help |
 
 ## For admins: is my model good enough?

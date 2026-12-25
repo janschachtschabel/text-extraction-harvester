@@ -1,6 +1,8 @@
 """Looking at single pages of a source with a worker, as a visit of the website: its rate, its
 pauses and robots.txt count as for the pages of a run, which go first."""
 
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Final
 
@@ -30,6 +32,24 @@ class CannotReadError(Exception):
     """No worker can read pages of this website now, or not in time."""
 
 
+async def _nobody_listens(_: bool) -> None:
+    pass
+
+
+@dataclass
+class Patience:
+    """How long the pages of one look may take, all together."""
+
+    until: datetime  # for the reading alone: it moves on while others have their turn
+    waiting: timedelta  # what is left for that
+    # Hears when a page begins to wait for its turn, and when it goes on.
+    on_wait: Callable[[bool], Awaitable[None]] = field(default=_nobody_listens)
+
+    def has_waited(self, span: timedelta) -> None:
+        self.until += span
+        self.waiting -= span
+
+
 class PageReader:
     def __init__(
         self,
@@ -46,7 +66,7 @@ class PageReader:
         self._sleep = sleep
 
     async def read(
-        self, url: str, source: SourceView, until: datetime
+        self, url: str, source: SourceView, patience: Patience
     ) -> tuple[str | None, str] | None:
         """Title and text, read with the options of the source. None: this page cannot be read.
         `CannotReadError` if the others cannot, either."""
@@ -62,7 +82,7 @@ class PageReader:
             return None
         site = SiteVisit(host, SiteLimit(source.pages_per_minute, source.pages_at_once))
         began, avoid = self._now(), set[int]()
-        while (now := self._now()) < until:
+        while (now := self._now()) < patience.until:
             try:
                 view = self._dispatcher.pick(needs, avoid=avoid)
             except NoWorkerError as error:
@@ -71,7 +91,7 @@ class PageReader:
                 if error.reason == "disk_full":  # nobody's fault, and it may take long
                     await self._sleep(_LOOK_AGAIN)
                     waited = self._now() - now
-                    began, until = began + waited, until + waited
+                    began, patience.until = began + waited, patience.until + waited
                     continue
                 if error.reason != "no_ready_worker" or now >= began + _NOT_READY:
                     raise CannotReadError from None
@@ -87,9 +107,11 @@ class PageReader:
             try:
                 result = await self._dispatcher.call(extract, worker_id=view.id, site=site)
             except (SiteBusyError, WorkerBusyError) as busy:
-                if busy.until >= until:
+                if busy.until - now > patience.waiting:
                     raise CannotReadError from None
+                await patience.on_wait(True)
                 await self._sleep(max((busy.until - self._now()).total_seconds(), 0.5))
+                patience.has_waited(self._now() - now)
                 continue
             except NoWorkerError:
                 await self._sleep(_LOOK_AGAIN)
@@ -100,6 +122,8 @@ class PageReader:
                 else:
                     avoid.add(view.id)
                 continue
+            patience.until += sent_at - now
+            await patience.on_wait(False)
             await self._in_thread(self._note, host, sent_at, result)
             data = result.data
             if result.status == "failed" or data is None:

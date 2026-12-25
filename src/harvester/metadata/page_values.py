@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 
 from harvester.metadata.definition import PageSource
-from harvester.metadata.licenses import read_license
+from harvester.metadata.licenses import License, read_license
 from harvester.metadata.values import ScreenshotPath, Word, is_address
 from harvester.previews.paths import SCREENSHOTS, PreviewMode
 
@@ -103,6 +103,19 @@ def port(facts: Facts) -> str | None:
 
 
 # Licences
+
+
+def declared_license(facts: Facts) -> tuple[License, list[str]] | None:
+    """The Creative Commons licence that the page declares for itself, and how it writes that:
+    the best way first."""
+    declared = _license(facts)
+    parts = _license_parts(declared)
+    if "license" not in parts or _is_doubtful(declared):
+        return None
+    texts = list(filter(None, (_text(declared.get(name)) for name in ("url", "label", "id"))))
+    texts = [one for one in texts if (known := read_license(one)) and known.key == parts["license"]]
+    version = parts.get("license_version")
+    return License(parts["license"], version, port(facts) is not None), texts
 
 
 def _license(facts: Facts) -> Mapping[str, Any]:
