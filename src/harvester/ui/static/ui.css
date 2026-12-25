@@ -2503,8 +2503,13 @@ details.suggestion:not([open]) {
   }
 
   .chat-begin {
-    justify-content: flex-end; /* the field is where it will be */
     overflow-y: auto;
+  }
+
+  /* Nothing has been said yet, so it is as high as the question and its field. */
+  .with-chat .chat-body:has(> .chat-begin) {
+    height: auto;
+    max-height: 100%;
   }
 }
 
