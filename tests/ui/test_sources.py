@@ -70,10 +70,18 @@ def test_the_list(app: FastAPI, ben: TestClient, database: Database) -> None:
     assert "&lt;b&gt;School&lt;/b&gt;" in page
     words = text_of(page)
     assert "My list List of addresses Ready to read 2 found · 2 chosen · 0 read" in words
-    assert "https://school.example/ Choose pages 67 found · 0 chosen" in words
+    assert "https://school.example/ No selection 67 found · 0 chosen" in words
     assert "2 found" in text_of(ben.get("/sources/live", headers=HTMX).text)
     assert ben.get("/sources/live").headers["location"] == "/sources"
     assert "Show 2 sources" in text_of(ben.get("/").text)
+
+
+def test_numbered_sources_are_in_their_order(app: FastAPI, ben: TestClient) -> None:
+    for name in ("Source 10", "source 2", "10 ideas", "Source 1b", "9 ideas", "Source 1", "Source"):
+        add_list(app, [], name)
+    names = [one.source.name for one in sources_of(app).list_sources()]
+    assert names[:3] == ["9 ideas", "10 ideas", "Source"]
+    assert names[3:] == ["Source 1", "Source 1b", "source 2", "Source 10"]
 
 
 # A website

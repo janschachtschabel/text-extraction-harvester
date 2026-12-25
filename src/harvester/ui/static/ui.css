@@ -270,7 +270,19 @@ h2 + form {
 }
 
 .card-action {
+  align-items: center;
   margin-top: 20px;
+}
+
+/* What removes something stands apart, and does not look like the other buttons. */
+.card-action .remove {
+  margin-left: auto;
+}
+
+.card-action .remove .link {
+  padding: 6px 0;
+  color: var(--error);
+  font-size: 14px;
 }
 
 .tiles {
@@ -1242,7 +1254,12 @@ summary h2 {
 }
 
 .source-actions {
+  align-items: center;
   margin-left: auto;
+}
+
+.source-actions .hint {
+  margin: 0;
 }
 
 .source-news {
@@ -1332,7 +1349,7 @@ div.notice {
 }
 
 #suggestion-setup {
-  margin: -12px 0 8px;
+  margin: 0 0 16px;
 }
 
 .suggestion > summary h2 {
@@ -2011,6 +2028,18 @@ form:has(#take-all:checked) .only-fitting {
   overflow-wrap: anywhere;
 }
 
+/* A title may be as long as a page. All of it stands on the page of the result, and in here for a
+   screen reader. */
+.page-title,
+.records tbody th a:not(.picture) {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+
 .page-table th a {
   display: block;
   overflow: hidden;
@@ -2047,7 +2076,12 @@ form:has(#take-all:checked) .only-fitting {
 }
 
 .with-text {
+  align-items: flex-start; /* the arrow stands beside the title, not between the lines */
   text-decoration: none;
+}
+
+.with-text::before {
+  margin-top: 9px;
 }
 
 .with-text h2 {
@@ -2109,6 +2143,10 @@ form:has(#take-all:checked) .only-fitting {
   margin: 0;
 }
 
+.order .choice {
+  margin: 0;
+}
+
 .order .more {
   flex: 1 0 100%;
   margin: 0;
@@ -2151,6 +2189,11 @@ form:has(#take-all:checked) .only-fitting {
 
 .records td {
   white-space: nowrap;
+}
+
+.records .number {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 #live-previews form {
@@ -2237,6 +2280,10 @@ form:has(#take-all:checked) .only-fitting {
 }
 
 .record-text {
+  max-height: min(60vh, 640px);
+  margin: 0 -8px;
+  padding: 0 8px; /* room for the outline of a place that a link leads to */
+  overflow-y: auto;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
@@ -2505,8 +2552,13 @@ form:has(#take-all:checked) .only-fitting {
 
 .field-values > summary {
   display: flex;
+  align-items: flex-start;
   padding: 6px 0;
   text-decoration: none;
+}
+
+.field-values > summary::before {
+  margin-top: 7px;
 }
 
 .field-values > summary > span {
@@ -2778,8 +2830,42 @@ form:has(#take-all:checked) .only-fitting {
   overflow-wrap: anywhere;
 }
 
+/* A value, and beside it where it comes from. */
+.values dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 16px;
+}
+
+.values dd > * {
+  flex: 1 0 100%;
+  min-width: 0;
+}
+
+.values dd > .value {
+  flex: 1 1 10rem;
+}
+
+.values dd > .value:has(.long-value, a) {
+  flex-basis: 100%;
+}
+
+.values dd > p:has(> .pill) {
+  flex: 0 0 auto; /* the link to fill it in stands beside it */
+}
+
+.values dd > .value + .whence {
+  flex: 0 1 auto;
+  margin: 0;
+}
+
+.values dd > .edit-link {
+  flex: 0 0 auto;
+}
+
 .values dd > p {
-  margin: 4px 0 0;
+  margin: 0;
 }
 
 .long-value {
@@ -2801,17 +2887,12 @@ form:has(#take-all:checked) .only-fitting {
   font-size: 14px;
 }
 
-.origin {
+/* What somebody has changed by hand is the exception, and stands out. */
+.origin-manual {
   display: inline-block;
   padding: 0 8px;
-  border: 1px solid var(--field-line);
+  border: 1px solid var(--accent);
   border-radius: 6px;
-  background: var(--paper);
-  color: var(--ink);
-}
-
-.origin-manual {
-  border-color: var(--accent);
   color: var(--accent-strong);
 }
 
@@ -2900,6 +2981,7 @@ form:has(#take-all:checked) .only-fitting {
 }
 
 mark {
+  scroll-margin-block: 72px; /* with some of the text around it */
   border-radius: 4px;
   background: var(--warn-wash);
   color: inherit;
@@ -3084,7 +3166,9 @@ mark:target {
   }
 
   .tabs {
+    flex-wrap: wrap; /* nobody would look for a tab that is out of sight */
     gap: 0;
+    overflow-x: visible;
   }
 
   .tabs a {
@@ -3324,6 +3408,10 @@ mark:target {
 
   .records .aside-line {
     margin: 0;
+  }
+
+  .records .number {
+    text-align: left;
   }
 
   .tasks .task-state {

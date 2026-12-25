@@ -91,7 +91,7 @@ def test_the_last_admin_is_named_as_such() -> None:
 
 
 def test_translate() -> None:
-    assert translate("de", "greeting.hello", name="<Anna> {name}") == "Hallo <Anna> {name}!"
+    assert translate("de", "sets.copy_name", name="<Anna> {name}") == "<Anna> {name} (Kopie)"
     assert translate("en", "no.such_key") == "no.such_key"
 
 

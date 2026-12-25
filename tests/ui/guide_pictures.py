@@ -230,7 +230,7 @@ def take_all(browser: Browser, language: Language, data_dir: Path) -> None:
         camera.take("tree", f"/sources/{source_id}", "main h1", "#pages")
         camera.take("worker", "/workers", "#worker-1")
         read_garden(app, clock, source_id, words)
-        camera.take("results", f"/sources/{source_id}/results", "#files", "#records")
+        camera.take("results", f"/sources/{source_id}/results", "#records", "#files")
         add_model(app, database, clock)
         camera.take("ai", "/llm", "#llm-1")
         add_others(app, clock, words)

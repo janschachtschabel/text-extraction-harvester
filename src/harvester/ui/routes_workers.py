@@ -150,6 +150,7 @@ def worker_cards(request: Request) -> list[WorkerCard]:
                 [one.name for one in workers if one.group == worker.group and one != worker],
             )
         )
+    cards.sort(key=lambda one: one.problem is None)  # those that need help first
     return cards
 
 

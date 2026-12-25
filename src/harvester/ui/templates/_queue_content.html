@@ -61,7 +61,7 @@
       <input id="filter-text" name="text" type="search" value="{{ query.filter.text or '' }}" autocomplete="off" autocapitalize="none" spellcheck="false">
     </div>
     <div class="row filter-actions">
-      <button>{{ t("queue.show") }}</button>
+      <button class="secondary">{{ t("queue.show") }}</button>
       {% if filters_set %}<a class="button secondary" href="/queue#pages">{{ t("queue.show_all") }}</a>{% endif %}
     </div>
   </form>

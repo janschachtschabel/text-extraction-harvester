@@ -34,7 +34,7 @@
   {% if job.state in ("active", "paused") and job.reason != "filling" %}
   <div class="row card-action">
     {% if job.state == "active" %}
-    <form method="post" action="{{ base }}/ai/{{ job.id }}/pause"><button class="secondary" id="{{ name }}-pause">{{ t("queue.pause") }}</button></form>
+    <form method="post" action="{{ base }}/ai/{{ job.id }}/pause"><button class="secondary small" id="{{ name }}-pause">{{ t("queue.pause") }}</button></form>
     {% elif not one.asks_cap %}
     <form method="post" action="{{ base }}/ai/{{ job.id }}/resume"><button id="{{ name }}-resume">{{ t("queue.resume") }}</button></form>
     {% elif may_raise %}
@@ -45,9 +45,9 @@
       <button id="{{ name }}-resume">{{ t("queue.resume") }}</button>
     </form>
     {% endif %}
-    <form method="post" action="{{ base }}/ai/{{ job.id }}/stop" data-confirm-title="{{ t('llm_job.stop_title') }}" data-confirm-text="{{ t('llm_job.stop_text') }}" data-confirm-yes="{{ t('llm_job.stop') }}">
+    <form class="remove" method="post" action="{{ base }}/ai/{{ job.id }}/stop" data-confirm-title="{{ t('llm_job.stop_title') }}" data-confirm-text="{{ t('llm_job.stop_text') }}" data-confirm-yes="{{ t('llm_job.stop') }}">
       <input type="hidden" name="sure" value="">
-      <button class="secondary" id="{{ name }}-stop">{{ t("llm_job.stop") }}</button>
+      <button class="link" id="{{ name }}-stop">{{ t("llm_job.stop") }}</button>
     </form>
   </div>
   {% endif %}

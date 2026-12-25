@@ -473,10 +473,22 @@ def test_the_start_page(full: None, anna: TestClient, ben: TestClient) -> None:
     assert "1 worker is not working right now." in page
     assert "Lernportal Mathematik : 21 of 35 pages finished" in page
     assert "Partnerverlag : 0 of 7 pages finished" in page
-    assert "9 pages could not be read" in page
     page = text_of(ben.get("/").text)
     assert "worker" not in page
     assert "Lernportal Mathematik : 21 of 35 pages finished" in page
+
+
+def test_the_start_page_marks_what_is_broken(full: None, anna: TestClient, ben: TestClient) -> None:
+    """Where one looks for it, and not below what is running."""
+    page = anna.get("/").text
+    needs = page[page.index('id="needs"') : page.index('id="running"')]
+    assert "Problem 1 worker is not working right now." in text_of(needs)
+    assert "9 pages could not be read" in text_of(needs)
+    # The pages are all there is, but for somebody who sees no workers.
+    page = ben.get("/").text
+    needs = page[page.index('id="needs"') : page.index('id="running"')]
+    assert "9 pages could not be read" in text_of(needs)
+    assert CATALOGUES["en"]["start.needs_nothing"] not in text_of(needs)
 
 
 def test_the_first_step(anna: TestClient, ben: TestClient, accounts: AccountService) -> None:
@@ -492,3 +504,29 @@ def test_times_carry_the_exact_moment(full: None, ben: TestClient, clock: Clock)
         "2 minutes ago</time>",
         page,
     )
+
+
+def buttons(page: str, name: str) -> dict[str, str]:
+    """The classes of the buttons that end a card, by their ids."""
+    card = re.search(rf'<article[^>]*id="{name}".*?</article>', page, re.DOTALL)
+    assert card
+    end = card[0][card[0].index("card-action") :]
+    found = {}
+    for tag in re.findall(rf'<(?:button|a)\b[^>]*id="{name}-[^>]*>', end):
+        id_, class_ = re.search(r'id="([^"]*)"', tag), re.search(r'class="([^"]*)"', tag)
+        assert id_
+        found[id_[1].removeprefix(f"{name}-")] = class_[1] if class_ else ""
+    return found
+
+
+def test_only_what_helps_stands_out(full: None, anna: TestClient) -> None:
+    page = anna.get("/queue").text
+    assert buttons(page, "run-3") == {
+        "pause": "secondary small",
+        "retry": "secondary small",
+        "cancel": "link",
+    }
+    assert buttons(page, "run-2") == {"pause": "", "retry": "secondary small", "cancel": "link"}
+    known = {"check": "secondary small", "edit": "button secondary small"}
+    known |= {"enabled": "secondary small", "remove": "link"}
+    assert buttons(anna.get("/workers").text, "worker-1") == known

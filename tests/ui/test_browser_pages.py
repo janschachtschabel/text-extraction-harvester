@@ -1,14 +1,25 @@
 """What holds for all pages and depends on the browser: the menu of a phone, a label that ticks
 its own box, high contrast, and long lists."""
 
+
 import pytest
 from fastapi import FastAPI
-from playwright.sync_api import Browser, expect
+from playwright.sync_api import Browser, Page, expect
+from sqlalchemy import update
 
+from conftest import Clock
+from harvester.accounts.service import Language
 from harvester.db import Database
+from harvester.llm.models import LlmJob
+from harvester.metadata.definition import parse_definition
+from harvester.metadata.models import RecordMetadata
+from harvester.records.models import Record, RecordText
+from harvester.sources.models import Page as PageRow
+from harvester.ui.i18n import LANGUAGES
 from queue_tools import OPTIONS, urls
+from speed import WAIT
 from ui.queue_data import queue_of
-from ui.source_data import add_website, sources_of
+from ui.source_data import add_discovery, add_website, compute, sources_of
 from ui.test_browser import browsing, chromium, clock, enter, look, school, still
 
 __all__ = ["chromium", "clock", "school", "still"]
@@ -134,3 +145,161 @@ def test_a_list_that_goes_on_says_so(chromium: Browser, still: tuple[FastAPI, st
         assert rows.evaluate("one => one.scrollHeight > one.clientHeight")
         image = rows.evaluate("one => getComputedStyle(one).backgroundImage")
         assert image.count("linear-gradient") == 4
+
+
+# How much room something takes
+
+
+def screens(page: Page) -> float:
+    found = page.evaluate("document.documentElement.scrollHeight / innerHeight")
+    assert isinstance(found, float | int)
+    return float(found)
+
+
+@pytest.mark.parametrize("script", [True, False])
+@pytest.mark.parametrize(("width", "most"), [(1440, 2.2), (390, 4.5), (320, 4.5)])
+def test_a_very_long_text_has_a_box(
+    chromium: Browser,
+    school: tuple[FastAPI, str, int],
+    database: Database,
+    width: int,
+    most: float,
+    script: bool,
+) -> None:
+    """The link to a place in it moves the text, and the keyboard does, too."""
+    app, origin, source_id = school
+    place = "Das hat Ada Weber geschrieben."
+    words = "Ein Satz, der nicht viel sagt, aber Platz braucht. " * 40
+    text = "\n\n".join([*[words] * 40, place, *[words] * 40])
+    with database.write() as session:
+        session.execute(update(RecordText).values(content=text))
+    compute(app)
+    values = {"cm:author": {"value": "Ada Weber", "origin": "llm", "evidence": place}}
+    with database.write() as session:
+        session.execute(update(RecordMetadata).values(values=values))
+    with browsing(chromium, "de", width, java_script_enabled=script) as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/sources/{source_id}/results/1")
+        if script:
+            look(page, "record-long-text")
+        assert screens(page) <= most
+        box, mark = page.locator(".record-text"), page.locator("mark")
+        assert box.evaluate("one => one.scrollTop") == 0
+        expect(mark).not_to_be_in_viewport()
+        page.locator("[id='to-cm:author']").click()
+        expect(mark).to_be_in_viewport()
+        assert box.evaluate("one => one.scrollTop") > 0
+        if script and width == 1440:
+            look(page, "record-long-text-place")
+            box.focus()
+            page.keyboard.press("Home")
+            expect(mark).not_to_be_in_viewport()
+
+
+@pytest.mark.parametrize(("width", "most"), [(1440, 1.6), (390, 4.6)])
+def test_the_lists_of_values_stay_short(
+    chromium: Browser, still: tuple[FastAPI, str], width: int, most: float
+) -> None:
+    app, origin = still
+    with browsing(chromium, "de", width) as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/metadata/lists")
+        look(page, "lists")
+        assert screens(page) <= most
+        if width < 720:
+            page.locator("#filter-fold-summary").click()
+        page.fill("#filter-text", "fach")
+        page.keyboard.press("Enter")
+        expect(page.get_by_role("link", name="Fach", exact=True)).to_be_visible()
+        look(page, "lists-found")
+
+
+@pytest.mark.parametrize("width", [390, 320])
+@pytest.mark.parametrize("language", LANGUAGES)
+def test_a_phone_shows_all_tabs(
+    chromium: Browser, school: tuple[FastAPI, str, int], language: Language, width: int
+) -> None:
+    app, origin, source_id = school
+    app.state.accounts.set_language(1, language)
+    with browsing(chromium, language, width) as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/sources/{source_id}/settings")
+        for tab in page.locator(".tabs a").all():
+            place = tab.bounding_box()
+            assert place
+            assert place["x"] >= 0
+            assert place["x"] + place["width"] <= width
+
+
+@pytest.mark.parametrize("width", [1440, 390])
+def test_a_very_long_title_is_cut_in_lists(
+    chromium: Browser, school: tuple[FastAPI, str, int], database: Database, width: int
+) -> None:
+    app, origin, source_id = school
+    long = "Ein Titel, der kein Ende nimmt, " * 70
+    with database.write() as session:
+        session.execute(update(Record).where(Record.id == 1).values(title=long))
+        session.execute(update(PageRow).where(PageRow.source_id == source_id).values(title=long))
+    base = f"{origin}/sources/{source_id}"
+    with browsing(chromium, "de", width) as page:
+        enter(page, app, origin)
+        for path in (f"{base}/results", base):
+            page.goto(path)
+            rows = page.locator(".list-rows tbody tr")
+            highest = rows.evaluate_all("all => Math.max(...all.map(one => one.clientHeight))")
+            assert highest <= 125, path
+        page.goto(f"{base}/results")
+        link = page.locator("#record-1")
+        look(page, "results-long-title")
+        assert link.text_content() == long  # for a screen reader
+        link.click()
+        assert page.locator("h1").inner_text() == long.strip()
+
+
+@pytest.mark.parametrize("script", [True, False])
+def test_a_field_in_a_folded_group(
+    chromium: Browser, still: tuple[FastAPI, str], script: bool
+) -> None:
+    """What was just clicked stays in sight, also when its group is off with it."""
+    app, origin = still
+    groups = [{"id": one, "label": {"de": one}} for one in ("eins", "zwei")]
+    fields = [
+        {"key": key, "label": {"de": key}, "type": "text", "group": group, "active": active}
+        for key, group, active in (("a", "eins", True), ("b", "zwei", False), ("c", "zwei", False))
+    ]
+    definition = parse_definition({"fields": fields, "groups": groups})
+    with browsing(chromium, "de", java_script_enabled=script) as page:
+        enter(page, app, origin)
+        set_id = app.state.metadata.create(definition, "Rezepte", "", 1)
+        page.goto(f"{origin}/metadata/sets/{set_id}")
+        tick = page.locator("[id='field---b-tick']")
+        expect(tick).to_be_hidden()
+        page.locator("summary", has_text="zwei").click()
+        page.locator("[id='field---c-up']").click()
+        expect(page.locator("[id='field---c-up']")).to_have_count(0)
+        expect(tick).to_be_visible()
+        for state in ("true", "false"):
+            tick.click()
+            expect(tick).to_have_attribute("aria-checked", state)
+            expect(tick).to_be_visible()
+        if script:
+            expect(tick).to_be_focused()
+            look(page, "set-group-off")
+
+
+def test_the_head_says_that_the_ai_has_stopped(
+    chromium: Browser, school: tuple[FastAPI, str, int], database: Database, clock: Clock
+) -> None:
+    app, origin, source_id = school
+    with database.write() as session:
+        values = {"source_id": source_id, "kind": "run", "state": "active", "records": 3}
+        session.add(LlmJob(**values, created_at=clock()))
+    with browsing(chromium, "de") as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/sources/{source_id}/runs")
+        state = page.locator(".source-head .state")
+        expect(state).not_to_contain_text("KI angehalten")
+        with database.write() as session:
+            session.execute(update(LlmJob).values(state="paused", reason="cap"))
+        expect(state).to_contain_text("KI angehalten", timeout=WAIT * 1000)
+        look(page, "ai-stopped")

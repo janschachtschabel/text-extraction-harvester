@@ -215,12 +215,12 @@ def test_the_session_cookie_is_left_alone(app: FastAPI, anna: TestClient) -> Non
 
 def test_the_start_page(app: FastAPI, anna: TestClient, ben: TestClient) -> None:
     admin = anna.get("/").text
-    assert "Hello Anna" in text_of(admin)
+    assert "<h1>Start</h1>" in admin
     assert "2 users" in text_of(admin)
     assert admin.count('href="/users"') == 2  # in the navigation and on the page
 
     user = ben.get("/").text
-    assert "Hello Ben" in text_of(user)
+    assert "<h1>Start</h1>" in user
     assert "/users" not in user
 
 

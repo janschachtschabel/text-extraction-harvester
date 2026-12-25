@@ -188,11 +188,11 @@ def test_another_type_of_content(
 def test_columns_and_filters(ben: TestClient, school: int) -> None:
     path = f"/sources/{school}/results"
     page = ben.get(path).text
-    assert '<th role="columnheader" scope="col">Words</th>' in page
+    assert '<th role="columnheader" scope="col" class="number">Words</th>' in page
 
     query: Any = [("column", "ccm:taxonid"), ("column", ""), ("column", "cclom:general_keyword")]
     page = ben.get(path, params=query).text
-    table = page[page.index('<table class="users records') :]
+    table = page[page.index('<table class="users records') :].partition("</table>")[0]
     assert "Words" not in table
     assert "Mathematics from your list" in text_of(table)
     assert "maths, school from the page" in text_of(table)

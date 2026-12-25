@@ -71,8 +71,8 @@ def test_the_first_sight(ben: TestClient, school: int) -> None:
     # Everything is undecided, so to say so would be noise.
     assert "waiting for your decision" not in text_of(page)
     # Nothing is chosen, so nothing can be started, and the next step is said.
-    assert '<button id="source-start" disabled>Continue</button>' in page
-    assert "Choose pages" in text_of(page)
+    assert 'aria-describedby="start-hint">Continue</button>' in page
+    assert "No selection" in text_of(page)
 
 
 def test_a_tick(
@@ -177,7 +177,7 @@ def test_the_filters(ben: TestClient, school: int, database: Database, clock: Cl
     part = decide(ben, school, "?text=Old", all="take")
     assert "Continue with 5 pages" in text_of(part)
     part = decide(ben, school, "?text=Old", all="leave")
-    assert '<button id="source-start" disabled>' in part
+    assert '<button id="source-start" disabled' in part
     # Without a filter that would be everything, for which there is the tree.
     decide(ben, school, all="take")
     assert "selected" not in decisions(database, school).values()
@@ -211,6 +211,31 @@ def test_a_foreign_page_is_not_decided(
     decide(ben, school, take="9" * 30)
     assert set(decisions(database, other).values()) == {"selected"}
     assert set(decisions(database, school).values()) == {"open"}
+
+
+def test_the_pages_that_are_gone_are_in_the_head(
+    app: FastAPI, ben: TestClient, database: Database, school: int
+) -> None:
+    """So that its figures add up to those of a run."""
+    path = f"/sources/{school}"
+    assert "<dt>Gone</dt>" not in ben.get(path).text
+    with database.write() as session:
+        some = Page.url.in_([article(1).url, article(2).url])
+        session.execute(update(Page).where(some).values(gone_at=app.state.now()))
+    assert "Found 65 Chosen 0 Read 0 Gone 2" in text_of(ben.get(path).text)
+
+
+def test_a_grey_button_says_what_is_missing(ben: TestClient, school: int) -> None:
+    page = ben.get(f"/sources/{school}").text
+    assert re.search(r'<button id="source-start" disabled aria-describedby="start-hint">', page)
+    assert re.search(r'id="start-hint">Tick pages below first\.<', page)
+    page = decide(ben, school, take=f"{ARTICLES} ")
+    assert "start-hint" not in page
+
+
+def test_what_an_upload_brought_is_in_sentences(ben: TestClient, school: int) -> None:
+    page = ben.get(f"/sources/{school}?list=new&added=3&known=1&invalid=2").text
+    assert re.search(r"[a-z]\. 1 address was in it twice\. 2 rows have", " ".join(page.split()))
 
 
 def test_it_refreshes_only_while_something_changes(

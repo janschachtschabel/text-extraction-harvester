@@ -690,7 +690,10 @@ def start_run(request: Request, user: CurrentUser, source_id: RowId, form: SentF
 
 def _run_values(request: Request, source_id: int) -> dict[str, Any]:
     runs = runs_of(request, source_id=source_id)
-    return run_cards(*runs, f"/sources/{source_id}/runs")
+    card = sources_of(request).card(source_id)
+    # What the AI does has a card of its own; then "nothing to do" would be wrong.
+    values = {"ai_open": card.ai_active or card.ai_paused}
+    return run_cards(*runs, f"/sources/{source_id}/runs") | values
 
 
 def runs_page(request: Request, source_id: int, problem: Problem | None = None) -> Response:
