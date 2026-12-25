@@ -146,6 +146,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Full extraction ends for everything at once when an admin switches it off: open readings, a search for pages that
+  is running, preview images, and "Try again" on an old reading, which used to ignore the rules of the website
+  before. Pages at a worker are cancelled and asked for again by the rules. When it is switched on, "Try
+  again" uses it, too. An update of the harvester corrects readings that are still open.
+- `www.example.org` and `example.org` count as one website for the pages per minute, the pages at once and the breaks.
+- One page that is refused each time no longer stops its whole website for longer and longer: the other pages go
+  on, and the notice names the page. A website that refuses everything, or names a time itself, is still left alone
+  for that long.
+- An uploaded list with half a character in it, as some programs write into JSON, no longer ends in an error.
+- Lists that Excel saves as "Unicode Text" can be read. If the list in a JSON file is in the wrong place, the
+  message says where it has to be.
+- After an upload the harvester names the first rows that it has left out. If a cell of Excel shows a word and
+  leads to a page, that address counts.
+- The test of a CSS selector begins with a page that was read as a web page, and not with a PDF.
+- The installation guide says why the port has to be closed once a domain works.
 - A clock of the server that is set back no longer stops the reading.
 - The AI needs a quote from the page for a licence and an author in every set, also in one of your own. Such
   fields of your own sets are therefore asked again when the AI next fills the fields, which costs once more.

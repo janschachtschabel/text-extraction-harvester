@@ -87,9 +87,10 @@ einer Tabelle in Excel, mitsamt dem Worker. Alle anderen Anleitungen stehen in d
 
 ### 6. Den Port schließen
 
-Wir empfehlen diesen Schritt, sobald deine Domain funktioniert. Port 8090 ist ein zweiter Zugang aus
-dem Internet, ohne Verschlüsselung, und dort kann der Harvester nicht immer an der Adresse erkennen, wer
-Passwörter ausprobiert. Setze `HARVESTER_PORT` in der `.env` auf `127.0.0.1:8090` und stelle noch einmal
+Mach diesen Schritt, sobald deine Domain funktioniert. Port 8090 ist ein zweiter Zugang aus dem Internet,
+ohne Verschlüsselung. Der Harvester stoppt eine Adresse, die zu viele Passwörter ausprobiert, aber an diesem
+Port kann Docker die echte Adresse verdecken. Dann kann sich ein Fremder jedes Mal als anderer Computer
+ausgeben und weiter raten. Setze `HARVESTER_PORT` in der `.env` auf `127.0.0.1:8090` und stelle noch einmal
 bereit. Dann bleibt nur `https://<deine Domain>`.
 
 ## Auf einem anderen Server installieren
@@ -109,6 +110,12 @@ Computer ist das `http://localhost:8090`.
 Für HTTPS bringt die Datei Einstellungen für den Proxy Traefik mit. Wenn du einen anderen Proxy
 nutzt, lass ihn deine Domain an Port 8090 weiterleiten. Er muss die Header `Host`,
 `X-Forwarded-For` und `X-Forwarded-Proto` weitergeben.
+
+Sobald deine Domain funktioniert, schließe Port 8090 nach außen, wie in
+[Schritt 6](#6-den-port-schließen). Ein Proxy, der auf demselben Server und nicht in einem Container
+läuft, erreicht ihn weiterhin. Läuft deiner auf einem anderen Server, lass in der Firewall deines Anbieters
+nur diesen durch. Sonst können Fremde dort öfter Passwörter
+ausprobieren, als der Harvester erlauben will.
 
 ## Auf dem eigenen Computer ohne Docker
 
