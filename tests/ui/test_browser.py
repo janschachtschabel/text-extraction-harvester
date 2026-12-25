@@ -1786,7 +1786,7 @@ def test_the_pages_on_a_topic(
         expect(page.locator("#topic-terms")).to_have_count(0)
         page.locator("#head-jobs .job-stop button").click()
         page.click("#topic-whole-submit")
-        expect(page.locator("h1")).to_have_text("schulportal-7.example")
+        expect(page.locator("h1")).to_have_text("www.schulportal-7.example")
 
 
 @pytest.mark.parametrize("width", [1440, 390])
