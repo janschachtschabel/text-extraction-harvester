@@ -389,9 +389,6 @@ def test_a_large_source_is_fast(
         "sources": lambda: ben.get("/sources"),
         "results": lambda: ben.get(f"{base}/results"),
     }
-    # Not measured: the first answer after so many new rows once counted the work of other threads,
-    # too (2.11 s against 0.47 s alone), since the time is that of the whole process.
-    assert ben.get(base).status_code == 200
     seconds = {}
     for name, call in calls.items():
         begun = time.process_time()
@@ -417,7 +414,6 @@ def test_a_flat_website_with_many_kinds_is_fast(
         ),
         "find": lambda: ben.get(base, params={"find": "Posts"}),
     }
-    assert ben.get(base).status_code == 200  # not measured, as in the test above
     seconds = {}
     for name, call in calls.items():
         begun = time.process_time()
