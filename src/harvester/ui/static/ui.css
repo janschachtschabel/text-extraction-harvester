@@ -4561,6 +4561,19 @@ mark:target {
     grid-template-columns: 1fr;
   }
 
+  .jobs .job {
+    padding: 11px 0;
+  }
+
+  .charts > .card {
+    margin-bottom: 16px;
+    padding: 20px;
+  }
+
+  .charts .chart :is(th, td) {
+    padding-block: 5px;
+  }
+
   .figures {
     grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
     gap: 12px 16px;

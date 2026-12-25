@@ -1784,7 +1784,7 @@ def test_the_pages_on_a_topic(
         page.click("#topic-search")
         expect(page.locator("h1")).to_have_text("Photovoltaik · schulportal-7.example")
         expect(page.locator("#topic-terms")).to_have_count(0)
-        page.click("#search-cancel")
+        page.locator("#head-jobs .job-stop button").click()
         page.click("#topic-whole-submit")
         expect(page.locator("h1")).to_have_text("schulportal-7.example")
 
