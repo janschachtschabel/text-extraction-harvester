@@ -7,7 +7,7 @@ back to this chat, where it says itself why something was refused.
 """
 
 import contextlib
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 
@@ -24,19 +24,21 @@ from harvester.proposals.errors import (
     UserInactiveError,
 )
 from harvester.proposals.kinds import TAKES, Line, LineChoice, Selection, SinglePage
-from harvester.proposals.service import ProposalView
+from harvester.proposals.service import ProposalService, ProposalView
 from harvester.sources.errors import SourceBusyError
 from harvester.sources.service import PageView
 from harvester.ui.errors import error_page
 from harvester.ui.forms import Form, Problem, RowId, SecondId, SentForm, whole_number
 from harvester.ui.lists import keep_rows, other_rows, pager_of, place_of, sheet_of
-from harvester.ui.proposal_cards import Tick, card_of, line_name, lines_path, proposals_of
+from harvester.ui.proposal_cards import card_of, proposals_of
+from harvester.ui.proposal_tree import has_choice, line_name, lines_below, lines_path
 from harvester.ui.proposal_words import origin_text, problem_text, state_text, title_of
 from harvester.ui.routes_selection import pages_page
 from harvester.ui.security import is_local_path
 from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other
 from harvester.ui.source_page import sources_of
 from harvester.ui.templating import render
+from harvester.ui.tree_rows import Tick
 
 router = APIRouter()
 
@@ -63,9 +65,23 @@ def _back(view: ProposalView, form: Form, **query: Any) -> Response:
     return see_other(f"/sources/{view.source_id}{'?' if text else ''}{text}#suggestion")
 
 
-def _card(request: Request, view: ProposalView, form: Form, *, changed: bool = False) -> Response:
+def _card(
+    request: Request,
+    view: ProposalView,
+    form: Form,
+    *,
+    changed: bool = False,
+    is_live: bool = False,
+) -> Response:
     headers = {"hx-trigger": "selection-changed"} if changed else None
-    card = card_of(request, view, _next_of(form), in_chat=view.chat_id is not None)
+    card = card_of(
+        request,
+        view,
+        _next_of(form),
+        in_chat=view.chat_id is not None and form["shown"] != "page",
+        compact=form["shown"] == "compact",
+        is_live=is_live,
+    )
     return render(request, "_proposal.html", card=card, headers=headers)
 
 
@@ -160,24 +176,54 @@ def refresh(request: Request, user: CurrentUser, proposal_id: RowId, form: SentF
     return _card(request, view, form) if for_live_part(request) else _back(view, form)
 
 
+def _choice_of(word: str) -> LineChoice:
+    if word not in _CHOICES:
+        raise HTTPException(404)
+    return _CHOICES[word]
+
+
+def _correction(
+    service: ProposalService, proposal_id: int, lines: Sequence[Line], form: Form, by: int
+) -> Callable[[], None]:
+    """What the pressed button means. 404 if it makes no sense."""
+    every = [one.number for one in lines if has_choice(one)]
+    if form["page"] or form["choice"]:
+        text, _, word = form["page" if form["page"] else "choice"].partition(" ")
+        choice = _choice_of(word)
+        if (number := whole_number(text)) is None:
+            raise HTTPException(404)
+        if form["page"]:
+            return lambda: service.choose_page(proposal_id, number, TAKES[choice], by)
+        return lambda: service.choose(proposal_id, number, choice, by)
+    if form["branch"]:
+        word, _, place = form["branch"].partition(" ")
+        node, _, origin = place.partition(" ")
+        choice, some = _choice_of(word), lines_below(lines, node, origin)
+        return lambda: service.choose_all(proposal_id, some, choice, by)
+    if form["only"]:
+        node, _, origin = form["only"].partition(" ")
+        line = whole_number(node)
+        some = lines_below(lines, node, origin) if line is None else [line]
+        if not set(some) <= set(every):
+            raise HTTPException(404)
+        others = [one for one in every if one not in some]
+        return lambda: service.choose_all(proposal_id, some, "take", by, leave=others)
+    choice = _choice_of(form["tree"])
+    return lambda: service.choose_all(proposal_id, every, choice, by)
+
+
 @router.post("/proposals/{proposal_id}/choose")
 def choose(request: Request, user: CurrentUser, proposal_id: RowId, form: SentForm) -> Response:
-    """Correct a line (``choice``: its number and what to do) or one of its pages (``page``: the
-    id, and ``line`` where it is shown). It is stored at once."""
+    """Correct a line (``choice``: its number and what to do), one of its pages (``page``: the id,
+    and ``line`` where it is shown), what lies below a row of the tree (``branch``: what to do, the
+    node and the origin) or all (``tree``). ``only``: take a line or a row and leave the others. It
+    is stored at once."""
     service = proposals_of(request)
     line = whole_number(form["line"])
-    name = "page" if form["page"] else "choice"
-    number, _, word = form[name].partition(" ")
-    wanted, choice = whole_number(number), _CHOICES.get(word)
-    if wanted is None or choice is None:
+    view = service.get(proposal_id, user.id)
+    if not isinstance(view.payload, Selection):
         raise HTTPException(404)
-
-    def action() -> None:
-        if name == "page":
-            service.choose_page(proposal_id, wanted, TAKES[choice], user.id)
-        else:
-            service.choose(proposal_id, wanted, choice, user.id)
-
+    action = _correction(service, view.id, view.payload.lines, form, user.id)
     if answer := _decide(request, user, proposal_id, form, action):
         return answer
     view = service.get(proposal_id, user.id)
@@ -188,7 +234,7 @@ def choose(request: Request, user: CurrentUser, proposal_id: RowId, form: SentFo
         page = whole_number(form["at"]) or 1
         return see_other(f"{lines_path(view.id, line, page, _next_of(form))}#pages")
     if for_live_part(request):
-        return _card(request, view, form)
+        return _card(request, view, form, is_live=True)
     return _back(view, form)
 
 

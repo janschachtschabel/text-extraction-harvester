@@ -1,0 +1,66 @@
+{#- A tree with ticks (tree_rows.py). A branch that is not loaded has a link for browsers without a
+    script; with one, opening it brings its rows into its place. -#}
+{% macro sends(tree) %}type="submit" form="{{ tree.form }}"{% if tree.post %} hx-post="{{ tree.post }}"{% endif %}{% endmacro %}
+{% macro tree_tools(t, tree) %}
+{% set way = "shown" if tree.is_part else "keep" if tree.keeps else "all" %}
+<div class="tree-tools">
+  {% if tree.chosen %}<p class="tree-chosen" id="{{ tree.form }}-chosen">{{ tree.chosen }}</p>{% endif %}
+
+  <button {{ sends(tree) }} class="secondary small" id="{{ tree.form }}-all" name="tree" value="take">{{ t("tree.take_" ~ way) }}</button>
+  <button {{ sends(tree) }} class="secondary small" id="{{ tree.form }}-none" name="tree" value="leave">{{ t("tree.leave_" ~ way) }}</button>
+</div>
+{% endmacro %}
+{% macro words(row) %}
+<span class="node-text"><span class="node-name"{% if row.tip %} title="{{ row.tip }}"{% endif %}>{{ row.label }}</span>
+  {%- for text, asks in row.marks %} <span class="pill{{ ' pill-warn' if asks }}">{{ text }}</span>{% endfor %}
+  {% for note in row.notes %}<span class="reason">{{ note }}</span>{% endfor %}
+  {% if row.samples %}<span class="samples">{{ row.samples | join(" · ") }}</span>{% endif %}</span>
+{% endmacro %}
+{% macro tree_level(t, tree, rows, key="", wide=0, live=false) %}
+{% set view = tree.source ~ "/view" %}
+<ul class="tree-level">
+  {% for row in rows %}
+  <li class="node{{ ' node-chosen' if row.is_chosen }}">
+    {% if row.rest %}
+    <p class="muted node-more">
+      {% if row.wide %}
+      {# Afterwards the focus is where the new rows begin. #}
+      <a id="{{ row.id }}" href="{{ row.link }}#tree" hx-post="{{ view }}" hx-vals="{{ {'widen': row.wide ~ ' ' ~ key} | tojson | forceescape }}" data-focus="{{ loop.previtem.id }}-pages">{{ row.rest }}</a>
+      {% else %}
+      {{ row.rest }}
+      {% endif %}
+    </p>
+    {% else %}
+    <div class="node-tick">{% if row.tick %}<button {{ sends(tree) }} class="tick" id="{{ row.id }}-tick" role="checkbox" aria-checked="{{ row.tick }}" name="{{ row.press[0] }}" value="{{ row.press[1] }}"><span class="visually-hidden">{{ t("proposal_card.stays" if tree.keeps else "tree.read", name=row.label) }}</span></button>{% endif %}</div>
+    {% if row.rows is none or row.rows %}
+    <details id="{{ row.id }}"{% if row.is_open and not live %} open{% endif %}
+      {%- if row.rows is none %} hx-get="{{ tree.source }}/tree?node={{ row.key | urlencode }}" hx-trigger="toggle once" hx-target="find .branch" hx-swap="innerHTML" hx-params="none" hx-sync="this:drop"{% endif %}>
+      <summary id="{{ row.id }}-summary">{{ words(row) }}</summary>
+      {# What htmx is told above is about this branch, not about the links in it. #}
+      <div class="branch"{% if tree.source %} hx-target="#live-source" hx-params="*" hx-sync="#live-source:replace"{% endif %}>
+        {% if row.rows is none %}
+        <p><a href="{{ row.way }}#tree">{{ t("tree.open_branch") }}</a></p>
+        {% else %}
+        {{ tree_level(t, tree, row.rows, row.key, row.wide, live) }}
+        {% endif %}
+      </div>
+    </details>
+    {% else %}
+    <div class="leaf">{{ words(row) }}</div>
+    {% endif %}
+    <div class="node-side">
+      {% if row.only %}<button {{ sends(tree) }} class="node-only" id="{{ row.id }}-only" name="only" value="{{ row.only }}">{{ t("tree.only") }}<span class="visually-hidden"> {{ row.label }}</span></button>{% endif %}
+
+      {% if row.link and tree.source %}<a class="node-count" id="{{ row.id }}-pages" href="{{ row.link }}#pages" hx-post="{{ view }}" hx-vals="{{ {'next': row.link} | tojson | forceescape }}" data-reveal="pages"{% if row.is_chosen %} aria-current="true"{% endif %}>{{ row.count }}<span class="visually-hidden"> {{ row.label }}</span></a>
+      {% elif row.link %}<a class="node-count" id="{{ row.id }}-pages" href="{{ row.link }}">{{ row.count }}<span class="visually-hidden"> {{ row.label }}</span></a>
+      {% else %}<span class="node-count">{{ row.count }}</span>{% endif %}
+
+    </div>
+    {% endif %}
+  </li>
+  {% endfor %}
+  {% if key and tree.source %}<li hidden><input type="hidden" name="loaded" value="{{ key }}"></li>{% endif %}
+  {% if wide %}<li hidden><input type="hidden" name="wide" value="{{ wide }} {{ key }}"></li>{% endif %}
+
+</ul>
+{% endmacro %}

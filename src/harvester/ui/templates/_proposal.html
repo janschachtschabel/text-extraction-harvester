@@ -4,7 +4,7 @@
 {% set base = "/proposals/" ~ proposal.id %}
 {% macro live(action) %}{% if card.in_chat %} hx-post="{{ base }}/{{ action }}"{% endif %}{% endmacro %}
 {% macro hand() %}<a class="proposal-hand" id="proposal-{{ proposal.id }}-hand" href="{{ card.by_hand }}">{{ t("proposal_hand." ~ proposal.kind) }}</a>{% endmacro %}
-{% macro back() %}{% if card.next %}<input type="hidden" name="next" value="{{ card.next }}">{% endif %}{% endmacro %}
+{% macro back() %}{% if card.next %}<input type="hidden" name="next" value="{{ card.next }}">{% endif %}{% if card.shown %}<input type="hidden" name="shown" value="{{ card.shown }}">{% endif %}{% endmacro %}
 {% if card.selection %}
 {% include "_proposal_selection.html" %}
 {% elif card.change %}

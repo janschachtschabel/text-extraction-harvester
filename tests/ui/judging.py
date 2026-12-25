@@ -77,8 +77,8 @@ def card_id(page: str) -> int:
     return int(found[1])
 
 
-def selection_of(app: FastAPI, proposal_id: int) -> Selection:
-    payload = app.state.proposals.get(proposal_id, 1).payload
+def selection_of(app: FastAPI, proposal_id: int, user_id: int = 1) -> Selection:
+    payload = app.state.proposals.get(proposal_id, user_id).payload
     assert isinstance(payload, Selection)
     return payload
 

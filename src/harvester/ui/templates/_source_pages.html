@@ -1,6 +1,7 @@
 {#- The live part of a source with its pages: see routes_selection.py. -#}
 {% from "_list.html" import both_ends, filter_fold, rows_box %}
 {% from "_pager.html" import pager_bar %}
+{% from "_tree_rows.html" import tree_level, tree_tools %}
 {% if not beside %}{% include "_source_head.html" %}{% endif %}
 
 {% set is_judging = suggestion is not none and suggestion.is_at_work %}
@@ -33,10 +34,15 @@
 {% endif %}
 {% if suggestion is not none %}{% include "_judgement.html" %}{% endif %}
 
+{# While a proposal has its tree above, a second one would only confuse. #}
+{% set has_proposal = suggestion is not none and suggestion.card and suggestion.card.selection %}
+{% if has_proposal %}
+<details class="card selection-fold" id="selection-fold"{% if view.node or view.is_filtered or view.find or view.page > 1 %} open{% endif %}>
+<summary id="selection-fold-summary"><h2>{{ t("proposal_card.other_pages") }}</h2></summary>
+{% endif %}
 <div class="selection">
   <section class="card tree" id="tree" aria-labelledby="tree-title">
     <h2 id="tree-title">{{ t("tree.title") }}</h2>
-    <p class="muted">{{ t("tree.help") }}</p>
     <form class="page-filter tree-find" method="get" action="/sources/{{ source.id }}#tree" hx-post="/sources/{{ source.id }}/view" hx-include="#live-source [name=loaded], #live-source [name=wide]">
       {% for name in ("node", "origin", "show", "text") if view[name] %}<input type="hidden" name="{{ name }}" value="{{ view[name] }}">{% endfor %}
       <div class="field">
@@ -46,8 +52,10 @@
       <button class="secondary" id="tree-find-submit">{{ t("lists.search") }}</button>
     </form>
     {% if view.find %}<p><a id="tree-all" href="{{ view.path(find='', page=view.page) }}#tree" hx-post="/sources/{{ source.id }}/view" hx-vals="{{ {'next': view.path(find='', page=view.page)} | tojson | forceescape }}">{{ t("tree.show_all") }}</a></p>{% endif %}
+    {% if tree.rows %}{{ tree_tools(t, tree) }}{% endif %}
+
     <div class="tree-rows" id="tree-rows" data-keep-scroll data-shows="{{ view.find }}">
-      {% if tree %}{% include "_tree.html" %}{% else %}<p>{{ t("tree.none_found") }}</p>{% endif %}
+      {% if tree.rows %}{{ tree_level(t, tree, tree.rows, "", tree.wide, live | default(false)) }}{% else %}<p>{{ t("tree.none_found") }}</p>{% endif %}
 
     </div>
   </section>
@@ -96,8 +104,8 @@
       <p class="muted found-count">{{ tn("queue.found", pages.total) }}</p>
       {% if view.is_filtered and view.show != "gone" %}
       <div class="row">
-        <button type="submit" form="decide" class="secondary small" id="take-all" name="all" value="take">{{ t("pages.take_all") }}</button>
-        <button type="submit" form="decide" class="secondary small" id="leave-all" name="all" value="leave">{{ t("pages.leave_all") }}</button>
+        <button type="submit" form="decide" class="secondary small" id="take-all" name="all" value="take">{{ tn("pages.take_all", pages.total) }}</button>
+        <button type="submit" form="decide" class="secondary small" id="leave-all" name="all" value="leave">{{ tn("pages.leave_all", pages.total) }}</button>
       </div>
       {% endif %}
     </div>
@@ -142,6 +150,8 @@
     {% endif %}
   </section>
 </div>
+{% if has_proposal %}</details>{% endif %}
+
 {% elif not searching %}
 <section class="card"><p>{{ t("source.no_hits") if source.search else t("source.no_pages") }}</p></section>
 {% endif %}

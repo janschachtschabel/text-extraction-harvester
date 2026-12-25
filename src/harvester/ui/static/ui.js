@@ -253,7 +253,7 @@ document.addEventListener("htmx:afterSwap", (event) => {
   scrollTo(scrollX, scroll + (above === null ? 0 : part.getBoundingClientRect().height - above));
   for (const [id, top, shows] of scrolled) {
     const box = document.getElementById(id);
-    if (box?.dataset.shows === shows) { // other rows begin at the top
+    if (box && box.dataset.shows === shows) { // other rows begin at the top
       box.scrollTop = top;
     }
   }

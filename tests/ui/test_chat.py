@@ -542,7 +542,7 @@ def cards(source_id: int) -> dict[Kind, tuple[dict[str, Any], list[str], str]]:
                     }
                 ],
             },
-            ["Übernehmen", "school.example"],
+            ["Auswahl übernehmen", "school.example"],
             page,
         ),
     }

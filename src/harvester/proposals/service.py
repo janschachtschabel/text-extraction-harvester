@@ -8,7 +8,7 @@ What a proposal can say is in `kinds`. It is carried out by the same service, wi
 as if the user had used the page for it.
 """
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Final, NoReturn, assert_never, cast
@@ -332,6 +332,30 @@ class ProposalService:
             return one.model_copy(update={"choice": choice, "singles": changed})
 
         self._correct(proposal_id, by, lambda one: one.number == line, chosen)
+
+    def choose_all(
+        self,
+        proposal_id: int,
+        lines: Collection[int],
+        choice: LineChoice,
+        by: int,
+        *,
+        leave: Collection[int] = (),
+    ) -> None:
+        """The same for several lines at once, and leave some others. It counts for each page in
+        them, whatever the model has said about single ones."""
+        take = TAKES[choice]
+
+        def chosen(one: Line) -> Line:
+            now, says = ("leave", False) if one.number in leave else (choice, take)
+            value = None if one.is_rule else says
+            singles = tuple(single.model_copy(update={"take": value}) for single in one.singles)
+            return one.model_copy(update={"choice": now, "singles": singles})
+
+        meant = {*lines, *leave}
+        if not lines:
+            raise ProposalNotFoundError
+        self._correct(proposal_id, by, lambda one: one.number in meant, chosen)
 
     def choose_page(self, proposal_id: int, page_id: int, take: bool | None, by: int) -> None:
         """What to do with a single page that the proposal names; None: what its line says."""

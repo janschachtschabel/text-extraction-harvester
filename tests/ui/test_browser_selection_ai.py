@@ -75,6 +75,7 @@ def says(body: dict[str, Any]) -> Reply:
     return answer(found | {"unsure": [], "why_leave": "Nur ein Formular", "why_unsure": ""})
 
 
+LEAF = ".proposal-tree .node:not(:has(.node))"
 ORDER = ("unsure", "take", "leave", "mixed")
 
 
@@ -125,7 +126,7 @@ def test_from_the_wish_to_the_ticks(
 
         archive = page.get_by_role("checkbox", name=re.compile("archiv")).first
         expect(archive).to_have_attribute("aria-checked", "mixed")
-        page.locator(".proposal-line", has_text="archiv").locator("a").click()
+        page.locator(LEAF, has_text="archiv").locator("a").click()
         first = page.locator(".page-table .tick").first
         expect(first).to_have_attribute("aria-checked", "true")
         first.click()
@@ -133,10 +134,9 @@ def test_from_the_wish_to_the_ticks(
         look(page, "suggest-4-pages")
         page.click("#back-to-proposal")
 
-        club = page.locator(".proposal-line", has_text="ags")
-        club.get_by_role("button", name=translate(language, "proposal_choice.take")).click()
-        pressed = club.locator("[aria-pressed=true]")
-        expect(pressed).to_have_text(translate(language, "proposal_choice.take"))
+        club = page.locator(LEAF, has_text="ags").locator(".tick")
+        club.click()
+        expect(club).to_have_attribute("aria-checked", "true")
         page.click(".proposal-end button >> nth=0")
         expect(page.locator("#proposal-done")).to_be_visible()
         look(page, "suggest-5-done")
@@ -183,8 +183,7 @@ def test_card_of_60_groups_and_1000_pages(
             with browsing(chromium, "de", width) as page:
                 enter(page, app, origin)
                 page.goto(f"{origin}/sources/{source_id}")
-                assert page.locator(".proposal-line").count() == 60
-                assert page.locator(".proposal-part").count() == 3
+                assert page.locator(LEAF).count() == 60
                 box = page.locator("#suggestion").bounding_box()
                 assert box
                 assert box["height"] <= most
@@ -225,9 +224,9 @@ def test_nothing_is_lost_while_the_page_loads_itself(
         with database.write() as session:
             session.execute(update(Discovery).values(state="running", finished_at=None))
         page.goto(path)
-        club = page.locator(".proposal-line", has_text="ags")
-        club.locator("button").first.click()
-        expect(club.locator("[aria-pressed=true]")).to_have_text("nehmen")
+        club = page.locator(LEAF, has_text="ags").locator(".tick")
+        club.click()
+        expect(club).to_have_attribute("aria-checked", "true")
         fit = page.locator("[name=check_fit]")
         fit.check()
         polled()
@@ -236,7 +235,7 @@ def test_nothing_is_lost_while_the_page_loads_itself(
             session.execute(update(Discovery).values(found=88))
         polled()
         expect(page.locator("#head-jobs")).to_contain_text("88")
-        expect(club.locator("[aria-pressed=true]")).to_have_text("nehmen")
+        expect(club).to_have_attribute("aria-checked", "true")
         expect(fit).to_be_checked()
 
 
@@ -250,11 +249,10 @@ def test_without_a_script(
         page.click("#suggest-submit")
         finish(app, source_id)
         page.reload()
-        page.locator(".proposal-line", has_text="ags").locator("button").first.click()
-        expect(
-            page.locator(".proposal-line", has_text="ags").locator("[aria-pressed=true]")
-        ).to_have_text("nehmen")
-        page.locator(".proposal-line", has_text="archiv").locator("a").click()
+        club = page.locator(LEAF, has_text="ags").locator(".tick")
+        club.click()
+        expect(club).to_have_attribute("aria-checked", "true")
+        page.locator(LEAF, has_text="archiv").locator("a").click()
         page.locator(".page-table .tick").first.click()
         page.click("#back-to-proposal")
         page.click(".proposal-end button >> nth=0")

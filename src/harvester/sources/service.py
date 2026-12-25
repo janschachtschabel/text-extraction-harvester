@@ -70,6 +70,7 @@ from harvester.sources.errors import (
     SourceNotFoundError,
 )
 from harvester.sources.models import Discovery, Page, SelectionRule, Source
+from harvester.sources.origins import kind_of
 from harvester.sources.search import SearchOrder, checked, covers, domain_of
 from harvester.sources.tree import (
     MAX_ROWS,
@@ -83,6 +84,7 @@ from harvester.sources.tree import (
     decide,
     find,
     is_news,
+    origins_in,
     rule_for,
     shown_title,
 )
@@ -290,7 +292,7 @@ class PageFilter:
 
     node: str | None = None  # an empty one is any, too
     below: bool = True  # with the pages below the node
-    origin: str | None = None
+    origin: str | None = None  # or a kind of page as in a row of the tree, with a node
     decision: Decision | None = None
     read_state: ReadState | Literal["unread"] | None = None
     text: str | None = None  # somewhere in the address or the title
@@ -1171,6 +1173,7 @@ class SourceService:
         if source.kind == "list":
             _take_new_hosts(session, source_id, added)
         rules = _rules(session, source_id)
+        rules |= _rules_of_new_files(session, source_id, rows, rules)
         takes_all = source.search is not None and SearchOrder.of(source.search).take == "all"
 
         def decided(node: str, origin: str) -> tuple[Decision, str | None]:
@@ -1226,11 +1229,17 @@ class SourceService:
         with self._database.read() as session:
             return children(session, source_id, node, most, keep)
 
-    def find_folders(self, source_id: int, name: str, most: int) -> list[TreeNode]:
+    def find_folders(
+        self,
+        source_id: int,
+        name: str,
+        most: int,
+        named: Callable[[str], str] = lambda key: key,
+    ) -> list[TreeNode]:
         """The folders with ``name`` in theirs, the largest first, as rows with their whole
-        path."""
+        path; and the kinds of pages, which ``named`` calls by their names."""
         with self._database.read() as session:
-            return find(session, source_id, name, most)
+            return find(session, source_id, name, most, named)
 
     def has_page(self, source_id: int, url: str) -> bool:
         with self._database.read() as session:
@@ -1242,8 +1251,8 @@ class SourceService:
     ) -> PagePage:
         """``size`` of the pages, in the order of the tree. A ``page`` beyond the last one is the
         last."""
-        wanted = _matching(source_id, filter)
         with self._database.read() as session:
+            wanted = _matching(session, source_id, filter)
             total = session.scalar(select(func.count()).select_from(Page).where(*wanted)) or 0
             pages = max((total + size - 1) // size, 1)
             page = min(max(page, 1), pages)
@@ -1270,18 +1279,40 @@ class SourceService:
     def decide_node(self, source_id: int, node: str, origin: str, take: bool) -> None:
         """Take or leave a row of the tree, now and for pages that are found later. This replaces
         every decision below it."""
-        pages = (Page.source_id == source_id, covered(node, origin))
-        rule = SelectionRule
-        rules = (rule.node == node, rule.origin == origin) if origin else (below(node, rule.node),)
+        self.decide_nodes(source_id, [(node, origin)], take)
+
+    def decide_nodes(self, source_id: int, rows: Collection[tuple[str, str]], take: bool) -> None:
+        """The same for several rows at once, by their nodes and origins. `NodeNotFoundError` if
+        there is none of them."""
         with self._database.write() as session:
             _source(session, source_id)
-            found = node.endswith("/") and session.scalar(select(Page.id).where(*pages).limit(1))
-            if not found:
-                raise NodeNotFoundError
-            session.execute(delete(rule).where(rule.source_id == source_id, *rules))
-            session.add(rule(source_id=source_id, node=node, origin=origin, take=take))
-            _set_decision(session, pages, take, "rule", self._now())
-        _log.info("source_node_decided", source_id=source_id, take=take)
+            for node, origin in _places(session, source_id, rows):
+                rule = SelectionRule
+                place = (
+                    (rule.node == node, rule.origin == origin)
+                    if origin
+                    else (below(node, rule.node),)
+                )
+                session.execute(delete(rule).where(rule.source_id == source_id, *place))
+                session.add(rule(source_id=source_id, node=node, origin=origin, take=take))
+                pages = (Page.source_id == source_id, covered(node, origin))
+                _set_decision(session, pages, take, "rule", self._now())
+        _log.info("source_node_decided", source_id=source_id, take=take, rows=len(rows))
+
+    def decide_only(self, source_id: int, node: str, origin: str) -> None:
+        """Take a row of the tree and leave all else, now and later."""
+        with self._database.write() as session:
+            source = _source(session, source_id)
+            places = _places(session, source_id, [(node, origin)])
+            _decide_everything(session, source, False, places, self._now())
+        _log.info("source_all_decided", source_id=source_id, take=False, but=len(places))
+
+    def decide_all(self, source_id: int, take: bool) -> None:
+        """Take or leave all pages, now and later. For a search order only now: what it finds
+        later was never seen by anybody."""
+        with self._database.write() as session:
+            _decide_everything(session, _source(session, source_id), take, (), self._now())
+        _log.info("source_all_decided", source_id=source_id, take=take)
 
     def decide_pages(self, source_id: int, page_ids: Collection[int], take: bool) -> None:
         """Take or leave single pages, whatever the rules say."""
@@ -1294,7 +1325,7 @@ class SourceService:
         """The same for all pages of a filtered list."""
         with self._database.write() as session:
             _source(session, source_id)
-            _set_decision(session, _matching(source_id, filter), take, "user", self._now())
+            _set_decision(session, _matching(session, source_id, filter), take, "user", self._now())
 
     def selection_mark(self, source_id: int) -> str:
         """Another one whenever a rule, the pages, where they were found, or the decisions about
@@ -1573,6 +1604,33 @@ def _rules(session: Session, source_id: int) -> dict[tuple[str, str], bool | Non
     return {(node, origin): take for node, origin, take in session.execute(query)}
 
 
+def _rules_of_new_files(
+    session: Session, source_id: int, rows: Iterable[Mapping[str, Any]], rules: Rules
+) -> dict[tuple[str, str], bool | None]:
+    """A website that grows begins another file for the same kind of page, and the tree has one row
+    for all of them. So the new file gets the rule of the others, if it is the same for each."""
+    said: dict[tuple[str, str], dict[str, bool | None]] = defaultdict(dict)
+    for (node, origin), take in rules.items():
+        if (kind := kind_of(origin)) != origin:
+            said[node, kind][origin] = take
+    wanted: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for row in rows if said else ():
+        place, origin = (row["node"], kind_of(row["origin"])), row["origin"]
+        if place in said and origin not in said[place]:
+            wanted[place].add(origin)
+    new: dict[tuple[str, str], bool | None] = {}
+    for (node, kind), origins in wanted.items():
+        before = said[node, kind]
+        takes = set(before.values())
+        if len(takes) == 1 and set(before) >= set(origins_in(session, source_id, node, kind)):
+            new |= {(node, origin): next(iter(takes)) for origin in origins}
+    session.add_all(
+        SelectionRule(source_id=source_id, node=node, origin=origin, take=take)
+        for (node, origin), take in new.items()
+    )
+    return new
+
+
 def _host(node: str) -> str:
     return node[: node.index("/")]
 
@@ -1645,12 +1703,13 @@ def _wanted(
     ]
 
 
-def _matching(source_id: int, filter: PageFilter) -> list[ColumnElement[bool]]:
+def _matching(session: Session, source_id: int, filter: PageFilter) -> list[ColumnElement[bool]]:
     wanted = [Page.source_id == source_id]
     if filter.node:  # the row "and n more" of the hosts has an empty one
         wanted.append(below(filter.node) if filter.below else Page.node == filter.node)
     if filter.origin is not None:
-        wanted.append(Page.origin == filter.origin)
+        origins = origins_in(session, source_id, filter.node or "", filter.origin)
+        wanted.append(Page.origin.in_(origins or [filter.origin]))
     if filter.decision is not None:
         wanted.append(Page.decision == filter.decision)
     if filter.read_state == "unread":
@@ -1687,6 +1746,64 @@ def _set_decision(
             decided_by=by,
             doubt=None,
             moved_at=case((is_given_out() != take, now), else_=Page.moved_at),
+        ),
+        execution_options={"synchronize_session": False},
+    )
+
+
+def _places(
+    session: Session, source_id: int, rows: Iterable[tuple[str, str]]
+) -> list[tuple[str, str]]:
+    """What the rules for these rows of the tree are about: nodes, and origins in them."""
+    found: dict[tuple[str, str], None] = {}
+    for node, origin in rows:
+        if origin:
+            some = [(node, one) for one in origins_in(session, source_id, node, origin)]
+        else:
+            query = select(Page.id).where(Page.source_id == source_id, below(node)).limit(1)
+            is_there = node.endswith("/") and session.scalar(query)
+            some = [(node, "")] if is_there else []
+        found |= dict.fromkeys(some)
+    if not found:
+        raise NodeNotFoundError
+    return _outermost(dict.fromkeys(found, None))
+
+
+def _decide_everything(
+    session: Session, source: Source, take: bool, taken: Collection[tuple[str, str]], now: datetime
+) -> None:
+    """``taken``: the places that are taken in any case. In one statement, since a page that stays
+    as it is has not moved."""
+    is_search, rule = source.kind == "search", SelectionRule
+    session.execute(delete(rule).where(rule.source_id == source.id))
+    rules = dict.fromkeys(taken, True)
+    if not is_search:
+        nodes = session.scalars(select(Page.node).where(Page.source_id == source.id).distinct())
+        hosts = {(f"{_host(node)}/", "") for node in nodes}
+        rules = dict.fromkeys(hosts, take) | rules
+    if rules:
+        session.execute(
+            insert(rule),
+            [
+                {"source_id": source.id, "node": node, "origin": origin, "take": one}
+                for (node, origin), one in rules.items()
+            ],
+        )
+    is_taken = or_(false(), *(covered(*key) for key in taken))
+    decision = case((is_taken, "selected"), else_="selected" if take else "rejected")
+    by = case((is_taken, "rule"), else_="user" if is_search else "rule")
+    changes = or_(
+        Page.decision != decision, Page.decided_by.is_distinct_from(by), Page.doubt.is_not(None)
+    )
+    moves = is_given_out() != (decision == "selected")
+    session.execute(
+        update(Page)
+        .where(Page.source_id == source.id, changes)
+        .values(
+            decision=decision,
+            decided_by=by,
+            doubt=None,
+            moved_at=case((moves, now), else_=Page.moved_at),
         ),
         execution_options={"synchronize_session": False},
     )

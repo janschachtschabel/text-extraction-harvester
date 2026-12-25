@@ -5,7 +5,6 @@ carries along as ``next``, and from the branches of the tree that the reader has
 part itself knows (``loaded``). So without a script every link and tick is a page of its own.
 """
 
-import hashlib
 from collections.abc import Collection, Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass, field, replace
@@ -18,22 +17,29 @@ from starlette.responses import Response
 
 from harvester.accounts.service import Language
 from harvester.sources.errors import NodeNotFoundError, SourceBusyError, SourceInputError
+from harvester.sources.origins import LISTS
 from harvester.sources.search import covers, domain_of
 from harvester.sources.service import PageFilter, PageView, SourceService
-from harvester.sources.tree import TreeNode, host_name
+from harvester.sources.tree import NodeState, TreeNode, host_name
 from harvester.ui.forms import Form, Problem, RowId, SentForm, whole_number
-from harvester.ui.i18n import translate
+from harvester.ui.i18n import format_number, translate, translate_count
 from harvester.ui.judgements import suggestion_of
 from harvester.ui.lists import Place, keep_rows, other_rows, pager_of, place_of
-from harvester.ui.proposal_words import origin_text, readable, title_of
+from harvester.ui.proposal_words import (
+    origin_text,
+    readable,
+    short_samples,
+    technical_names,
+    title_of,
+)
 from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other
 from harvester.ui.source_page import head_values, source_page, sources_of
 from harvester.ui.templating import render
+from harvester.ui.tree_rows import Tick, Tree, TreeRow, id_of
 
 router = APIRouter()
 
 _MAX_TEXT: Final = 200
-_MAX_SAMPLE: Final = 60
 _MOST_BRANCHES: Final = 200  # that are open at once
 # How many rows a level of the tree has: at first, with each "show more", and at last.
 _LEVEL: Final = 50
@@ -65,6 +71,7 @@ class View:
     text: str = ""
     find: str = ""  # a part of a name: the tree shows only the folders with it
     branches: int = 0  # how many rows the tree has below ``node``, if not `_LEVEL`
+    proposal: int = 0  # the one of a chat that is shown above the tree
     place: Place = field(default_factory=Place)
 
     @classmethod
@@ -78,6 +85,7 @@ class View:
             values.get("text", "").strip()[:_MAX_TEXT],
             values.get("find", "").strip()[:_MAX_TEXT],
             _width(values.get("branches", "")),
+            whole_number(values.get("proposal", "")) or 0,
             place_of(request, values),
         )
 
@@ -96,7 +104,7 @@ class View:
     def path(self, *, page: int = 1, **changes: Any) -> str:
         """The address of the page with these changes; another list begins at its first page."""
         view = replace(self, **(({"branches": 0} if "node" in changes else {}) | changes))
-        names = ("node", "origin", "show", "text", "find", "branches")
+        names = ("node", "origin", "show", "text", "find", "branches", "proposal")
         values = {name: getattr(view, name) for name in names if getattr(view, name)}
         if page > 1:
             values["page"] = page
@@ -112,21 +120,6 @@ class View:
             origin=self.origin or None,
             text=self.text or None,
         )
-
-
-@dataclass(frozen=True)
-class Branch:
-    """A row of the tree with what is known below it."""
-
-    row: TreeNode
-    id: str  # for the page; the key holds signs that an id may not have
-    label: str
-    samples: Sequence[str]
-    branches: Sequence["Branch"] | None  # None: not loaded
-    is_open: bool  # when the page is loaded; later the reader decides
-    blocked: bool = False  # a domain of which a search order takes no hits
-    more: int = 0  # of a row for others: how many of them the reader can have next
-    wide: int = 0  # and how many rows there are then
 
 
 def _width(text: str) -> int:
@@ -152,59 +145,155 @@ class Opened:
         return cls(set(form.all("loaded")[:_MOST_BRANCHES]), wide)
 
 
-def _id_of(name: str) -> str:
-    return hashlib.sha256(name.encode()).hexdigest()[:12]
+_TICKS: Final[Mapping[NodeState, Tick]] = {"all": "true", "some": "mixed", "none": "false"}
 
 
-def _samples(row: TreeNode) -> list[str]:
-    return [one if len(one) <= _MAX_SAMPLE else f"{one[:_MAX_SAMPLE]}…" for one in row.samples]
+class _Rows:
+    """Makes the rows of the tree for a page."""
 
+    def __init__(
+        self, service: SourceService, view: View, language: Language, opened: Opened
+    ) -> None:
+        self._service = service
+        self._view = view
+        self._language = language
+        self._opened = opened
+        order = service.get(view.source_id).search
+        self._blocked = () if order is None else order.blocked
 
-def _others(row: TreeNode, width: int) -> Branch:
-    """The last row of a level that has more."""
-    more = min(row.more, _MORE_LEVEL, _WIDEST_LEVEL - width)
-    return Branch(row, f"more-{_id_of(row.key)}", "", (), None, False, more=more, wide=width + more)
+    def below(self, key: str | None) -> list[TreeRow]:
+        """Without a node the hosts."""
+        width = self._opened.wide.get(key or "", _LEVEL)
+        nodes = self._service.tree(self._view.source_id, key, width, self._view.node)
+        # One website: its folders are what counts.
+        alone = key is None and len(nodes) == 1
+        return [
+            self._others(node, width) if node.more else self._row(node, is_all=alone)
+            for node in nodes
+        ]
 
+    def found(self) -> tuple[list[TreeNode], list[TreeRow]]:
+        """What the reader looks for, one below the other."""
+        nodes = found_nodes(self._service, self._view, self._language)
+        return nodes, [
+            self._others(node, _WIDEST_LEVEL)
+            if node.more
+            else replace(
+                self._row(node),
+                label=_joined_path(node.label, self._name(node) if node.origin else ""),
+            )
+            for node in nodes
+        ]
 
-def _found_branches(service: SourceService, view: View) -> list[Branch]:
-    """The folders that the reader looks for, one below the other."""
-    return [
-        _others(row, _WIDEST_LEVEL)
-        if row.more
-        else Branch(
-            row, f"node-{_id_of(f'{row.key} ')}", row.label.rstrip("/"), _samples(row), None, False
+    def _name(self, node: TreeNode) -> str:
+        if node.origin:
+            return origin_text(self._language, node.origin)
+        return node.label.rstrip("/")
+
+    def _row(self, node: TreeNode, *, is_all: bool = False) -> TreeRow:
+        """``is_all``: it is the only website."""
+        view, name = self._view, f"{node.key} {node.origin}"
+        is_chosen = (view.node, view.origin) == (node.key, node.origin)
+        is_open = is_all and node.has_children
+        rows: Sequence[TreeRow] | None = ()
+        if node.inside:
+            rows = [self._row(one) for one in node.inside]
+            is_open = any(one.is_chosen for one in rows)
+        elif node.has_children:
+            on_the_way = view.node.startswith(node.key)
+            is_open = is_open or on_the_way or node.key in self._opened.loaded
+            rows = self.below(node.key) if is_open else None
+        marks = []
+        if not node.origin and node.depth == 0 and covers(self._blocked, _host(node.key)):
+            marks.append((translate(self._language, "domain.mark"), False))
+        if node.news:
+            count = format_number(self._language, node.news)
+            marks.append((translate(self._language, "tree.open", count=count), True))
+        value = name.strip()
+        return TreeRow(
+            id=f"node-{id_of(name)}",
+            label=self._name(node),
+            tick=_TICKS[node.state] if node.total else None,
+            press=("leave" if node.state == "all" else "take", value),
+            only=value if node.total and not is_all else "",
+            count=translate_count(self._language, "queue.found", node.total),
+            link=view.path(node=node.key, origin=node.origin, show="", text=""),
+            tip=technical_names(self._language, node.origins),
+            marks=marks,
+            samples=short_samples(node.samples),
+            rows=rows,
+            is_open=is_open,
+            is_chosen=is_chosen,
+            key="" if node.origin else node.key,
+            way=view.path(node=node.key, origin="", show="", text=""),
+            wide=self._opened.wide.get(node.key, 0) if not node.origin else 0,
         )
-        for row in service.find_folders(view.source_id, view.find, _LEVEL)
+
+    def _others(self, node: TreeNode, width: int) -> TreeRow:
+        """The last row of a level that has more. ``wide``: how many rows there can be next."""
+        language, id = self._language, f"more-{id_of(node.key)}"
+        all_ = format_number(language, node.more)
+        more = min(node.more, _MORE_LEVEL, _WIDEST_LEVEL - width)
+        if not more:
+            key = "tree.more_found" if self._view.find else "tree.more_by_name"
+            return TreeRow(id, "", rest=translate(language, key, count=all_))
+        if more == node.more:
+            text = translate_count(language, "tree.show_more", more)
+        else:
+            shown = format_number(language, more)
+            text = translate(language, "tree.show_some", count=shown, all=all_)
+        link = self._view.path(node=node.key, origin="", branches=width + more)
+        return TreeRow(id, "", link=link, rest=text, wide=width + more)
+
+
+def _joined_path(path: str, kind: str) -> str:
+    return " · ".join(one for one in (path.rstrip("/"), kind) if one)
+
+
+def found_nodes(service: SourceService, view: View, language: Language) -> list[TreeNode]:
+    return service.find_folders(
+        view.source_id, view.find, _LEVEL, lambda key: origin_text(language, key)
+    )
+
+
+def _outermost(nodes: Sequence[TreeNode]) -> list[TreeNode]:
+    """Those that lie in no other one."""
+    folders = tuple(one.key for one in nodes if not one.origin and not one.more)
+    kinds = {one.key: one.origins for one in nodes if one.origin == LISTS}
+    return [
+        one
+        for one in nodes
+        if not one.more
+        and not (one.key.startswith(folders) if one.origin else _is_inside(one.key, folders))
+        and not (one.origin and one.origin != LISTS and one.origins[0] in kinds.get(one.key, ()))
     ]
 
 
-def _branches(
-    service: SourceService, view: View, language: Language, key: str | None, opened: Opened
-) -> list[Branch]:
-    width = opened.wide.get(key or "", _LEVEL)
-    rows = service.tree(view.source_id, key, width, view.node)
-    order = service.get(view.source_id).search if key is None else None
-    alone = key is None and len(rows) == 1  # one website: its folders are what counts
-    found = []
-    for row in rows:
-        if row.more:
-            found.append(_others(row, width))
-            continue
-        on_the_way = not row.origin and view.node.startswith(row.key)
-        shown = row.has_children and (alone or on_the_way or row.key in opened.loaded)
-        name = f"{row.key} {row.origin}"
-        found.append(
-            Branch(
-                row=row,
-                id=f"node-{_id_of(name)}",
-                label=origin_text(language, row.origin) if row.origin else row.label.rstrip("/"),
-                samples=_samples(row),
-                branches=_branches(service, view, language, row.key, opened) if shown else None,
-                is_open=shown,
-                blocked=order is not None and covers(order.blocked, _host(row.key)),
-            )
-        )
-    return found
+def _is_inside(key: str, folders: Sequence[str]) -> bool:
+    return any(key != one and key.startswith(one) for one in folders)
+
+
+def _tree_of(service: SourceService, view: View, language: Language, opened: Opened) -> Tree:
+    made = _Rows(service, view, language, opened)
+    if view.find:
+        nodes, rows = made.found()
+        counted, words = _outermost(nodes), "tree.chosen_shown"
+    else:
+        rows, words = made.below(None), "tree.chosen"
+        counted = service.tree(view.source_id, None, 1)
+    return Tree(
+        rows,
+        form="decide",
+        chosen=translate(
+            language,
+            words,
+            count=format_number(language, sum(one.selected for one in counted)),
+            all=format_number(language, sum(one.total for one in counted)),
+        ),
+        is_part=bool(view.find),
+        source=f"/sources/{view.source_id}",
+        wide=opened.wide.get("", 0),
+    )
 
 
 def _host(node: str) -> str:
@@ -230,10 +319,7 @@ def _values(
     view = replace(view, place=Place(pages.page, rows))
     if view.branches:
         opened = replace(opened, wide={view.node: view.branches, **opened.wide})
-    if view.find:
-        tree = _found_branches(service, view)
-    else:
-        tree = _branches(service, view, language, None, opened)
+    tree = _tree_of(service, view, language, opened)
     place = origin_text(language, view.origin) if view.origin else readable(view.node)
     order = values["source"].search
     return values | {
@@ -244,7 +330,6 @@ def _values(
         "view": view,
         "return_to": view.path(page=view.page),
         "tree": tree,
-        "wide": opened.wide,
         "pages": pages,
         "pager": pager_of(
             pages,
@@ -262,7 +347,9 @@ def _values(
         "title_of": title_of,
         # Beside a chat the head stands above both, and the chat is asked instead.
         "beside": tab == "chat",
-        "suggestion": None if tab == "chat" else suggestion_of(request, values),
+        "suggestion": None
+        if tab == "chat"
+        else suggestion_of(request, values, view.proposal or None),
     }
 
 
@@ -342,15 +429,9 @@ def source_branch(request: Request, _user: CurrentUser, source_id: RowId) -> Res
         return see_other(view.path())
     service = sources_of(request)
     service.get(source_id)  # which may be gone
-    tree = _branches(service, View(source_id), language_of(request), view.node, Opened())
-    return render(
-        request,
-        "_tree.html",
-        tree=tree,
-        view=View(source_id),
-        key=view.node,
-        wide={},
-    )
+    rows = _Rows(service, View(source_id), language_of(request), Opened()).below(view.node)
+    tree = Tree(rows, form="decide", chosen="", source=f"/sources/{source_id}")
+    return render(request, "_tree.html", tree=tree, key=view.node)
 
 
 @router.post("/sources/{source_id}/block")
@@ -376,20 +457,35 @@ def block_domain(
 @router.post("/sources/{source_id}/decide")
 def decide(request: Request, _user: CurrentUser, source_id: RowId, form: SentForm) -> Response:
     """Take or leave what the pressed button names: a page by its number, a row of the tree by its
-    node and origin, or with ``all`` every page of the filtered list."""
+    node and origin, with ``all`` every page of the filtered list, or with ``tree`` all that the
+    tree shows. ``only``: this row and nothing else."""
     service, view = sources_of(request), _view_of(request, source_id, form)
     service.get(source_id)
     if form["all"] in ("take", "leave") and view.is_filtered:  # else the tree is the place
         service.decide_filtered(source_id, view.filter, form["all"] == "take")
+    # When the last page of a row has gone, the tree that comes back shows that.
+    with suppress(NodeNotFoundError):
+        if form["tree"] in ("take", "leave"):
+            _decide_tree(service, view, language_of(request), form["tree"] == "take")
+        elif form["only"]:
+            node, _, origin = form["only"].partition(" ")
+            service.decide_only(source_id, node, origin)
     for name in ("take", "leave"):
         page_id = whole_number(form[name])
         if page_id is not None:
             service.decide_pages(source_id, [page_id], name == "take")
         elif form[name]:
             node, _, origin = form[name].partition(" ")
-            # When its last page has gone, the tree that comes back shows that.
             with suppress(NodeNotFoundError):
                 service.decide_node(source_id, node, origin, name == "take")
     if not for_live_part(request):
         return see_other(f"{view.path(page=view.page)}#tree")
     return _part(request, view, form)
+
+
+def _decide_tree(service: SourceService, view: View, language: Language, take: bool) -> None:
+    if not view.find:
+        service.decide_all(view.source_id, take)
+        return
+    rows = _outermost(found_nodes(service, view, language))
+    service.decide_nodes(view.source_id, [(one.key, one.origin) for one in rows], take)
