@@ -8,7 +8,8 @@ import pytest
 from fakes import contract
 from harvester.accounts.service import Language
 from harvester.exports.service import ExportProblem
-from harvester.jobs.views import JobKind, JobState
+from harvester.jobs.kinds import JobKind
+from harvester.jobs.views import JobState
 from harvester.llm.errors import AskReason
 from harvester.metadata import definition
 from harvester.metadata import errors as metadata_errors

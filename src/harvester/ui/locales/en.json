@@ -566,6 +566,7 @@
   "proposal_done.stop_late": "Nothing was running any more.",
   "proposal_done.set_change": "The metadata set has been changed.",
   "proposal_done.set_copy": "Your own metadata set has been added.",
+  "proposal_done.file": "The file is being made.",
   "proposal_done.file_gone": "The file is not there any more. You can ask for a new one here.",
   "proposal_done.already": "This has been done already.",
   "proposal_note.limit": "Not judged, since the limit was reached before.",

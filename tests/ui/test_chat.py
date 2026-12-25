@@ -536,7 +536,7 @@ def cards(source_id: int) -> dict[Kind, tuple[dict[str, Any], list[str], str]]:
         "stop": (
             {"jobs": [{"kind": "reading", "id": 1, "name": "Vulkane"}]},
             ["Anhalten", "Seiten lesen", "Vulkane", "Was schon gelesen ist, bleibt."],
-            "/queue",
+            "/jobs",
         ),
         "set_change": (
             {

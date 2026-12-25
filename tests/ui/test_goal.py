@@ -116,7 +116,7 @@ def test_other_words(app: FastAPI, ben: TestClient, database: Database) -> None:
     source = sources_of(app).get(source_id)
     assert source.search == SearchOrder(("wind", "weather"), allowed=("a.example",))
     assert source.name == "wind · a.example"  # nobody had typed the old one
-    assert "The search is running" in text_of(page)
+    assert "Find pages" in text_of(page)
     assert 'id="topic-terms"' not in page
 
     app.state.discoveries.cancel(1)

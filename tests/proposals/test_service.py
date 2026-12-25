@@ -824,7 +824,7 @@ def test_stopping_and_pausing(
     job = {"kind": "reading", "id": run, "name": "Site"}
     pause = add("stop", {"jobs": [job], "pauses": True}, None, chat_id=chat)
     done = proposals.confirm(pause, BEN)
-    assert (done.link, done.figures) == ("/queue", {"jobs": 1})
+    assert (done.link, done.figures) == ("/jobs", {"jobs": 1})
     assert app.state.jobs.get("reading", run).state == "paused"
 
     old, new = (add("stop", {"jobs": [job]}, None, chat_id=chat) for _ in range(2))

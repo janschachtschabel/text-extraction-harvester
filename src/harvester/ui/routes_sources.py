@@ -14,7 +14,7 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from harvester.accounts.service import UserView
-from harvester.jobs.views import JobKind
+from harvester.jobs.kinds import JobKind
 from harvester.previews.paths import PreviewMode
 from harvester.proposals.kinds import MAX_WISH
 from harvester.selection.service import CAP

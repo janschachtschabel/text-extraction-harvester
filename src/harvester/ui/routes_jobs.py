@@ -14,7 +14,8 @@ from starlette.requests import Request
 from starlette.responses import Response
 
 from harvester.accounts.service import UserView
-from harvester.jobs.views import Job, JobKind
+from harvester.jobs.kinds import JobKind
+from harvester.jobs.views import Job
 from harvester.llm.errors import CapTooLowError, NoProfileError
 from harvester.queue.store import FINAL_ERRORS, TASK_STATES, TaskFilter
 from harvester.sources.errors import SourceBusyError

@@ -16,8 +16,9 @@ from typing import Final, Literal, cast
 from starlette.requests import Request
 
 from harvester.accounts.service import Language
+from harvester.jobs.kinds import JobKind
 from harvester.jobs.service import JobsService
-from harvester.jobs.views import Job, JobKind, JobState
+from harvester.jobs.views import Job, JobState
 from harvester.llm.errors import JobNotFoundError
 from harvester.llm.jobs import JobService as LlmJobs
 from harvester.llm.jobs import JobView

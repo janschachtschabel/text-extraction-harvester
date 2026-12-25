@@ -731,7 +731,7 @@ class ProposalService:
                 self.jobs.pause(one.kind, one.id)
             else:
                 self.jobs.stop(one.kind, one.id)
-        return Outcome(None, "/queue", "stop", {"jobs": count})
+        return Outcome(None, "/jobs", "stop", {"jobs": count})
 
     def _create_source(self, payload: NewSource, by: int) -> Outcome:
         source_id = self._sources.create(payload.draft(), by, wish=payload.wish or None)

@@ -99,7 +99,7 @@ def by_hand(view: ProposalView) -> str:
     if isinstance(payload, SetChange):
         return f"/metadata/sets/{payload.set_id}"
     if isinstance(payload, Stop):
-        return "/queue"
+        return "/jobs"
     if isinstance(payload, NewSet) or view.source_id is None:
         return "/metadata"
     tabs = {
