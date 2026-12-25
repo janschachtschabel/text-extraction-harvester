@@ -28,6 +28,7 @@ class Line:
     name: str
     link: str
     text: str
+    is_problem: bool = False  # something is broken, and no mere decision is open
 
 
 @dataclass(frozen=True)
@@ -72,18 +73,19 @@ def _needs(language: Language, listed: Sequence[ListedSource], jobs: OpenJobs) -
         if source.removing_at is None:
             if one.card.ai_paused:
                 text = translate(language, "llm_line.paused")
-                return 0, Line(
-                    source.name, f"{base}/runs#ai", f"{text} {reasons.get(source.id, '')}".strip()
-                )
+                text = f"{text} {reasons.get(source.id, '')}".strip()
+                return 0, Line(source.name, f"{base}/runs#ai", text, is_problem=True)
             if one.update_failed and one.last_update is not None:
                 what = error_text(language, one.last_update.error_code or "unknown", "what")
                 text = f"{translate(language, 'start_needs.update_failed')} {what}"
-                return 1, Line(source.name, f"{base}/runs", text)
+                return 1, Line(source.name, f"{base}/runs", text, is_problem=True)
             if one.undecided:
                 text = translate_count(language, "start_needs.undecided", one.undecided)
                 return 2, Line(source.name, f"{base}?show=news#pages", text)
-        link = "/sources?state=needs" if one.stage == "removal_broken" else base
-        return 3, Line(source.name, link, translate(language, f"start_needs.{one.stage}"))
+        is_broken = one.stage == "removal_broken"
+        link = "/sources?state=needs" if is_broken else base
+        text = translate(language, f"start_needs.{one.stage}")
+        return 3, Line(source.name, link, text, is_problem=is_broken)
 
     waiting = [one for one in listed if one.needs_somebody]
     waiting.sort(key=lambda one: one.card.active_at, reverse=True)

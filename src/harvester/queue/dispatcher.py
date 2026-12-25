@@ -53,7 +53,15 @@ ROOM_AGAIN: Final = timedelta(minutes=1)  # while the disk is full
 TIDY_EVERY: Final = timedelta(hours=1)
 _CHECK_COMES: Final = timedelta(minutes=1)  # after a call that failed
 
-__all__ = ["Dispatcher", "Needs", "NoWorkerError", "SiteBusyError", "SiteVisit", "WorkerBusyError"]
+__all__ = [
+    "AgreementOverError",
+    "Dispatcher",
+    "Needs",
+    "NoWorkerError",
+    "SiteBusyError",
+    "SiteVisit",
+    "WorkerBusyError",
+]
 
 _log = structlog.get_logger(__name__)
 
@@ -84,6 +92,14 @@ class NoWorkerError(Exception):
     def __init__(self, reason: WaitReason) -> None:
         super().__init__(reason)
         self.reason: WaitReason = reason
+
+
+class AgreementOverError(NoWorkerError):
+    """Contract mode was switched off while the call waited, and nothing has been sent. Whoever
+    asks again does so by the rules of the website."""
+
+    def __init__(self) -> None:
+        super().__init__("no_ready_worker")
 
 
 class Dispatcher:
@@ -150,6 +166,7 @@ class Dispatcher:
         worker_id: int | None = None,
         site: SiteVisit | None = None,
         behind: bool = False,
+        agreement: int | None = None,
     ) -> T:
         """Run ``function``, which sends one request, at the worker ``worker_id``, or else at the
         one that ``pick`` finds. It waits until the budget of the worker has a request; for a
@@ -162,7 +179,12 @@ class Dispatcher:
         the website has no room, asked for a pause or has pages of a run waiting, it raises
         ``SiteBusyError``. Nor does it wait for the pause of a worker, and one that allows few
         requests spares only some for it while a run has pages for this worker, else
-        ``WorkerBusyError``. ``behind``: a call that belongs to such a visit."""
+        ``WorkerBusyError``. ``behind``: a call that belongs to such a visit.
+
+        ``agreement``: the call uses contract mode of this source. It may have waited for long, so
+        the source is asked once more just before it is sent: ``AgreementOverError``."""
+        if agreement is not None:
+            function = self._if_agreed(function, agreement)
         while True:
             chosen = self.pick(needs).id if worker_id is None else worker_id
             loop = self._loops.get(chosen)
@@ -175,6 +197,16 @@ class Dispatcher:
             except CannotCallError:  # nothing is sent yet, so another one may take it
                 if worker_id is not None:
                     raise NoWorkerError("no_ready_worker") from None
+
+    def _if_agreed[T](
+        self, function: Callable[[WorkerClient], Awaitable[T]], source_id: int
+    ) -> Callable[[WorkerClient], Awaitable[T]]:
+        async def checked(client: WorkerClient) -> T:
+            if not await self._in_thread(self._store.has_agreement, source_id):
+                raise AgreementOverError
+            return await function(client)
+
+        return checked
 
     async def _visit[T](
         self,

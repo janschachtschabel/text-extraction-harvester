@@ -16,7 +16,7 @@ import structlog
 from sqlalchemy import Select, case, delete, exists, func, insert, select, update
 from sqlalchemy.orm import Session
 
-from harvester.db import Database, contains
+from harvester.db import Database, in_address
 from harvester.disk import HasRoom
 from harvester.queue.models import Run, SitePause, Task
 from harvester.sources.errors import SourceBusyError, SourceNotFoundError
@@ -103,6 +103,7 @@ class RunView:
     # wait of its first page), this website, and the first attempt at another.
     paused_until: datetime | None = None
     paused_host: str | None = None
+    paused_url: str | None = None  # the page that this website has refused; None: not known
     next_retry_at: datetime | None = None
     minutes_left: int | None = None  # about; None: it is not reading, or nobody can say yet
 
@@ -129,6 +130,7 @@ class _Wait:
     reason: WaitReason | None = None
     paused_until: datetime | None = None
     paused_host: str | None = None
+    paused_url: str | None = None
     next_retry_at: datetime | None = None
 
 
@@ -185,7 +187,8 @@ class WorkerStats:
 
 
 def site_of(url: str) -> str | None:
-    """The host of an address that a worker can read, else None."""
+    """The website of an address that a worker can read, else None: its host without ``www.``,
+    since one website often has both names, and its rate and its pauses hold for both."""
     if len(url) > MAX_URL_LENGTH or not url.isprintable():
         return None
     try:
@@ -193,7 +196,10 @@ def site_of(url: str) -> str | None:
         host = parts.hostname
     except ValueError:
         return None
-    return host if parts.scheme in ("http", "https") and host else None
+    if parts.scheme not in ("http", "https") or not host:
+        return None
+    bare = host.removeprefix("www.")
+    return bare if "." in bare else host  # www.de is a website of its own
 
 
 def finish_idle_runs(session: Session, run_ids: Collection[int], now: datetime) -> None:
@@ -296,6 +302,8 @@ class QueueStore:
         with self._database.write() as session:
             if source_id is not None:
                 self.refuse_second_run(session, source_id)
+                # The caller has read the source before; the agreement may have ended since.
+                contract = contract and _has_agreement(session, source_id)
             run = Run(
                 title=title,
                 kind=kind,
@@ -355,7 +363,8 @@ class QueueStore:
         self, run_id: int, error_code: str | None = None, task_id: int | None = None
     ) -> int:
         """Queue failed pages again, with all attempts: all of the run, those with one error, or
-        a single one. A finished run goes on with them. Returns their number, which is 0 for a
+        a single one. A finished run goes on with them, in contract mode only if its source has it
+        on now, whatever it was when the run began. Returns their number, which is 0 for a
         cancelled run and for one whose pages were cleaned up. An address that no worker can read
         stays failed, and one that is gone as well, unless it is asked for by itself. A page whose
         answer was unreadable keeps this error, so that it is sent alone. `SourceBusyError` when
@@ -399,8 +408,32 @@ class QueueStore:
             )
             if count and run.state == "finished":
                 run.state, run.finished_at = "active", None
+                # Without its source nobody can say any more that there is an agreement.
+                source_id = run.source_id
+                _set_contract(run, source_id is not None and _has_agreement(session, source_id))
         _log.info("run_retried", run_id=run_id, pages=count)
         return count
+
+    def follow_agreement(self, session: Session, source_id: int, contract: bool) -> None:
+        """Contract mode of the source has just been switched on or off: its runs that are not over
+        go on like that. When it is off, the pages that a worker has with it are asked for again;
+        the dispatcher deletes the jobs there, as after ``cancel``, and ignores their results."""
+        open_runs = Run.source_id == source_id, Run.state.in_(("active", "paused"))
+        for run in session.scalars(select(Run).where(*open_runs, Run.contract != contract)):
+            _set_contract(run, contract)
+            if not contract:
+                session.execute(
+                    update(Task)
+                    .where(Task.run_id == run.id, Task.state == "sent")
+                    .values(state="queued", worker_id=None, job_row_id=None, item_index=None),
+                    execution_options={"synchronize_session": False},
+                )
+            _log.info("run_contract_changed", run_id=run.id, contract=contract)
+
+    def has_agreement(self, source_id: int) -> bool:
+        """Whether contract mode of the source is on at this moment."""
+        with self._database.read() as session:
+            return _has_agreement(session, source_id)
 
     def drop_tasks(self, before: datetime) -> bool:
         """Remove some of the tasks of a run that ended ``before``; its figures stay. False: there
@@ -483,6 +516,7 @@ class QueueStore:
                     waits=wait.reason,
                     paused_until=wait.paused_until,
                     paused_host=wait.paused_host,
+                    paused_url=wait.paused_url,
                     next_retry_at=wait.next_retry_at,
                     minutes_left=left.get(run.id),
                 )
@@ -560,7 +594,7 @@ class QueueStore:
         )
         goes_on = func.max(SitePause.until, func.coalesce(first_of_site, SitePause.until))
         pause = session.execute(
-            select(goes_on.label("until"), SitePause.host)
+            select(goes_on.label("until"), SitePause.host, SitePause.causes)
             .where(SitePause.until > now, exists().where(*queued, Task.host == SitePause.host))
             .order_by(goes_on, SitePause.host)
             .limit(1)
@@ -569,8 +603,14 @@ class QueueStore:
         if pause is None:
             return _Wait("retry_wait", next_retry_at=retry_at)
         pause_first = retry_at is None or pause.until <= retry_at
+        url = pause.causes[-1] if pause.causes else None
         return _Wait(
-            "sites_paused" if pause_first else "retry_wait", pause.until, pause.host, retry_at
+            "sites_paused" if pause_first else "retry_wait",
+            paused_until=pause.until,
+            # As in the address: the row has the name without "www.".
+            paused_host=(urlsplit(url).hostname if url else None) or pause.host,
+            paused_url=url,
+            next_retry_at=retry_at,
         )
 
     def tasks(self, filter: TaskFilter, page: int = 1, size: int = PAGE_SIZE) -> TaskPage:
@@ -645,6 +685,15 @@ def _run(session: Session, run_id: int) -> Run:
     return run
 
 
+def _has_agreement(session: Session, source_id: int) -> bool:
+    return bool(session.scalar(select(Source.contract).where(Source.id == source_id)))
+
+
+def _set_contract(run: Run, contract: bool) -> None:
+    run.contract = contract
+    run.options = run.options | {"contract": contract}  # what the worker is told
+
+
 def _figures(
     session: Session, run_ids: Collection[int]
 ) -> tuple[dict[int, dict[TaskState, int]], dict[int, dict[str, int]]]:
@@ -683,7 +732,7 @@ def _filtered[*T](query: Select[*T], filter: TaskFilter) -> Select[*T]:
     if filter.error_code is not None:
         query = query.where(Task.error_code == filter.error_code)
     if filter.text:
-        query = query.where(contains(Task.url, filter.text))
+        query = query.where(in_address(Task.url, filter.text))
     return query
 
 

@@ -50,7 +50,7 @@ The certificate for HTTPS arrives by itself. That can take a minute.
 
 ![The first page: under Welcome! there are fields for the name and twice the password, and the button Create account](../images/en/first-account.webp)
 
-You should see "Hello" with your name now.
+You should see the page "Start" now, with your name at the top.
 
 This page is open for 60 minutes after each start. If the time is over, restart the project in the
 Docker Manager.
@@ -84,10 +84,11 @@ included. All other guides are in the [overview](index.md).
 
 ### 6. Close the port
 
-We recommend this step as soon as your domain works. Port 8090 is a second way in from the
-internet, without encryption, and there the harvester cannot always tell by the address who guesses
-passwords. Set `HARVESTER_PORT` to `127.0.0.1:8090` in the `.env` and deploy again. Then only
-`https://<your domain>` is left.
+Do this step as soon as your domain works. Port 8090 is a second way in from the internet, without
+encryption. The harvester stops an address that guesses too many passwords, but at this port Docker can
+hide the real address. Then a stranger can pretend to be another computer each time and go on guessing. Set
+`HARVESTER_PORT` to `127.0.0.1:8090` in the `.env` and deploy again. Then only `https://<your domain>` is
+left.
 
 ## Install on another server
 
@@ -106,6 +107,34 @@ is `http://localhost:8090`.
 For HTTPS the file brings settings for the proxy Traefik. If you use another proxy, let it send
 your domain to port 8090. It has to pass on the headers `Host`, `X-Forwarded-For` and
 `X-Forwarded-Proto`.
+
+Once your domain works, close port 8090 to the outside, as in [step 6](#6-close-the-port). A proxy that
+runs on the same server, and not in a container, still reaches it. If yours runs on another server, let the
+firewall of your provider admit only that one.
+Without this, strangers can guess passwords there more often than the harvester means to allow.
+
+## Run it on your own computer without Docker
+
+This is for trying it out and for working on the code. It works on Linux, macOS and in WSL on Windows. You
+need [git](https://git-scm.com) and [uv](https://docs.astral.sh/uv/), which also brings the right Python.
+
+```bash
+git clone https://github.com/janschachtschabel/text-extraction-harvester
+cd text-extraction-harvester
+uv sync --no-dev
+PUBLIC_HOST=127.0.0.1 PUBLIC_PORT=8090 INTERNAL_HOST=127.0.0.1 uv run --no-dev harvester
+```
+
+Then open `http://localhost:8090` and create the main admin as in step 3. Only this computer reaches the
+harvester. All data are in the folder `data`. `Ctrl+C` ends it, and the last of the four commands starts it again.
+Settings go before the command, like the ports here; a file `.env` is not read.
+
+To update, end it, run these commands in its folder and start it again:
+
+```bash
+git pull
+uv sync --no-dev
+```
 
 ## Settings
 
@@ -261,8 +290,8 @@ docker compose exec harvester harvester-admin delete-replaced --yes
 Everybody has to log in again. The users, roles, passwords and stable links are those of the day of the
 backup: check "Users" and the stable links, and switch off what has been ended since.
 
-If preview images are missing then, open "Results" at the source and press "Create preview images
-again". This is the same on a new server.
+If preview images are missing then, open "Results" at the source and press "Create missing
+preview images". This is the same on a new server.
 
 ### Move to a new server
 

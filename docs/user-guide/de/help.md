@@ -21,7 +21,7 @@ weiter, sobald die Ursache weg ist, und was gelesen ist, bleibt.
 |---|---|
 | Es passiert nichts | Öffne die „Warteschlange“. Dort steht bei jedem Vorgang, worauf er wartet |
 | „Kein Worker ist bereit“, oder es gibt keinen | Ein Admin öffnet „Worker“ und [liest die Karte](workers.md#was-auf-der-karte-steht) |
-| „Die Website hat um eine Pause gebeten“ | Nichts, es geht von selbst weiter. Passiert das oft, [senke das Tempo](workers.md#wie-lange-1000-seiten-dauern) |
+| „Die Website hat um eine Pause gebeten“ | Nichts, es geht von selbst weiter. Die Warteschlange nennt die Seite, bei der es passiert ist. Passiert das oft, [senke das Tempo](workers.md#wie-lange-1000-seiten-dauern) |
 | „Angehalten“ | Jemand hat „Anhalten“ gedrückt. Drücke „Fortsetzen“ |
 | Es dauert sehr lange | Meist liegt das am Tempo für die Website: [Wie lange 1.000 Seiten dauern](workers.md#wie-lange-1000-seiten-dauern) |
 | Es fehlen Seiten | Suche noch einmal mit Übersichtsseiten, oder lies eine Liste: [Websites erschließen](sources.md#wenn-etwas-nicht-klappt) |

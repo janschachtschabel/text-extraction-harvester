@@ -1,7 +1,13 @@
 {#- The fields of a set, of its open extension or of an object, as a live part. -#}
 {% macro field_list(groups, base) %}
 {% for group in groups %}
-{% if group.title %}<h3 class="group-title">{{ group.title }}</h3>{% elif groups | length > 1 %}<h3 class="group-title">{{ t("sets.no_group") }}</h3>{% endif %}
+{% set title = group.title or (t("sets.no_group") if groups | length > 1 else "") %}
+{# What nobody uses takes one line. The only group there is is what one has come for. #}
+{% set folded = group.is_off and groups | length > 1 %}
+{% if folded %}
+<details class="fold" id="{{ group.id }}"{% if group.rows | selectattr("at", "equalto", touched) | list %} open{% endif %}>
+<summary><span><strong>{{ title }}</strong> <span class="aside-line">{{ tn("sets.group_off", group.rows | length) }}</span></span></summary>
+{% elif title %}<h3 class="group-title">{{ title }}</h3>{% endif %}
 <ul class="field-list">
   {% for row in group.rows %}
   {% set one = row.field %}
@@ -27,6 +33,7 @@
   </li>
   {% endfor %}
 </ul>
+{% if folded %}</details>{% endif %}
 {% endfor %}
 {% endmacro %}
 {% set base = "/metadata/sets/" ~ set_id %}

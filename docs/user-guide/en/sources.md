@@ -80,7 +80,7 @@ the menu under "Queue".
 
 ### 5. Download the file
 
-1. Open "Results" and choose a format.
+1. Open "Results". Below the list, under "Download", choose a format.
 2. Press "Create the file". With many pages this takes a moment.
 3. Press "Download".
 
@@ -182,7 +182,7 @@ under "More settings":
 
 Under "Results" the list has small images. The image of a page is on somebody else's website, so there
 you only see a symbol that leads to it. At the very bottom you see how much space the screenshots take
-and whether any are missing. "Create preview images again" takes the missing ones, for example when you
+and whether any are missing. "Create missing preview images" takes those, for example when you
 have changed the setting after reading.
 
 If you do not want any more, you can also delete the old ones there. Their addresses in files that you
@@ -207,6 +207,10 @@ If you already have the addresses, you need no search.
 
 All pages of the list are chosen at once. Other columns, for example a subject, are in the finished
 file, too. When you have a new version later, press "Upload a new list" at the source.
+
+Rows without a valid address are left out. The Harvester then names the numbers of the first ten. If a cell of
+Excel shows a word and leads to a page, the address of that page counts. In a JSON file the list has to be at
+the top or one level below, such as in `{"pages": [ … ]}`.
 
 ## Search the whole web
 
@@ -252,6 +256,8 @@ settings". The admin also writes down who has agreed and when. What the worker n
 
 From then on only admins can change or delete this source and upload a new list. Everybody else can
 still search, choose pages and start reading.
+
+If an admin switches it off again, everything that is still open keeps to the rules of the website at once.
 
 ## Delete a source
 

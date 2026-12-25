@@ -1,5 +1,6 @@
 """What was read: the list, its filters and a page with its text and data."""
 
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -101,6 +102,20 @@ def test_the_list_of_results(
 
     sources_of(app).start_run(school, 2, only_unread=False)
     assert "every 5s" in ben.get(base).text
+
+
+def test_the_list_comes_before_the_download(ben: TestClient, school: int) -> None:
+    page = ben.get(f"/sources/{school}/results").text
+    assert page.index('id="records"') < page.index('id="files"')
+    assert 'href="#files"' in page[page.index('id="records"') : page.index("<table")]
+
+
+def test_the_keyboard_can_scroll_a_text(app: FastAPI, ben: TestClient, school: int) -> None:
+    compute(app)
+    box = re.search(r'<div class="record-text"[^>]*>', ben.get(f"/sources/{school}/results/1").text)
+    assert box
+    for part in ('tabindex="0"', 'role="group"', 'aria-labelledby="text-title"'):
+        assert part in box[0]
 
 
 def test_with_the_text_or_without(ben: TestClient, school: int) -> None:

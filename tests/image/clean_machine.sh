@@ -21,7 +21,7 @@ fail() {
 }
 
 commands() {
-  sed -n '/^## Install on another server$/,/^## Settings$/p' "$guide" \
+  sed -n '/^## Install on another server$/,/^## /p' "$guide" \
     | sed -n '/^```bash$/,/^```$/{/^```/!p}'
 }
 

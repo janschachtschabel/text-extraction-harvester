@@ -209,7 +209,9 @@ def test_a_mistake_does_not_lose_the_key(
 
 def test_without_a_key(anna: TestClient, llm: FakeLlm, profiles: ProfileService) -> None:
     assert anna.post("/llm", data=entry(anna, llm, "save", key="")).status_code == 303
-    assert "The key is missing" in card(anna.get("/llm").text)
+    page = anna.get("/llm").text
+    assert "The key is missing" in card(page)
+    assert 'class="button" id="llm-1-edit"' in page  # what helps now
     answer = anna.post("/llm/1/check")
     page = text_of(anna.get(answer.headers["location"]).text)
     assert "OpenAI: The key is missing" in page

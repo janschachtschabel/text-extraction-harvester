@@ -21,7 +21,7 @@ Die Zeiten sind grob. Insgesamt brauchst du etwa eine Stunde, und vieles davon i
 1. Öffne im Browser `https://<deine Domain>`.
 2. Gib einen Namen und zweimal ein Passwort mit mindestens 10 Zeichen ein. Drücke „Konto anlegen“.
 
-**Das solltest du sehen:** „Hallo“ mit deinem Namen und darunter „Verbinde deinen ersten Worker“.
+**Das solltest du sehen:** die Seite „Start“ mit deinem Namen oben und darauf „Verbinde deinen ersten Worker“.
 
 **Etwas anderes?** [Den Hauptadmin anlegen](install.md#3-den-hauptadmin-anlegen)
 
@@ -108,13 +108,13 @@ Website.
 ## 9. Die Tabelle in Excel öffnen (3 Minuten)
 
 1. Drücke „Ergebnisse ansehen“.
-2. Lass unter „Herunterladen“ die Tabelle für Excel, wie sie ist, ohne den Text der Seiten.
+2. Lass unter der Liste, bei „Herunterladen“, die Tabelle für Excel, wie sie ist, ohne den Text der Seiten.
 3. Hat dein Excel eine andere Sprache als diese Seite, öffne „Weitere Einstellungen“ und sieh bei
    „Trennzeichen“ nach. Ein deutsches Excel nimmt das Semikolon, ein englisches das Komma.
 4. Drücke „Datei erstellen“, warte einen Moment und drücke „Herunterladen“.
 5. Öffne die Datei mit einem Doppelklick.
 
-![Die Ergebnisse einer erfundenen Website: oben das Format und der Knopf Datei erstellen, darunter sieben Seiten mit der Zahl ihrer Wörter](../images/de/results.webp)
+![Die Ergebnisse einer erfundenen Website: sieben Seiten mit der Zahl ihrer Wörter, darunter das Format und der Knopf Datei erstellen](../images/de/results.webp)
 
 **Das solltest du sehen:** eine Tabelle mit einer Zeile für jede Seite. Viele Felder sind leer, denn die
 meisten Websites sagen wenig über ihre Seiten.

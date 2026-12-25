@@ -5,6 +5,7 @@ import json
 import time
 import tracemalloc
 import zipfile
+from codecs import BOM_UTF16_BE
 from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 from datetime import time as dt_time
@@ -62,6 +63,9 @@ def problem(name: str, content: bytes) -> str:
         ("a.csv", f"Titel\tURL\nEins\t{A}\nZwei\t{B}".encode()),
         ("a.csv", f'"Titel"|"URL"\n"Eins"|"{A}"\n\n| \n"Zwei"|"{B}"||'.encode()),
         ("a.tsv", f"Titel\tURL\nEins\t{A}\nZwei\t{B}\n".encode()),
+        ("a.txt", f"Titel\tURL\r\nEins\t{A}\r\nZwei\t{B}\r\n".encode("utf-16")),  # as Excel does
+        ("a.csv", BOM_UTF16_BE + f"Titel;URL\nEins;{A}\nZwei;{B}\n".encode("utf-16-be")),
+        ("a.json", json.dumps(ENTRIES).encode("utf-16")),
         ("a.json", json.dumps(ENTRIES).encode()),
         ("a.json", json.dumps({"n": 2, "none": [], "m": [1], "items": ENTRIES}).encode()),
         ("a.jsonl", "\n\n".join(json.dumps(entry) for entry in ENTRIES).encode() + b"\r\n"),
@@ -262,11 +266,13 @@ def test_empty_files(name: str, content: bytes) -> None:
         ("a.json", b'"text"', "unreadable"),
         ("a.json", b"[1, 2]", "unreadable"),
         ("a.json", b'["a.de", {"url": "a.de"}]', "unreadable"),
-        ("a.json", b'{"a": ["x"], "b": ["y"]}', "unreadable"),
+        ("a.json", b'{"a": ["x"], "b": ["y"]}', "list_misplaced"),
+        ("a.json", b'{"data": {"items": [{"url": "a.de"}]}}', "list_misplaced"),
+        ("a.json", b'{"items": []}', "no_rows"),
         ("a.json", b"[" * 10_000 + b"]" * 10_000, "unreadable"),
         ("a.json", b'{"a":' * 10_000 + b"1" + b"}" * 10_000, "unreadable"),
         ("a.jsonl", b'{"url": "a.de"}\n{"url": ', "unreadable"),
-        ("a.csv", A.encode("utf-16"), "unreadable"),
+        ("a.csv", A.encode("utf-16-le"), "unreadable"),  # without a mark
         ("a.csv", b"PK\x03\x04\x00\x00", "unreadable"),
         ("a.csv", b"\x81\x8d", "unreadable"),
         ("a.csv", b'url\n"' + b"x\n" * 200_000, "unreadable"),  # a quote that never ends
@@ -540,3 +546,98 @@ def test_what_is_pasted(text: str, columns: int, addresses: list[str]) -> None:
     assert table.url_column is not None
     pages, _ = found_pages(table, table.url_column, None, [])
     assert [page.url for page in pages] == addresses
+
+
+HALF = "\\ud83d"  # half an emoji, as JSON can carry it
+
+
+@pytest.mark.parametrize("name", ["a.json", "a.jsonl"])
+def test_half_a_character_in_json(name: str) -> None:
+    """Neither the database nor a page takes it."""
+    entry = f'{{"url": "{A}", "Titel {HALF}": "Eins {HALF}", "Tags": ["{HALF}"]}}'
+    table = read_table(name, (f"[{entry}]" if name == "a.json" else entry).encode())
+    assert table.columns == ["url", "Titel ?", "Tags"]
+    assert table.rows == [[A, "Eins ?", '["?"]']]
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "numbers"),
+    [
+        ("a.csv", f'Titel;URL\n\nx;-\n"y\nz";{A}\nx;-\n'.encode(), [3, 5]),
+        ("a.csv", f"sep=;\nTitel;URL\nx;-\ny;{A}\n".encode(), [2]),
+        ("a.txt", f"{A}\n\nkeine\n".encode(), [3]),
+        ("a.json", json.dumps([{"url": "-"}, {"url": A}, {"url": "-"}]).encode(), [1, 3]),
+        ("a.xlsx", xlsx([[], ["Titel", "URL"], ["x", A], [], ["x", "-"]]), [5]),
+    ],
+)
+def test_the_rows_without_an_address_are_named_as_in_the_file(
+    name: str, content: bytes, numbers: list[int]
+) -> None:
+    table = read_table(name, content)
+    assert found_pages(table, len(table.columns) - 1, None, [])[1] == numbers
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        f"Links\n{A}\n\t{B}\n\t{A}2\n{B}2\n",  # as a program for outlines writes it
+        f'"Notiz\n{A}\n{B}\t\n{A}2\n{B}2\n',
+        f'"Notiz\toffen\n{A}\n{B}\n{A}2\n{B}2\n',
+    ],
+)
+def test_a_list_with_a_tab_is_still_a_list(text: str) -> None:
+    table = read_table("a.txt", text.encode())
+    assert {page.url for page in found_pages(table, 0, None, [])[0]} == {A, B, f"{A}2", f"{B}2"}
+
+
+def linked(rows: Sequence[list[Any]], links: dict[str, str]) -> bytes:
+    book = Workbook()
+    for row in rows:
+        book.worksheets[0].append(row)
+    for cell, target in links.items():
+        book.worksheets[0][cell].hyperlink = target
+    file = io.BytesIO()
+    book.save(file)
+    return file.getvalue()
+
+
+def test_a_cell_that_leads_to_the_address() -> None:
+    rows: list[list[Any]] = [
+        ["Titel", "Link"],
+        ["Eins", "Klick"],
+        ["Zwei", B],
+        ["Drei", "ohne"],
+        ["Vier", "Post"],
+    ]
+    links = {"B2": A, "B3": "https://other.example/", "B5": "mailto:a@example.org"}
+    table = read_table("a.xlsx", linked(rows, links))
+    assert (table.columns, table.url_column) == (["Titel", "Link"], 1)
+    pages, without = found_pages(table, 1, 0, [])
+    # What the cell says counts, if it is an address.
+    assert [(page.url, page.title) for page in pages] == [(A, "Eins"), (B, "Zwei")]
+    assert without == [4, 5]
+
+
+def test_a_header_that_leads_somewhere_is_still_one() -> None:
+    """Such as one of a website, to sort its table."""
+    rows = [["Titel", "URL"], ["Eins", A], ["Zwei", B]]
+    table = read_table("a.xlsx", linked(rows, {"B1": "https://x.example/?sort=url", "B2": A}))
+    assert (table.columns, table.url_column, table.title_column) == (["Titel", "URL"], 1, 0)
+    assert [page.url for page in found_pages(table, 1, 0, [])[0]] == [A, B]
+
+
+def test_only_links_to_pages_make_a_column_of_addresses() -> None:
+    rows = [["Mail", "Seite"], ["Anna", "Klick"], ["Ben", "Klick"]]
+    links = {"A2": "mailto:a@example.org", "A3": "mailto:b@example.org", "B2": A, "B3": B}
+    assert read_table("a.xlsx", linked(rows, links)).url_column == 1
+    beside = read_table("a.xlsx", linked([["Titel"], ["Eins"], ["Zwei"]], {"D2": A}))
+    assert (beside.columns, beside.url_column) == (["Titel", "B", "C", "D"], 3)
+
+
+def test_linked_cells_alone() -> None:
+    """The text of the cell is the title, and the first one is no name of the column."""
+    table = read_table("a.xlsx", linked([["Eins"], ["Zwei"]], {"A1": A, "A2": B}))
+    assert (table.columns, table.url_column) == (["A"], 0)
+    pages, without = found_pages(table, 0, 0, [])
+    assert [(page.url, page.title) for page in pages] == [(A, "Eins"), (B, "Zwei")]
+    assert without == []

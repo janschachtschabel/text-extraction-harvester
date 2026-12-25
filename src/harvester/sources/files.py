@@ -5,9 +5,10 @@ import csv
 import io
 import json
 import re
+from codecs import BOM_UTF16_BE, BOM_UTF16_LE
 from collections import Counter
-from collections.abc import Callable, Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field
 from datetime import datetime, time
 from itertools import islice
 from pathlib import PurePath
@@ -42,6 +43,17 @@ class Table:
     rows: list[list[str]]  # without the header and without blank ones, all of the same length
     url_column: int | None  # what the columns seem to be
     title_column: int | None
+    # Of every row its number in the file, from 1 and with those that are left out here, as a
+    # program for tables shows it. Empty: the rows are numbered as they are.
+    numbers: Sequence[int] = field(default=(), compare=False)
+    # By the index of the row and the column: where a cell of Excel leads to.
+    links: Mapping[int, Mapping[int, str]] = field(default_factory=dict, compare=False)
+
+    def address(self, index: int, column: int) -> str | None:
+        """What the cell says, or where it leads to if that is no address."""
+        return clean_url(self.rows[index][column]) or clean_url(
+            self.links.get(index, {}).get(column, "")
+        )
 
 
 def read_table(name: str, content: bytes) -> Table:
@@ -74,14 +86,14 @@ def read_pasted(text: str) -> Table:
 def found_pages(
     table: Table, url_column: int, title_column: int | None, keep: Sequence[int]
 ) -> tuple[list[FoundPage], list[int]]:
-    """The pages in a table, and the numbers of the rows without a usable address: 1 is the first
-    of ``table.rows``. The columns ``keep`` stay with the page."""
+    """The pages in a table, and the numbers of the rows without a usable address, as in the
+    file. The columns ``keep`` stay with the page."""
     pages: list[FoundPage] = []
     without: list[int] = []
-    for number, row in enumerate(table.rows, 1):
-        url = clean_url(row[url_column])
+    for at, row in enumerate(table.rows):
+        url = table.address(at, url_column)
         if url is None:
-            without.append(number)
+            without.append(table.numbers[at] if table.numbers else at + 1)
             continue
         title = None if title_column is None else row[title_column]
         extra = {table.columns[index]: row[index] for index in keep if row[index]}
@@ -92,11 +104,15 @@ def found_pages(
 # From rows to a table
 
 
-def _filled(rows: Iterable[Sequence[str]]) -> list[list[str]]:
-    """The rows that are not blank, within the bounds."""
+type _Numbered = Iterable[tuple[int, Sequence[str]]]
+
+
+def _filled(rows: _Numbered) -> tuple[list[list[str]], list[int]]:
+    """The rows that are not blank, within the bounds, and their numbers."""
     kept: list[list[str]] = []
-    for row in rows:
-        cells = [cell.strip() for cell in row]
+    numbers: list[int] = []
+    for number, row in rows:
+        cells = [_whole(cell).strip() for cell in row]
         while cells and not cells[-1]:
             cells.pop()
         if not cells:
@@ -108,17 +124,39 @@ def _filled(rows: Iterable[Sequence[str]]) -> list[list[str]]:
         if len(kept) > MAX_ROWS:  # one more than allowed, which may be the header
             raise FileError("too_many_rows")
         kept.append(cells)
-    return kept
+        numbers.append(number)
+    return kept, numbers
 
 
-def _table(rows: Iterable[Sequence[str]], columns: Sequence[str] | None = None) -> Table:
-    """``columns``: the names, where the format has them; else the first row may be a header."""
-    kept = _filled(rows)
+def _whole(text: str) -> str:
+    """Without half a character, which JSON can carry when a program has cut a text. Neither the
+    database nor a page takes it."""
+    return text.encode("utf-8", "replace").decode()
+
+
+def _table(
+    rows: _Numbered,
+    columns: Sequence[str] | None = None,
+    links: Mapping[tuple[int, int], str] | None = None,
+) -> Table:
+    """``rows``: each with its number. ``columns``: the names, where the format has them; else the
+    first row may be a header. ``links``: by the number of the row and the column."""
+    kept, numbers = _filled(rows)
+    index_of = {number: index for index, number in enumerate(numbers)} if links else {}
+    found: dict[int, dict[int, str]] = {}
+    for (number, column), target in (links or {}).items():
+        if number in index_of and column < MAX_COLUMNS:
+            found.setdefault(index_of[number], {})[column] = _whole(target)
     width = max(map(len, [*kept, columns or []]), default=0)
     for row in kept:
         row += [""] * (width - len(row))
     if columns is None:
-        columns = kept.pop(0) if _has_header(kept) else []
+        columns = []
+        has_text = any(clean_url(cell) for row in kept[1 : _SAMPLE + 1] for cell in row)
+        if _has_header(kept, None if has_text else found):
+            columns = kept.pop(0)
+            numbers.pop(0)
+            found = {index - 1: row for index, row in found.items() if index}
     if any(len(name) > MAX_CELL for name in columns):
         raise FileError("cell_too_long")
     if len(kept) > MAX_ROWS:
@@ -127,15 +165,22 @@ def _table(rows: Iterable[Sequence[str]], columns: Sequence[str] | None = None) 
         raise FileError("no_rows")
     names = _names(columns, width)
     hints = [name.rpartition(":")[2].strip().casefold() for name in names]
-    url = _url_column(kept, hints)
+    url = _url_column(kept, hints, found)
     titles = (index for index, hint in enumerate(hints) if hint in _TITLE_NAMES and index != url)
-    return Table(names, kept, url, next(titles, None))
+    return Table(names, kept, url, next(titles, None), numbers, found)
 
 
-def _has_header(rows: Sequence[Sequence[str]]) -> bool:
+def _has_header(
+    rows: Sequence[Sequence[str]], links: Mapping[int, Mapping[int, str]] | None = None
+) -> bool:
     """A header names the columns, so none of its cells is an address. One like ``dc.title``
-    looks like a host name; it counts as one only above another, or with ``www.`` or a path."""
+    looks like a host name; it counts as one only above another, or with ``www.`` or a path. And
+    a cell that leads somewhere, as the one below it does, is no name: ``links`` are given only
+    where no text is an address, for a header may lead somewhere, too, such as to sort."""
     if not rows:
+        return False
+    links = links or {}
+    if links.get(0) and (len(rows) == 1 or links[0].keys() & links.get(1, {}).keys()):
         return False
     for index, cell in enumerate(rows[0]):
         under = rows[1][index] if len(rows) > 1 else cell
@@ -148,7 +193,7 @@ def _has_header(rows: Sequence[Sequence[str]]) -> bool:
 def _names(columns: Sequence[str], width: int) -> list[str]:
     names: list[str] = []
     for index in range(width):
-        name = columns[index].strip() if index < len(columns) else ""
+        name = _whole(columns[index]).strip() if index < len(columns) else ""
         name = first = name or get_column_letter(index + 1)
         number = 2
         while name in names:
@@ -157,7 +202,11 @@ def _names(columns: Sequence[str], width: int) -> list[str]:
     return names
 
 
-def _url_column(rows: Sequence[Sequence[str]], hints: Sequence[str]) -> int | None:
+def _url_column(
+    rows: Sequence[Sequence[str]],
+    hints: Sequence[str],
+    links: Mapping[int, Mapping[int, str]] | None = None,
+) -> int | None:
     """The column where most cells are addresses. Whole ones count more than bare host names, and
     of two such columns the one with a fitting name wins, else the first."""
     best: tuple[int, bool, int] | None = None
@@ -169,6 +218,14 @@ def _url_column(rows: Sequence[Sequence[str]], hints: Sequence[str]) -> int | No
         points = len(good) + sum("://" in cell for cell in good)
         candidate = (points, hint in _URL_NAMES, -index)
         best = candidate if best is None else max(best, candidate)
+    if best is None and links:  # no text is an address, but some cells lead to one
+        led = Counter(
+            column
+            for row in links.values()
+            for column, target in row.items()
+            if column < len(hints) and clean_url(target)
+        )
+        return min(led, key=lambda column: (-led[column], column), default=None)
     return None if best is None else -best[2]
 
 
@@ -177,10 +234,12 @@ def _url_column(rows: Sequence[Sequence[str]], hints: Sequence[str]) -> int | No
 
 def _text(content: bytes) -> str:
     try:
-        text = content.decode("utf-8-sig")
+        # Excel writes its "Unicode Text" in UTF-16, always with a mark at the start.
+        is_wide = content.startswith((BOM_UTF16_LE, BOM_UTF16_BE))
+        text = content.decode("utf-16" if is_wide else "utf-8-sig")
     except UnicodeDecodeError:
         text = content.decode("cp1252")
-    if "\0" in text:  # UTF-16, or no text at all
+    if "\0" in text:  # UTF-16 without its mark, or no text at all
         raise FileError("unreadable")
     return text
 
@@ -206,7 +265,7 @@ def _csv(content: bytes) -> Table:
     if named:  # for Excel, which does not show this line
         text = text[named.end() :]
     separator = named[1] if named else _separator(text)
-    return _table(csv.reader(io.StringIO(text, newline=""), delimiter=separator))
+    return _table(enumerate(csv.reader(io.StringIO(text, newline=""), delimiter=separator), 1))
 
 
 def _separator(text: str) -> str:
@@ -250,13 +309,29 @@ def _cuts_addresses(lines: Sequence[str], separator: str) -> bool:
 
 
 def _tsv(content: bytes) -> Table:
-    return _table(csv.reader(_lines(_text_of_table(content)), delimiter="\t"))
+    return _table(enumerate(csv.reader(_lines(_text_of_table(content)), delimiter="\t"), 1))
 
 
 def _txt(content: bytes) -> Table:
+    text = _text(content)
     # `splitlines` knows more ends of a line than files have.
-    lines = (one for line in _lines(_text(content)) for one in line.splitlines())
-    return _table(([line] for line in lines), ["url"])
+    lines = (one for line in _lines(text) for one in line.splitlines())
+    rows = ((number, [line]) for number, line in enumerate(lines, 1))
+    # The "Unicode Text" of Excel is a table. But a list may be indented, or have a stray tab.
+    if not any("\t" in line.strip() for line in _lines(text)):
+        return _table(rows, ["url"])
+    try:
+        table = _tsv(content)
+    except FileError:
+        return _table(rows, ["url"])
+    whole = sum(clean_url(line) is not None for line in _lines(text))
+    return _table(rows, ["url"]) if whole and whole >= _addresses(table) else table
+
+
+def _addresses(table: Table) -> int:
+    if table.url_column is None:
+        return 0
+    return sum(table.address(at, table.url_column) is not None for at in range(len(table.rows)))
 
 
 def _json_text(content: bytes) -> str:
@@ -270,8 +345,10 @@ def _json(content: bytes) -> Table:
     data = json.loads(_json_text(content))
     if isinstance(data, dict):
         lists = [one for one in data.values() if _is_list_of_entries(one)]
+        if not lists and [] in data.values():
+            raise FileError("no_rows")
         if len(lists) != 1:
-            raise FileError("unreadable")
+            raise FileError("list_misplaced")
         (data,) = lists
     if not isinstance(data, list):
         raise FileError("unreadable")
@@ -301,7 +378,7 @@ def _entries(entries: list[Any]) -> Table:
     if len(entries) > MAX_ROWS:
         raise FileError("too_many_rows")
     if all(isinstance(entry, str) for entry in entries):
-        return _table(([entry] for entry in entries), ["url"])
+        return _table(((number, [entry]) for number, entry in enumerate(entries, 1)), ["url"])
     columns: dict[str, None] = {}  # in the order in which they appear
     for entry in entries:
         if not isinstance(entry, dict):
@@ -310,7 +387,7 @@ def _entries(entries: list[Any]) -> Table:
         if len(columns) > MAX_COLUMNS:
             raise FileError("too_many_columns")
     rows = ([_cell(entry.get(column)) for column in columns] for entry in entries)
-    return _table(rows, list(columns))
+    return _table(enumerate(rows, 1), list(columns))
 
 
 def _cell(value: object) -> str:
@@ -335,9 +412,10 @@ def _cell(value: object) -> str:
 
 def _xlsx(content: bytes) -> Table:
     book = xlsx.Workbook(content, max_columns=MAX_COLUMNS, max_cell=MAX_CELL)
-    for rows in book.sheets():
+    for sheet in book.sheets():
+        rows = ((number, [_cell(value) for value in row]) for number, row in sheet.rows)
         try:
-            return _table([_cell(value) for value in row] for row in rows)
+            return _table(rows, links=sheet.links)
         except FileError as error:
             if error.code != "no_rows":
                 raise

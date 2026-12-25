@@ -287,6 +287,39 @@ def test_the_buttons_in_the_open_page(app: FastAPI, ben: TestClient) -> None:
     assert 'id="field---b-tick"' in part.text
 
 
+def test_a_group_that_is_off_is_folded(app: FastAPI, ben: TestClient) -> None:
+    groups = [{"id": one, "label": {"de": one.upper()}} for one in ("one", "two")]
+    fields = (
+        text("a", group="one"),
+        text("b", group="two", active=False),
+        text("c", group="two", active=False),
+    )
+    set_id = add_set(app, *fields, groups=groups)
+    base = f"/metadata/sets/{set_id}"
+    page = ben.get(base).text
+    assert page.count('class="fold') == 1
+    fold = page[page.index('<details class="fold') :].partition("</details>")[0]
+    assert "TWO 2 fields, all off" in text_of(fold)
+    assert 'id="field---b-tick"' in fold
+    assert " open>" not in fold.partition("<summary")[0]
+
+    def click(**button: str) -> str:
+        answer = ben.post(f"{base}/fields", data={"shown": "-"} | button, headers=HTMX)
+        return str(answer.text)
+
+    # One that is on is seen. The last one that is switched off does not vanish under the hand.
+    assert 'class="fold' not in click(on="-/b")
+    assert re.search(r'<details class="fold[^>]* open>', click(off="-/b"))
+    # Without a script the address leads to the field, and a browser opens what it is in.
+    answer = ben.post(f"{base}/fields", data={"shown": "-", "down": "-/b"})
+    assert answer.headers["location"].endswith("#field---b")
+
+
+def test_fields_without_a_group_are_not_folded(app: FastAPI, ben: TestClient) -> None:
+    set_id = add_set(app, text("a", active=False))
+    assert 'class="fold' not in ben.get(f"/metadata/sets/{set_id}").text
+
+
 def test_one_extension_is_open_at_a_time(app: FastAPI, ben: TestClient) -> None:
     page = ben.get(f"/metadata/sets/{FULL}").text
     assert page.count('aria-expanded="false"') == 10

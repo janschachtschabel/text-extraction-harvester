@@ -593,7 +593,12 @@ class Toolbox:
                 def read(client: WorkerClient, features: WorkerFeatures = view.features) -> Any:
                     return client.extract(url, options, enforce=features.compliance_choice)
 
-                result = await self._dispatcher.call(read, worker_id=view.id, site=site)
+                result = await self._dispatcher.call(
+                    read,
+                    worker_id=view.id,
+                    site=site,
+                    agreement=source.id if source.contract else None,
+                )
                 break
             except (SiteBusyError, WorkerBusyError) as busy:
                 if busy.until > until:
@@ -601,19 +606,19 @@ class Toolbox:
                 await self._sleep(max((busy.until - self._now()).total_seconds(), 0.1))
             except (NoWorkerError, WorkerError):
                 raise RefusalError("No worker can read this page right now.") from None
-        await asyncio.to_thread(self._note_visit, host, sent_at, result)
+        await asyncio.to_thread(self._note_visit, host, url, sent_at, result)
         if result.status == "failed" or result.data is None:
             raise RefusalError(f"The page could not be read. {explain(result.error_code)}")
         return result.data.content or "(no text)"
 
-    def _note_visit(self, host: str, sent_at: datetime, result: PageResult) -> None:
+    def _note_visit(self, host: str, url: str, sent_at: datetime, result: PageResult) -> None:
         """What the website said to it counts for the others, too."""
         if result.status != "failed":
             with self._database.read() as session:
                 if session.get(SitePause, host) is None:
                     return
         with self._database.write() as session:
-            note_site(session, host, sent_at, result, self._now())
+            note_site(session, host, sent_at, result, self._now(), url=url)
 
     def _list_sets(self, _: ListSets, context: Context) -> Result:
         numbers = Numbers(context.messages)

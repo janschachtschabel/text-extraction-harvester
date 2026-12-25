@@ -9,6 +9,7 @@ the write lock before it reads, so what it read is still true when it writes.
 import contextlib
 import fcntl
 import os
+import re
 import sqlite3
 import tempfile
 import threading
@@ -19,6 +20,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from alembic import command
 from alembic.config import Config
@@ -34,6 +36,7 @@ from sqlalchemy import (
     create_engine,
     event,
     func,
+    or_,
 )
 from sqlalchemy.engine import URL
 from sqlalchemy.exc import OperationalError
@@ -179,6 +182,18 @@ def contains(
     """Whether ``text`` stands somewhere in the column, as it is and in whatever case. SQLite's
     own functions know only the case of the letters A to Z."""
     return func.instr(func.casefold(column), text.casefold()) > 0
+
+
+def in_address(
+    column: ColumnElement[Any] | InstrumentedAttribute[Any], text: str
+) -> ColumnElement[bool]:
+    """`contains` for an address: the pages show "über" where it says ``%C3%BCber``."""
+    if text.isascii():
+        return contains(column, text)
+    # The case of an encoded letter is out of the database's sight, so the usual ones are tried.
+    spellings = {text, text.lower(), text.upper(), text[:1].upper() + text[1:].lower()}
+    encoded = {re.sub(r"[^\x00-\x7f]+", lambda found: quote(found[0]), one) for one in spellings}
+    return or_(contains(column, text), *(contains(column, one) for one in sorted(encoded)))
 
 
 def _migrations() -> Config:

@@ -711,6 +711,8 @@ def test_what_the_start_page_says_first(
     assert "Broken" in needs
     assert texts["error.timeout.what"] in needs
     assert "Never" in needs  # it was never read
+    assert "Problem Broken" in needs
+    assert needs.count("Problem") == 1  # a decision that is open is none
     assert "Reading" in running
     assert "Today 6:00 School: 3 new" in changed
     assert "Tomorrow 6:00 School" in following

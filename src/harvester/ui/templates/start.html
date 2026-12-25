@@ -3,9 +3,10 @@
 {% extends "frame.html" %}
 {% from "_llm_open.html" import llm_working %}
 {% from "_report.html" import next_time, report_text %}
+{% macro problem_pill() %}<span class="pill pill-off">{{ t("start.problem") }}</span> {% endmacro %}
 {% macro lines(part, more_link="") %}
 <ul class="plain-list start-lines">
-  {% for one in part.lines %}<li><a href="{{ one.link }}">{{ one.name }}</a>: {{ one.text }}</li>{% endfor %}
+  {% for one in part.lines %}<li>{% if one.is_problem %}{{ problem_pill() }}{% endif %}<a href="{{ one.link }}">{{ one.name }}</a>: {{ one.text }}</li>{% endfor %}
 </ul>
 {{ more(part, more_link) }}
 {% endmacro %}
@@ -13,7 +14,7 @@
 {% if part.more %}<p class="muted">{% if link %}<a href="{{ link }}">{{ tn("start.more", part.more) }}</a>{% else %}{{ tn("start.more", part.more) }}{% endif %}</p>{% endif %}
 {% endmacro %}
 {% block title %}{{ t("nav.start") }}{% endblock %}
-{% block heading %}{{ t("greeting.hello", name=user.name) }}{% endblock %}
+{% block heading %}{{ t("nav.start") }}{% endblock %}
 {% block content %}
 {% if space %}
 {% set parts = {"free": size(space.free), "total": size(space.total), "database": size(space.database), "previews": size(space.previews), "files": size(space.files), "backups": size(space.backups)} %}
@@ -43,12 +44,13 @@
 {% endif %}
 {% set is_running = running.lines or open_jobs.working %}
 <div class="tiles{{ ' in-order' if source_count }}">
-  {% if source_count or workers_down %}
+  {% if source_count or workers_down or failed %}
   <section class="card" id="needs" aria-labelledby="needs-title">
     <h2 id="needs-title">{{ t("start.attention") }}</h2>
-    {% if workers_down %}<p><a href="/workers">{{ tn("start.workers_down", workers_down) }}</a></p>{% endif %}
+    {% if workers_down %}<p>{{ problem_pill() }}<a href="/workers">{{ tn("start.workers_down", workers_down) }}</a></p>{% endif %}
     {% if needs.lines %}{{ lines(needs, "/sources?state=needs") }}
-    {% elif not workers_down %}<p>{{ t("start.needs_nothing") }}</p>{% endif %}
+    {% elif not workers_down and not failed %}<p>{{ t("start.needs_nothing") }}</p>{% endif %}
+    {% if failed %}<p><a href="/queue?state=failed">{{ tn("start.failed", failed) }}</a></p>{% endif %}
   </section>
   {% endif %}
   {% if source_count or is_running %}
@@ -57,7 +59,6 @@
     {% if running.lines %}{{ lines(running, "/queue") }}{% endif %}
     {{ llm_working(t, tn, open_jobs) }}
     {% if not is_running %}<p>{{ t("start.runs_none") }}</p>{% endif %}
-    {% if failed %}<p class="muted"><a href="/queue?state=failed">{{ tn("start.failed", failed) }}</a></p>{% endif %}
   </section>
   {% endif %}
   {% if was_updated %}

@@ -25,7 +25,7 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Session
 
-from harvester.db import Database, contains
+from harvester.db import Database, contains, in_address
 from harvester.llm.jobs import add_for_run
 from harvester.llm.models import LlmJob, LlmTask
 from harvester.metadata.definition import KEY, FieldDef
@@ -681,7 +681,7 @@ def value_problem(field: FieldDef, raw: object) -> ValueProblem:
 def _matching(source_id: int, filter: RecordFilter) -> list[ColumnElement[bool]]:
     wanted = [Record.source_id == source_id]
     if filter.text:
-        wanted.append(or_(contains(Page.url, filter.text), contains(TITLE, filter.text)))
+        wanted.append(or_(in_address(Page.url, filter.text), contains(TITLE, filter.text)))
     if filter.run_id is not None:
         wanted.append(_found_by(filter.run_id, filter.status))
     elif filter.status is not None:

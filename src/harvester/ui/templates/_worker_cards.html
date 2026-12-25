@@ -40,15 +40,15 @@
       {% if card.partners %}<span class="aside-line">{{ t("workers.one_address", names=card.partners | join(", ")) }}</span>{% endif %}</dd></div>
   </dl>
   <div class="row card-action">
-    <form method="post" action="/workers/{{ worker.id }}/check"><button class="secondary" id="{{ name }}-check">{{ t("workers.check_now") }}{{ named }}</button></form>
-    <a class="button secondary" id="{{ name }}-edit" href="/workers/{{ worker.id }}/edit">{{ t("workers.edit") }}{{ named }}</a>
+    <form method="post" action="/workers/{{ worker.id }}/check"><button class="secondary small" id="{{ name }}-check">{{ t("workers.check_now") }}{{ named }}</button></form>
+    <a class="button secondary small" id="{{ name }}-edit" href="/workers/{{ worker.id }}/edit">{{ t("workers.edit") }}{{ named }}</a>
     <form method="post" action="/workers/{{ worker.id }}/enabled">
       <input type="hidden" name="enabled" value="{{ 'false' if worker.enabled else 'true' }}">
-      <button class="secondary" id="{{ name }}-enabled">{{ t("workers.switch_off") if worker.enabled else t("workers.switch_on") }}{{ named }}</button>
+      <button class="secondary small" id="{{ name }}-enabled">{{ t("workers.switch_off") if worker.enabled else t("workers.switch_on") }}{{ named }}</button>
     </form>
-    <form method="post" action="/workers/{{ worker.id }}/remove" data-confirm-title="{{ t('workers.remove_title', name=worker.name) }}" data-confirm-text="{{ t('workers.remove_text') }}" data-confirm-yes="{{ t('workers.remove_yes') }}">
+    <form class="remove" method="post" action="/workers/{{ worker.id }}/remove" data-confirm-title="{{ t('workers.remove_title', name=worker.name) }}" data-confirm-text="{{ t('workers.remove_text') }}" data-confirm-yes="{{ t('workers.remove_yes') }}">
       <input type="hidden" name="sure" value="">
-      <button class="secondary" id="{{ name }}-remove">{{ t("workers.remove") }}{{ named }}</button>
+      <button class="link" id="{{ name }}-remove">{{ t("workers.remove") }}{{ named }}</button>
     </form>
   </div>
 </article>

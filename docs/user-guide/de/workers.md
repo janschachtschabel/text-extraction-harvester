@@ -76,8 +76,10 @@ neue Schlüssel anlegen. Tauschen kannst du ihn jederzeit: Leg dort einen neuen 
 
 Jetzt solltest du eine Karte wie diese sehen. „In Arbeit“ zählt die Seiten, die er gerade liest.
 
-`localhost` geht als Adresse nicht, auch wenn beide Programme auf demselben Server laufen. Für den
-Harvester heißt dieses Wort: er selbst.
+Läuft der Harvester in Docker, geht `localhost` als Adresse nicht, auch wenn beide Programme auf demselben
+Computer laufen: Für den Harvester heißt dieses Wort: er selbst. Auf einem Server nimmst du dessen IP-Adresse. Auf
+deinem eigenen Computer mit Docker Desktop nimmst du `http://host.docker.internal:8080`. Startest du den Harvester
+[ohne Docker](install.md#auf-dem-eigenen-computer-ohne-docker), ist `http://localhost:8080` richtig.
 
 ## Was auf der Karte steht
 
@@ -191,6 +193,13 @@ es doch, liest die „Volle Erschließung“ sie trotzdem. Dafür brauchst du vi
 
 Auf der Karte des Workers solltest du bei „Kann“ jetzt „Volle Erschließung“ sehen. Warten die Seiten
 trotzdem, steht in der Warteschlange, was fehlt.
+
+Endet die Vereinbarung, nimmt ein Admin den Haken wieder weg. Ab diesem Moment hält sich der Harvester wieder
+an die Regeln der Website, auch bei allem, was schon begonnen hat: beim Lesen und bei der Suche nach Seiten,
+bei Vorschaubildern und bei „Noch einmal versuchen“ an einem alten Vorgang. Seiten, die ein Worker gerade liest,
+werden abgebrochen und nach den Regeln neu angefragt. Was schon gelesen ist, bleibt. Umgekehrt geht es auch:
+Ist der Haken gesetzt, nutzt „Noch einmal versuchen“ die volle Erschließung für Seiten, die vorher verweigert
+wurden.
 
 Auch die volle Erschließung öffnet nicht alles. Sie löst keine Bilderrätsel und meldet sich nirgends an. Bitte
 die Betreiber, die Adresse deines Servers durchzulassen; das hilft oft mehr.

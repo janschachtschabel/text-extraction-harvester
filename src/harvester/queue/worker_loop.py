@@ -173,7 +173,7 @@ class WorkerLoop:
             self._alarm.ring()
 
     def drop(self, row_ids: set[int]) -> None:
-        """Stop these jobs, since their run has been cancelled."""
+        """Stop these jobs, since their run has been cancelled or its agreement has ended."""
         for row_id in row_ids & self._book.jobs.keys():
             self._book.close(row_id)
             self._alarm.ring()
@@ -560,6 +560,13 @@ class WorkerLoop:
                     return
 
     async def _submit(self, batch: Batch) -> None:
+        # The agreement may have ended since the batch was planned.
+        if batch.options.contract and not await self._in_thread(
+            self._ledger.is_wanted, batch.row_id
+        ):
+            await self._in_thread(self._ledger.give_back, [batch.row_id])  # closes its row
+            self._changed()
+            return
         client = self._client
         try:
             if client is None:

@@ -11,7 +11,7 @@
       {% if user.role == "admin" %}<a id="search-workers" href="/workers">{{ t("queue.to_workers") }}</a>{% else %}{{ t("queue.tell_admin") }}{% endif %}
       {% endif %}</p>
 {% endmacro %}
-{% if tab != "pages" and (run or searching or update) %}
+{% if tab != "pages" and (run or searching or update or card.ai_active) %}
 <div hidden data-poll hx-get="{{ base }}/head?tab={{ tab }}" hx-target="#live-head" hx-trigger="every 5s, refresh"></div>
 {% endif %}
 <section class="card source-head" aria-label="{{ t('source.head') }}">
@@ -22,13 +22,15 @@
       <div><dt>{{ t("source.selected") }}</dt><dd id="count-selected">{{ num(card.selected) }}</dd></div>
       <div><dt>{{ t("source.read") }}</dt><dd>{{ num(card.read) }}</dd></div>
       {% if card.failed %}<div><dt>{{ t("source.failed") }}</dt><dd>{{ num(card.failed) }}</dd></div>{% endif %}
+      {% if card.gone %}<div><dt>{{ t("figure_name.gone") }}</dt><dd>{{ num(card.gone) }}</dd></div>{% endif %}
     </dl>
     {% if tab in ("pages", "runs") and not update %}
     {% set was_read = card.read > 0 %}
     {% set results_first = was_read and not fresh and not has_file %}
     <div class="row source-actions">
       {% if tab == "pages" and stage == "choose" and card.last_run is none %}
-      <button id="source-start" disabled>{{ t("source_new.list_submit") }}</button>
+      <button id="source-start" disabled aria-describedby="start-hint">{{ t("source_new.list_submit") }}</button>
+      <p class="hint" id="start-hint">{{ t("source.choose_first") }}</p>
       {% endif %}
       {% if card.unread and not run and (fresh or not was_read) %}
       <a class="button" id="source-start" href="{{ base }}/{{ 'metadata' if card.last_run is none and fresh else 'start' }}">{{ tn("source.next", fresh) if card.last_run is none and fresh else tn("source.start", fresh) if fresh else tn("source.start_again", card.unread) }}</a>

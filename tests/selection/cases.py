@@ -118,6 +118,7 @@ class CaseDispatcher:
         *,
         worker_id: int | None = None,
         site: SiteVisit | None = None,
+        agreement: int | None = None,
     ) -> Any:
         return await function(self)
 

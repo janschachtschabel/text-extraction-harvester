@@ -27,7 +27,7 @@
   {% if run.state == "paused" %}
   <p class="notice notice-warn">{{ t("queue.paused") }}{% if run.counts["sent"] %} {{ t("queue.paused_rest") }}{% endif %}</p>
   {% elif waits %}
-  <p class="notice notice-warn">{{ t("wait." ~ run.waits, host=run.paused_host) }}
+  <p class="notice notice-warn">{{ t("wait.sites_paused_by", host=run.paused_host, url=address(run.paused_url).text) if run.waits == "sites_paused" and run.paused_url else t("wait." ~ run.waits, host=run.paused_host) }}
     {% if goes_on %}{{ t("queue.goes_on") }} {{ when(goes_on) }}.{% endif %}
     {% if run.waits in ("no_worker", "no_contract_worker", "no_browser_worker", "no_ready_worker") %}
     {% if user.role == "admin" %}<a id="{{ name }}-workers" href="/workers">{{ t("queue.to_workers") }}</a>{% else %}{{ t("queue.tell_admin") }}{% endif %}
@@ -63,20 +63,20 @@
     {% if run.state in ("active", "paused") %}
     <form method="post" action="/queue/runs/{{ run.id }}/{{ 'pause' if run.state == 'active' else 'resume' }}">
       <input type="hidden" name="next" value="{{ return_to }}">
-      <button class="secondary" id="{{ name }}-pause">{{ t("queue.pause") if run.state == "active" else t("queue.resume") }}{{ named }}</button>
+      <button{% if run.state == "active" %} class="secondary small"{% endif %} id="{{ name }}-pause">{{ t("queue.pause") if run.state == "active" else t("queue.resume") }}{{ named }}</button>
     </form>
     {% endif %}
     {% if retryable > 0 and run.state != "cancelled" %}
     <form method="post" action="/queue/runs/{{ run.id }}/retry">
       <input type="hidden" name="next" value="{{ return_to }}">
-      <button class="secondary" id="{{ name }}-retry">{{ tn("queue.retry_all", retryable) }}{{ named }}</button>
+      <button class="secondary small" id="{{ name }}-retry">{{ tn("queue.retry_all", retryable) }}{{ named }}</button>
     </form>
     {% endif %}
     {% if run.state in ("active", "paused") %}
-    <form method="post" action="/queue/runs/{{ run.id }}/cancel" data-confirm-title="{{ t('queue.cancel_title', title=run.title) }}" data-confirm-text="{{ t('queue.cancel_text') }}" data-confirm-yes="{{ t('queue.cancel_yes') }}">
+    <form class="remove" method="post" action="/queue/runs/{{ run.id }}/cancel" data-confirm-title="{{ t('queue.cancel_title', title=run.title) }}" data-confirm-text="{{ t('queue.cancel_text') }}" data-confirm-yes="{{ t('queue.cancel_yes') }}">
       <input type="hidden" name="next" value="{{ return_to }}">
       <input type="hidden" name="sure" value="">
-      <button class="secondary" id="{{ name }}-cancel">{{ t("queue.cancel") }}{{ named }}</button>
+      <button class="link" id="{{ name }}-cancel">{{ t("queue.cancel") }}{{ named }}</button>
     </form>
     {% endif %}
   </div>
@@ -97,7 +97,7 @@
 {% for run in ended_runs %}
 {{ run_card(run) }}
 {% endfor %}
-{% if not (open_runs or ended_runs or older_runs) %}
+{% if not (open_runs or ended_runs or older_runs or ai_open | default(false)) %}
 <section class="card"><p>{{ t("queue.empty") }}</p></section>
 {% endif %}
 {% if older_runs %}

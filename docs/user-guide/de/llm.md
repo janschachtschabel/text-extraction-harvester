@@ -58,7 +58,7 @@ KI kann sich irren. Alle ihre Werte haben die Herkunft „KI“, und du findest 
 
 ## Kosten und Grenze
 
-Auf dem Tab „Vorgänge“ der Quelle siehst du, wie weit die KI ist, was sie bisher gekostet hat und wie
+Auf dem Reiter „Vorgänge“ der Quelle siehst du, wie weit die KI ist, was sie bisher gekostet hat und wie
 viele Felder sie im Schnitt füllt. Unter „Genaue Zahlen“ stehen auch die Kosten für 1.000 Seiten. Lies zuerst etwa 100
 Seiten: Dann weißt du, was der Rest kostet und ob dir das Ergebnis gefällt.
 

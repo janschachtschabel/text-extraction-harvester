@@ -130,6 +130,8 @@ class _Order:
     worker_id: int | None
     job_id: str | None
     attempt: int  # the number of the job, from 1
+    # The job was begun in contract mode, which the source does not have any more.
+    is_stale: bool
 
     @property
     def is_sitemap(self) -> bool:
@@ -172,6 +174,7 @@ class DiscoveryService:
         self._main: asyncio.Task[None] | None = None
         self._executor: ThreadPoolExecutor | None = None
         self._tasks: dict[int, asyncio.Task[None]] = {}  # of the open discoveries
+        self._agreed: set[int] = set()  # those of ``_tasks`` that work in contract mode
         self._deletions: dict[int, asyncio.Task[None]] = {}  # of the jobs of the others
         self._search_turn = asyncio.Lock()
         self._searched_at: datetime | None = None
@@ -199,7 +202,8 @@ class DiscoveryService:
         await self._in_thread(lambda: None)
         self._executor.shutdown(wait=False, cancel_futures=True)
 
-    def _wake(self) -> None:
+    def wake(self) -> None:
+        """Look at the discoveries and their sources now. Safe from any thread."""
         if self._loop is not None and self._main is not None:
             with contextlib.suppress(RuntimeError):  # the loop has just been closed
                 self._loop.call_soon_threadsafe(self._alarm.ring)
@@ -233,7 +237,7 @@ class DiscoveryService:
                 session.flush()
                 on_begun(session, row.id)
         _log.info("discovery_begun", discovery_id=row.id, source_id=source_id)
-        self._wake()
+        self.wake()
         return row.id
 
     def cancel(self, discovery_id: int) -> None:
@@ -247,7 +251,7 @@ class DiscoveryService:
             )
         if cancelled is not None:
             _log.info("discovery_over", discovery_id=discovery_id, state="cancelled")
-            self._wake()
+            self.wake()
 
     def latest(self, source_id: int) -> DiscoveryView | None:
         with self._database.read() as session:
@@ -291,8 +295,11 @@ class DiscoveryService:
         to be deleted."""
         orders = {order.id: order for order in work.orders}
         for one, task in self._tasks.items():
-            if one not in orders:
-                task.cancel()  # its end rings, and then its job is deleted
+            # Its end rings. Then its job is deleted, or a new task begins by the website's rules.
+            is_stale = one not in orders or (one in self._agreed and not orders[one].contract)
+            # Only once: it may be waiting for the id of the job that it has just ordered.
+            if is_stale and not task.cancelling():
+                task.cancel()
         self._workers = {
             one: worker_id
             for one, worker_id in self._workers.items()
@@ -302,6 +309,9 @@ class DiscoveryService:
             if one not in self._tasks:
                 if order.job_id is not None and order.worker_id is not None:
                     self._workers[one] = order.worker_id
+                self._agreed.discard(one)
+                if order.contract:
+                    self._agreed.add(one)
                 self._begin_task(self._tasks, one, partial(self._discover_safely, order))
         for one, (worker_id, job_id) in work.leftovers.items():
             if one not in self._tasks and one not in self._deletions:
@@ -412,6 +422,10 @@ class DiscoveryService:
             return
         collector = None
         worker_id, job_id, attempt = order.worker_id, order.job_id, order.attempt
+        if order.is_stale:
+            if job_id is not None:
+                await self._delete_job(order.id, worker_id, job_id)
+            worker_id, job_id, attempt = None, None, 0
         while collector is None:
             if job_id is None or worker_id is None:
                 if attempt >= _ATTEMPTS:
@@ -523,6 +537,7 @@ class DiscoveryService:
                 url, options, enforce=view.features.compliance_choice
             ),
             worker_id=view.id,
+            agreement=order.source_id if order.contract else None,
         )
         shallow = not order.is_sitemap and options.depth < order.depth
         await self._in_thread(self._store_job, order, view.id, job_id, attempt, lowered, shallow)
@@ -602,7 +617,7 @@ class DiscoveryService:
         attempt = 0
         while True:
             view = await self._worker(order, needs)
-            result = await self._extract(url, options, view)
+            result = await self._extract(order, url, options, view)
             links = None if result is None or result.data is None else result.data.links
             if links or (result is not None and result.status != "failed"):
                 pages = await self._in_thread(collector.take_overview, links or ())
@@ -617,7 +632,7 @@ class DiscoveryService:
         await self._keep(order, collector, pages, "overview", index + 1, total)
 
     async def _extract(
-        self, url: str, options: ExtractOptions, view: WorkerView
+        self, order: _Order, url: str, options: ExtractOptions, view: WorkerView
     ) -> PageResult | None:
         """None: the worker did not do it."""
 
@@ -626,7 +641,11 @@ class DiscoveryService:
 
         while True:
             try:
-                return await self._dispatcher.call(call, worker_id=view.id)
+                return await self._dispatcher.call(
+                    call,
+                    worker_id=view.id,
+                    agreement=order.source_id if order.contract else None,
+                )
             except NoWorkerError:
                 return None
             except WorkerError as error:
@@ -781,6 +800,7 @@ class DiscoveryService:
             if row.state in _OPEN:
                 row.state = "running"
                 row.stage = {"name": "site", "attempt": attempt, "done": 0, "total": 1}
+                row.stage |= {"contract": order.contract}
                 if shallow:
                     row.stage |= {"shallow": True}
                 if lowered:
@@ -911,6 +931,7 @@ def _order(row: Discovery, source: Source, before: Sequence[str] | None) -> _Ord
         worker_id=row.worker_id,
         job_id=row.job_id,
         attempt=row.stage.get("attempt", 0),
+        is_stale=bool(row.stage.get("contract")) and not source.contract,
     )
 
 

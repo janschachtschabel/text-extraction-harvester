@@ -168,7 +168,7 @@ def set_up(page: Page, origin: str) -> None:
     page.fill("#password", PASSWORD)
     page.fill("#password_repeat", PASSWORD)
     page.locator("main button").click()
-    expect(page.locator("h1")).to_contain_text("jan")
+    expect(page.locator("h1")).to_have_text("Start")
 
 
 def log_in(page: Page, name: str, password: str) -> None:
@@ -252,7 +252,7 @@ def test_from_the_first_visit_to_a_second_user(
         page.fill("#password_repeat", NEW)
         page.click(f"main button:has-text('{text('account.password_submit')}')")
         expect(page).to_have_url(f"{origin}/")
-        expect(page.locator("h1")).to_contain_text("anna")
+        expect(page.locator("h1")).to_have_text("Start")
         expect(page.locator("a[href='/users']")).to_have_count(0)
         look(page, "start-user")
 
@@ -1406,7 +1406,7 @@ def test_updates_stay_short(
     base = f"{origin}/sources/{source_id}"
     width, height = size
     most = {  # in screens
-        "start": (origin, 1.2, 2.2),
+        "start": (origin, 1.25, 2.2),
         "pages": (base, 1.6, 4.3),
         "runs": (f"{base}/runs", 1.6, 4),
         "one": (f"{base}/updates/3", 1, 1.7),
@@ -1859,6 +1859,10 @@ def test_a_list_of_values(chromium: Browser, sets: tuple[FastAPI, str], width: i
         enter(page, app, origin)
         page.goto(f"{origin}/metadata/lists")
         look(page, "lists")
+        if width < 720:
+            page.locator("#filter-fold-summary").click()
+        page.fill("#filter-text", "Fach")
+        page.locator("#filter-submit").click()
         page.locator("main a", has_text=re.compile("^Fach$")).click()
         look(page, "list-template")
         page.locator("#copy").click()

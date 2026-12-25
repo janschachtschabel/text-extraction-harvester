@@ -1,6 +1,8 @@
 {#- The lists of values: the own ones, then those of the package. -#}
 {% extends "frame.html" %}
+{% from "_list.html" import filter_fold, rows_box %}
 {% from "_metadata_tabs.html" import metadata_tabs %}
+{% from "_pager.html" import pager_bar %}
 {% block title %}{{ t("metadata.lists") }}{% endblock %}
 {% block heading %}{{ t("nav.metadata") }}{% endblock %}
 {% macro table(rows, title) %}
@@ -32,8 +34,26 @@
   {{ table(own, "own-title") }}
 </section>
 {% endif %}
-<section class="card">
+<section class="card" id="builtin" aria-labelledby="builtin-title">
   <h2 id="builtin-title">{{ t("lists.builtin") }}</h2>
-  {{ table(builtin, "builtin-title") }}
+  {% call filter_fold(t, tn, 1 if text else 0) %}
+  <form class="page-filter list-filter" method="get" action="/metadata/lists#builtin">
+    <div class="field">
+      <label for="filter-text">{{ t("field.name") }}</label>
+      <input id="filter-text" name="text" type="search" value="{{ text }}" autocomplete="off" autocapitalize="none" spellcheck="false">
+    </div>
+    <button class="secondary" id="filter-submit">{{ t("queue.show") }}</button>
+  </form>
+  {% endcall %}
+  <p class="muted found-count">{{ tn("lists.count", builtin.total) }}{% if text %} · <a href="/metadata/lists#builtin">{{ t("lists.show_all") }}</a>{% endif %}</p>
+  {% if builtin.items %}
+  {{ pager_bar(t, num, pager, above=true) }}
+  {% call rows_box(t, pager.link(builtin.page)) %}
+  {{ table(builtin["items"], "builtin-title") }}
+  {% endcall %}
+  {{ pager_bar(t, num, pager) }}
+  {% else %}
+  <p>{{ t("lists.no_match") }}</p>
+  {% endif %}
 </section>
 {% endblock %}

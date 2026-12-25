@@ -308,7 +308,7 @@ def test_the_pictures_of_a_source_that_wants_none_any_more(
         session.execute(update(Source).values(preview="none"))
     text = card(anna, source_id)
     assert "Delete preview images" in text
-    assert "Create preview images again" not in text
+    assert "Create missing preview images" not in text
     assert "waiting" not in text
 
     # The question, which without a script is a page of its own.

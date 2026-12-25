@@ -430,6 +430,14 @@ def test_the_filled_page(app: FastAPI, anna: TestClient, database: Database, clo
     assert "Not reachable" in card(page, 3)
 
 
+def test_a_worker_with_a_problem_comes_first(
+    app: FastAPI, anna: TestClient, database: Database, clock: Clock
+) -> None:
+    fill(app, database, clock)
+    order = re.findall(r'<article[^>]*id="worker-(\d)"', anna.get("/workers").text)
+    assert order == ["3", "1", "2"]
+
+
 def test_no_worker_yet(anna: TestClient) -> None:
     page = anna.get("/workers")
     assert "no worker yet" in text_of(page.text)

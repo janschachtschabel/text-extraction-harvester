@@ -8,6 +8,7 @@ from typing import Final
 
 from harvester.db import Database
 from harvester.queue.dispatcher import (
+    AgreementOverError,
     Dispatcher,
     Needs,
     NoWorkerError,
@@ -70,12 +71,12 @@ class PageReader:
     ) -> tuple[str | None, str] | None:
         """Title and text, read with the options of the source. None: this page cannot be read.
         `CannotReadError` if the others cannot, either."""
-        needs = Needs(contract=source.contract, browser=source.mode == "browser")
+        contract = source.contract
         options = ExtractOptions(
             mode=source.mode,
             format=source.format,
             languages=tuple(source.languages),
-            contract=source.contract,
+            contract=contract,
         )
         host = site_of(url)
         if host is None:
@@ -83,6 +84,7 @@ class PageReader:
         site = SiteVisit(host, SiteLimit(source.pages_per_minute, source.pages_at_once))
         began, avoid = self._now(), set[int]()
         while (now := self._now()) < patience.until:
+            needs = Needs(contract=contract, browser=source.mode == "browser")
             try:
                 view = self._dispatcher.pick(needs, avoid=avoid)
             except NoWorkerError as error:
@@ -99,19 +101,29 @@ class PageReader:
                 continue
             enforce, sent_at = view.features.compliance_choice, now
 
-            async def extract(client: WorkerClient, enforce: bool = enforce) -> PageResult:
+            async def extract(
+                client: WorkerClient, options: ExtractOptions = options, enforce: bool = enforce
+            ) -> PageResult:
                 nonlocal sent_at
                 sent_at = self._now()  # it may have waited for the budget of the worker
                 return await client.extract(url, options, enforce=enforce)
 
             try:
-                result = await self._dispatcher.call(extract, worker_id=view.id, site=site)
+                result = await self._dispatcher.call(
+                    extract,
+                    worker_id=view.id,
+                    site=site,
+                    agreement=source.id if contract else None,
+                )
             except (SiteBusyError, WorkerBusyError) as busy:
                 if busy.until - now > patience.waiting:
                     raise CannotReadError from None
                 await patience.on_wait(True)
                 await self._sleep(max((busy.until - self._now()).total_seconds(), 0.5))
                 patience.has_waited(self._now() - now)
+                continue
+            except AgreementOverError:  # from here on by the rules of the website
+                contract, options = False, options.model_copy(update={"contract": False})
                 continue
             except NoWorkerError:
                 await self._sleep(_LOOK_AGAIN)
@@ -124,18 +136,18 @@ class PageReader:
                 continue
             patience.until += sent_at - now
             await patience.on_wait(False)
-            await self._in_thread(self._note, host, sent_at, result)
+            await self._in_thread(self._note, host, url, sent_at, result)
             data = result.data
             if result.status == "failed" or data is None:
                 return None
             return data.title, data.content or ""
         raise CannotReadError
 
-    def _note(self, host: str, sent_at: datetime, result: PageResult) -> None:
+    def _note(self, host: str, url: str, sent_at: datetime, result: PageResult) -> None:
         """What the website said to the visit counts for the pages of the runs, too."""
         if result.status != "failed":
             with self._database.read() as session:
                 if session.get(SitePause, host) is None:
                     return  # as nearly always
         with self._database.write() as session:
-            note_site(session, host, sent_at, result, self._now())
+            note_site(session, host, sent_at, result, self._now(), url=url)

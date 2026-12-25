@@ -296,8 +296,13 @@ class FieldRow:
 
 @dataclass(frozen=True)
 class FieldGroup:
+    id: str  # for the page
     title: str  # empty: the fields without a group
     rows: Sequence[FieldRow]
+
+    @property
+    def is_off(self) -> bool:
+        return not any(one.field.active for one in self.rows)
 
 
 def _address(set_id: int, parent: Place) -> str:
@@ -324,6 +329,7 @@ def field_groups(definition: SetDefinition, parent: Place, language: Language) -
             places = ["/".join((*parent, one.key)) for one in rows]
             found.append(
                 FieldGroup(
+                    f"group-{_anchor('/'.join((*parent, id_)))}",
                     title,
                     [
                         FieldRow(one, at, number == 0, number == len(rows) - 1)
@@ -334,8 +340,11 @@ def field_groups(definition: SetDefinition, parent: Place, language: Language) -
     return found
 
 
-def _fields_values(request: Request, view: SetView, parent: Place) -> dict[str, Any]:
-    """What `_set_fields.html` needs, for the page of a set or of an object."""
+def _fields_values(
+    request: Request, view: SetView, parent: Place, touched: str = ""
+) -> dict[str, Any]:
+    """What `_set_fields.html` needs, for the page of a set or of an object. ``touched``: the
+    place of the field that was just changed, which stays in sight."""
     definition, language = view.definition, language_of(request)
     open_ = parent[0] if len(parent) == 1 and parent != (BASE,) else ""
     opened = next((one for one in definition.extensions if one.key == open_), None)
@@ -354,6 +363,7 @@ def _fields_values(request: Request, view: SetView, parent: Place) -> dict[str, 
         "open_remove_text": _extension_consequence(request, view, opened) if opened else "",
         "chooser": chooser.label.get(language) if chooser else "",
         "anchor": _anchor,
+        "touched": touched,
         "return_to": _address(view.id, parent),
     }
 
@@ -417,7 +427,7 @@ def change_fields(request: Request, _user: CurrentUser, set_id: RowId, form: Sen
         return see_other(f"{_address(set_id, parent)}#{anchor}")
     view = metadata_of(request).get_set(set_id)
     try:
-        values = _fields_values(request, view, parent)
+        values = _fields_values(request, view, parent, form[name])
     except PlaceGoneError:  # the whole extension or object
         values = _fields_values(request, view, (BASE,))
     # With the status of the problem htmx would not show the answer.

@@ -89,7 +89,7 @@
   <section class="card" aria-labelledby="text-title">
     <h2 id="text-title">{{ t("record.text") }}</h2>
     {% if cut %}<p class="notice notice-warn">{{ t("record.cut") }}</p>{% endif %}
-    {% if content %}<div class="record-text" lang="{{ record.language or '' }}">{% for part, anchor in content %}{% if anchor %}<mark id="{{ anchor }}">{{ part }}</mark>{% else %}{{ part }}{% endif %}{% endfor %}</div>{% else %}<p>{{ t("record.no_text") }}</p>{% endif %}
+    {% if content %}<div class="record-text" tabindex="0" role="group" aria-labelledby="text-title" lang="{{ record.language or '' }}">{% for part, anchor in content %}{% if anchor %}<mark id="{{ anchor }}">{{ part }}</mark>{% else %}{{ part }}{% endif %}{% endfor %}</div>{% else %}<p>{{ t("record.no_text") }}</p>{% endif %}
   </section>
   </div>
 </div>

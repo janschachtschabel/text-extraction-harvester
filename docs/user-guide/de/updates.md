@@ -39,7 +39,7 @@ läuft, aber nur einmal. Hat eine Quelle eine Vereinbarung, ändern nur Admins i
 ## Was hat sich geändert?
 
 Oben bei der Quelle steht das letzte Ergebnis in einer Zeile, zum Beispiel „Heute 6:00: 3 neu, 2 geändert,
-1 verschwunden“. Drücke auf eine Zahl, um genau diese Seiten zu sehen. Auf dem Tab „Vorgänge“ findest du
+1 verschwunden“. Drücke auf eine Zahl, um genau diese Seiten zu sehen. Auf dem Reiter „Vorgänge“ findest du
 auch die früheren Aktualisierungen.
 
 | Was du siehst | Was es heißt |

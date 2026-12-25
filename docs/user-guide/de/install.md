@@ -51,7 +51,7 @@ Das Zertifikat für HTTPS kommt von selbst. Das kann eine Minute dauern.
 
 ![Die erste Seite: unter Willkommen! stehen Felder für den Namen und zweimal das Passwort und der Knopf Konto anlegen](../images/de/first-account.webp)
 
-Jetzt solltest du „Hallo“ und deinen Namen sehen.
+Jetzt solltest du die Seite „Start“ sehen und oben deinen Namen.
 
 Diese Seite ist nach jedem Start 60 Minuten lang offen. Ist die Zeit abgelaufen, starte das Projekt
 im Docker Manager neu.
@@ -87,9 +87,10 @@ einer Tabelle in Excel, mitsamt dem Worker. Alle anderen Anleitungen stehen in d
 
 ### 6. Den Port schließen
 
-Wir empfehlen diesen Schritt, sobald deine Domain funktioniert. Port 8090 ist ein zweiter Zugang aus
-dem Internet, ohne Verschlüsselung, und dort kann der Harvester nicht immer an der Adresse erkennen, wer
-Passwörter ausprobiert. Setze `HARVESTER_PORT` in der `.env` auf `127.0.0.1:8090` und stelle noch einmal
+Mach diesen Schritt, sobald deine Domain funktioniert. Port 8090 ist ein zweiter Zugang aus dem Internet,
+ohne Verschlüsselung. Der Harvester stoppt eine Adresse, die zu viele Passwörter ausprobiert, aber an diesem
+Port kann Docker die echte Adresse verdecken. Dann kann sich ein Fremder jedes Mal als anderer Computer
+ausgeben und weiter raten. Setze `HARVESTER_PORT` in der `.env` auf `127.0.0.1:8090` und stelle noch einmal
 bereit. Dann bleibt nur `https://<deine Domain>`.
 
 ## Auf einem anderen Server installieren
@@ -110,6 +111,35 @@ Für HTTPS bringt die Datei Einstellungen für den Proxy Traefik mit. Wenn du ei
 nutzt, lass ihn deine Domain an Port 8090 weiterleiten. Er muss die Header `Host`,
 `X-Forwarded-For` und `X-Forwarded-Proto` weitergeben.
 
+Sobald deine Domain funktioniert, schließe Port 8090 nach außen, wie in
+[Schritt 6](#6-den-port-schließen). Ein Proxy, der auf demselben Server und nicht in einem Container
+läuft, erreicht ihn weiterhin. Läuft deiner auf einem anderen Server, lass in der Firewall deines Anbieters
+nur diesen durch. Sonst können Fremde dort öfter Passwörter
+ausprobieren, als der Harvester erlauben will.
+
+## Auf dem eigenen Computer ohne Docker
+
+So probierst du ihn aus oder arbeitest am Code. Das geht mit Linux, macOS und unter Windows in WSL. Du brauchst
+[git](https://git-scm.com) und [uv](https://docs.astral.sh/uv/), das auch das passende Python mitbringt.
+
+```bash
+git clone https://github.com/janschachtschabel/text-extraction-harvester
+cd text-extraction-harvester
+uv sync --no-dev
+PUBLIC_HOST=127.0.0.1 PUBLIC_PORT=8090 INTERNAL_HOST=127.0.0.1 uv run --no-dev harvester
+```
+
+Öffne dann `http://localhost:8090` und lege den Hauptadmin an wie in Schritt 3. Nur dieser Computer erreicht den
+Harvester. Alle Daten liegen im Ordner `data`. `Strg+C` beendet ihn, und der letzte der vier Befehle startet ihn wieder.
+Einstellungen stehen vor dem Befehl, so wie hier die Ports. Eine Datei `.env` liest er nicht.
+
+Zum Aktualisieren beende ihn, führe diese Befehle in seinem Ordner aus und starte ihn wieder:
+
+```bash
+git pull
+uv sync --no-dev
+```
+
 ## Einstellungen
 
 Du kannst alles lassen, wie es ist. Um eine Einstellung zu ändern, trage sie als `NAME=Wert` in die
@@ -126,7 +156,7 @@ Du kannst alles lassen, wie es ist. Um eine Einstellung zu ändern, trage sie al
 | `SETUP_WINDOW_MINUTES` | `60` | Wie viele Minuten nach einem Start sich der Hauptadmin anlegen lässt (1 bis 1440) |
 | `SESSION_DAYS` | `14` | Wie viele Tage eine Anmeldung gilt (1 bis 90) |
 | `EXPORT_DAYS` | `30` | Wie viele Tage eine Datei zum Herunterladen auf dem Server bleibt (1 bis 365) |
-| `KEEP_TASKS_DAYS` | `90` | Wie viele Tage die Liste der Seiten eines fertigen Laufs bleibt, ebenso die erledigten Vorschläge der KI (0 bis 3650, 0 für immer). Zahlen, Kosten und deine Ergebnisse bleiben in jedem Fall. Unter 30 reicht die Statistik pro Tag und pro Worker nur so weit zurück |
+| `KEEP_TASKS_DAYS` | `90` | Wie viele Tage die Liste der Seiten eines fertigen Vorgangs bleibt, ebenso die erledigten Vorschläge der KI (0 bis 3650, 0 für immer). Zahlen, Kosten und deine Ergebnisse bleiben in jedem Fall. Unter 30 reicht die Statistik pro Tag und pro Worker nur so weit zurück |
 | `KEEP_CHANGES_DAYS` | `365` | Wie viele Tage der Verlauf der Ergebnisse bleibt: was eine Aktualisierung geändert hat (0 bis 3650, 0 für immer) |
 | `HARVESTER_MEMORY` | `1g` | Wie viel Arbeitsspeicher der Harvester nehmen darf, etwa `2g`. Braucht er mehr, startet nur er neu, und die anderen Programme auf dem Server laufen weiter |
 | `TIME_ZONE` | `Europe/Berlin` | Die Zeitzone der Uhrzeiten, zu denen Quellen aktualisiert werden, und der Tage bei „Geändert seit einem bestimmten Tag“, etwa `Europe/Vienna` |
@@ -269,8 +299,8 @@ docker compose exec harvester harvester-admin delete-replaced --yes
 Alle müssen sich neu anmelden. Nutzer, Rollen, Passwörter und feste Links sind die vom Tag der
 Sicherung: Prüfe „Nutzer“ und die festen Links, und schalte ab, was seitdem beendet wurde.
 
-Fehlen danach Vorschaubilder, öffne bei der Quelle „Ergebnisse“ und drücke „Vorschaubilder neu
-erstellen“. Das gilt auch auf einem neuen Server.
+Fehlen danach Vorschaubilder, öffne bei der Quelle „Ergebnisse“ und drücke „Fehlende
+Vorschaubilder erstellen“. Das gilt auch auf einem neuen Server.
 
 ### Auf einem neuen Server weitermachen
 

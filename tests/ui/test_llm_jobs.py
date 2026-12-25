@@ -414,7 +414,7 @@ def test_pause_go_on_and_stop(app: FastAPI, ben: TestClient, school: int, fake: 
     assert "AI fills empty fields Paused" in words
     assert "Somebody has paused it." in words
     start = text_of(ben.get("/").text)
-    assert "Needs you My list : The AI is paused. Somebody has paused it." in start
+    assert "Needs you Problem My list : The AI is paused. Somebody has paused it." in start
     assert "The AI is paused." in text_of(ben.get(f"{base}/results").text)
     ben.post(f"{base}/ai/{job_id}/resume")
     assert jobs_of(app).get(job_id).state == "active"
@@ -428,6 +428,30 @@ def test_pause_go_on_and_stop(app: FastAPI, ben: TestClient, school: int, fake: 
     assert not fake.bodies
     assert ben.post(f"/sources/{school + 1}/ai/{job_id}/pause").status_code == 404
     assert ben.post(f"{base}/ai/99/pause").status_code == 404
+
+
+def test_the_head_follows_the_ai(
+    app: FastAPI, ben: TestClient, school: int, database: Database
+) -> None:
+    """Else it would go on without a word when the model stops."""
+    base = f"/sources/{school}"
+    empty = CATALOGUES["en"]["queue.empty"]
+    asks = f'hx-get="{base}/head?tab=runs"'
+    assert asks not in ben.get(f"{base}/runs").text
+    assert empty in text_of(ben.get(f"{base}/runs").text)
+    jobs_of(app).recompute(school, 2, cap=Decimal(2), only="missing")
+    page = ben.get(f"{base}/runs").text
+    assert asks in page
+    assert empty not in text_of(page)
+    assert "data-poll" in ben.get(base).text  # the tab with the pages is one live part
+    put(database, state="paused", reason="cap")
+    part = ben.get(f"{base}/head?tab=runs", headers=HTMX).text
+    assert "AI paused" in text_of(part)
+    assert "data-poll" not in part
+    assert empty not in text_of(ben.get(f"{base}/runs").text)
+    assert empty not in text_of(ben.get(f"{base}/runs/live", headers=HTMX).text)
+    put(database, state="stopped")
+    assert empty in text_of(ben.get(f"{base}/runs").text)
 
 
 def test_the_cap_is_reached(app: FastAPI, ben: TestClient, school: int, database: Database) -> None:

@@ -24,7 +24,7 @@ def test_the_first_visitor_becomes_admin(visitor: TestClient, accounts: AccountS
     answer = visitor.post("/setup", data={**RIGHT, "name": " Anna "})
 
     assert (answer.status_code, answer.headers["location"]) == (303, "/")
-    assert "Hello Anna" in text_of(visitor.get("/").text)
+    assert "<h1>Start</h1>" in visitor.get("/").text
     assert [(user.name, user.role) for user in accounts.list_users()] == [("Anna", "admin")]
 
 

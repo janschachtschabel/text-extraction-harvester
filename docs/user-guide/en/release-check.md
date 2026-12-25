@@ -98,14 +98,14 @@ fields". Go on with step 5 only then. You need not wait for the preview images.
 3. Count three numbers for each website: how often the subject is wrong, how often the level, and how often the
    licence. An empty field is not wrong. "Back to …" takes you to the list again.
 
-**You should see:** some evidence below every licence, or "from the page".
+**You should see:** some evidence at every licence, or "from the page".
 
 **Something else?** Write it down. Do not correct anything yet, or the report counts your values too.
 
 ## 6. Table and update (2 minutes and waiting)
 
-1. Open the tab "Results" of one source. Under "Download" the table for Excel (CSV) is chosen already, without the
-   text of the pages. Press "Create the file", then "Download", and open the file in Excel.
+1. Open the tab "Results" of one source. Below the list, under "Download", the table for Excel (CSV) is
+   chosen already, without the text of the pages. Press "Create the file", then "Download", and open the file in Excel.
 2. Open the tab "Runs" of the same source, press "Update" at the top and wait some minutes.
 
 **You should see:** in Excel a line for every page, with correct special characters. After the update "nothing new
@@ -129,8 +129,7 @@ You may skip this. Then version 1.0 says that it has not been checked.
 
 The report is made of numbers and fixed words only. Addresses, names, titles, texts and keys are not in it.
 
-1. Open the tab "Statistics" of the first source and press "Check report for the people who build the
-   Harvester" at the end.
+1. Open the tab "Statistics" of the first source and press "Check report" at the end.
 2. Enter the seven numbers from your sheet, also a 0. "Chosen pages that do not fit" means those of step 3. Leave
    the tick at "Name the model of the AI" if the model may be in the report.
 3. Press "Show the report", look through it and press "Download the report".

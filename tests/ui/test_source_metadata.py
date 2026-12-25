@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 from fastapi import FastAPI
+from sqlalchemy import select, update
 from starlette.testclient import TestClient
 
 from conftest import Clock
@@ -12,6 +13,7 @@ from harvester.db import Database
 from harvester.metadata.definition import SetDefinition, parse_definition
 from harvester.metadata.service import MetadataService
 from harvester.queue.dispatcher import NoWorkerError
+from harvester.records.models import Record
 from harvester.sources.service import FoundPage, SourceDraft, SourceMetadata
 from harvester.ui.i18n import CATALOGUES
 from harvester.workers.client import Selector
@@ -251,6 +253,31 @@ def test_more_places_than_a_worker_takes(ben: TestClient, app: FastAPI, old: int
     form = form_of(page) | {"selector_field": keys} | {f"css/{key}": "h1" for key in keys}
     page = ben.post(path, data=form | {"action": "test", "test_url": URLS[0]}).text
     assert CATALOGUES["en"]["metadata_input.too_many_selectors"] in text_of(page)
+
+
+def test_the_first_page_for_the_test_was_read_as_html(
+    ben: TestClient, app: FastAPI, database: Database, old: int, sets: dict[str, int]
+) -> None:
+    """In a document no selector finds anything."""
+    sources_of(app).change_metadata(old, SourceMetadata(sets["wlo_base"]), 1)
+
+    def first() -> str:
+        return sources_of(app).page_to_try(old) or ""
+
+    assert first() == SITE  # nobody knows yet what the others are
+    with database.write() as session:
+        session.execute(update(Record).values(content_type="text/html; charset=utf-8"))
+    assert first() == URLS[0]
+    with database.write() as session:
+        records = session.scalars(select(Record).order_by(Record.page_id)).all()
+        records[0].content_type = "application/pdf"
+    assert first() == URLS[1]
+    path = f"/sources/{old}/metadata"
+    form = form_of(ben.get(path).text) | {"new_selector": "cm:author", "action": "add_selector"}
+    assert f'value="{URLS[1]}"' in ben.post(path, data=form).text
+    with database.write() as session:
+        session.execute(update(Record).values(content_type="application/pdf"))
+    assert first() == SITE
 
 
 def test_a_place_on_the_page(ben: TestClient, app: FastAPI, old: int, sets: dict[str, int]) -> None:

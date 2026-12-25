@@ -24,6 +24,8 @@ MAX_ATTEMPTS: Final = 3
 RETRY_WAITS: Final = (30, 120)  # seconds after the first and the second attempt
 FIRST_PAUSE: Final = 60  # seconds for a website that names no time; doubled each time
 LONGEST_PAUSE: Final = 900
+_REFUSALS: Final = (429, 503)  # with these a website asks for a pause
+_MAX_CAUSES: Final = 100  # addresses that a pause remembers
 _NEVER_AGAIN: Final = "bot_protection"  # a refusal is respected, whatever the worker says
 _MAX_MESSAGE: Final = 500
 _JOBS_LAST: Final = timedelta(days=1)  # at a worker, which then drops them by itself
@@ -160,6 +162,11 @@ class Ledger:
             row.closed_at = self._now()
             return False
 
+    def is_wanted(self, row_id: int) -> bool:
+        """Whether a batch that has not been sent yet still has pages in work."""
+        with self._database.read() as session:
+            return bool(_sent(session, [row_id]))
+
     def give_back(self, row_ids: Collection[int], error: PageError | None = None) -> int:
         """Close jobs and queue their pages again; return the number of pages. ``error``: the
         attempt counts and has ended so. Without it the worker is to blame and not the page."""
@@ -198,7 +205,10 @@ class Ledger:
             for index, result in results:
                 task = tasks.pop(index, None)
                 if task is not None:
-                    note_site(session, task.host, task.sent_at, result, now)
+                    again = task.upstream_status in _REFUSALS  # at its last attempt
+                    note_site(
+                        *(session, task.host, task.sent_at, result, now), url=task.url, again=again
+                    )
                     outcomes.append(self._settle(session, task, result, now))
             if complete:
                 lost = PageResult(status="failed", error=LOST)
@@ -332,18 +342,27 @@ def note_site(
     sent_at: datetime | None,
     result: PageResult | ScreenshotResult,
     now: datetime,
+    *,
+    url: str,
+    again: bool = False,
 ) -> None:
-    """Pause a website that asks for it, and forget its pauses once it answers again.
+    """Pause a website that asks for it, and forget its pauses once it answers again. ``url``: the
+    page; ``again``: the website had refused it at the attempt before, too.
 
     Of the pages that were in work when a pause began, more may come back with the same refusal.
     They say nothing new, and only a page sent after the pause does.
+
+    One page that is refused each time must not stop all others. So without a time from the website
+    a page is the reason of one pause only: the next one, which is longer, needs another page. A
+    website that refuses everything has enough of them. And when it has answered others since, a
+    page that is refused ``again`` is no reason for a new pause.
 
     ``rate_limited`` alone is no word of the website: a worker whose own places are taken answers
     so too, without a wait and without a status."""
     error, status = result.error, result.data.upstream_status if result.data else None
     named = error.retry_after if error is not None else None
     refused = error is not None and (
-        status in (429, 503) or (error.code == "rate_limited" and named is not None)
+        status in _REFUSALS or (error.code == "rate_limited" and named is not None)
     )
     pause = session.get(SitePause, host)
     is_new = pause is None or sent_at is None or sent_at >= pause.until
@@ -352,14 +371,20 @@ def note_site(
             session.delete(pause)
             session.flush()
         return
+    if named is None and (not is_new or (again if pause is None else url in pause.causes)):
+        return
     if pause is None:
-        pause = SitePause(host=host, until=now, step=0)
+        pause = SitePause(host=host, until=now, step=0, causes=[])
         session.add(pause)
-    if named is not None:
-        pause.until = max(pause.until, now + timedelta(seconds=named))
-    elif is_new:
-        seconds = min(FIRST_PAUSE * 2 ** min(pause.step, 10), LONGEST_PAUSE)
-        pause.until = now + timedelta(seconds=seconds)
+    if named is None:
+        seconds = float(min(FIRST_PAUSE * 2 ** min(pause.step, 10), LONGEST_PAUSE))
         pause.step += 1
+    else:
+        seconds = named
+    until = now + timedelta(seconds=seconds)
+    if until > pause.until or not pause.causes:
+        pause.until = max(pause.until, until)
+        others = [one for one in pause.causes if one != url]
+        pause.causes = [*others, url][-_MAX_CAUSES:]
     session.flush()
     _log.info("site_paused", host=host, until=pause.until.isoformat())

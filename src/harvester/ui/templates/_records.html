@@ -17,7 +17,7 @@
       {% if columns %}
       {% for one in columns %}<th role="columnheader" scope="col">{{ one.label.get(lang) }}</th>{% endfor %}
       {% else %}
-      <th role="columnheader" scope="col">{{ t("records.words") }}</th>
+      <th role="columnheader" scope="col" class="number">{{ t("records.words") }}</th>
       <th role="columnheader" scope="col">{{ t("records.checked") }}</th>
       {% endif %}
     </tr>
@@ -41,7 +41,7 @@
       <td role="cell" class="cell" data-label="{{ columns[loop.index0].label.get(lang) }}">{% if cell.origin %}{{ cell.text or t("record_meta.stays_empty") }}<span class="aside-line">{{ t("origin_badge." ~ cell.origin) }}</span>{% else %}<span class="muted">{{ t("records.no_value") }}</span>{% endif %}</td>
       {% endfor %}
       {% else %}
-      <td role="cell">{{ num(one.word_count) }}<span class="on-phone"> {{ t("records.words") }}</span></td>
+      <td role="cell" class="number">{{ num(one.word_count) }}<span class="on-phone"> {{ t("records.words") }}</span></td>
       <td role="cell">{{ when(one.last_checked_at) }}</td>
       {% endif %}
     </tr>

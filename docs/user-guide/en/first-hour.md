@@ -20,7 +20,7 @@ The times are rough. The whole way takes about an hour, and much of that is wait
 1. Open `https://<your domain>` in the browser.
 2. Enter a name and a password of at least 10 characters twice, and press "Create account".
 
-**You should see:** "Hello" with your name, and below it "Connect your first worker".
+**You should see:** the page "Start" with your name at the top, and on it "Connect your first worker".
 
 **Something else?** [Create the main admin](install.md#3-create-the-main-admin)
 
@@ -104,13 +104,13 @@ possible with this key is fine: you do not need it.
 ## 9. Open the table in Excel (3 minutes)
 
 1. Press "Show the results".
-2. Under "Download" leave the table for Excel as it is, without the text of the pages.
+2. Below the list, under "Download", leave the table for Excel as it is, without the text of the pages.
 3. If your Excel speaks another language than this page, open "More settings" and look at "Separator". An
    English Excel takes the comma, a German one the semicolon.
 4. Press "Create the file", wait a moment and press "Download".
 5. Open the file with a double click.
 
-![The results of a made-up website: at the top the format and the button Create the file, below it seven pages with their number of words](../images/en/results.webp)
+![The results of a made-up website: seven pages with their number of words, below them the format and the button Create the file](../images/en/results.webp)
 
 **You should see:** a table with one row for each page. Many cells are empty, because most websites say
 little about their pages.

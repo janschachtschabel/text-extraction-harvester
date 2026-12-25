@@ -95,18 +95,19 @@ das Wort „Fertig“. Erst dann mach mit Schritt 5 weiter. Auf die Vorschaubild
 1. Öffne bei der ersten Quelle den Reiter „Ergebnisse“ und drücke auf den Titel einer Seite. Sieh dir so vier
    Seiten an, bei den anderen beiden Quellen je drei.
 2. Vergleiche Fach, Bildungsstufe und Lizenz mit der Seite selbst: Der Link unter der Überschrift öffnet sie. Steht
-   „KI“ unter der Lizenz, bringt dich „Im Text zeigen“ zu dem Satz, aus dem sie kommt.
+   „KI“ bei der Lizenz, bringt dich „Im Text zeigen“ zu dem Satz, aus dem sie kommt.
 3. Zähle je Website drei Zahlen: wie oft das Fach falsch ist, wie oft die Stufe und wie oft die Lizenz. Ein leeres
    Feld ist nicht falsch. Mit „Zurück zu …“ kommst du wieder zur Liste.
 
-**Das solltest du sehen:** unter jeder Lizenz einen Beleg oder „von der Seite“.
+**Das solltest du sehen:** bei jeder Lizenz einen Beleg oder „von der Seite“.
 
 **Etwas anderes?** Notiere es. Korrigiere noch nichts, sonst zählt der Bericht deine Werte mit.
 
 ## 6. Tabelle und Aktualisierung (2 Minuten und Warten)
 
-1. Öffne bei einer Quelle den Reiter „Ergebnisse“. Unter „Herunterladen“ ist die Tabelle für Excel (CSV) schon
-   gewählt, ohne den Text der Seiten. Drücke „Datei erstellen“, dann „Herunterladen“, und öffne die Datei in Excel.
+1. Öffne bei einer Quelle den Reiter „Ergebnisse“. Unter der Liste, bei „Herunterladen“, ist die Tabelle
+   für Excel (CSV) schon gewählt, ohne den Text der Seiten. Drücke „Datei erstellen“, dann „Herunterladen“, und
+   öffne die Datei in Excel.
 2. Öffne bei derselben Quelle den Reiter „Vorgänge“, drücke oben „Aktualisieren“ und warte einige Minuten.
 
 **Das solltest du sehen:** in Excel eine Zeile für jede Seite, mit richtigen Umlauten. Nach der Aktualisierung
@@ -130,8 +131,7 @@ Das hier kannst du auslassen. Dann steht in der Version 1.0, dass es nicht gepr�
 
 Der Bericht besteht nur aus Zahlen und festen Wörtern. Adressen, Namen, Titel, Texte und Schlüssel stehen nicht darin.
 
-1. Öffne bei der ersten Quelle den Reiter „Statistik“ und drücke unten auf „Prüfbericht für die Leute, die den
-   Harvester bauen“.
+1. Öffne bei der ersten Quelle den Reiter „Statistik“ und drücke unten auf „Prüfbericht“.
 2. Trage die sieben Zahlen von deinem Zettel ein, auch eine 0. Bei „Gewählte Seiten, die nicht passen“ meinen wir
    die aus Schritt 3. Lass den Haken bei „Das Modell der KI nennen“, wenn das Modell im Bericht stehen darf.
 3. Drücke „Bericht zeigen“, sieh ihn durch und drücke „Bericht herunterladen“.

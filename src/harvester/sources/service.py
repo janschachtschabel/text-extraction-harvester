@@ -9,6 +9,7 @@ All methods use the database and block, so async code calls them in a thread.
 import hashlib
 import itertools
 import json
+import re
 from collections import Counter, defaultdict
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
@@ -43,7 +44,7 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 
 from harvester.accounts.models import User
-from harvester.db import Database, contains
+from harvester.db import Database, contains, in_address
 from harvester.feeds.models import Feed
 from harvester.llm.errors import ProfileNotFoundError
 from harvester.llm.models import LlmJob, LlmProfile
@@ -224,7 +225,7 @@ class LastRun:
 
 @dataclass(frozen=True)
 class SourceCard:
-    """A source with its numbers, which leave out the pages that are gone."""
+    """A source with its numbers, which leave out the pages that are gone, but for their own."""
 
     source: SourceView
     found: int
@@ -235,10 +236,12 @@ class SourceCard:
     unread: int  # selected ones that a run with ``only_unread`` would read
     read: int  # with a result, also in part
     failed: int
+    gone: int  # and are in none of the other numbers
     last_run: LastRun | None
     running: bool  # a run or a discovery is not over
     active_at: datetime  # when something last happened: a run, a discovery or a change
     ai_paused: bool  # the LLM waits until somebody does something about it
+    ai_active: bool  # it works, or will as soon as there are records
 
 
 @dataclass(frozen=True)
@@ -656,13 +659,16 @@ class SourceService:
         *,
         queue: QueueStore | None = None,
         on_removed: Callable[[], None] = lambda: None,
+        on_agreement: Callable[[], None] = lambda: None,
     ) -> None:
         """``queue`` is the store that others use, too, so that both know which sources are being
         changed. ``on_removed`` is called after a source is gone, for what lies outside the
-        database."""
+        database, and ``on_agreement`` after contract mode was switched on or off, for whoever has
+        work with the source at a worker."""
         self._database = database
         self._now = now
         self._on_removed = on_removed
+        self._on_agreement = on_agreement
         self._queue = queue or QueueStore(database, now)
 
     # Sources
@@ -710,16 +716,20 @@ class SourceService:
     ) -> None:
         """Change everything but the kind. The pages and the rules stay. When contract mode is
         switched on, the stable links stop until an admin switches them on again: until then
-        anybody may have made them. `SourceBusyError` while
+        anybody may have made them. Runs that are not over follow contract mode at once
+        (`QueueStore.follow_agreement`), and so does a discovery. `SourceBusyError` while
         the source is being removed or gets a new list, which may be one that contract mode, set
         in between, reserves for admins. ``wish`` as in ``create``; None leaves it as it is."""
         with self._database.write() as session:
+            before = _source(session, source_id).contract
             stopped = self._update(session, source_id, draft, by)
             if wish is not None:
                 _change_wish(session, source_id, wish, self._now())
         _log.info(
             "source_changed", source_id=source_id, contract=draft.contract, links_stopped=stopped
         )
+        if draft.contract != before:
+            self._on_agreement()
 
     def change_settings(
         self,
@@ -756,6 +766,8 @@ class SourceService:
         stopped = 0
         if draft.contract and not source.contract:
             stopped = _stop_feeds(session, source_id, self._now())
+        if draft.contract != source.contract:
+            self._queue.follow_agreement(session, source_id, draft.contract)
         for name, value in values.items():
             setattr(source, name, value)
         _leave_domains(session, source_id, set(_blocked(source)) - set(before), self._now())
@@ -880,6 +892,16 @@ class SourceService:
                 found += count
         return found
 
+    def page_to_try(self, source_id: int) -> str | None:
+        """The first selected page that was read as HTML, in which a selector can find something;
+        else the first one."""
+        query = select(Page.url).where(*_selected(source_id)).order_by(Page.id).limit(1)
+        kind = Record.content_type
+        html = kind.like("text/html%") | kind.like("application/xhtml%")
+        with self._database.read() as session:
+            read = query.join(Record, Record.page_id == Page.id).where(html)
+            return session.scalar(read) or session.scalar(query)
+
     def get(self, source_id: int) -> SourceView:
         with self._database.read() as session:
             return _view(_source(session, source_id))
@@ -887,8 +909,8 @@ class SourceService:
     def list_sources(self) -> list[SourceCard]:
         """All sources, by name."""
         with self._database.read() as session:
-            sources = session.scalars(select(Source).order_by(func.lower(Source.name), Source.id))
-            return _cards(session, sources.all())
+            sources = session.scalars(select(Source).order_by(Source.id)).all()
+            return _cards(session, sorted(sources, key=lambda one: _name_order(one.name)))
 
     def card(self, source_id: int) -> SourceCard:
         """One source with its numbers."""
@@ -1415,6 +1437,13 @@ class SourceService:
         )
 
 
+def _name_order(name: str) -> list[str | int]:
+    """Numbers in a name count as such, so that "Source 2" comes before "Source 10". Every second
+    part is one, so that only like is compared with like."""
+    parts = re.split(r"([0-9]+)", name.casefold())
+    return [int(part) if number % 2 else part for number, part in enumerate(parts)]
+
+
 def _view(source: Source) -> SourceView:
     values = {name: getattr(source, name) for name in SourceView.__dataclass_fields__}
     order = None if source.search is None else SearchOrder.of(source.search)
@@ -1449,9 +1478,14 @@ def _cards(session: Session, sources: Sequence[Source]) -> list[SourceCard]:
     running = set(session.scalars(select(Source.id).where(is_running(Source.id))))
     # Of those whose records are still being collected nobody has to do anything.
     waits = (LlmJob.state == "paused", LlmJob.reason != "filling")
-    ai_paused = set(
-        session.scalars(select(LlmJob.source_id).where(LlmJob.source_id.in_(ids), *waits))
+    of_these = LlmJob.source_id.in_(ids)
+    ai_paused = set(session.scalars(select(LlmJob.source_id).where(of_these, *waits)))
+    is_open = LlmJob.state.in_(("active", "paused"))
+    ai_open = set(session.scalars(select(LlmJob.source_id).where(of_these, is_open)))
+    left = select(Page.source_id, func.count()).where(
+        Page.source_id.in_(ids), Page.gone_at.is_not(None)
     )
+    gone = {one: count for one, count in session.execute(left.group_by(Page.source_id))}
     searched = {
         source_id: moment
         for source_id, moment in session.execute(
@@ -1481,12 +1515,14 @@ def _cards(session: Session, sources: Sequence[Source]) -> list[SourceCard]:
             unread=counts[source.id]["unread"],
             read=counts[source.id]["read"],
             failed=counts[source.id]["failed"],
+            gone=gone.get(source.id, 0),
             last_run=None
             if (run := runs.get(source.id)) is None
             else LastRun(run.id, cast(RunState, run.state), run.created_at, run.finished_at),
             running=source.id in running,
             active_at=active_at(source),
             ai_paused=source.id in ai_paused,
+            ai_active=source.id in ai_open - ai_paused,
         )
         for source in sources
     ]
@@ -1583,7 +1619,7 @@ def _matching(source_id: int, filter: PageFilter) -> list[ColumnElement[bool]]:
     elif filter.read_state is not None:
         wanted.append(Page.read_state == filter.read_state)
     if filter.text:
-        wanted.append(or_(contains(Page.url, filter.text), contains(shown_title(), filter.text)))
+        wanted.append(or_(in_address(Page.url, filter.text), contains(shown_title(), filter.text)))
     if filter.gone is not None:
         wanted.append(Page.gone_at.is_not(None) if filter.gone else Page.gone_at.is_(None))
     if filter.is_news:

@@ -35,7 +35,6 @@ from harvester.sources.errors import (
 )
 from harvester.sources.service import (
     Column,
-    PageFilter,
     SourceCard,
     SourceLlm,
     SourceMetadata,
@@ -313,8 +312,7 @@ def _label_of(
 
 
 def _first_page(request: Request, source_id: int) -> str:
-    pages = sources_of(request).pages(source_id, PageFilter(decision="selected")).items
-    return pages[0].url if pages else ""
+    return sources_of(request).page_to_try(source_id) or ""
 
 
 def _form_values(
@@ -584,7 +582,9 @@ def _test(
             return client.extract(page, options, enforce=chosen.features.compliance_choice)
 
         async with asyncio.timeout(seconds):
-            return await dispatcher.call(call, worker_id=chosen.id)
+            return await dispatcher.call(
+                call, worker_id=chosen.id, agreement=source.id if source.contract else None
+            )
 
     try:
         result = from_thread.run(read)

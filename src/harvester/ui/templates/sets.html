@@ -65,7 +65,7 @@
     <p>{{ card.description }}</p>
     {{ holds(card) }}
     <div class="row card-action">
-      <form method="post" action="/metadata/sets/{{ card.id }}/copy"><button>{{ t("sets.copy_and_change") }}<span class="visually-hidden"> {{ card.name }}</span></button></form>
+      <form method="post" action="/metadata/sets/{{ card.id }}/copy"><button class="secondary">{{ t("sets.copy_and_change") }}<span class="visually-hidden"> {{ card.name }}</span></button></form>
       {{ admin_buttons(card) }}
     </div>
   </article>
