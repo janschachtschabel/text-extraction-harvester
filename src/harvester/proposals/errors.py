@@ -5,12 +5,14 @@ from typing import Literal
 type ProposalState = Literal[
     "open", "working", "accepted", "declined", "expired", "replaced", "unclear"
 ]
-# Why a proposal was not carried out. The first three: it has expired; with the others it is still
+# Why a proposal was not carried out. The first five: it has expired; with the others it is still
 # open, and the user can do something about it or try again.
 type ProposalProblem = Literal[
     "changed",  # what it was made from is not as it was
     "old",
     "source_gone",
+    "job_over",  # what it would stop or pause has ended
+    "job_paused",  # what it would pause stands still already
     "admin_needed",
     "busy",  # the source is being read, searched or changed
     "update_open",

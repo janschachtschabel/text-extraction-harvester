@@ -28,8 +28,8 @@ from harvester.proposals.models import Proposal
 from harvester.queue.models import Task
 from harvester.queue.store import finish_idle_runs
 from harvester.selection import service as selection_service
-from harvester.sources.models import Page
-from harvester.sources.service import SourceDraft, SourceMetadata
+from harvester.sources.models import Discovery, Page
+from harvester.sources.service import FoundPage, SourceDraft, SourceMetadata
 from harvester.ui import chat_words
 from harvester.ui.i18n import CATALOGUES, LANGUAGES
 from selection.cases import CASES
@@ -816,6 +816,59 @@ def test_the_end_of_a_search_is_told(
     shown = text_of(german.get(f"/chats/{chat_id}").text)
     assert "Die Suche ist fertig: 5 Seiten gefunden." in shown
     assert "Die Suche nach Seiten hat nicht geklappt." in shown
+
+
+def test_a_card_tells_what_has_become_of_it(
+    app: FastAPI, database: Database, llm: FakeLlm, german: TestClient
+) -> None:
+    source_id = add_website(app, database)
+    chat_id = new_chat(app, source_id=source_id)
+    card = add_card(app, chat_id, "source", SOURCE_CARD)
+    german.post(f"/proposals/{card}/confirm")
+    path = f"/chats/{chat_id}"
+    assert "Ihre Seiten werden gesucht." in text_of(german.get(path).text)
+    last = messages_of(german.get(path).text)[-1].removeprefix("message-")
+    made = app.state.proposals.get(card, 1).source_id
+    assert made is not None
+    with database.write() as session:
+        now = app.state.now()
+        found = update(Discovery).values(state="finished", finished_at=now, found=2)
+        session.execute(found.where(Discovery.source_id == made))
+        pages = [FoundPage(f"https://neu.example/blog/{n}", "sitemap:post.xml") for n in (1, 2)]
+        sources_of(app).add_found(session, made, pages)
+    words = "Die Quelle ist angelegt. 2 Seiten gefunden."
+    page = text_of(german.get(path).text)
+    assert words in page
+    assert "Ihre Seiten werden gesucht" not in page
+    # An open chat hears it with the news, without a new page.
+    add_message(app, chat_id, "event", code="search_over", state="finished", found=2, error=None)
+    part = german.get(f"{path}/new?after={last}", headers=HTMX).text
+    assert f'id="chat-proposal-{card}"' in part
+    assert words in text_of(part)
+
+    sources_of(app).decide_node(made, "neu.example/blog/", "", True)
+    reading = add_card(
+        *(app, chat_id, "reading", {"what": "new", "pages": 2, "minutes": 1}), source_id=made
+    )
+    german.post(f"/proposals/{reading}/confirm")
+    assert "Es geht los." in text_of(german.get(path).text)
+    run_id = queue_of(app).runs(source_id=made)[0].id
+    jobs = [{"kind": "reading", "id": run_id}]
+    pause = add_card(app, chat_id, "stop", {"jobs": jobs, "pauses": True}, source_id=made)
+    part = german.get(f"/proposals/{pause}", headers=HTMX).text
+    assert 'hx-trigger="every 5s, jobs-changed from:body"' in part
+    german.post(f"/jobs/reading/{run_id}/pause")
+    part = german.get(f"/proposals/{pause}", headers=HTMX).text
+    assert "Es ist schon angehalten." in text_of(part)
+    assert "data-poll" not in part
+    assert "<button" not in part  # there is nothing left to decide
+    app.state.jobs.stop("reading", run_id)
+    chats_of(app).tell_readings()
+    page = text_of(german.get(path).text)
+    assert "Das ist schon zu Ende." in page
+    assert "Es geht los." not in page
+    assert "Das Lesen ist zu Ende." in page
+    assert "Beim Lesen zusehen" not in page
 
 
 def test_a_search_that_has_stopped_at_its_limit(

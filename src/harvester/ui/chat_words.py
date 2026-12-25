@@ -21,6 +21,7 @@ from harvester.jobs.views import Job
 from harvester.llm.caller import ChatState
 from harvester.llm.errors import AskReason
 from harvester.proposals.errors import ProposalNotFoundError
+from harvester.proposals.kinds import Kind
 from harvester.selection.service import JudgementView
 from harvester.sources.errors import SourceNotFoundError
 from harvester.sources.service import SourceCard, SourceView
@@ -60,6 +61,8 @@ WITH_MORE: Final[frozenset[EventCode]] = frozenset(
     {"search_over", "judging_stopped", "reading_over"}
 )
 _GO_ON: Final = ("limit", "stopped")  # there the answer goes on, and does not begin again
+# With this event a card of this kind, which has begun it, says something else.
+_BEGINS: Final[Mapping[str, Kind]] = {"search_over": "source", "reading_over": "reading"}
 _DECIDED: Final = ("proposal_accepted", "proposal_declined", "proposal_expired")
 
 type _Titles = Callable[[int], str]
@@ -350,10 +353,19 @@ def _over_now(
     decided |= {one.values["renewed"] for one in news if "renewed" in one.values}
     new = {one.proposal_id for one in news if one.proposal_id is not None}
     known = {one.proposal_id for one in messages if one.proposal_id is not None} - new
-    wanted = (known if new else set()) | (decided - new)
+    # What a new source or a reading has begun is over.
+    has_ended = {kind for one in news if (kind := _BEGINS.get(one.event or ""))}
+    wanted = (known if new or has_ended else set()) | (decided - new)
     cards = [_card(request, user, one, next) for one in sorted(wanted)]
     return [
-        one for one in cards if one and (one.view.id in decided or one.view.state == "replaced")
+        one
+        for one in cards
+        if one
+        and (
+            one.view.id in decided
+            or one.view.state == "replaced"
+            or (one.view.state == "accepted" and one.view.kind in has_ended)
+        )
     ]
 
 

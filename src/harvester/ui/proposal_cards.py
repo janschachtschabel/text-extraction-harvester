@@ -19,7 +19,7 @@ from harvester.ui.i18n import format_number, translate, translate_count
 from harvester.ui.proposal_tree import ProposalTree, left_of, taken_of
 from harvester.ui.proposal_words import done_text, problem_text, state_text
 from harvester.ui.session import language_of
-from harvester.ui.source_page import sources_of
+from harvester.ui.source_page import OPEN_DISCOVERY, discoveries_of, sources_of
 from harvester.ui.tree_rows import Tree
 
 
@@ -131,6 +131,10 @@ def card_of(
     if view.state == "accepted" and view.kind == "file":
         file = _file_of(request, view)
         text = "" if file is not None else translate(language, "proposal_done.file_gone")
+    elif view.state == "accepted" and view.kind == "source" and source is not None:
+        text = _source_text(request, language, source.id)
+    elif view.state == "accepted" and view.kind == "reading" and in_chat and not view.is_reading:
+        text = translate(language, "proposal_done.reading_over")
     elif view.state == "accepted":
         is_late = view.kind == "stop" and not view.figures.get("jobs")
         text = done_text(language, "stop_late" if is_late else words, view.figures)
@@ -155,6 +159,17 @@ def card_of(
         compact=compact,
         is_live=is_live,
     )
+
+
+def _source_text(request: Request, language: Language, source_id: int) -> str:
+    """What has become of a new source up to now."""
+    latest = discoveries_of(request).latest(source_id)
+    if latest is not None and latest.state in OPEN_DISCOVERY:
+        return done_text(language, "source", {})
+    text = translate(language, "proposal_done.source_there")
+    if found := sources_of(request).card(source_id).found:
+        text += " " + translate_count(language, "search.found", found)
+    return text
 
 
 def _file_of(request: Request, view: ProposalView) -> ExportView | None:

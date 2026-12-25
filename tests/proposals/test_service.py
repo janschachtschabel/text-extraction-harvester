@@ -834,6 +834,12 @@ def test_stopping_and_pausing(
     run = sources.start_run(site, BEN, only_unread=True)
     job = {"kind": "reading", "id": run, "name": "Site"}
     pause = add("stop", {"jobs": [job], "pauses": True}, None, chat_id=chat)
+    # Somebody may press the button of the job itself, and then the card has nothing to do.
+    app.state.jobs.pause("reading", run)
+    view = proposals.get(pause, BEN)
+    assert (view.state, view.problem) == ("expired", "job_paused")
+    app.state.jobs.resume("reading", run)
+    assert proposals.get(pause, BEN).state == "open"
     done = proposals.confirm(pause, BEN)
     assert (done.link, done.figures) == ("/jobs", {"jobs": 1})
     assert app.state.jobs.get("reading", run).state == "paused"
@@ -843,6 +849,8 @@ def test_stopping_and_pausing(
     assert proposals.confirm(new, BEN).figures == {"jobs": 1}
     assert app.state.jobs.get("reading", run).state == "cancelled"
     late = add("stop", {"jobs": [job]}, None, chat_id=chat)
+    view = proposals.get(late, BEN)
+    assert (view.state, view.problem) == ("expired", "job_over")
     assert proposals.confirm(late, BEN).figures == {"jobs": 0}  # it was over already
     with pytest.raises(ValidationError):
         add("stop", {"jobs": []}, None)

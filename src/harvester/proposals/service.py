@@ -9,7 +9,7 @@ as if the user had used the page for it.
 """
 
 from collections.abc import Callable, Collection, Mapping
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from typing import Any, Final, NoReturn, Protocol, assert_never, cast
 
@@ -128,6 +128,7 @@ class ProposalView:
     problem: ProposalProblem | None  # why it has expired, or was not carried out the last time
     link: str | None  # to what came of it
     figures: Mapping[str, int]  # as in `Outcome`
+    is_reading: bool  # it has begun a reading whose end its chat has not told yet
     created_by: int | None
     created_at: datetime
     decided_by: int | None
@@ -149,6 +150,9 @@ class Outcome:
 class Steered(Protocol):
     @property
     def can_pause(self) -> bool: ...
+
+    @property
+    def can_resume(self) -> bool: ...
 
     @property
     def can_stop(self) -> bool: ...
@@ -357,7 +361,21 @@ class ProposalService:
     def get(self, proposal_id: int, user_id: int) -> ProposalView:
         """`ProposalNotFoundError` also for one from the chat of another user."""
         with self._database.read() as session:
-            return self._view(_row(session, proposal_id, user_id))
+            view = self._view(_row(session, proposal_id, user_id))
+        if view.state != "open" or not isinstance(view.payload, Stop):
+            return view
+        problem = self._needless(view.payload)
+        return view if problem is None else replace(view, state="expired", problem=problem)
+
+    def _needless(self, payload: Stop) -> ProposalProblem | None:
+        """Why there is nothing to stop or to pause; it can be otherwise a moment later."""
+        found = (
+            [] if self.jobs is None else [self.jobs.get(one.kind, one.id) for one in payload.jobs]
+        )
+        jobs = [one for one in found if one is not None]
+        if any(one.can_pause if payload.pauses else one.can_stop for one in jobs):
+            return None
+        return "job_paused" if any(one.can_resume for one in jobs) else "job_over"
 
     def open_for(
         self, source_id: int, user_id: int, kind: Kind | None = None
@@ -395,6 +413,7 @@ class ProposalService:
             problem=problem,
             link=result.get("link"),
             figures=result.get("figures", {}),
+            is_reading="reads" in result,
             created_by=row.created_by,
             created_at=row.created_at,
             decided_by=row.decided_by,
