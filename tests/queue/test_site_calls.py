@@ -19,6 +19,7 @@ from speed import WHOLE
 
 HOST = "example.org"
 LIMIT = SiteLimit(pages_per_minute=30, pages_at_once=2)
+PAGE = f"https://{HOST}/page"
 VISIT = SiteVisit(HOST, LIMIT)
 
 
@@ -160,7 +161,7 @@ def test_a_website_that_asked_for_a_pause(harness: Harness, database: Database) 
     async def test() -> None:
         with harness.fake() as fake:
             harness.register(fake)
-            fake.shot_outcomes[f"https://{HOST}/page"] = [
+            fake.shot_outcomes[PAGE] = [
                 failed("target_http_error", upstream_status=429, retry_after=90),
                 done(),
             ]
@@ -169,7 +170,7 @@ def test_a_website_that_asked_for_a_pause(harness: Harness, database: Database) 
                 began = harness.time()
                 result = await harness.dispatcher.call(shoot, site=VISIT)
                 with database.write() as session:
-                    note_site(session, HOST, began, result, harness.time())
+                    note_site(session, HOST, began, result, harness.time(), url=PAGE)
                 with pytest.raises(SiteBusyError) as caught:
                     await harness.dispatcher.call(shoot, site=VISIT)
                 assert caught.value.until >= began + timedelta(seconds=90)
@@ -177,7 +178,7 @@ def test_a_website_that_asked_for_a_pause(harness: Harness, database: Database) 
                 await harness.passes(91)
                 result = await harness.dispatcher.call(shoot, site=VISIT)
                 with database.write() as session:
-                    note_site(session, HOST, harness.time(), result, harness.time())
+                    note_site(session, HOST, harness.time(), result, harness.time(), url=PAGE)
                     assert session.get(SitePause, HOST) is None
 
     run(test)

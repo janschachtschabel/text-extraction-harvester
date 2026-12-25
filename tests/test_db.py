@@ -13,7 +13,17 @@ from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
-from sqlalchemy import Column, Engine, String, TableClause, insert, inspect, select, text
+from sqlalchemy import (
+    Column,
+    Connection,
+    Engine,
+    String,
+    TableClause,
+    insert,
+    inspect,
+    select,
+    text,
+)
 from sqlalchemy.exc import IntegrityError, OperationalError, StatementError
 
 from conftest import in_parallel
@@ -605,3 +615,83 @@ def test_the_migration_to_the_default_set_marks_none(engine: Engine) -> None:
         command.downgrade(config, "0012")
         names = {one["name"] for one in inspect(connection).get_columns("metadata_sets")}
         assert not {"is_default", "hidden"} & names
+
+
+def test_the_migration_to_one_website(engine: Engine) -> None:
+    config = Config()
+    config.set_main_option("script_location", "harvester:migrations")
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0014")
+        # An agreement of the first source has ended, that of the second one holds.
+        for number, contract in ((1, 0), (2, 1)):
+            add_row(connection, "sources", id=number, contract=contract, contract_note="n")
+            for state in ("active", "finished"):
+                options = '{"mode": "auto", "contract": true}'
+                values = {"contract": 1, "options": options, "source_id": number, "state": state}
+                add_row(connection, "runs", id=number * 10 + (state == "finished"), **values)
+            add_row(connection, "discoveries", id=number, source_id=number, job_id="j")
+        add_row(connection, "workers", id=1)
+        add_row(connection, "worker_jobs", id=1, worker_id=1, run_id=10)
+        hosts = ["www.a.example", "a.example", "www.de", "www2.a.example"]
+        for number, host in enumerate(hosts, 1):
+            add_row(connection, "tasks", id=number, run_id=10, host=host, state="queued")
+        for number, run_id in ((5, 10), (6, 20)):
+            sent = {"state": "sent", "worker_id": 1, "job_row_id": 1, "item_index": 0}
+            add_row(connection, "tasks", id=number, run_id=run_id, host="b.example", **sent)
+        for host, hour, step in (
+            ("www.a.example", 9, 1),
+            ("a.example", 8, 3),
+            ("www.b.example", 7, 2),
+            ("www.de", 6, 1),
+        ):
+            pause = {"until": f"2026-12-24 0{hour}:00:00.000000", "step": step}
+            add_row(connection, "site_pauses", host=host, **pause)
+    migrate(engine)
+
+    def rows(query: str) -> list[tuple[Any, ...]]:
+        with engine.connect() as connection:
+            return [tuple(row) for row in connection.execute(text(query))]
+
+    assert rows("SELECT host, state, job_row_id FROM tasks ORDER BY id") == [
+        ("a.example", "queued", None),
+        ("a.example", "queued", None),
+        ("www.de", "queued", None),
+        ("www2.a.example", "queued", None),
+        ("b.example", "queued", None),  # asked for again without the agreement
+        ("b.example", "sent", 1),
+    ]
+    assert rows("SELECT host, substr(until, 12, 2), step, causes FROM site_pauses ORDER BY 1") == [
+        ("a.example", "09", 3, "[]"),
+        ("b.example", "07", 2, "[]"),
+        ("www.de", "06", 1, "[]"),
+    ]
+    figures = "id, contract, json_extract(options, '$.contract')"
+    assert rows(f"SELECT {figures} FROM runs ORDER BY id") == [  # noqa: S608
+        (10, 0, 0),
+        (11, 1, 1),  # what is over stays; another attempt looks at the source
+        (20, 1, 1),
+        (21, 1, 1),
+    ]
+    stage = "SELECT id, json_extract(stage, '$.contract') FROM discoveries ORDER BY id"
+    assert rows(stage) == [(1, None), (2, 1)]
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.downgrade(config, "0014")
+        names = {one["name"] for one in inspect(connection).get_columns("site_pauses")}
+        assert names == {"host", "until", "step"}
+
+
+def add_row(connection: Connection, table: str, **values: Any) -> None:
+    """A row in which the other columns that have to be filled are filled somehow."""
+    usual = {"state": "running" if table == "discoveries" else "ready", "stage": "{}"}
+    usual |= {"kind": "list", "options": "{}", "scope": "host", "mode": "auto", "format": "text"}
+    for column in inspect(connection).get_columns(table):
+        name = column["name"]
+        if name not in values and not column["nullable"] and column["default"] is None:
+            kind = str(column["type"])
+            filler: Any = {"JSON": "[]", "DATETIME": T}.get(kind, 1 if "INT" in kind else "x")
+            values[name] = usual.get(name, 0 if kind == "BOOLEAN" else filler)
+    names = ", ".join(values)
+    marks = ", ".join(f":{name}" for name in values)
+    connection.execute(text(f"INSERT INTO {table} ({names}) VALUES ({marks})"), values)  # noqa: S608

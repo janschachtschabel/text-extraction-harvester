@@ -256,7 +256,7 @@ class PreviewService:
                 if session.get(SitePause, shot.host) is None:
                     return  # as nearly always
         with self._database.write() as session:
-            note_site(session, shot.host, sent_at, result, self._now())
+            note_site(session, shot.host, sent_at, result, self._now(), url=shot.url)
 
     def fail(self, shot: Shot, code: str, *, again: bool) -> None:
         """The attempt has failed. ``again``: another one may help, of which there are three."""

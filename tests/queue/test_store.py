@@ -20,6 +20,7 @@ from harvester.queue.store import (
     RunView,
     TaskFilter,
     WorkerStats,
+    site_of,
 )
 from harvester.secrets import SecretBox
 from harvester.sources.models import Page
@@ -112,6 +113,20 @@ def test_an_address_that_no_worker_can_read(
 
     alone = store.create_run("Run", [url], OPTIONS)
     assert view(store, alone).state == "finished"
+
+
+@pytest.mark.parametrize(
+    ("url", "site"),
+    [
+        ("https://www.example.org/a", "example.org"),
+        ("https://WWW.Example.org", "example.org"),
+        ("https://www2.example.org", "www2.example.org"),
+        ("https://www.de/a", "www.de"),
+        ("http://192.0.2.1/", "192.0.2.1"),
+    ],
+)
+def test_the_name_of_a_website(url: str, site: str) -> None:
+    assert site_of(url) == site
 
 
 def test_what_a_run_cannot_be(store: QueueStore) -> None:

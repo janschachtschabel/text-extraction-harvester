@@ -136,18 +136,18 @@ class PageReader:
                 continue
             patience.until += sent_at - now
             await patience.on_wait(False)
-            await self._in_thread(self._note, host, sent_at, result)
+            await self._in_thread(self._note, host, url, sent_at, result)
             data = result.data
             if result.status == "failed" or data is None:
                 return None
             return data.title, data.content or ""
         raise CannotReadError
 
-    def _note(self, host: str, sent_at: datetime, result: PageResult) -> None:
+    def _note(self, host: str, url: str, sent_at: datetime, result: PageResult) -> None:
         """What the website said to the visit counts for the pages of the runs, too."""
         if result.status != "failed":
             with self._database.read() as session:
                 if session.get(SitePause, host) is None:
                     return  # as nearly always
         with self._database.write() as session:
-            note_site(session, host, sent_at, result, self._now())
+            note_site(session, host, sent_at, result, self._now(), url=url)

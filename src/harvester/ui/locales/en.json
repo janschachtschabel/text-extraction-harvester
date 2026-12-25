@@ -1853,6 +1853,7 @@
   "wait.no_ready_worker": "No worker is ready. As soon as one answers again, this goes on by itself.",
   "wait.disk_full": "The storage is full. An admin can make room: delete finished files and old backups. Then this goes on by itself.",
   "wait.sites_paused": "The website {host} has asked for a break.",
+  "wait.sites_paused_by": "The website {host} has asked for a break, at this page: {url}.",
   "wait.retry_wait": "Some pages did not work and are tried again.",
   "wait.other_discovery": "All workers are looking for pages of other sources. This one is next after that.",
   "wait.soon": "The next pages are about to start.",

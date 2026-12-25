@@ -1853,6 +1853,7 @@
   "wait.no_ready_worker": "Kein Worker ist bereit. Sobald einer wieder antwortet, geht es von allein weiter.",
   "wait.disk_full": "Der Speicher ist voll. Ein Admin kann Platz schaffen: fertige Dateien und alte Sicherungen löschen. Danach geht es von allein weiter.",
   "wait.sites_paused": "Die Website {host} hat um eine Pause gebeten.",
+  "wait.sites_paused_by": "Die Website {host} hat um eine Pause gebeten, und zwar bei dieser Seite: {url}.",
   "wait.retry_wait": "Einige Seiten haben nicht geklappt und werden noch einmal versucht.",
   "wait.other_discovery": "Alle Worker suchen gerade Seiten für andere Quellen. Danach ist diese dran.",
   "wait.soon": "Die nächsten Seiten sind gleich dran.",

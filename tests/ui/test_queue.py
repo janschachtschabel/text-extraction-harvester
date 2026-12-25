@@ -108,6 +108,11 @@ def test_a_break_of_a_website(
         session.add(SitePause(host="example.org", until=until, step=1))
     page = ben.get("/queue").text
     assert "example.org has asked for a break. It goes on in 5 minutes ." in run_card(page, 1)
+    with database.write() as session:
+        cause = "https://www.example.org/slow?a=<b>"
+        session.get_one(SitePause, "example.org").causes = ["https://example.org/1", cause]
+    named = f"www.example.org has asked for a break, at this page: {cause}. It goes on in"
+    assert named in run_card(ben.get("/queue").text, 1)
     assert 'title="2026-12-24, 11:35 (Europe/Berlin)">in 5 minutes</time>' in page
 
 

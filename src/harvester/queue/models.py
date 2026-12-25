@@ -75,7 +75,7 @@ class Task(Base):
     run_id: Mapped[int] = mapped_column(ForeignKey("runs.id", ondelete="CASCADE"))
     position: Mapped[int]
     url: Mapped[str] = mapped_column(String)
-    host: Mapped[str] = mapped_column(String)  # the website, for the rates
+    host: Mapped[str] = mapped_column(String)  # the website, for the rates: `store.site_of`
     state: Mapped[str] = mapped_column(String)
     attempts: Mapped[int] = mapped_column(default=0)  # that ended with a result or were lost
     not_before: Mapped[datetime | None] = mapped_column(UtcDateTime)  # the wait of a retry
@@ -104,3 +104,5 @@ class SitePause(Base):
     host: Mapped[str] = mapped_column(String, primary_key=True)
     until: Mapped[datetime] = mapped_column(UtcDateTime)
     step: Mapped[int]  # pauses in a row for which the website named no time
+    # The addresses that it has refused, each once; the last one is the reason of this pause.
+    causes: Mapped[list[str]] = mapped_column(JSON, default=list, server_default="[]")

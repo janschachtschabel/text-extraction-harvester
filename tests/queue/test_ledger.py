@@ -1,5 +1,6 @@
 """What becomes of pages at a worker: results, retries, pauses of websites, lost jobs."""
 
+from collections.abc import Callable
 from datetime import timedelta
 from typing import Any
 
@@ -210,6 +211,85 @@ def test_a_website_is_paused_longer_each_time(bench: Bench, refusal: PageResult)
     assert bench.pause() is None
 
 
+REFUSED = bad("target_http_error", upstream_status=503)
+
+
+def finish(bench: Bench, outcome: Callable[[str], PageResult]) -> list[str]:
+    """Let the next pages end; return their addresses."""
+    while not (batches := bench.send()):
+        bench.clock.advance(seconds=5)
+    for batch in batches:
+        results = [(n, outcome(url)) for n, url in enumerate(batch.urls)]
+        bench.ledger.take_over(batch.row_id, results, complete=True)
+    return [url for batch in batches for url in batch.urls]
+
+
+@pytest.mark.parametrize("answers_first", [False, True])
+def test_one_page_that_is_always_refused_pauses_its_website_once(
+    bench: Bench, answers_first: bool
+) -> None:
+    """The others go on while it waits for its next attempts."""
+    bench.worker()
+    wrong, *others = urls(40)
+    bench.store.create_run("Run", [wrong], OPTIONS, pages_per_minute=600)
+    began = bench.clock()
+    finish(bench, lambda _: REFUSED)
+    assert bench.pause() == 60
+
+    if answers_first:  # then nothing is left of the pause when it is refused again
+        bench.store.create_run("Before", ["https://example.org/first"], OPTIONS)
+        bench.clock.advance(seconds=60)
+        with bench.database.write() as session:
+            session.query(Task).filter(Task.url == wrong).update(
+                {"not_before": bench.clock() + timedelta(seconds=10)}
+            )
+        assert finish(bench, lambda _: good()) == ["https://example.org/first"]
+        assert bench.pause() is None
+
+    bench.store.create_run("Others", others, OPTIONS, pages_per_minute=600)
+    while not all(task.finished_at for task in tasks_of(bench.database)):
+        finish(bench, lambda url: REFUSED if url == wrong else good())
+        assert (bench.pause() or 0) <= 0
+    done = [one.finished_at for one in tasks_of(bench.database) if one.state == "done"]
+    assert max(one for one in done if one) - began <= timedelta(seconds=90)
+
+
+def test_a_website_that_refuses_all_of_its_few_pages(bench: Bench) -> None:
+    """Every page alone is refused only three times, but the pause still grows."""
+    bench.worker()
+    bench.store.create_run("Run", urls(4), OPTIONS)
+    pauses = []
+    while not all(task.finished_at for task in tasks_of(bench.database)):
+        finish(bench, lambda _: REFUSED)
+        pauses.append(bench.pause())
+    assert pauses == [60, 120, 240]
+
+
+def test_the_page_that_caused_a_pause(bench: Bench) -> None:
+    bench.worker()
+    url = "https://www.example.org/slow"
+    run_id = bench.store.create_run("Run", [url], OPTIONS)
+    finish(bench, lambda _: REFUSED)
+    (view,) = bench.store.runs(run_id=run_id)
+    assert (view.waits, view.paused_url) == ("sites_paused", url)
+    assert view.paused_host == "www.example.org"  # as the user knows it
+
+
+def test_a_website_with_and_without_www_is_one(bench: Bench) -> None:
+    bench.worker()
+    pages = [
+        url for pair in zip(urls(20), urls(20, "www.example.org"), strict=True) for url in pair
+    ]
+    bench.store.create_run("Run", pages, OPTIONS, pages_per_minute=60, pages_at_once=6)
+    (batch,) = bench.send()
+    assert len(batch.urls) == 6  # at once, and not 6 for each name
+
+    results = [(n, REFUSED) for n in range(6)]
+    bench.ledger.take_over(batch.row_id, results, complete=True)
+    assert bench.pause() == 60
+    assert bench.send() == []
+
+
 def test_the_reported_wait_counts(bench: Bench) -> None:
     bench.worker()
     bench.store.create_run("Run", urls(3), OPTIONS)
@@ -288,7 +368,9 @@ def test_a_handler_that_fails_loses_only_its_page(
 
     def handler(session: Session, task: Task, result: PageResult) -> None:
         session.connection().exec_driver_sql(
-            "INSERT INTO site_pauses VALUES (?, '2000-01-01 00:00:00.000000', 1)", (task.url,)
+            "INSERT INTO site_pauses (host, until, step) "
+            "VALUES (?, '2000-01-01 00:00:00.000000', 1)",
+            (task.url,),
         )
         seen(session, task, result)
 
