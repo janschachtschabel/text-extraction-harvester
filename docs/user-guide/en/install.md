@@ -107,6 +107,29 @@ For HTTPS the file brings settings for the proxy Traefik. If you use another pro
 your domain to port 8090. It has to pass on the headers `Host`, `X-Forwarded-For` and
 `X-Forwarded-Proto`.
 
+## Run it on your own computer without Docker
+
+This is for trying it out and for working on the code. It works on Linux, macOS and in WSL on Windows. You
+need [git](https://git-scm.com) and [uv](https://docs.astral.sh/uv/), which also brings the right Python.
+
+```bash
+git clone https://github.com/janschachtschabel/text-extraction-harvester
+cd text-extraction-harvester
+uv sync --no-dev
+PUBLIC_HOST=127.0.0.1 PUBLIC_PORT=8090 INTERNAL_HOST=127.0.0.1 uv run --no-dev harvester
+```
+
+Then open `http://localhost:8090` and create the main admin as in step 3. Only this computer reaches the
+harvester. All data are in the folder `data`. `Ctrl+C` ends it, and the last of the four commands starts it again.
+Settings go before the command, like the ports here; a file `.env` is not read.
+
+To update, end it, run these commands in its folder and start it again:
+
+```bash
+git pull
+uv sync --no-dev
+```
+
 ## Settings
 
 You can leave everything as it is. To change a setting, enter it in the `.env` as `NAME=value` and
