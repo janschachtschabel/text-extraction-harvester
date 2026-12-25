@@ -27,6 +27,7 @@ from harvester.sources.errors import (
     SourceInputError,
     SourceNotFoundError,
 )
+from harvester.sources.extent import Extent, draft_for, terms_in
 from harvester.sources.files import found_pages, read_pasted, read_table
 from harvester.sources.search import (
     MAX_DOMAINS,
@@ -97,6 +98,7 @@ _FIELDS: Final[dict[InputProblem, str]] = {
     "name_invalid": "name",
     "start_url_missing": "start_url",
     "start_url_invalid": "start_url",
+    "area_missing": "start_url",
     "overview_urls_invalid": "overview_urls",
     "max_pages_range": "max_pages",
     "depth_range": "depth",
@@ -126,6 +128,8 @@ _LIMITS: Final = {
     "most_new": MOST_NEW,
     "most_domains": MAX_DOMAINS,
 }
+# What somebody wants: these of a website, or the addresses are known already.
+_GOALS: Final = (*get_args(Extent.__value__), "list")
 _LANGUAGES: Final = ("de", "en", "es", "fr", "it", "nl", "pl", "tr", "uk")  # of the hits
 _CHOICES: Final[dict[str, tuple[str, ...]]] = {
     "mode": ("auto", "fast", "browser"),
@@ -136,6 +140,7 @@ _CHOICES: Final[dict[str, tuple[str, ...]]] = {
 assert set(_CHOICES["mode"]) == set(get_args(Mode.__value__))  # noqa: S101 - in our order
 _MAX_TEXT: Final = 200  # of a search
 _JOBS_SHOWN: Final = 5  # on the tab of a source; the others have a page of their own
+_KNOWN: Final = ("goal", "start_url", "topic", "need")  # of a new source, from a link
 _SAME_SHOWN: Final = 3  # sources for the same website
 _FULL: Final = 507  # the status when the disk is
 _LIST_NOTES: Final = frozenset({"removed", "removing", "upload_gone"})  # texts `sources.note.<key>`
@@ -146,9 +151,11 @@ def uploads_of(request: Request) -> Uploads:
     return uploads
 
 
-def _input_problem(request: Request, error: SourceInputError) -> Problem:
+def _input_problem(request: Request, error: SourceInputError, *, terms: str = "terms") -> Problem:
+    """``terms``: how the field with the words is called."""
     text = translate(language_of(request), f"source_input.{error.problem}", **_LIMITS)
-    return Problem(422, text, _FIELDS[error.problem])
+    field = _FIELDS[error.problem]
+    return Problem(422, text, terms if field == "terms" else field)
 
 
 def _busy(request: Request) -> Problem:
@@ -239,8 +246,9 @@ def sources_live(request: Request, _user: CurrentUser) -> Response:
 class _ThereAlreadyError(Exception):
     """The website has been added before, and nobody has said yet that it is meant twice."""
 
-    def __init__(self, sources: Sequence[SourceView]) -> None:
+    def __init__(self, address: str, sources: Sequence[SourceView]) -> None:
         super().__init__("such a source exists")
+        self.address = address
         self.sources = sources
 
 
@@ -251,13 +259,18 @@ def _new_page(
     *,
     search_sent: bool = False,
     same: Sequence[SourceView] = (),
+    again: str = "",
 ) -> Response:
+    goal = form["goal"] if form["goal"] in _GOALS else ""
     return render(
         request,
         "source_new.html",
         form=Form(_search_form(SearchOrder(())) | form),
+        goals=_GOALS,
+        goal=goal or ("whole" if form["start_url"] else ""),
         search_sent=search_sent,
         same=same[:_SAME_SHOWN],
+        again=again,
         problem=problem,
         limits=_LIMITS,
         hit_languages=_LANGUAGES,
@@ -270,8 +283,9 @@ def _new_page(
 
 @router.get("/sources/new")
 def new_source(request: Request, _user: CurrentUser) -> Response:
-    """With an address, such as that of a domain which keeps bringing good hits."""
-    return _new_page(request, Form(start_url=request.query_params.get("start_url", "")))
+    """With what is known already, such as the domain that keeps bringing good hits."""
+    known = {name: request.query_params.get(name, "") for name in _KNOWN}
+    return _new_page(request, Form(known))
 
 
 def _create_once(
@@ -285,7 +299,7 @@ def _create_once(
     def make() -> int:
         address = draft.start_url or ""
         if address and form["again"] != address and (same := service.with_address(address)):
-            raise _ThereAlreadyError(same)
+            raise _ThereAlreadyError(address, same)
         source_id = service.create(draft, user.id, wish=wish)
         discoveries_of(request).begin(source_id, user.id)
         return source_id
@@ -301,14 +315,20 @@ def _create_once(
 
 @router.post("/sources")
 def add_website(request: Request, user: CurrentUser, form: SentForm) -> Response:
-    """Step 1 with an address: the search for its pages begins at once."""
-    draft = SourceDraft("website", start_url=form["start_url"])
+    """Step 1 with a website: the search for what is wanted of it begins at once."""
+    goal = form["goal"] or "whole"
+    if goal not in get_args(Extent.__value__):  # the addresses have a form of their own
+        return _new_page(request, form)
+    if goal == "topic" and able_workers(request, search=True)[1]:
+        text = translate(language_of(request), "source_new.no_search")
+        return _new_page(request, form, Problem(409, text))
     try:
-        return _create_once(request, user, form, draft)
+        draft = draft_for(cast(Extent, goal), form["start_url"], form["topic"])
+        return _create_once(request, user, form, draft, form["need"].strip()[:MAX_WISH])
     except SourceInputError as error:
-        return _new_page(request, form, _input_problem(request, error))
+        return _new_page(request, form, _input_problem(request, error, terms="topic"))
     except _ThereAlreadyError as error:
-        return _new_page(request, form, same=error.sources)
+        return _new_page(request, form, same=error.sources, again=error.address)
 
 
 def _search_form(order: SearchOrder) -> dict[str, str]:
@@ -383,7 +403,7 @@ def _take_upload(
         else:
             return see_other(f"/sources/upload/{token}")
     if source is None:
-        return _new_page(request, upload.form, problem)
+        return _new_page(request, Form(upload.form, goal="list"), problem)
     return _replace_page(request, source, upload.form, problem)
 
 
@@ -514,6 +534,22 @@ def discover(request: Request, user: CurrentUser, source_id: RowId) -> Response:
             if latest is None or latest.state not in OPEN_DISCOVERY:  # else two clicks
                 return pages_page(request, source_id, _busy(request))
     return see_other(f"/sources/{source_id}")
+
+
+@router.post("/sources/{source_id}/terms")
+def search_for(request: Request, user: CurrentUser, source_id: RowId, form: SentForm) -> Response:
+    """Search the same websites for other words."""
+    service = sources_of(request)
+    if service.get(source_id).kind != "search":
+        return see_other(f"/sources/{source_id}")
+    try:
+        service.search_for(source_id, terms_in(form["terms"]))
+    except SourceInputError as error:
+        problem = replace(_input_problem(request, error), field=None)
+        return pages_page(request, source_id, problem)
+    except SourceBusyError:
+        return pages_page(request, source_id, _busy(request))
+    return discover(request, user, source_id)
 
 
 @router.post("/sources/{source_id}/discover/http")

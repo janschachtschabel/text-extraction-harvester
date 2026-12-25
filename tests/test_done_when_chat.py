@@ -358,7 +358,8 @@ def _wait(condition: Callable[[], object]) -> None:
 def _source(sent: str, wish: str) -> dict[str, Any]:
     found = re.search(r"von (\S+\.example)", sent)
     assert found, sent
-    return {"kind": "website", "address": found[1], "terms": None, "wish": wish}
+    about = {"kind": "website", "address": found[1], "extent": "whole"}
+    return about | {"terms": None, "wish": wish}
 
 
 def _metadata(number: int) -> dict[str, Any]:

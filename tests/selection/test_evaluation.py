@@ -122,7 +122,10 @@ _NO_SETTINGS: Final = dict.fromkeys(
 _TOOLS: Final[dict[str, tuple[str, dict[str, Any]]]] = {
     "source": (
         "suggest_source",
-        {"kind": "website", "address": "a.example", "terms": None, "wish": "alles"},
+        {
+            **{"kind": "website", "address": "a.example", "extent": "whole"},
+            **{"terms": None, "wish": "alles"},
+        },
     ),
     "set": ("draft_set", {"name": "Neu", "fields": [_FIELD]}),
     "selection": ("suggest_selection", {"wish": "alle Unterrichtsmaterialien", "among": "all"}),

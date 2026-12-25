@@ -17,6 +17,7 @@ from harvester.exports.service import ExportFormat
 from harvester.metadata.definition import PageSource
 from harvester.previews.paths import PreviewMode
 from harvester.proposals.kinds import Among
+from harvester.sources.extent import Extent
 from harvester.updates.schedule import Every
 from harvester.workers.client import Format, Mode
 
@@ -107,7 +108,14 @@ class SuggestSource(Arguments):
         description="search: a standing order to search engines, for pages from anywhere"
     )
     address: str | None = Field(description="Of the website, as the user has written it")
-    terms: list[str] | None = Field(description="Only for a search")
+    extent: Extent | None = Field(
+        description="How much of the website, and null for a search. whole: find all its pages. "
+        "area: only what lies below the address, such as a.org/blog/. topic: only the pages that a "
+        "search engine finds in it for the terms; quick, and right when few pages are wanted"
+    )
+    terms: list[str] | None = Field(
+        description="For a search and for a topic: 1 to 5 short searches, a few words each"
+    )
     wish: str = Field(description="Which pages the user wants, in the user's own words")
 
 

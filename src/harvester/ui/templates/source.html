@@ -9,7 +9,7 @@
 {% if source.start_url and address(source.start_url).link %}
 <p class="lead"><a href="{{ source.start_url }}" target="_blank" rel="noopener noreferrer">{{ address(source.start_url).text }}</a></p>
 {% elif source.search %}
-<p class="lead one-line">{{ t("sources.is_search") }}: {{ source.search.terms | join(", ") }}</p>
+<p class="lead one-line">{{ search_place(source.search) }}</p>
 {% else %}
 <p class="lead">{{ t("sources.is_list") }}</p>
 {% endif %}

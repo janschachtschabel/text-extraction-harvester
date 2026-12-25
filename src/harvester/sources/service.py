@@ -83,6 +83,7 @@ from harvester.sources.tree import (
     covered,
     decide,
     find,
+    host_name,
     is_news,
     origins_in,
     rule_for,
@@ -368,7 +369,7 @@ def _checked(draft: SourceDraft) -> dict[str, Any]:
     if draft.kind == "search":
         search = checked(draft.search or SearchOrder(()))
         # An agreement is with one website, and a search leads to any.
-        draft = replace(draft, name=draft.name.strip() or search.terms[0], contract=False)
+        draft = replace(draft, name=draft.name.strip() or _search_name(search), contract=False)
     name = draft.name.strip() or (name_of(start_url)[:_MAX_NAME] if start_url else None)
     if not name:
         raise SourceInputError("name_missing")
@@ -410,6 +411,12 @@ def _checked(draft: SourceDraft) -> dict[str, Any]:
         "preview_public": draft.preview_public,
         "search": None if search is None else search.stored(),
     }
+
+
+def _search_name(order: SearchOrder) -> str:
+    if len(order.allowed) != 1:
+        return order.terms[0]
+    return f"{order.terms[0][:100]} · {host_name(order.allowed[0])}"[:_MAX_NAME]
 
 
 def _place_of(url: str) -> tuple[str, str, str]:
@@ -791,6 +798,21 @@ class SourceService:
         _leave_domains(session, source_id, set(_blocked(source)) - set(before), self._now())
         source.updated_at = self._now()
         return stopped
+
+    def search_for(self, source_id: int, terms: Sequence[str]) -> None:
+        """Other words for a search order; what it has found stays. A name that was made from the
+        old ones changes with them. Refuses as ``block_domain`` does."""
+        with self._database.write() as session:
+            self.refuse_changing(session, source_id)
+            source = _source(session, source_id)
+            if source.search is None:
+                raise ValueError("only a search order has words")
+            before = SearchOrder.of(source.search)
+            order = checked(replace(before, terms=terms))
+            if source.name == _search_name(before):
+                source.name = _free_name(session, _search_name(order))
+            source.search, source.updated_at = order.stored(), self._now()
+        _log.info("source_words_changed", source_id=source_id)
 
     def block_domain(self, source_id: int, domain: str) -> None:
         """No hit of this domain any more: the known ones are left out, and new ones do not come

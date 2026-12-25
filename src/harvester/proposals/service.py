@@ -67,7 +67,9 @@ from harvester.sources.errors import (
     SourceInputError,
     SourceNotFoundError,
 )
+from harvester.sources.extent import Extent, root_of, terms_in
 from harvester.sources.models import Page, SelectionRule, Source
+from harvester.sources.search import domain_of
 from harvester.sources.service import (
     MAX_CHOICES,
     Choice,
@@ -80,6 +82,7 @@ from harvester.sources.service import (
     selection_mark,
     settings_mark,
 )
+from harvester.sources.urls import clean_url
 from harvester.updates.schedule import Every, ScheduleInputError
 from harvester.updates.service import UpdateOpenError, UpdateService
 from harvester.workers.client import Selector
@@ -391,6 +394,32 @@ class ProposalService:
                 raise ProposalNotFoundError
             lines = tuple(changed(one) if is_meant(one) else one for one in payload.lines)
             row.payload = as_json(payload.model_copy(update={"lines": lines}))
+
+    def set_extent(
+        self, proposal_id: int, extent: Extent, by: int, *, words: str = "", address: str = ""
+    ) -> None:
+        """How much of its website a new source is about. ``words``: another topic; ``address``:
+        one of the same website, for its area. `SourceInputError` if something is missing."""
+        with self._database.write() as session:
+            row = _row_to_decide(session, proposal_id, by)
+            state, problem = self._state(row)
+            payload = parse_payload(cast(Kind, row.kind), row.payload)
+            if not isinstance(payload, NewSource) or payload.extent is None:
+                raise ProposalNotFoundError
+            if state != "open":
+                raise ProposalOverError(state, problem)
+            website = payload.website
+            if address.strip():
+                other = clean_url(address)
+                if other is None or domain_of(other) != domain_of(website):
+                    raise SourceInputError("start_url_invalid")
+                website = other
+            terms = terms_in(words) or payload.words
+            changed = NewSource.about(extent, website, terms, payload.wish)
+            if extent == "whole" and payload.extent != "whole":
+                changed = changed.model_copy(update={"start_url": root_of(website)})
+            check_draft(changed.draft())
+            row.payload = as_json(changed)
 
     def refresh(self, proposal_id: int, by: int) -> None:
         """Lay the verdicts of a selection, open or expired, over the pages that are there now;

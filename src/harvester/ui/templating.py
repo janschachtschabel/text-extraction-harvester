@@ -37,6 +37,8 @@ from harvester.accounts.service import Language, UserView
 from harvester.chat.service import ChatService
 from harvester.llm.caller import Caller
 from harvester.previews.paths import is_path
+from harvester.sources.search import MOST_ASKED, SearchOrder
+from harvester.sources.tree import host_name
 from harvester.ui.forms import Problem
 from harvester.ui.i18n import CATALOGUES, LANGUAGES, format_number, translate, translate_count
 from harvester.ui.session import language_of, page_path, settings_of, visitor
@@ -334,6 +336,15 @@ def license_place(language: Language, code: str) -> str:
     return translate(language, key) if key in CATALOGUES[language] else code
 
 
+def search_place(language: Language, order: SearchOrder) -> str:
+    """Where a search order looks for its words, and for which ones."""
+    place, words = translate(language, "sources.is_search"), ", ".join(order.terms)
+    if 0 < len(order.allowed) <= MOST_ASKED:
+        sites = ", ".join(host_name(one) for one in order.allowed)
+        place = translate(language, "sources.is_search_in", sites=sites)
+    return f"{place}: {words}"
+
+
 def render(
     request: Request,
     template: str,
@@ -360,6 +371,7 @@ def render(
         "num": partial(format_number, language),
         "error": partial(error_text, language),
         "address": address_of,
+        "search_place": partial(search_place, language),
         "size": partial(size_text, language),
         "usd": partial(usd_text, language),
         "limit": partial(limit_text, language),

@@ -1,0 +1,16 @@
+{#- The ways on from the pages on a topic: other words, or the whole website after all. -#}
+<div class="topic-ways">
+  <form class="topic-words" method="post" action="/sources/{{ source.id }}/terms">
+    <label for="topic-terms">{{ t("topic.words", sites=topic_sites | join(", ")) }}</label>
+    <input id="topic-terms" name="terms" type="text" value="{{ source.search.terms | join(', ') }}" autocomplete="off" autocapitalize="none" spellcheck="false" data-keep>
+    <button class="secondary" id="topic-search">{{ t("source_new.search_submit") }}</button>
+  </form>
+  {% if topic_sites | length == 1 %}
+  <form id="topic-whole" method="post" action="/sources">
+    <input type="hidden" name="goal" value="whole">
+    <input type="hidden" name="start_url" value="https://{{ topic_sites[0] }}/">
+    <input type="hidden" name="need" value="{{ source.wish or '' }}">
+    <button class="secondary" id="topic-whole-submit">{{ t("topic.whole") }}</button>
+  </form>
+  {% endif %}
+</div>

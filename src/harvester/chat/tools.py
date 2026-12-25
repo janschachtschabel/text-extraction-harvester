@@ -92,7 +92,13 @@ from harvester.records.service import RecordService
 from harvester.selection.errors import JudgementOpenError
 from harvester.selection.models import Judgement
 from harvester.sources.discovery import PAGE_LIMIT, DiscoveryService
-from harvester.sources.errors import SourceBusyError, SourceInputError, SourceNotFoundError
+from harvester.sources.errors import (
+    InputProblem,
+    SourceBusyError,
+    SourceInputError,
+    SourceNotFoundError,
+)
+from harvester.sources.extent import Extent
 from harvester.sources.hits import is_public
 from harvester.sources.models import Page, Source
 from harvester.sources.reading import least_minutes
@@ -122,6 +128,16 @@ _MOST_FIELDS: Final = 50
 SEARCH_LIMITS: Final = ("max_pages_reached", PAGE_LIMIT)  # so there may be more pages
 _MOST_ERRORS: Final = 8
 _PATIENCE: Final = timedelta(seconds=30)  # with a website or a worker that is busy
+_EXTENTS: Final[Mapping[Extent, str]] = {
+    "whole": "the whole website",
+    "area": "one area of the website",
+    "topic": "single pages on a topic, of this website alone",
+}
+_NO_EXTENT: Final[Mapping[InputProblem, str]] = {  # why there is no card
+    "area_missing": "There is no card: this address is that of the whole website and names no "
+    "area. Use the address of the area, or ask the user for it.",
+    "terms_missing": "There is no card: a topic needs terms for the search.",
+}
 _USUAL_CAP: Final = Decimal(5)  # USD, for a source without one, as its page suggests
 _OPEN: Final = ("waiting", "running")
 # What stands between spaces, brackets and quotation marks.
@@ -731,16 +747,39 @@ class Toolbox:
             raise RefusalError(
                 "There is no card: this is no address of a website. Ask the user for it."
             )
-        source = NewSource(kind="website", start_url=address, wish=wish)
+        if arguments.extent is None:
+            raise RefusalError(
+                "There is no card: say with extent how much of the website the user wants, or ask."
+            )
+        if arguments.extent == "topic" and not self._can_search():
+            raise RefusalError(
+                "There is no card: No worker can search the web now, so there is no topic. Suggest "
+                "the whole website or an area, and tell the user why."
+            )
+        try:
+            source = NewSource.about(arguments.extent, address, arguments.terms or (), wish)
+        except SourceInputError as error:
+            raise RefusalError(_NO_EXTENT.get(error.problem, "There is no card.")) from None
         is_foreign = url_key(address) not in _addresses_of_user(context.messages)
-        text = "The user sees a card for the new source now, with its address."
+        text = (
+            f"The user sees a card for the new source now: {_EXTENTS[arguments.extent]}. With it "
+            "the user can also switch to another extent."
+        )
         if is_foreign:
             text += " It says that the address did not come from the user, who has to check it."
         with self._database.read() as session:
             query = select(Source.start_url).where(Source.start_url.is_not(None))
-            if any(url_key(one or "") == url_key(address) for one in session.scalars(query)):
+            known = source.start_url
+            if known and any(
+                url_key(one or "") == url_key(known) for one in session.scalars(query)
+            ):
                 text += " There is a source with this address already; list_sources finds it."
         return Result(text, card=Card("source", source), foreign_address=is_foreign)
+
+    def _can_search(self) -> bool:
+        """Of a worker without a good check yet nobody knows."""
+        workers = self._workers.list_workers()
+        return any(one.enabled and (one.version is None or one.features.search) for one in workers)
 
     def _suggest_metadata(self, arguments: SuggestMetadata, context: Context) -> Result:
         source = self._changeable(context).source

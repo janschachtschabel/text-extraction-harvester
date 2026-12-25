@@ -1,7 +1,7 @@
 """What each kind of proposal says. This is all that a proposal can change: a value that has no
 place here, such as contract mode, is refused, whoever writes it."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import datetime
 from decimal import Decimal
 from typing import Annotated, Any, Final, Literal, Self
@@ -11,10 +11,11 @@ from pydantic import BaseModel, Field, model_validator
 from harvester.exports.service import ExportFormat
 from harvester.metadata.definition import SetDefinition, Strict, parse_definition
 from harvester.previews.paths import PreviewMode
+from harvester.sources.extent import Extent, draft_for
 from harvester.sources.search import Period, SearchOrder
 from harvester.sources.service import MAX_CAP, MAX_CHOICES, SETTINGS, SourceDraft
 from harvester.updates.schedule import Every, Schedule
-from harvester.workers.client import Format, Mode, Scope
+from harvester.workers.client import MAX_URL_LENGTH, Format, Mode, Scope
 
 type Kind = Literal["selection", "source", "metadata", "set", "settings", "reading"]
 type Verdict = Literal["take", "leave", "mixed", "unsure"]
@@ -110,6 +111,9 @@ class Search(Strict):
 
 
 class NewSource(Strict):
+    """``address`` and ``words`` belong to a website: the user can still switch between all of it,
+    an area and the pages on a topic, see ``about``."""
+
     kind: Literal["website", "search"]
     name: str = ""
     start_url: str | None = None
@@ -123,6 +127,8 @@ class NewSource(Strict):
     preview: PreviewMode = "page_or_screenshot"
     search: Search | None = None
     wish: Wish = ""
+    address: str = Field(default="", max_length=MAX_URL_LENGTH)
+    words: tuple[str, ...] = ()
 
     @model_validator(mode="after")
     def _is_one_or_the_other(self) -> Self:
@@ -132,8 +138,37 @@ class NewSource(Strict):
             raise ValueError("a search order has no address")
         return self
 
+    @classmethod
+    def about(cls, extent: Extent, address: str, words: Sequence[str] = (), wish: str = "") -> Self:
+        """So much of the website at this cleaned address; `SourceInputError`."""
+        draft = draft_for(extent, address, ",".join(words))
+        order, search = draft.search, None
+        if order is not None:
+            search = Search(terms=tuple(order.terms), allowed=tuple(order.allowed))
+        return cls(
+            kind="website" if order is None else "search",
+            start_url=draft.start_url,
+            scope=draft.scope,
+            search=search,
+            wish=wish,
+            address=address,
+            words=tuple(words),
+        )
+
+    @property
+    def website(self) -> str:
+        """The address that it is about; empty: it is a search of the whole web."""
+        return self.address or self.start_url or ""
+
+    @property
+    def extent(self) -> Extent | None:
+        """None: it is a search of the whole web."""
+        if self.kind == "search":
+            return "topic" if self.address else None
+        return "area" if self.scope == "path" else "whole"
+
     def draft(self) -> SourceDraft:
-        values = self.model_dump(exclude={"wish", "search"})
+        values = self.model_dump(exclude={"wish", "search", "address", "words"})
         order = None if self.search is None else SearchOrder(**self.search.model_dump())
         return SourceDraft(**values, search=order)
 

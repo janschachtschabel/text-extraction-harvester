@@ -18,7 +18,7 @@ from starlette.responses import Response
 from harvester.accounts.service import Language
 from harvester.sources.errors import NodeNotFoundError, SourceBusyError, SourceInputError
 from harvester.sources.origins import LISTS
-from harvester.sources.search import covers, domain_of
+from harvester.sources.search import MOST_ASKED, SearchOrder, covers, domain_of
 from harvester.sources.service import PageFilter, PageView, SourceService
 from harvester.sources.tree import NodeState, TreeNode, host_name
 from harvester.ui.forms import Form, Problem, RowId, SentForm, whole_number
@@ -309,6 +309,12 @@ def _start_of(node: str, pages: Sequence[PageView]) -> str:
     return f"https://{_host(node)}/"
 
 
+def _topic_sites(order: SearchOrder | None) -> list[str]:
+    """The websites in which alone a search looks for its words; empty: it is none of these."""
+    allowed = () if order is None else order.allowed
+    return [host_name(one) for one in allowed] if len(allowed) <= MOST_ASKED else []
+
+
 def _values(
     request: Request, view: View, opened: Opened, tab: Literal["pages", "chat"] = "pages"
 ) -> dict[str, Any]:
@@ -324,6 +330,7 @@ def _values(
     order = values["source"].search
     return values | {
         "host_of": lambda node: host_name(_host(node)),
+        "topic_sites": _topic_sites(order),
         "is_blocked": lambda node: order is not None and covers(order.blocked, _host(node)),
         "origin_of": lambda page: origin_text(language, page.origin),
         "start_of": lambda node: _start_of(node, pages.items),

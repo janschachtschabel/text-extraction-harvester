@@ -28,7 +28,7 @@ from harvester.proposals.errors import (
     ProposalOverError,
     UserInactiveError,
 )
-from harvester.proposals.kinds import MetadataChange, Selection, SettingsChange
+from harvester.proposals.kinds import MetadataChange, NewSource, Selection, SettingsChange
 from harvester.proposals.models import Proposal
 from harvester.proposals.refreshing import laid_over
 from harvester.proposals.service import Outcome, ProposalService
@@ -534,6 +534,48 @@ def test_metadata(
     ):
         with pytest.raises(error):
             add("metadata", {"set_id": mine, "extension": None, "llm": True} | changes, site)
+
+
+def test_how_much_of_a_website(
+    proposals: ProposalService, sources: SourceService, add: Add, clock: Clock
+) -> None:
+    """The user may still change it on the card."""
+    website = NewSource.about("whole", "https://a.example/blog", wish="alles")
+    card = add("source", website.model_dump(exclude_defaults=True), None)
+
+    def now() -> tuple[Any, ...]:
+        payload = proposals.get(card, ANNA).payload
+        assert isinstance(payload, NewSource)
+        assert payload.wish == "alles"
+        return payload.extent, payload.start_url, payload.search and payload.search.terms
+
+    assert now() == ("whole", "https://a.example/blog", None)
+    proposals.set_extent(card, "area", ANNA)
+    assert now() == ("area", "https://a.example/blog/", None)
+    with pytest.raises(SourceInputError):
+        proposals.set_extent(card, "topic", ANNA)  # nobody has said which one
+    proposals.set_extent(card, "topic", ANNA, words="Optik, Linsen")
+    assert now() == ("topic", None, ("Optik", "Linsen"))
+    proposals.set_extent(card, "whole", ANNA)
+    assert now() == ("whole", "https://a.example/", None)
+    proposals.set_extent(card, "topic", ANNA)
+    assert now() == ("topic", None, ("Optik", "Linsen"))
+    proposals.set_extent(card, "area", ANNA, address="a.example/shop")
+    assert now() == ("area", "https://a.example/shop/", None)
+    with pytest.raises(SourceInputError):  # the card is about this website
+        proposals.set_extent(card, "area", ANNA, address="b.example/shop")
+
+    done = proposals.confirm(card, ANNA)
+    assert done.source_id is not None
+    assert sources.get(done.source_id).scope == "path"
+    with pytest.raises(ProposalOverError):
+        proposals.set_extent(card, "whole", ANNA)
+    other = add("set", {"name": "Mine", "definition": SetDefinition()}, None)
+    with pytest.raises(ProposalNotFoundError):
+        proposals.set_extent(other, "whole", ANNA)
+    search = add("source", {"kind": "search", "search": {"terms": ["x"]}}, None)
+    with pytest.raises(ProposalNotFoundError):  # it is about no website
+        proposals.set_extent(search, "whole", ANNA)
 
 
 def test_a_set(app: FastAPI, proposals: ProposalService, add: Add) -> None:

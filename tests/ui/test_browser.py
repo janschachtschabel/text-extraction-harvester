@@ -48,11 +48,13 @@ from harvester.queue.store import QueueStore
 from harvester.records.models import Record, RecordText
 from harvester.secrets import SecretBox
 from harvester.settings import Settings
+from harvester.sources.hits import Hits
 from harvester.sources.models import Page as PageRow
 from harvester.sources.models import Source
 from harvester.sources.service import FoundPage, SourceMetadata
 from harvester.ui.i18n import LANGUAGES, translate
 from harvester.updates.models import Change, Update
+from harvester.workers.client import SearchHit
 from processes import environment, running, wait_for
 from queue_tools import OPTIONS, Harness, tasks_of, urls
 from speed import WAIT
@@ -804,7 +806,10 @@ def test_from_an_address_to_a_file(
         look(page, "start-ready")
         page.click("main a[href='/sources/new']")
         look(page, "source-new")
+        expect(page.locator("#start_url")).to_be_hidden()
+        page.click("label[for=goal-whole]")
         page.fill("#start_url", "school.example")
+        look(page, "source-new-whole")
         page.locator("#start_url").press("Enter")
 
         expect(page.locator("#search-result")).to_be_visible(timeout=WAIT * 1000)
@@ -858,7 +863,7 @@ def test_a_file_becomes_a_source(chromium: Browser, port: str, tmp_path: Path) -
                 page.goto(origin)
                 log_in(page, "jan", PASSWORD)
             page.goto(f"{origin}/sources/new")
-            page.locator("#with-list summary").click()
+            page.click("label[for=goal-list]")
             if script:
                 look(page, "source-new-list")
             page.set_input_files("#file", table)
@@ -1720,6 +1725,63 @@ def test_many_hits_stay_short(
         look(page, "search-settings")
         page.goto(f"{origin}/sources")
         look(page, "search-sources")
+
+
+@pytest.mark.parametrize(
+    ("width", "language"), [(1920, "de"), (1920, "en"), (1440, "de"), (390, "de")]
+)
+def test_the_pages_on_a_topic(
+    chromium: Browser,
+    hits: tuple[FastAPI, str, int],
+    width: int,
+    language: Language,
+) -> None:
+    """From the goal to the hits of one website, and on to other words."""
+    app, origin, _ = hits
+    app.state.accounts.set_language(1, language)
+    with FakeLlm() as llm, browsing(chromium, language, width) as page:
+        app.state.llm_profiles.create(ProfileData("Luna", base_url=llm.url), llm.key)
+        enter(page, app, origin)
+        page.goto(f"{origin}/sources/new")
+        look(page, "goal")
+        for one in ("whole", "area", "list", "topic"):
+            page.click(f"label[for=goal-{one}]")
+            expect(page.locator("#start_url")).to_be_visible(visible=one != "list")
+            expect(page.locator("#topic")).to_be_visible(visible=one == "topic")
+            expect(page.locator("#text")).to_be_visible(visible=one == "list")
+            look(page, f"goal-{one}")
+        page.fill("#start_url", "www.schulportal-7.example")
+        page.locator("#start_url").press("Enter")
+        expect(page.locator("#topic-problem")).to_be_visible()
+        look(page, "goal-mistake")
+        page.fill("#topic", "Solarenergie, Windkraft")
+        page.fill("#need", "Unterrichtsideen für die Sekundarstufe")
+        page.locator("#topic").press("Enter")
+        expect(page.locator("h1")).to_have_text("Solarenergie · schulportal-7.example")
+
+        found = [
+            {
+                "url": f"https://www.schulportal-7.example/unterricht/physik/solar-{n}",
+                "title": f"Solarenergie im Unterricht, Teil {n}",
+                "snippet": "Eine Stunde mit Versuchen und Arbeitsblättern zum Mitnehmen.",
+            }
+            for n in range(1, 15)
+        ]
+        app.state.discoveries.cancel(app.state.discoveries.latest(2).id)
+        order = app.state.sources.get(2).search
+        with app.state.database.write() as session:
+            hits_of = [SearchHit.model_validate(one) for one in found]
+            pages = Hits(order, utcnow()).take([("Solarenergie", hits_of)])
+            app.state.sources.add_hits(session, 2, pages, 50)
+        page.goto(f"{origin}/sources/2")
+        look(page, "topic-hits")
+        page.fill("#topic-terms", "Photovoltaik")
+        page.click("#topic-search")
+        expect(page.locator("h1")).to_have_text("Photovoltaik · schulportal-7.example")
+        expect(page.locator("#topic-terms")).to_have_count(0)
+        page.click("#search-cancel")
+        page.click("#topic-whole-submit")
+        expect(page.locator("h1")).to_have_text("schulportal-7.example")
 
 
 @pytest.mark.parametrize("width", [1440, 390])

@@ -510,7 +510,7 @@ def cards(source_id: int) -> dict[Kind, tuple[dict[str, Any], list[str], str]]:
         "source": (
             SOURCE_CARD,
             ["neu.example", WISH, "5.000 Seiten", "60 Seiten pro Minute"],
-            "/sources/new?start_url=https%3A%2F%2Fneu.example%2Fblog%2F",
+            "/sources/new?goal=whole&amp;start_url=https%3A%2F%2Fneu.example%2Fblog%2F",
         ),
         "metadata": (
             {"set_id": 3, "extension": None, "llm": True, "cap": "2.5"},
@@ -669,7 +669,10 @@ def test_from_the_wish_to_the_new_source(app: FastAPI, llm: FakeLlm, german: Tes
     llm.reply = script = Script(
         use(
             "suggest_source",
-            {"kind": "website", "address": "neu.example", "terms": None, "wish": "alle Artikel"},
+            {
+                **{"kind": "website", "address": "neu.example", "extent": "whole"},
+                **{"terms": None, "wish": "alle Artikel"},
+            },
         ),
         say("Hier ist die Karte."),
     )
@@ -683,6 +686,35 @@ def test_from_the_wish_to_the_new_source(app: FastAPI, llm: FakeLlm, german: Tes
     page = german.get("/chats/1").text
     assert 'href="/sources/1/chat?chat=1"' in page  # now the pages can stand beside it
     assert "Sucht die Seiten" in text_of(page)
+
+
+def test_the_card_switches_how_much_of_the_website(
+    app: FastAPI, llm: FakeLlm, german: TestClient
+) -> None:
+    chat_id = new_chat(app)
+    card = add_card(app, chat_id, "source", {"kind": "website", "start_url": "https://a.example/"})
+    path = f"/proposals/{card}/extent"
+    page = german.get(f"/chats/{chat_id}").text
+    assert f'id="proposal-{card}-whole" name="extent" value="whole" aria-pressed="true"' in page
+    assert f'id="proposal-{card}-topic"' not in page  # nobody can search
+    add_searcher(app)
+    assert f'<details class="extent-asks" id="proposal-{card}-topic">' in (
+        german.get(f"/chats/{chat_id}").text
+    )
+    part = german.post(path, data={"extent": "topic"}, headers=HTMX).text
+    assert "Schreibe, wonach du suchst" in text_of(part)
+    part = german.post(path, data={"extent": "topic", "words": "Optik, Linsen"}, headers=HTMX).text
+    assert "Gesucht wird nach Optik, Linsen" in text_of(part)
+    assert f'id="proposal-{card}-topic" name="extent" value="topic" aria-pressed="true"' in part
+    assert "/sources/new?goal=topic&amp;start_url=https%3A%2F%2Fa.example%2F&amp;topic=" in part
+    answer = german.post(path, data={"extent": "area", "address": "a.example/blog"})
+    assert answer.headers["location"] == f"/chats/{chat_id}#proposal-{card}"
+    assert "a.example/blog/" in text_of(german.get(f"/chats/{chat_id}").text)
+    assert german.post(path, data={"extent": "all"}).status_code == 404
+    german.post(f"/proposals/{card}/confirm")
+    assert sources_of(app).get(1).start_url == "https://a.example/blog/"
+    part = german.post(path, data={"extent": "whole"}, headers=HTMX).text
+    assert "Die Quelle ist angelegt" in text_of(part)
 
 
 def test_a_judgement_goes_on_from_a_card_of_the_chat(

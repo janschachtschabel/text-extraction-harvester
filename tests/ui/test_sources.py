@@ -253,7 +253,7 @@ def test_a_list_that_cannot_be_taken(
     answer = ben.post("/sources/upload", data=data, files={"file": file})
     assert answer.status_code == 422
     assert text in error_at(answer.text, field)
-    assert '<details id="with-list" open>' in answer.text
+    assert re.search(r'id="goal-list"[^>]* checked', answer.text)
 
 
 def test_a_wrong_choice_keeps_the_list(ben: TestClient) -> None:

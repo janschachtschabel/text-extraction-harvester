@@ -7,6 +7,7 @@ type InputProblem = Literal[
     "name_invalid",
     "start_url_missing",
     "start_url_invalid",
+    "area_missing",  # the address is that of the whole website
     "overview_urls_invalid",
     "max_pages_range",
     "depth_range",

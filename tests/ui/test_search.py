@@ -56,12 +56,10 @@ def add_searcher(app: FastAPI) -> None:
 # A new one
 
 
-def test_the_three_kinds(app: FastAPI, ben: TestClient) -> None:
+def test_the_form_for_the_whole_web(app: FastAPI, ben: TestClient) -> None:
     add_searcher(app)
     page = german(app, ben).get("/sources/new").text
-    heads = [text_of(one) for one in re.findall(r"<h2.*?</h2>", page)]
-    assert heads[:3] == ["Eine Website", "Eine Liste", "Eine Suche im Netz"]
-    assert text_of(page).count("Gut, wenn du") == 3
+    assert "Eine Suche im Netz" in text_of(page)
     assert 'action="/sources/search"' in page
     assert '<details id="with-search">' in page
     assert re.search(r'id="take-review"[^>]* checked', page)
@@ -90,8 +88,8 @@ def test_a_search_begins_at_once(app: FastAPI, ben: TestClient) -> None:
         blocked=("c.example",),
     )
     assert "Find pages Waiting" in text_of(page)
-    assert "Search of the web: climate, weather" in text_of(page)
-    assert "Search of the web: climate, weather" in text_of(ben.get("/sources").text)
+    assert "Search on a.example, b.example: climate, weather" in text_of(page)
+    assert "Search on a.example, b.example: climate, weather" in text_of(ben.get("/sources").text)
     assert "climate" in text_of(ben.get("/sources/live?text=WEATHER", headers=HTMX).text)
     # A second click is no error, and a search can be stopped and begun again.
     assert ben.post("/sources/1/discover").headers["location"] == "/sources/1"

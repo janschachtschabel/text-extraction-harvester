@@ -25,6 +25,7 @@
 <div class="notice notice-good" role="status" id="domain-blocked"><p>{{ t("domain.blocked_now", name=blocked_now) }} <a href="/sources/{{ source.id }}/settings">{{ t("search.use_overview") }}</a></p></div>
 {% endif %}
 {% include "_search_result.html" %}
+{% if topic_sites and not searching %}{% include "_topic.html" %}{% endif %}
 {% if card.found or pages.total or view.is_filtered %}
 {% if undecided %}
 <p class="notice notice-warn">{{ tn("source.undecided", undecided) }} <a id="show-open" href="{{ view.path(node='', origin='', show='news', text='') }}#pages">{{ t("source.show_undecided") }}</a></p>

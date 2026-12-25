@@ -362,6 +362,44 @@ def test_a_long_chat(
             expect(page.locator("#chat-older-link")).to_have_text(text("chat.older"))
 
 
+@pytest.mark.parametrize(
+    ("width", "language"), [(1920, "de"), (1920, "en"), (1440, "de"), (390, "de")]
+)
+def test_a_card_switches_how_much_of_the_website(
+    chromium: Browser, app: FastAPI, site: tuple[str, int], language: Language, width: int
+) -> None:
+    text = text_in(language)
+    with browsing(chromium, language, width) as page:
+        enter(page, app, site[0])
+        chat_id = chats_of(app).create(1, None)
+        chats_of(app).send(chat_id, 1, "Ich will www.neu.example erschließen", "first")
+        add_message(app, chat_id, "assistant", "Die ganze Website, ein Bereich oder ein Thema?")
+        add_message(app, chat_id, "user", "Erst mal alles")
+        payload = {"kind": "website", "start_url": "https://www.neu.example/"}
+        card = add_card(app, chat_id, "source", payload)
+        add_message(app, chat_id, "assistant", "Mit dieser Karte wird die Website zur Quelle.")
+        set_chat(app, chat_id, state="idle")
+        page.goto(f"{site[0]}/chats/{chat_id}")
+        look(page, "extent-whole")
+        page.click(f"#proposal-{card}-topic-summary")
+        look(page, "extent-asks")
+        page.fill(f"#proposal-{card}-topic-field", "Vulkane, Erdbeben")
+        page.keyboard.press("Enter")
+        chosen = page.locator(f"#proposal-{card}-topic")
+        expect(chosen).to_have_attribute("aria-pressed", "true")
+        expect(page.locator(f"#proposal-{card}")).to_contain_text(text("change.words"))
+        look(page, "extent-topic")
+        page.click(f"#proposal-{card}-area-summary")
+        page.fill(f"#proposal-{card}-area-field", "www.neu.example/geografie")
+        page.click(f"#proposal-{card}-area-submit")
+        expect(page.locator(f"#proposal-{card}-area")).to_have_attribute("aria-pressed", "true")
+        expect(page.locator(f"#proposal-{card}")).to_contain_text("www.neu.example/geografie/")
+        look(page, "extent-area")
+        page.click(f"#proposal-{card}-confirm")
+        expect(page.locator(f"#proposal-{card}-result")).to_be_visible()
+    assert app.state.sources.get(site[1] + 1).scope == "path"
+
+
 @pytest.mark.parametrize("width", [1440, 390])
 @pytest.mark.parametrize("language", LANGUAGES)
 def test_every_page_of_the_chat(

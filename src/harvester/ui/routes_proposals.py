@@ -8,8 +8,8 @@ back to this chat, where it says itself why something was refused.
 
 import contextlib
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
-from typing import Any, Final
+from dataclasses import dataclass, replace
+from typing import Any, Final, cast, get_args
 
 import structlog
 from fastapi import APIRouter
@@ -25,10 +25,13 @@ from harvester.proposals.errors import (
 )
 from harvester.proposals.kinds import TAKES, Line, LineChoice, Selection, SinglePage
 from harvester.proposals.service import ProposalService, ProposalView
-from harvester.sources.errors import SourceBusyError
+from harvester.sources.errors import SourceBusyError, SourceInputError
+from harvester.sources.extent import Extent
+from harvester.sources.search import MAX_TERMS
 from harvester.sources.service import PageView
 from harvester.ui.errors import error_page
 from harvester.ui.forms import Form, Problem, RowId, SecondId, SentForm, whole_number
+from harvester.ui.i18n import translate
 from harvester.ui.lists import keep_rows, other_rows, pager_of, place_of, sheet_of
 from harvester.ui.proposal_cards import card_of, proposals_of
 from harvester.ui.proposal_tree import has_choice, line_name, lines_below, lines_path
@@ -155,6 +158,36 @@ def decline(request: Request, user: CurrentUser, proposal_id: RowId, form: SentF
     if answer := _decide(
         request, user, proposal_id, form, lambda: service.decline(proposal_id, user.id)
     ):
+        return answer
+    view = service.get(proposal_id, user.id)
+    return _card(request, view, form) if for_live_part(request) else _back(view, form)
+
+
+@router.post("/proposals/{proposal_id}/extent")
+def set_extent(request: Request, user: CurrentUser, proposal_id: RowId, form: SentForm) -> Response:
+    """How much of its website a new source is about."""
+    service, language = proposals_of(request), language_of(request)
+    extent = form["extent"]
+    if extent not in get_args(Extent.__value__):
+        raise HTTPException(404)
+
+    def action() -> None:
+        service.set_extent(
+            *(proposal_id, cast(Extent, extent), user.id),
+            words=form["words"],
+            address=form["address"],
+        )
+
+    try:
+        answer = _decide(request, user, proposal_id, form, action)
+    except SourceInputError as error:
+        view = service.get(proposal_id, user.id)
+        if not for_live_part(request):  # the browser has not let an empty field pass
+            return _back(view, form)
+        card = card_of(request, view, _next_of(form), in_chat=view.chat_id is not None)
+        text = translate(language, f"source_input.{error.problem}", most_terms=MAX_TERMS)
+        return render(request, "_proposal.html", card=replace(card, text=text))
+    if answer is not None:
         return answer
     view = service.get(proposal_id, user.id)
     return _card(request, view, form) if for_live_part(request) else _back(view, form)

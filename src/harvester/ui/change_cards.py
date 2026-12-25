@@ -24,6 +24,7 @@ from harvester.proposals.kinds import (
     SettingsValues,
 )
 from harvester.proposals.service import ProposalView
+from harvester.sources.extent import Extent, area_of, root_of
 from harvester.sources.service import SourceView
 from harvester.sources.tree import host_name
 from harvester.ui.i18n import format_number, translate, translate_count
@@ -48,6 +49,14 @@ class Fact:
 
 
 @dataclass(frozen=True)
+class ExtentChoice:
+    extent: Extent
+    is_chosen: bool
+    asks: str = ""  # the name of what has to be typed first; empty: one press is enough
+    value: str = ""  # what stands in this field
+
+
+@dataclass(frozen=True)
 class ChangeCard:
     lead: str  # what it is about, large
     address: str  # below it, as text
@@ -58,6 +67,7 @@ class ChangeCard:
     names: Sequence[str]  # of the fields of a set
     more_names: Sequence[str]  # folded away
     same: Sequence[SourceView]  # the sources that a new one is like
+    extents: Sequence["ExtentChoice"]  # how much of a website a new one can be about
 
 
 def chats_of(request: Request) -> ChatService:
@@ -69,9 +79,14 @@ def by_hand(view: ProposalView) -> str:
     """The page where a user can do the same without the card."""
     payload = view.payload
     if isinstance(payload, NewSource):
-        if payload.start_url is None:
+        if payload.extent is None:
             return "/sources/new"
-        return f"/sources/new?{urlencode({'start_url': payload.start_url})}"
+        known = {
+            "goal": payload.extent,
+            "start_url": payload.start_url or payload.website,
+            "topic": ", ".join(payload.words) if payload.extent == "topic" else "",
+        }
+        return f"/sources/new?{urlencode({key: one for key, one in known.items() if one})}"
     if isinstance(payload, NewSet) or view.source_id is None:
         return "/metadata"
     tabs = {"metadata": "/metadata", "settings": "/settings", "reading": "/start"}
@@ -99,7 +114,9 @@ def change_card(
 
 def _card(**values: Any) -> ChangeCard:
     usual: dict[str, Any] = {"lead": "", "address": "", "wish": ""}
-    usual |= dict.fromkeys(("notes", "warnings", "facts", "names", "more_names", "same"), ())
+    usual |= dict.fromkeys(
+        ("notes", "warnings", "facts", "names", "more_names", "same", "extents"), ()
+    )
     return ChangeCard(**(usual | values))
 
 
@@ -112,7 +129,7 @@ def _new_source(
     request: Request, language: Language, view: ProposalView, payload: NewSource
 ) -> ChangeCard:
     per_minute = translate_count(language, "change.per_minute", payload.pages_per_minute)
-    if payload.search is not None:
+    if payload.extent is None and payload.search is not None:
         return _card(
             lead=", ".join(payload.search.terms),
             wish=payload.wish,
@@ -125,14 +142,31 @@ def _new_source(
                 Fact(translate(language, "change.reads_at_most"), per_minute),
             ],
         )
-    parts = urlsplit(payload.start_url or "")
+    parts = urlsplit(payload.start_url or root_of(payload.website))
     is_foreign = _is_foreign(request, view)
+    warnings = [translate(language, "change.foreign_address")] if is_foreign else []
+    missing = able_workers(request, search=True)[1]
+    extents = _extents(payload, can_search=missing is None)
+    if payload.search is not None:
+        if missing is not None:
+            warnings.append(wait_text(language, _is_admin(request), missing))
+        return _card(
+            lead=host_name(parts.netloc),
+            wish=payload.wish,
+            notes=[translate(language, "change.topic_follows")],
+            warnings=warnings,
+            facts=[
+                Fact(translate(language, "change.words"), ", ".join(payload.search.terms)),
+            ],
+            extents=extents,
+        )
     return _card(
         lead=host_name(parts.netloc),
         address=payload.start_url if parts.path.strip("/") or parts.query else "",
         wish=payload.wish,
         notes=[translate(language, "change.website_follows")],
-        warnings=[translate(language, "change.foreign_address")] if is_foreign else [],
+        warnings=warnings,
+        extents=extents,
         same=sources_of(request).with_address(payload.start_url or "")[:_SAME],
         facts=[
             Fact(
@@ -142,6 +176,19 @@ def _new_source(
             Fact(translate(language, "change.reads_at_most"), per_minute),
         ],
     )
+
+
+def _extents(payload: NewSource, *, can_search: bool) -> list[ExtentChoice]:
+    chosen, address = payload.extent, payload.website
+    has_area = area_of(address) is not None
+    found = [
+        ExtentChoice("whole", chosen == "whole"),
+        ExtentChoice("area", chosen == "area", "" if has_area else "address", address),
+    ]
+    if can_search or chosen == "topic":
+        words = ", ".join(payload.words)
+        found.append(ExtentChoice("topic", chosen == "topic", "" if words else "words"))
+    return found
 
 
 def _is_foreign(request: Request, view: ProposalView) -> bool:

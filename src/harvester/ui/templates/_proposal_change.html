@@ -6,6 +6,26 @@
 
   <h2 class="proposal-heading" id="proposal-{{ proposal.id }}-title">{{ change.lead or t("proposal_lead." ~ proposal.kind) }}</h2>
   {% if change.address %}<p class="muted">{{ address(change.address).text }}</p>{% endif %}
+  {% if change.extents %}
+  <div class="extents" role="group" aria-label="{{ t('change.extent') }}">
+    {% for one in change.extents %}
+    {% set id = "proposal-" ~ proposal.id ~ "-" ~ one.extent %}
+    {% if one.asks %}
+    <details class="extent-asks" id="{{ id }}">
+      <summary id="{{ id }}-summary">{{ t("goal." ~ one.extent) }}</summary>
+      <form method="post" action="{{ base }}/extent"{{ live("extent") }}>{{ back() }}
+        <input type="hidden" name="extent" value="{{ one.extent }}">
+        <label for="{{ id }}-field">{{ t("change.which_area") if one.asks == "address" else t("source_new.topic") }}</label>
+        <input id="{{ id }}-field" name="{{ one.asks }}" type="text" value="{{ one.value }}" required autocomplete="off" autocapitalize="none" spellcheck="false" data-keep>
+        <button class="secondary small" id="{{ id }}-submit">{{ t("change.take_over") }}</button>
+      </form>
+    </details>
+    {% else %}
+    <form method="post" action="{{ base }}/extent"{{ live("extent") }}>{{ back() }}<button class="secondary small" id="{{ id }}" name="extent" value="{{ one.extent }}" aria-pressed="{{ 'true' if one.is_chosen else 'false' }}">{{ t("goal." ~ one.extent) }}</button></form>
+    {% endif %}
+    {% endfor %}
+  </div>
+  {% endif %}
   {% if card.text %}<p class="notice notice-warn">{{ card.text }}</p>{% endif %}
   {% for one in change.warnings %}<p class="notice notice-warn">{{ one }}</p>{% endfor %}
   {% if change.same %}<p class="notice notice-warn">{{ t("source_new.same") }} {% for one in change.same %}<a id="proposal-{{ proposal.id }}-same-{{ one.id }}" href="/sources/{{ one.id }}">{{ one.name }}</a>{{ ", " if not loop.last }}{% endfor %}</p>{% endif %}

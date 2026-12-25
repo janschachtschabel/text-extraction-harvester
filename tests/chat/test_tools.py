@@ -16,8 +16,10 @@ from harvester.chat.tools import MAX_RESULT, READS, SEARCHES
 from harvester.metadata.definition import SetDefinition
 from harvester.metadata.engine import compute
 from harvester.metadata.page_values import Facts
+from harvester.proposals.kinds import Search
 from harvester.sources.models import Page, Source
 from harvester.sources.service import SourceDraft
+from ui.test_search import add_searcher
 
 NAMES = {
     *("show_source", "list_sources", "open_source", "list_groups", "list_pages", "read_page"),
@@ -27,10 +29,9 @@ NAMES = {
 ALL_PAGES = {"group": None, "show": "all", "text": None, "part": 1}
 
 
-def source(address: str | None, wish: str = "alle Artikel") -> Step:
-    return use(
-        "suggest_source", {"kind": "website", "address": address, "terms": None, "wish": wish}
-    )
+def source(address: str | None, wish: str = "alle Artikel", **more: Any) -> Step:
+    usual = {"kind": "website", "address": address, "extent": "whole", "terms": None}
+    return use("suggest_source", usual | {"wish": wish} | more)
 
 
 def field(**values: Any) -> dict[str, Any]:
@@ -394,8 +395,11 @@ def test_the_same_call_again(stage: Stage) -> None:
         ),
         (use("suggest_selection", {"wish": "", "among": "all"}), "1 to "),
         (source(None), "no address"),
+        (source("a.example", extent=None), "how much of the website"),
+        (source("a.example", extent="area"), "no area"),
+        (source("a.example", extent="topic", terms=["Optik"]), "No worker can search"),
         (
-            use("suggest_source", {"kind": "search", "address": None, "terms": [], "wish": ""}),
+            source(None, "", kind="search", extent=None, terms=[]),
             "does not fit",
         ),
     ],
@@ -405,6 +409,26 @@ def test_a_card_that_cannot_be(stage: Stage, step: Step, words: str) -> None:
     (result,) = stage.results()
     assert words in result
     assert stage.cards() == []
+
+
+def test_only_the_area_or_the_topic(stage: Stage) -> None:
+    stage.chat_id = stage.chats.create(BEN)
+    add_searcher(stage.app)
+    stage.talk(
+        together(
+            source("a.example/blog", extent="area"),
+            source("a.example/blog", extent="topic", terms=["Optik", "Linsen"]),
+            source("a.example/blog", extent="topic"),
+        ),
+        say("Zwei Karten."),
+        text="Hol a.example/blog",
+    )
+    assert "a topic needs terms" in stage.results()[-1]
+    area, topic = (one.payload for one in stage.cards())
+    assert (area.extent, area.start_url, area.scope) == ("area", "https://a.example/blog/", "path")
+    assert (topic.extent, topic.kind, topic.start_url) == ("topic", "search", None)
+    assert topic.search == Search(terms=("Optik", "Linsen"), allowed=("a.example",))
+    assert not any(one.foreign_address for one in stage.messages())
 
 
 def test_arguments_that_do_not_fit(stage: Stage) -> None:
