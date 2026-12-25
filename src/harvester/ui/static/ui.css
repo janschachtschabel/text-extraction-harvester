@@ -1876,11 +1876,6 @@ summary h2 {
 }
 
 /* A source */
-.source-card {
-  margin-bottom: 16px;
-  padding: 16px 24px;
-}
-
 /* Its head is slim, so that what the page is about begins high: the name, the address and the
    buttons in one line, the way through its pages and the numbers in the next one. */
 .source-head,
@@ -4431,6 +4426,10 @@ button.remove-link {
 @container page (min-width: 1050px) {
   .filters {
     grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  }
+
+  .filters:has(> .more-filters) {
+    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); /* all of them in one line */
   }
 
   .more-filters:not([open]) {

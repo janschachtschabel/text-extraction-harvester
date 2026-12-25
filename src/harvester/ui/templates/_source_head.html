@@ -55,7 +55,7 @@
     {% if results_first %}<a class="button" id="source-results" href="{{ base }}/results">{{ t("source.to_results") }}</a>{% endif %}
 
     {% if was_read and not run and not searching %}
-    <form method="post" action="{{ base }}/update">{{ came_from() }}<button id="source-update"{% if results_first or can_read or tab == "results" %} class="secondary"{% endif %}>{{ t("update.begin") }}</button></form>
+    <form method="post" action="{{ base }}/update">{{ came_from() }}<button id="source-update"{% if results_first or can_read or tab in ("metadata", "results", "settings") %} class="secondary"{% endif %}>{{ t("update.begin") }}</button></form>
     {% elif not was_read and source.kind != "list" and not searching %}
     <form method="post" action="{{ base }}/discover"><button id="source-search"{% if card.found %} class="secondary"{% endif %}>{{ t("source.search_again") if search else t("source.search") }}</button></form>
     {% elif not was_read and source.kind == "list" and not run and may_change %}
