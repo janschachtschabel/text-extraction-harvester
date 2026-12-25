@@ -5,13 +5,14 @@
 #                               the same with a domain, behind a Traefik, and with the port closed
 #   clean_machine.sh commands   only print the commands
 #
-# For a machine that is thrown away: it needs the ports 443 and 8090, and removes what it installed.
+# For a machine that is thrown away: it needs the ports 8090 and 18443, and removes what it installed.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
 guide="$here/../../docs/user-guide/en/install.md"
 domain="harvester.test"
 proxy="clean-machine-traefik"
+proxy_port=18443  # on some machines of GitHub 443 is in use
 state="$(mktemp -d)"
 
 fail() {
@@ -54,6 +55,11 @@ trap finish EXIT
 # Any address of this machine but 127.0.0.1, for the way in from outside.
 outside="http://$(hostname -I | cut -d ' ' -f 1):8090"
 
+# A server that is busy for a moment is no fault of the guide.
+mkdir "$state/patient"
+echo "retry = 5" > "$state/patient/.curlrc"
+export CURL_HOME="$state/patient"
+
 # 1. Without a variable
 install_as_the_guide_says "$state/plain"
 curl --silent --show-error --fail --noproxy '*' --max-time 10 --output /dev/null "$outside/setup" \
@@ -75,14 +81,14 @@ tls:
         keyFile: /tls/key.pem
 END
 cat > "$state/tls/.curlrc" << END
-resolve = "$domain:443:127.0.0.1"
+connect-to = "$domain:443:127.0.0.1:$proxy_port"
 cacert = "$state/tls/cert.pem"
 END
 # As on a Hostinger VPS: in the network of the machine, and only for what asks for it.
 docker run --detach --name "$proxy" --network host \
   --volume /var/run/docker.sock:/var/run/docker.sock:ro --volume "$state/tls:/tls:ro" \
   traefik:v3.7 --providers.docker=true --providers.docker.exposedbydefault=false \
-  --providers.file.filename=/tls/tls.yml --entrypoints.websecure.address=:443 > /dev/null
+  --providers.file.filename=/tls/tls.yml --entrypoints.websecure.address=":$proxy_port" > /dev/null
 
 install_as_the_guide_says "$state/domain"
 sed -i -e "s/^DOMAIN=.*/DOMAIN=$domain/" -e "s/^HARVESTER_PORT=.*/HARVESTER_PORT=127.0.0.1:8090/" .env
