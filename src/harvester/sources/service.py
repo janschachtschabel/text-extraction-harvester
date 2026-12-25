@@ -656,13 +656,16 @@ class SourceService:
         *,
         queue: QueueStore | None = None,
         on_removed: Callable[[], None] = lambda: None,
+        on_agreement: Callable[[], None] = lambda: None,
     ) -> None:
         """``queue`` is the store that others use, too, so that both know which sources are being
         changed. ``on_removed`` is called after a source is gone, for what lies outside the
-        database."""
+        database, and ``on_agreement`` after contract mode was switched on or off, for whoever has
+        work with the source at a worker."""
         self._database = database
         self._now = now
         self._on_removed = on_removed
+        self._on_agreement = on_agreement
         self._queue = queue or QueueStore(database, now)
 
     # Sources
@@ -710,16 +713,20 @@ class SourceService:
     ) -> None:
         """Change everything but the kind. The pages and the rules stay. When contract mode is
         switched on, the stable links stop until an admin switches them on again: until then
-        anybody may have made them. `SourceBusyError` while
+        anybody may have made them. Runs that are not over follow contract mode at once
+        (`QueueStore.follow_agreement`), and so does a discovery. `SourceBusyError` while
         the source is being removed or gets a new list, which may be one that contract mode, set
         in between, reserves for admins. ``wish`` as in ``create``; None leaves it as it is."""
         with self._database.write() as session:
+            before = _source(session, source_id).contract
             stopped = self._update(session, source_id, draft, by)
             if wish is not None:
                 _change_wish(session, source_id, wish, self._now())
         _log.info(
             "source_changed", source_id=source_id, contract=draft.contract, links_stopped=stopped
         )
+        if draft.contract != before:
+            self._on_agreement()
 
     def change_settings(
         self,
@@ -756,6 +763,8 @@ class SourceService:
         stopped = 0
         if draft.contract and not source.contract:
             stopped = _stop_feeds(session, source_id, self._now())
+        if draft.contract != source.contract:
+            self._queue.follow_agreement(session, source_id, draft.contract)
         for name, value in values.items():
             setattr(source, name, value)
         _leave_domains(session, source_id, set(_blocked(source)) - set(before), self._now())

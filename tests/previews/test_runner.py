@@ -5,6 +5,7 @@ import contextlib
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from sqlalchemy import select
@@ -112,6 +113,35 @@ def test_a_contract_source_and_the_workers_that_can(previews: Previews) -> None:
             assert {(one["compliance"], one["unblock"]) for one in able.screenshots} == {
                 ("ignore", True)
             }
+
+    run(test)
+
+
+def test_an_agreement_that_ends_before_a_screenshot(
+    previews: Previews, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What waits has been read from the database a moment before."""
+    setting = previews.setting
+    source_id = setting.add(3, contract=True, contract_note="By mail")
+    begin = PreviewRunner._begin
+    switched: list[bool] = []
+
+    def beginning(self: PreviewRunner, *given: Any) -> None:
+        if not switched:
+            switched.append(True)
+            setting.change(source_id)
+        begin(self, *given)
+
+    monkeypatch.setattr(PreviewRunner, "_begin", beginning)
+
+    async def test() -> None:
+        with previews.fake() as fake:
+            previews.register(fake)
+            async with previews.running():
+                await previews.all_done()
+            assert switched
+            assert setting.states() == ["done"] * 3
+            assert {one["compliance"] for one in fake.screenshots} == {"enforce"}
 
     run(test)
 

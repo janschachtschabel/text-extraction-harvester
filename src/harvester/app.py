@@ -86,7 +86,13 @@ def create_public_app(
         feeds.wake()
         preview_runner.sweep_soon()
 
-    sources = app.state.sources = SourceService(database, now, queue=queue, on_removed=tidy_files)
+    def follow_agreement() -> None:
+        dispatcher.wake()
+        discoveries.wake()
+
+    sources = app.state.sources = SourceService(
+        *(database, now), queue=queue, on_removed=tidy_files, on_agreement=follow_agreement
+    )
     metadata = app.state.metadata = MetadataService(database, now)
     metadata.sync_builtin()
     profiles = app.state.llm_profiles = ProfileService(database, secrets, now)

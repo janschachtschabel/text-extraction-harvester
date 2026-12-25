@@ -273,6 +273,7 @@ class PreviewRunner:
                 shoot,
                 worker_id=view.id,
                 site=SiteVisit(shot.host, shot.limit),
+                agreement=shot.source_id if shot.contract else None,
             )
         except SiteBusyError as busy:
             self._sites[shot.host, view.id] = busy.until

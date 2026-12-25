@@ -262,6 +262,8 @@ Worker dafür braucht, steht in [Vereinbarungen mit einer Website](workers.md#ve
 Danach können nur noch Admins diese Quelle ändern oder löschen und eine neue Liste hochladen. Alle
 anderen können weiter suchen, Seiten auswählen und das Lesen starten.
 
+Schaltet ein Admin sie wieder aus, hält sich alles, was noch offen ist, sofort an die Regeln der Website.
+
 ## Eine Quelle löschen
 
 Öffne die Quelle, dann „Einstellungen“, und drücke „Quelle löschen“. Alle Seiten, Ergebnisse und

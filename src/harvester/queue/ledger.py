@@ -160,6 +160,11 @@ class Ledger:
             row.closed_at = self._now()
             return False
 
+    def is_wanted(self, row_id: int) -> bool:
+        """Whether a batch that has not been sent yet still has pages in work."""
+        with self._database.read() as session:
+            return bool(_sent(session, [row_id]))
+
     def give_back(self, row_ids: Collection[int], error: PageError | None = None) -> int:
         """Close jobs and queue their pages again; return the number of pages. ``error``: the
         attempt counts and has ended so. Without it the worker is to blame and not the page."""

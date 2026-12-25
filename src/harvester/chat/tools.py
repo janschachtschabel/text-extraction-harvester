@@ -593,7 +593,12 @@ class Toolbox:
                 def read(client: WorkerClient, features: WorkerFeatures = view.features) -> Any:
                     return client.extract(url, options, enforce=features.compliance_choice)
 
-                result = await self._dispatcher.call(read, worker_id=view.id, site=site)
+                result = await self._dispatcher.call(
+                    read,
+                    worker_id=view.id,
+                    site=site,
+                    agreement=source.id if source.contract else None,
+                )
                 break
             except (SiteBusyError, WorkerBusyError) as busy:
                 if busy.until > until:

@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import replace
 from itertools import pairwise
 from typing import Any
 
@@ -52,7 +53,9 @@ class Tools(Harness):
     def __init__(self, database: Database, secrets: SecretBox) -> None:
         super().__init__(database, secrets, simulated=True)
         add_users(database)
-        self.sources = SourceService(database, self.time)
+        self.sources = SourceService(
+            database, self.time, on_agreement=lambda: self.discoveries.wake()
+        )
         self.discoveries = self._discoveries()
 
     def _discoveries(self) -> DiscoveryService:
@@ -844,5 +847,40 @@ def test_a_blocked_link_that_the_sitemap_names(tools: Tools) -> None:
                 view = await tools.discover(source_id)
             assert secret in tools.pages(source_id)
             assert view.blocked == 1
+
+    run(test)
+
+
+@pytest.mark.parametrize("is_off", [False, True])
+def test_an_agreement_that_ends_during_the_search(tools: Tools, is_off: bool) -> None:
+    """``is_off``: the harvester does not run when it is switched off."""
+    draft = SourceDraft("website", start_url=HOME, overview_urls=[f"{HOME}list"])
+    agreed = replace(draft, contract=True, contract_note="Mail")
+
+    async def test() -> None:
+        with one_site(tools) as fake:
+            tools.register(fake)
+            fake.hold()
+            source_id = tools.sources.create(agreed, 1)
+            async with tools.running():
+                tools.discoveries.begin(source_id, 1)
+                await tools.until(tools.jobs_left)
+                (old,) = fake.job_ids
+                if not is_off:
+                    await asyncio.to_thread(tools.sources.update, source_id, draft, 1)
+                    await tools.until(lambda: len(fake.structures) == 2)
+                    fake.release()
+                    await tools.until(lambda: tools.over(source_id))
+            if is_off:
+                tools.sources.update(source_id, draft, 1)
+                fake.release()
+                async with tools.running():
+                    await tools.until(lambda: tools.over(source_id))
+            view = tools.latest(source_id)
+            assert view.state == "finished"
+            assert old not in fake.job_ids
+            assert [body["compliance"] for body in fake.structures] == ["ignore", "enforce"]
+            assert {body["compliance"] for body in fake.extracts} == {"enforce"}
+            assert set(tools.pages(source_id)) >= FOUND
 
     run(test)

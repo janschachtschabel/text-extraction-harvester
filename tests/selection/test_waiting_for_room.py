@@ -10,7 +10,12 @@ import pytest
 
 from conftest import Clock
 from harvester.db import Database
-from harvester.queue.dispatcher import Dispatcher, NoWorkerError, SiteBusyError
+from harvester.queue.dispatcher import (
+    AgreementOverError,
+    Dispatcher,
+    NoWorkerError,
+    SiteBusyError,
+)
 from harvester.queue.scheduler import BEHIND_PAGES
 from harvester.selection.reading import CannotReadError, PageReader, Patience
 from harvester.selection.service import LONGEST_WAIT, VISIT_TIME
@@ -95,3 +100,40 @@ def test_a_page_is_read_when_there_is_room_again(database: Database, clock: Cloc
     read = asyncio.run(reader.read(page.url, sources.get(source_id), patience))
     assert read is not None
     assert (dispatcher.looks, dispatcher.read) == (0, [page.url])
+
+
+class LateDispatcher(CaseDispatcher):
+    """The agreement with the website ends while the first call waits."""
+
+    is_over = False
+
+    async def call(self, *given: Any, **more: Any) -> Any:
+        self.is_over = True
+        if more["agreement"] is not None:
+            raise AgreementOverError
+        return await super().call(*given, **more)
+
+    async def extract(self, url: str, options: Any, *, enforce: bool = False) -> Any:
+        assert not options.contract
+        return await super().extract(url, options, enforce=enforce)
+
+
+def test_an_agreement_that_ends_meanwhile(database: Database, clock: Clock) -> None:
+    case = CASES["school"]
+    add_users(database)
+    sources = SourceService(database, clock)
+    draft = SourceDraft("website", start_url=case.start_url, contract=True, contract_note="Mail")
+    source = sources.get(sources.create(draft, 1))
+    dispatcher = LateDispatcher(case)
+
+    async def in_thread(function: Any, *given: Any) -> Any:
+        return function(*given)
+
+    async def sleep(seconds: float) -> None:
+        clock.advance(seconds=seconds)
+
+    reader = PageReader(database, cast(Dispatcher, dispatcher), cast(Any, in_thread), clock, sleep)
+    url = case.pages[0].url
+    patience = Patience(clock() + timedelta(minutes=2), timedelta(0))
+    assert asyncio.run(reader.read(url, source, patience)) is not None
+    assert (dispatcher.is_over, dispatcher.read) == (True, [url])

@@ -1000,7 +1000,7 @@
   "reading.preview_public": "Bildschirmfotos sind ohne Anmeldung zu sehen",
   "reading.preview_public_hint": "Damit andere Programme die Bilder aus deinen Dateien zeigen können. Die Adressen kann niemand erraten, und Suchmaschinen sollen sie nicht aufnehmen.",
   "reading.contract": "Volle Erschließung",
-  "reading.contract_hint": "Nur mit einer Vereinbarung mit den Betreibern: Regeln für Programme (robots.txt) und Sperren der Website gelten dann nicht.",
+  "reading.contract_hint": "Nur mit einer Vereinbarung mit den Betreibern: Regeln für Programme (robots.txt) und Sperren der Website gelten dann nicht. Schaltest du sie aus, hält sich alles, was noch nicht fertig ist, sofort wieder an diese Regeln.",
   "reading.contract_links.one": "{count} fester Link dieser Quelle geht dann nicht mehr, bis ein Admin ihn unter „Feste Links“ wieder einschaltet.",
   "reading.contract_links.other": "{count} feste Links dieser Quelle gehen dann nicht mehr, bis ein Admin sie unter „Feste Links“ wieder einschaltet.",
   "reading.contract_note": "Vereinbarung",

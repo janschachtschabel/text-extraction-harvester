@@ -228,7 +228,8 @@ class Scheduler:
         assignments = plan(given) if given is not None else []
         if not assignments or given is None:
             return Round([], next_at)
-        batches = self._send(assignments, now)
+        contracts = {run.id: run.contract for run in given.runs}
+        batches = self._send(assignments, contracts, now)
         groups = {one.id: one.group for one in workers}
         hosts = {page.id: page.host for run in given.runs for page in run.candidates}
         for one in assignments:  # also for the few that were cancelled meanwhile
@@ -460,15 +461,21 @@ class Scheduler:
 
     # Writing
 
-    def _send(self, assignments: Sequence[Assignment], now: datetime) -> list[Batch]:
+    def _send(
+        self, assignments: Sequence[Assignment], contracts: Mapping[int, bool], now: datetime
+    ) -> list[Batch]:
         """Write down that the pages are sent, before they are: after a crash nobody has to guess
-        which pages may be at a worker. Pages of a run that a user has just stopped stay."""
+        which pages may be at a worker. Pages of a run that a user has just stopped stay, and those
+        of one whose contract mode is not that of the plan any more, by ``contracts``: another
+        worker may have to read them."""
         batches: list[Batch] = []
         with self._database.write() as session:
             runs = _options(session, {one.run_id for one in assignments})
             known = _known_workers(session, {one.worker_id for one in assignments})
             for one in assignments:
                 if one.run_id not in runs or one.worker_id not in known:
+                    continue
+                if runs[one.run_id].contract != contracts[one.run_id]:
                     continue
                 # The state is no condition of the query: SQLite would go through all queued ones.
                 found = session.execute(

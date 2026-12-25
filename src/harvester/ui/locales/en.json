@@ -1000,7 +1000,7 @@
   "reading.preview_public": "Screenshots can be seen without logging in",
   "reading.preview_public_hint": "So that other programs can show the images in your files. Nobody can guess the addresses, and search engines are told not to list them.",
   "reading.contract": "Full extraction",
-  "reading.contract_hint": "Only with an agreement with the owners: the website's rules for programs (robots.txt) and its barriers do not count then.",
+  "reading.contract_hint": "Only with an agreement with the owners: the website's rules for programs (robots.txt) and its barriers do not count then. If you switch it off, everything that is not finished follows these rules again at once.",
   "reading.contract_links.one": "{count} stable link of this source stops then, until an admin switches it on again under \"Stable links\".",
   "reading.contract_links.other": "{count} stable links of this source stop then, until an admin switches them on again under \"Stable links\".",
   "reading.contract_note": "Agreement",

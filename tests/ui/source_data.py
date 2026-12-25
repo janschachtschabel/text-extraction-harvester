@@ -167,7 +167,13 @@ class StubDispatcher:
             raise self.error
         return SimpleNamespace(id=1, features=SimpleNamespace(compliance_choice=True))
 
-    async def call(self, function: Callable[[Any], Awaitable[Any]], *, worker_id: int) -> Any:
+    async def call(
+        self,
+        function: Callable[[Any], Awaitable[Any]],
+        *,
+        worker_id: int,
+        agreement: int | None,
+    ) -> Any:
         return await function(self)
 
     async def extract(self, url: str, options: ExtractOptions, *, enforce: bool) -> PageResult:

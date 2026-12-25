@@ -584,7 +584,9 @@ def _test(
             return client.extract(page, options, enforce=chosen.features.compliance_choice)
 
         async with asyncio.timeout(seconds):
-            return await dispatcher.call(call, worker_id=chosen.id)
+            return await dispatcher.call(
+                call, worker_id=chosen.id, agreement=source.id if source.contract else None
+            )
 
     try:
         result = from_thread.run(read)

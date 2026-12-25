@@ -296,6 +296,8 @@ class QueueStore:
         with self._database.write() as session:
             if source_id is not None:
                 self.refuse_second_run(session, source_id)
+                # The caller has read the source before; the agreement may have ended since.
+                contract = contract and _has_agreement(session, source_id)
             run = Run(
                 title=title,
                 kind=kind,
@@ -399,8 +401,32 @@ class QueueStore:
             )
             if count and run.state == "finished":
                 run.state, run.finished_at = "active", None
+                # Without its source nobody can say any more that there is an agreement.
+                source_id = run.source_id
+                _set_contract(run, source_id is not None and _has_agreement(session, source_id))
         _log.info("run_retried", run_id=run_id, pages=count)
         return count
+
+    def follow_agreement(self, session: Session, source_id: int, contract: bool) -> None:
+        """Contract mode of the source has just been switched on or off: its runs that are not over
+        go on like that. When it is off, the pages that a worker has with it are asked for again;
+        the dispatcher deletes the jobs there, as after ``cancel``, and ignores their results."""
+        open_runs = Run.source_id == source_id, Run.state.in_(("active", "paused"))
+        for run in session.scalars(select(Run).where(*open_runs, Run.contract != contract)):
+            _set_contract(run, contract)
+            if not contract:
+                session.execute(
+                    update(Task)
+                    .where(Task.run_id == run.id, Task.state == "sent")
+                    .values(state="queued", worker_id=None, job_row_id=None, item_index=None),
+                    execution_options={"synchronize_session": False},
+                )
+            _log.info("run_contract_changed", run_id=run.id, contract=contract)
+
+    def has_agreement(self, source_id: int) -> bool:
+        """Whether contract mode of the source is on at this moment."""
+        with self._database.read() as session:
+            return _has_agreement(session, source_id)
 
     def drop_tasks(self, before: datetime) -> bool:
         """Remove some of the tasks of a run that ended ``before``; its figures stay. False: there
@@ -643,6 +669,15 @@ def _run(session: Session, run_id: int) -> Run:
     if run is None:
         raise RunNotFoundError
     return run
+
+
+def _has_agreement(session: Session, source_id: int) -> bool:
+    return bool(session.scalar(select(Source.contract).where(Source.id == source_id)))
+
+
+def _set_contract(run: Run, contract: bool) -> None:
+    run.contract = contract
+    run.options = run.options | {"contract": contract}  # what the worker is told
 
 
 def _figures(

@@ -253,6 +253,8 @@ settings". The admin also writes down who has agreed and when. What the worker n
 From then on only admins can change or delete this source and upload a new list. Everybody else can
 still search, choose pages and start reading.
 
+If an admin switches it off again, everything that is still open keeps to the rules of the website at once.
+
 ## Delete a source
 
 Open the source, then "Settings", and press "Delete the source". All pages, results and files of this
