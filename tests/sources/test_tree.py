@@ -370,3 +370,51 @@ def test_a_further_file_follows_the_others_of_its_kind(
     assert late("portal-sitemap4") == "rejected"  # as the host
     sources.decide_node(source_id, HOST, "sitemap:post-sitemap.xml", True)
     assert late("post-sitemap2") == "rejected"
+
+
+def test_a_new_kind_of_list_follows_the_others(
+    sources: SourceService, database: Database, source_id: int
+) -> None:
+    """The tree has one row for all pages that only list others."""
+    add_flat(sources, database, source_id)
+    sources.decide_node(source_id, HOST, "", True)
+    sources.decide_node(source_id, HOST, "~/lists", False)
+
+    def late(name: str) -> str:
+        add(sources, database, source_id, [f"/late-{name}"], f"sitemap:{name}.xml")
+        (page,) = sources.pages(source_id, PageFilter(text=f"late-{name}")).items
+        return page.decision
+
+    assert late("author-sitemap") == "rejected"
+    assert late("video-sitemap") == "selected"
+    # Where they differ nobody knows, so what is said above counts.
+    sources.decide_node(source_id, HOST, "sitemap:category-sitemap.xml", True)
+    assert late("post_format-sitemap") == "selected"
+
+
+def test_all_leaves_the_blocked_domains_out(sources: SourceService, database: Database) -> None:
+    add_users(database)
+    order = SearchOrder(("x",))
+    source_id = sources.create(SourceDraft("search", search=order), 1)
+    pages = [FoundPage(f"https://{one}.example/1", "search") for one in ("good", "spam")]
+    with database.write() as session:
+        sources.add_hits(session, source_id, pages, 100)
+    sources.block_domain(source_id, "spam.example")
+
+    def decided() -> dict[str, str]:
+        found = sources.pages(source_id, PageFilter()).items
+        return {one.url.split("/")[2].partition(".")[0]: one.decision for one in found}
+
+    sources.decide_all(source_id, True)
+    assert decided() == {"good": "selected", "spam": "rejected"}
+    sources.decide_all(source_id, False)
+    found = [("good.example/", ""), ("spam.example/", "")]
+    sources.decide_nodes(source_id, found, True, spares_blocked=True)
+    assert decided() == {"good": "selected", "spam": "rejected"}
+    # A press on the domain itself still counts.
+    sources.decide_node(source_id, "spam.example/", "", True)
+    assert decided()["spam"] == "selected"
+    sources.decide_only(source_id, "spam.example/", "")
+    assert decided() == {"good": "rejected", "spam": "selected"}
+    sources.decide_all(source_id, True)
+    assert decided() == {"good": "selected", "spam": "selected"}

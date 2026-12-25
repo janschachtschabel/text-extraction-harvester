@@ -300,6 +300,19 @@ def _host(node: str) -> str:
     return node.partition("/")[0]
 
 
+def _topic_start(service: SourceService, source_id: int, order: SearchOrder | None) -> str:
+    """The address of the one website in which a search looks for its words, with the scheme and
+    the port that its pages have; empty: there are several."""
+    if order is None or len(order.allowed) != 1:
+        return ""
+    [domain] = order.allowed
+    for host in service.tree(source_id):
+        if host.key.rstrip("/").partition(":")[0] == domain:  # and none below it
+            some = PageFilter(node=host.key, gone=None)
+            return _start_of(host.key, service.pages(source_id, some, size=1).items)
+    return _start_of(f"{domain}/", ())
+
+
 def _start_of(node: str, pages: Sequence[PageView]) -> str:
     """The start page of a domain, written as in one of its pages: with or without ``www.``."""
     for page in pages:
@@ -329,6 +342,7 @@ def _values(request: Request, view: View, opened: Opened) -> dict[str, Any]:
     return values | {
         "host_of": lambda node: host_name(_host(node)),
         "topic_sites": _topic_sites(order),
+        "topic_start": _topic_start(service, view.source_id, order),
         "is_blocked": lambda node: order is not None and covers(order.blocked, _host(node)),
         "origin_of": lambda page: origin_text(language, page.origin),
         "start_of": lambda node: _start_of(node, pages.items),
@@ -492,4 +506,5 @@ def _decide_tree(service: SourceService, view: View, language: Language, take: b
         service.decide_all(view.source_id, take)
         return
     rows = _outermost(found_nodes(service, view, language))
-    service.decide_nodes(view.source_id, [(one.key, one.origin) for one in rows], take)
+    places = [(one.key, one.origin) for one in rows]
+    service.decide_nodes(view.source_id, places, take, spares_blocked=True)

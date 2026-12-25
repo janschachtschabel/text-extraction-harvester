@@ -136,10 +136,40 @@ def test_the_whole_website_after_all(app: FastAPI, ben: TestClient, database: Da
     go(ben, ben.post("/sources", data=sent))
     source = sources_of(app).get(source_id + 1)
     assert (source.kind, source.scope) == ("website", "host")
-    assert source.start_url == "https://a.example/"
+    assert source.start_url == "https://www.a.example/"  # as its first page has it
     # Not with several websites, nor for a search of the whole web.
     several = add_search(app, database, *HITS, allowed=("a.example", "b.example"))
     page = ben.get(f"/sources/{several}").text
     assert 'id="topic-terms"' in page
     assert 'id="topic-whole"' not in page
     assert 'id="topic-terms"' not in ben.get(f"/sources/{add_search(app, database)}").text
+
+
+def test_other_words_while_a_search_runs(
+    app: FastAPI, ben: TestClient, database: Database
+) -> None:
+    """It has read its words when it began, so new ones would never be searched for."""
+    source_id = add_search(app, database, *HITS[:2], allowed=("a.example",))
+    path = f"/sources/{source_id}/terms"
+    assert ben.post(path, data={"terms": "wind"}).status_code == 303
+    assert ben.post(path, data={"terms": "wind"}).status_code == 303  # two clicks
+    answer = ben.post(path, data={"terms": "rain"})
+    assert answer.status_code == 409
+    order = sources_of(app).get(source_id).search
+    assert order
+    assert order.terms == ("wind",)
+
+
+def test_the_whole_website_keeps_its_address(
+    app: FastAPI, ben: TestClient, database: Database
+) -> None:
+    hits = (
+        {"url": "https://blog.good.example/1"},
+        {"url": "http://www.good.example:8080/x/1"},
+    )
+    source_id = add_search(app, database, *hits, allowed=("good.example",))
+    page = ben.get(f"/sources/{source_id}").text
+    assert 'name="start_url" value="http://www.good.example:8080/"' in page
+    nothing = add_search(app, database, allowed=("good.example",))
+    page = ben.get(f"/sources/{nothing}").text
+    assert 'name="start_url" value="https://good.example/"' in page

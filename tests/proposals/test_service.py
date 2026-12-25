@@ -587,6 +587,17 @@ def test_how_much_of_a_website(
         proposals.set_extent(search, "whole", ANNA)
 
 
+def test_the_whole_website_twice(proposals: ProposalService, add: Add) -> None:
+    """The second press finds its button pressed already."""
+    area = NewSource.about("area", "https://a.example/blog/")
+    card = add("source", area.model_dump(exclude_defaults=True), None)
+    for _ in range(2):
+        proposals.set_extent(card, "whole", ANNA)
+        payload = proposals.get(card, ANNA).payload
+        assert isinstance(payload, NewSource)
+        assert (payload.scope, payload.start_url) == ("host", "https://a.example/")
+
+
 def test_a_set(app: FastAPI, proposals: ProposalService, add: Add) -> None:
     metadata = sets_of(app)
     payload = {"name": "Mine", "description": "For us", "definition": SetDefinition()}

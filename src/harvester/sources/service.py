@@ -70,7 +70,7 @@ from harvester.sources.errors import (
     SourceNotFoundError,
 )
 from harvester.sources.models import Discovery, Page, SelectionRule, Source
-from harvester.sources.origins import kind_of
+from harvester.sources.origins import LISTS, is_listing, kind_of
 from harvester.sources.search import SearchOrder, checked, covers, domain_of
 from harvester.sources.tree import (
     MAX_ROWS,
@@ -548,10 +548,13 @@ def is_running(source_id: ColumnExpressionArgument[int] | int) -> ColumnElement[
     """Whether a run or a discovery of the source is not over."""
     return or_(
         exists().where(Run.source_id == source_id, Run.state.in_(("active", "paused"))),
-        exists().where(
-            Discovery.source_id == source_id, Discovery.state.in_(("waiting", "running"))
-        ),
+        _is_searching(source_id),
     )
+
+
+def _is_searching(source_id: ColumnExpressionArgument[int] | int) -> ColumnElement[bool]:
+    is_open = Discovery.state.in_(("waiting", "running"))
+    return exists().where(Discovery.source_id == source_id, is_open)
 
 
 # Found pages
@@ -801,7 +804,8 @@ class SourceService:
 
     def search_for(self, source_id: int, terms: Sequence[str]) -> None:
         """Other words for a search order; what it has found stays. A name that was made from the
-        old ones changes with them. Refuses as ``block_domain`` does."""
+        old ones changes with them. Refuses as ``block_domain`` does, and with `SourceBusyError`
+        while a search is open: it goes on with the words that it has read when it began."""
         with self._database.write() as session:
             self.refuse_changing(session, source_id)
             source = _source(session, source_id)
@@ -809,6 +813,10 @@ class SourceService:
                 raise ValueError("only a search order has words")
             before = SearchOrder.of(source.search)
             order = checked(replace(before, terms=terms))
+            if session.scalar(select(_is_searching(source_id))):
+                if order == before:
+                    return  # the second one of two clicks
+                raise SourceBusyError
             if source.name == _search_name(before):
                 source.name = _free_name(session, _search_name(order))
             source.search, source.updated_at = order.stored(), self._now()
@@ -1303,11 +1311,21 @@ class SourceService:
         every decision below it."""
         self.decide_nodes(source_id, [(node, origin)], take)
 
-    def decide_nodes(self, source_id: int, rows: Collection[tuple[str, str]], take: bool) -> None:
+    def decide_nodes(
+        self,
+        source_id: int,
+        rows: Collection[tuple[str, str]],
+        take: bool,
+        *,
+        spares_blocked: bool = False,
+    ) -> None:
         """The same for several rows at once, by their nodes and origins. `NodeNotFoundError` if
-        there is none of them."""
+        there is none of them. ``spares_blocked``: domains that are blocked are not taken, since
+        nobody has named them."""
         with self._database.write() as session:
-            _source(session, source_id)
+            blocked = _blocked(_source(session, source_id))
+            if take and spares_blocked and blocked:
+                rows = [one for one in rows if not covers(blocked, _host(one[0]))]
             for node, origin in _places(session, source_id, rows):
                 rule = SelectionRule
                 place = (
@@ -1331,7 +1349,7 @@ class SourceService:
 
     def decide_all(self, source_id: int, take: bool) -> None:
         """Take or leave all pages, now and later. For a search order only now: what it finds
-        later was never seen by anybody."""
+        later was never seen by anybody. Pages of the domains that it blocks are not taken."""
         with self._database.write() as session:
             _decide_everything(session, _source(session, source_id), take, (), self._now())
         _log.info("source_all_decided", source_id=source_id, take=take)
@@ -1630,14 +1648,21 @@ def _rules_of_new_files(
     session: Session, source_id: int, rows: Iterable[Mapping[str, Any]], rules: Rules
 ) -> dict[tuple[str, str], bool | None]:
     """A website that grows begins another file for the same kind of page, and the tree has one row
-    for all of them. So the new file gets the rule of the others, if it is the same for each."""
+    for all of them. So the new file gets the rule of the others, if it is the same for each. The
+    first one of another kind that only lists pages gets that of the other lists, whose row it has.
+    """
     said: dict[tuple[str, str], dict[str, bool | None]] = defaultdict(dict)
     for (node, origin), take in rules.items():
         if (kind := kind_of(origin)) != origin:
             said[node, kind][origin] = take
+            if is_listing(kind):
+                said[node, LISTS][origin] = take
     wanted: dict[tuple[str, str], set[str]] = defaultdict(set)
     for row in rows if said else ():
-        place, origin = (row["node"], kind_of(row["origin"])), row["origin"]
+        origin, kind = row["origin"], kind_of(row["origin"])
+        if (row["node"], kind) not in said and is_listing(kind):
+            kind = LISTS
+        place = row["node"], kind
         if place in said and origin not in said[place]:
             wanted[place].add(origin)
     new: dict[tuple[str, str], bool | None] = {}
@@ -1667,6 +1692,12 @@ def _stop_feeds(session: Session, source_id: int, now: datetime) -> int:
     return len(session.scalars(stopped.returning(Feed.id)).all())
 
 
+def _nodes_of(session: Session, source_id: int, domains: Collection[str]) -> list[str]:
+    """The folders with pages of these domains."""
+    nodes = session.scalars(select(Page.node).where(Page.source_id == source_id).distinct())
+    return [node for node in nodes if covers(domains, _host(node))]
+
+
 def _leave_domains(
     session: Session, source_id: int, domains: Collection[str], now: datetime
 ) -> None:
@@ -1674,9 +1705,10 @@ def _leave_domains(
     allowed again, nothing of it holds back new ones."""
     if not domains:
         return
-    nodes = session.scalars(select(Page.node).where(Page.source_id == source_id).distinct())
-    left = [node for node in nodes if covers(domains, _host(node))]
-    pages = [Page.source_id == source_id, _is_one_of(Page.node, left)]
+    pages = [
+        Page.source_id == source_id,
+        _is_one_of(Page.node, _nodes_of(session, source_id, domains)),
+    ]
     _set_decision(session, pages, False, "user", now)
 
 
@@ -1817,6 +1849,9 @@ def _decide_everything(
     changes = or_(
         Page.decision != decision, Page.decided_by.is_distinct_from(by), Page.doubt.is_not(None)
     )
+    if take and (blocked := _blocked(source)):
+        spared = _nodes_of(session, source.id, blocked)
+        changes = and_(changes, or_(is_taken, ~_is_one_of(Page.node, spared)))
     moves = is_given_out() != (decision == "selected")
     session.execute(
         update(Page)

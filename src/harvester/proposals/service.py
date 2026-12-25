@@ -471,6 +471,8 @@ class ProposalService:
                 raise ProposalNotFoundError
             if state != "open":
                 raise ProposalOverError(state, problem)
+            if extent == payload.extent and not (words.strip() or address.strip()):
+                return  # the second one of two clicks
             website = payload.website
             if address.strip():
                 other = clean_url(address)
