@@ -467,8 +467,24 @@ document.addEventListener("keydown", (event) => {
   }
 });
 
+// The field grows with its text. Where the browser does not do that by itself, this does. (The CSP
+// allows a script to set a style, but no style attribute in what is loaded: see "pagehide".)
+const growsAlone = CSS.supports("field-sizing", "content");
+function fitField() {
+  const field = chatField();
+  if (growsAlone || !field) {
+    return;
+  }
+  field.style.height = "auto";
+  if (field.scrollHeight) { // else it is out of sight
+    field.style.height = `${field.scrollHeight + field.offsetHeight - field.clientHeight}px`;
+  }
+}
+addEventListener("resize", fitField);
+
 function write(field, text) {
   field.value = text;
+  fitField();
   field.focus();
   field.setSelectionRange(text.length, text.length);
 }
@@ -505,6 +521,7 @@ const chatKey = () => chatColumn()?.dataset.key ?? "new";
 const draftName = () => `chat-draft-${chatKey()}`;
 
 function keepDraft() {
+  fitField();
   const text = chatField().value;
   if (text) {
     kept.set(draftName(), text);
@@ -641,6 +658,7 @@ function chatIsThere() {
     write(field, field.value);
   } else if (field) {
     field.value = kept.get(draftName()) ?? "";
+    fitField();
   }
   chatSource = sourceOfChat();
   if (!box) {
@@ -668,6 +686,7 @@ function showKeptColumn() {
   place.replaceChildren(old);
   if (chatField()) {
     chatField().value = kept.get(draftName()) ?? "";
+    fitField();
   }
   if (chatBox()) {
     chatBox().scrollTop = look.scrolled;
@@ -679,9 +698,11 @@ addEventListener("pagehide", () => {
   if (!body || body.querySelector("#chat-load") || !BESIDE.matches) {
     return; // nothing of it was there
   }
+  chatField()?.removeAttribute("style");
   const box = chatBox();
   const look = { key: chatKey(), html: body.innerHTML, scrolled: box?.scrollTop ?? 0 };
   kept.set("chat-look", JSON.stringify(look));
+  fitField(); // the browser may show this page again
   const place = box && chatPlace();
   if (place) {
     kept.set("chat-place", JSON.stringify(place));

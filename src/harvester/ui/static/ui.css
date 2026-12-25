@@ -2304,9 +2304,10 @@ details.suggestion:not([open]) {
   flex: 1;
   min-width: 0;
   max-width: none;
-  max-height: 40vh;
+  min-height: calc(3em + 18px); /* two lines of 1.5em, with the padding and the border */
+  max-height: calc(9em + 18px); /* six, then it scrolls */
   resize: none;
-  field-sizing: content; /* it grows with its text, where the browser knows how */
+  field-sizing: content; /* it grows with its text; for a browser that does not know this: ui.js */
 }
 
 #chat-problem:empty {

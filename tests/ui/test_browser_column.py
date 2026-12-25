@@ -286,6 +286,84 @@ def test_the_place_and_the_draft_stay(
         assert page.evaluate("sessionStorage.length") == 0
 
 
+# As in a browser that does not let a field grow by itself.
+_OLD_BROWSER: Final = """() => {
+  const real = CSS.supports.bind(CSS);
+  CSS.supports = (...asked) => asked[0] !== "field-sizing" && real(...asked);
+  addEventListener("DOMContentLoaded", () => {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync("#chat-text { field-sizing: fixed !important }");
+    document.adoptedStyleSheets = [sheet];
+  });
+}"""
+
+
+@pytest.mark.parametrize("is_old", [False, True])
+@pytest.mark.parametrize(("width", "path"), [(1440, "/"), (1440, "/chats"), (390, "/chats")])
+def test_the_field_grows_with_its_text(
+    chromium: Browser, app: FastAPI, llm: FakeLlm, origin: str, width: int, path: str, is_old: bool
+) -> None:
+    """On the start page and in a new chat, too. Enter sends, Shift+Enter begins a new line."""
+    held = Held(llm, say("Gern."), say("Auch gern."))
+    held.free.set()
+    with chatting(app), browsing(chromium, "de", width) as page:
+        if is_old:
+            page.add_init_script(f"({_OLD_BROWSER})()")
+        enter(page, app, origin)
+        field = page.locator("#chat-text")
+
+        def height() -> float:
+            expect(field).to_be_visible()
+            box = field.bounding_box()
+            assert box
+            return box["height"]
+
+        page.goto(origin + path)
+        two = height()
+        assert 60 <= two <= 72  # two lines
+        field.press_sequentially("Eins")
+        for line in ("zwei", "drei", "vier"):
+            field.press("Shift+Enter")
+            field.press_sequentially(line)
+        expect(field).to_have_value("Eins\nzwei\ndrei\nvier")
+        four = height()
+        assert four == pytest.approx(two + 48, abs=3)
+        look(page, f"field-{'start' if path == '/' else 'chat'}")
+        page.reload()  # with the draft
+        expect(field).to_have_value("Eins\nzwei\ndrei\nvier")
+        assert height() == four
+        field.fill("\n".join("viele Zeilen" for _ in range(30)))
+        assert height() == pytest.approx(two + 96, abs=3)  # six lines, then it scrolls
+        field.fill("Eins\nzwei")
+        assert height() == two
+        field.press("Enter")
+        expect(page.locator(".message-user > p")).to_have_text("Eins\nzwei")
+        expect(page.locator(".message").last).to_contain_text("Gern.")
+        field.fill("a\nb\nc\nd")
+        assert height() == four
+        if width == 1440:  # the column is kept over a change of page, without a style attribute
+            page.goto(f"{origin}/jobs")
+            expect(page.locator(THERE)).to_be_visible()
+            expect(field).to_have_value("a\nb\nc\nd")
+            assert height() == four
+        field.press("Enter")
+        expect(field).to_have_value("")
+        assert height() == two
+
+
+def test_a_new_chat_begins_at_the_top(chromium: Browser, app: FastAPI, origin: str) -> None:
+    with browsing(chromium, "de", 1920) as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/chats")
+        title, field = page.locator("#chat-title").bounding_box(), page.locator("#chat-text")
+        column, box = page.locator(COLUMN).bounding_box(), field.bounding_box()
+        assert title
+        assert column
+        assert box
+        assert box["y"] - title["y"] < 200
+        assert column["height"] < 350
+
+
 def test_open_and_close_keep_what_is_typed(
     chromium: Browser, app: FastAPI, school: tuple[str, int]
 ) -> None:
