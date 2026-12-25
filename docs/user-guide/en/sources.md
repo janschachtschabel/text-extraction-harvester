@@ -4,13 +4,14 @@ Deutsch: [Websites erschließen](../de/sources.md)
 
 This guide takes you from the address of a website to the finished file on your computer. If all you
 have is a list of addresses, you get there just as well. If an AI is connected, you can also
-[say in the chat](chat.md) what you want.
+[say in the chat](chat.md) what you want. If this is your very first website, take
+[The first hour](first-hour.md) instead.
 
 ## Before you begin
 
 - The Harvester is [installed](install.md), and you are logged in.
 - At least one worker is connected. That is the service that opens and reads the pages. Only an
-  admin can connect it, under "Workers".
+  admin can connect it, under "Workers". How that works is in [Workers](workers.md).
 
 ## Find a source again
 
@@ -100,7 +101,8 @@ While metadata are still being computed the file waits for them, at most 10 minu
 longer, the file is made all the same, and beside it you see how many pages were not finished.
 
 A table for Excel is safe to open only with the separator that you have chosen under "More settings".
-Only then is it certain that Excel runs nothing from foreign pages as a formula.
+Only then is it certain that Excel runs nothing from foreign pages as a formula. An English Excel needs the
+comma. If everything is in one column, or umlauts look strange, see [Help](help.md#results-and-files).
 
 Will the website change later? Then press "Update", or let the Harvester do it by itself:
 [Keep sources up to date](updates.md).
@@ -202,7 +204,8 @@ file, too. When you have a new version later, press "Upload a new list" at the s
 ## Search the whole web
 
 To collect pages on a topic from many websites, make a search. At least one worker needs a search
-engine for it. If none has one, it says so where you would make the search.
+engine for it. If none has one, it says so where you would make the search. An admin then finds help in
+[Search the web](workers.md#search-the-web).
 
 1. Open "Sources", "New source" and then "A search of the web".
 2. Write what you are looking for, one search per line, and press "Search".
@@ -231,13 +234,14 @@ Many hits have no date. So when you choose a period, older pages may be among th
 | Pages are missing | Enter overview pages in the settings, that is, pages with many links, and search again |
 | Pages were not read | On the right choose "Reading failed" under "Show": every page says why. The button at the top tries them again |
 | Not up to date | The last reading of this page did not work. The earlier text is still there |
-| Everything is waiting | No worker is ready. Tell an admin |
+| Everything is waiting | No worker is ready. Tell an admin: [What the card says](workers.md#what-the-card-says) |
 
 ## When a website wants no programs
 
 Many websites say what programs may read. The Harvester keeps to that. If you have an agreement with
 the owners, an admin can switch on "Full extraction" in the settings of the source under "More
-settings". The admin also writes down who has agreed and when.
+settings". The admin also writes down who has agreed and when. What the worker needs for it is in
+[Agreements with a website](workers.md#agreements-with-a-website).
 
 From then on only admins can change or delete this source and upload a new list. Everybody else can
 still search, choose pages and start reading.

@@ -14,6 +14,9 @@ PAIRS: Final = [
 ]
 _FENCED: Final = re.compile(r"^```.*?^```$", re.MULTILINE | re.DOTALL)
 _LINK: Final = re.compile(r"\]\(([^)#\s]+)[^)]*\)")
+_PLACE: Final = re.compile(r"\]\(([^)#\s]*)#([^)\s]+)\)")
+_PICTURE: Final = re.compile(r"!\[([^\]]*)\]\(\.\./images/(en|de)/([^)\s]+)\)")
+_MOST_BYTES: Final = 80 * 1024  # of a picture
 
 
 def _prose(path: Path) -> str:
@@ -43,6 +46,62 @@ def test_both_languages_have_the_same_structure(english: Path, german: Path) -> 
 def test_both_languages_have_the_same_pages() -> None:
     names = [{page.name for page in (GUIDE / one).iterdir()} for one in ("en", "de")]
     assert names[0] == names[1] != set()
+
+
+@pytest.mark.parametrize("language", ["en", "de"])
+def test_the_overview_links_to_every_guide(language: str) -> None:
+    folder = GUIDE / language
+    linked = set(_LINK.findall(_prose(folder / "index.md")))
+    assert linked >= {page.name for page in folder.glob("*.md")} - {"index.md"}
+    readme = ROOT / ("README.md" if language == "en" else "README.de.md")
+    assert f"docs/user-guide/{language}/index.md" in _LINK.findall(_prose(readme))
+
+
+def _pictures(language: str) -> list[tuple[str, str, str]]:
+    """The guide, the file and the text of every picture."""
+    found = []
+    for page in sorted((GUIDE / language).glob("*.md")):
+        for text, folder, name in _PICTURE.findall(_prose(page)):
+            assert folder == language, page
+            found.append((page.name, name, text))
+    return found
+
+
+def test_both_languages_have_the_same_pictures() -> None:
+    english, german = _pictures("en"), _pictures("de")
+    assert [one[:2] for one in english] == [one[:2] for one in german]
+    assert len(english) == 6
+    for ours, theirs in zip(english, german, strict=True):
+        assert min(len(ours[2]), len(theirs[2])) > 40, "a picture needs a text that says it all"
+        assert ours[2] != theirs[2]
+
+
+@pytest.mark.parametrize("language", ["en", "de"])
+def test_every_picture_is_small_and_used(language: str) -> None:
+    """They are made by ``tests/ui/guide_pictures.py``."""
+    files = {path.name: path.read_bytes() for path in (GUIDE / "images" / language).iterdir()}
+    assert files.keys() == {name for _, name, _ in _pictures(language)}
+    for name, data in files.items():
+        assert len(data) <= _MOST_BYTES, name
+        # A WebP file is lossy when its picture is in a chunk "VP8 ": the frame tag, then the start
+        # code, then the width. Chromium may put a header "VP8X" before it.
+        assert (data[:4], data[8:12]) == (b"RIFF", b"WEBP"), name
+        frame = data.index(b"VP8 ")
+        assert data[frame + 11 : frame + 14] == b"\x9d\x01\x2a", name
+        assert int.from_bytes(data[frame + 14 : frame + 16], "little") & 0x3FFF == 1200, name
+
+
+def _places(path: Path) -> set[str]:
+    """What GitHub makes of the headings, for links to them."""
+    titles = re.findall(r"^#+ (.+)$", _prose(path), re.MULTILINE)
+    return {re.sub(r"[^\w\- ]", "", one.strip().lower()).replace(" ", "-") for one in titles}
+
+
+@pytest.mark.parametrize("path", [path for pair in PAIRS for path in pair], ids=str)
+def test_links_to_headings_lead_somewhere(path: Path) -> None:
+    for target, place in _PLACE.findall(_prose(path)):
+        if "://" not in target:
+            assert place in _places(path.parent / target if target else path), f"{target}#{place}"
 
 
 @pytest.mark.parametrize("path", [path for pair in PAIRS for path in pair], ids=str)

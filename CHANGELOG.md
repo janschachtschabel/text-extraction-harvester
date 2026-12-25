@@ -10,6 +10,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- Guides for the start: "The first hour" leads from the empty server to a table in Excel, "Workers" shows how
+  to install and connect one, and "Help" says what to do about what you see. The installation guide shows
+  how to go back to the version from before and how much storage 1,000 pages take.
 - Chat: say in one sentence what you want, such as "Get all articles of www.example.org". An AI looks at
   the website and suggests the next step on a card; nothing changes before you press its button. It works
   on the start page, under "Chat", and beside the pages of a source. With this, all that v0.3 is to

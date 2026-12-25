@@ -49,6 +49,10 @@ Das Zertifikat für HTTPS kommt von selbst. Das kann eine Minute dauern.
    ihn bei „Einrichtungscode“ ein.
 3. Drücke „Konto anlegen“. Du bist angemeldet.
 
+![Die erste Seite: unter Willkommen! stehen Felder für den Namen und zweimal das Passwort und der Knopf Konto anlegen](../images/de/first-account.webp)
+
+Jetzt solltest du „Hallo“ und deinen Namen sehen.
+
 Diese Seite ist nach jedem Start 60 Minuten lang offen. Ist die Zeit abgelaufen, starte das Projekt
 im Docker Manager neu.
 
@@ -70,10 +74,11 @@ mit, und Quellen, Zeitpläne und Ergebnisse bleiben.
 ### 5. Wie es weitergeht
 
 Damit der Harvester Seiten lesen kann, braucht er mindestens einen Worker. Das ist der Dienst
-[text-extraction](https://github.com/janschachtschabel/text-extraction), der die Seiten öffnet.
-Verbinde ihn unter „Worker“. Wie du dann von einer Website zur fertigen Datei kommst, steht in
-[Websites erschließen](sources.md). Willst du Metadaten mit KI füllen, verbinde sie unter „KI“, siehe
-[Leere Felder mit KI füllen](llm.md).
+[text-extraction](https://github.com/janschachtschabel/text-extraction), der die Seiten öffnet. Wie du ihn
+installierst und verbindest, steht in [Worker](workers.md).
+
+Am besten machst du mit [Die erste Stunde](first-hour.md) weiter. Sie bringt dich Schritt für Schritt bis zu
+einer Tabelle in Excel, mitsamt dem Worker. Alle anderen Anleitungen stehen in der [Übersicht](index.md).
 
 ### 6. Den Port schließen
 
@@ -110,7 +115,7 @@ Du kannst alles lassen, wie es ist. Um eine Einstellung zu ändern, trage sie al
 |---|---|---|
 | `DOMAIN` | leer | Deine Domain für HTTPS, nur der Name, ohne `https://`, Schrägstrich und Port. Mit etwas anderem startet der Harvester nicht |
 | `HARVESTER_PORT` | `8090` | Der Port auf dem Server; `127.0.0.1:8090` schließt ihn nach außen |
-| `HARVESTER_VERSION` | `latest` | `latest` für die neueste Version. Oder die Nummer eines [Release](https://github.com/janschachtschabel/text-extraction-harvester/releases), ohne das „v“; solange dort keines steht, gibt es nur `latest` |
+| `HARVESTER_VERSION` | `latest` | `latest` für die neueste Version. Oder die Nummer eines [Release](https://github.com/janschachtschabel/text-extraction-harvester/releases), ohne das „v“; solange dort keines steht, siehe [Zurück zur Version von vorher](#zurück-zur-version-von-vorher) |
 | `SETUP_CODE` | leer | Geheim. Der Code, nach dem die erste Seite fragt |
 | `SETUP_WINDOW_MINUTES` | `60` | Wie viele Minuten nach einem Start sich der Hauptadmin anlegen lässt (1 bis 1440) |
 | `SESSION_DAYS` | `14` | Wie viele Tage eine Anmeldung gilt (1 bis 90) |
@@ -149,6 +154,8 @@ selbst eine Sicherung namens `before-update-DATE.tar.gz` und behält die letzten
 sie trotzdem auf deinen eigenen Computer](#sicherung), denn der Server könnte ausfallen. Fehlt der
 Platz dafür, wird nichts aktualisiert, und im Log steht, wie viel fehlt.
 
+Melde dich nach einer Aktualisierung an und sieh dir die Startseite an. Ganz unten steht die Version.
+
 Auf der Befehlszeile:
 
 ```bash
@@ -159,11 +166,44 @@ Hostinger behält die `docker-compose.yml` deiner ersten Installation. Wenn in d
 [Liste der Änderungen](../../../CHANGELOG.md) (Englisch) steht, dass sich diese Datei geändert hat,
 ersetze ihren Text im Docker Manager durch den [aktuellen](../../../docker-compose.yml).
 
-Um zur Version von vorher zurückzukehren, trage ihre Nummer bei `HARVESTER_VERSION` ein, halte den
-Harvester an, [spiele die Datei](#eine-sicherung-zurückspielen) `before-update-DATE.tar.gz` zurück
-und starte ihn erst dann wieder. Eine ältere Version kann die Daten einer neueren nicht benutzen.
+### Zurück zur Version von vorher
+
+Geht seit einer Aktualisierung etwas nicht mehr? Dann kannst du zurück. Was seit der Aktualisierung
+dazugekommen ist, geht dabei verloren. Eine ältere Version kann die Daten einer neueren nicht benutzen, deshalb
+gehört die Sicherung von vor der Aktualisierung dazu.
+
+1. Such die Nummer der alten Version auf der Seite der
+   [Releases](https://github.com/janschachtschabel/text-extraction-harvester/releases). Solange dort keines
+   steht, nimm einen Namen, der mit `sha-` beginnt, aus der
+   [Liste der Images](https://github.com/janschachtschabel/text-extraction-harvester/pkgs/container/text-extraction-harvester).
+2. Trage sie in der `.env` bei `HARVESTER_VERSION` ein und stelle noch einmal bereit. Vielleicht startet der
+   Harvester jetzt nicht, und im Log steht `database_start_failed`. Das ist in Ordnung.
+3. Öffne die Webkonsole und lass dir die Sicherungen zeigen:
+
+```bash
+cd /docker/text-extraction-harvester
+docker compose stop
+docker compose run --rm harvester ls -lh /data/backups
+```
+
+Steht dort eine Datei `before-update-DATE.tar.gz` mit dem Tag der Aktualisierung? Dann setze ihren Namen in
+den zweiten Befehl ein. Gibt es keine, hat die Aktualisierung die Datenbank nicht geändert, und du lässt
+diesen Befehl weg:
+
+```bash
+cd /docker/text-extraction-harvester
+docker compose run --rm harvester harvester-admin restore /data/backups/before-update-DATE.tar.gz
+docker compose up -d --wait
+```
+
+Jetzt solltest du dich wieder anmelden können und alles so finden, wie es vor der Aktualisierung war. Die
+alte Version bleibt, bis du wieder `latest` einträgst.
 
 ## Sicherung
+
+Die Sicherung vor einer Aktualisierung kommt von selbst. Sie liegt aber auf demselben Server, und sie ist nur
+so neu wie die letzte Aktualisierung. Schreib deshalb einmal in der Woche eine eigene und
+[lade sie herunter](#eine-sicherung-herunterladen). Ein Eintrag im Kalender hilft.
 
 Alle Daten liegen in einem Docker-Volume. Jeder feste Link einer Quelle hat dort eine eigene Datei, so
 groß wie ein Download aller ihrer Seiten, und nach jeder Erneuerung eine Minute lang eine zweite. Eine
@@ -211,7 +251,12 @@ docker compose up -d --wait
 ```
 
 Der Harvester muss dafür angehalten sein, sonst weigert sich der Befehl. Er bewahrt die ersetzten
-Dateien auf und zeigt ihre Namen.
+Dateien auf und zeigt ihre Namen. Ist alles in Ordnung, lösche sie, um Platz zu sparen. Nimm dafür die Namen,
+die du gesehen hast:
+
+```bash
+docker compose run --rm harvester rm /data/harvester.db.before-restore-DATE /data/secret.key.before-restore-DATE
+```
 
 Fehlen danach Vorschaubilder, öffne bei der Quelle „Ergebnisse“ und drücke „Vorschaubilder neu
 erstellen“. Das gilt auch auf einem neuen Server.
@@ -267,6 +312,18 @@ docker compose up -d --wait
 
 Alles andere bleibt. Gib danach den Schlüssel jedes Workers und jedes Sprachmodells neu ein.
 
+## Wie viel Speicher er braucht
+
+| Was | Für 1.000 Seiten, grob |
+|---|---|
+| Texte und Angaben von Seiten mit je etwa 900 Wörtern | 10 MB |
+| Bildschirmfotos einfacher Seiten | 40 MB |
+| Eine fertige Datei mit den Texten | 6 MB |
+
+Das haben wir mit etwa 170 Seiten und 30 Bildschirmfotos von uns gemessen. Seiten mit langen Texten oder vielen Bildern brauchen mehr. Jeder
+[feste Link](sources.md#feste-links-für-andere-programme) und jede Sicherung kommt dazu. Der Worker braucht viel
+mehr als der Harvester: Allein seine Modelle haben etwa 3 GB.
+
 ## Platz schaffen
 
 Wenn der Speicher knapp wird, sehen Admins auf der Startseite, was ihn belegt. Unter 100 MB wird
@@ -287,7 +344,6 @@ Alte Images von Docker können viel mehr belegen: `docker image prune` löscht d
 | Was du siehst | Was hilft |
 |---|---|
 | Hostinger meldet nur „Bereitstellung fehlgeschlagen“ | Der wahre Grund steht in der Webkonsole: `cat /docker/text-extraction-harvester/.build.log` |
-| In dieser Datei steht `denied` oder `unauthorized` | Das Image ist nicht öffentlich, siehe [unten](#das-image-muss-öffentlich-sein) |
 | `404 page not found` unter deiner Domain | Steht bei `DOMAIN` genau dieser Name? Stelle nach einer Änderung noch einmal bereit |
 | Der Harvester startet immer wieder neu, und im Log steht `DOMAIN` | `DOMAIN` muss der reine Name sein, zum Beispiel `srv123456.hstgr.cloud`, ohne `https://`, Schrägstrich, Port und Leerzeichen |
 | Der Harvester startet immer wieder neu, und im Log steht `secret.key` | Diese Datei fehlt oder ist beschädigt, und ohne sie sind die gespeicherten Schlüssel nicht lesbar. [Spiele eine Sicherung zurück](#eine-sicherung-zurückspielen) oder [gib die gespeicherten Schlüssel auf](#geheimer-schlüssel-verloren) |
@@ -298,12 +354,6 @@ Alte Images von Docker können viel mehr belegen: `docker image prune` löscht d
 | Der Harvester startet ab und zu mitten in der Arbeit neu | Vielleicht braucht er mehr Arbeitsspeicher, als er darf: Trage bei `HARVESTER_MEMORY` den Wert `2g` ein, wenn der Server so viel hat |
 | Eine Warnung zum Zertifikat | Warte eine Minute. Zeigt der A-Eintrag deiner Domain auf den VPS? |
 | Unter `http://<deine Domain>:8090` kommt nach dem Anmelden wieder die Anmeldeseite | Du warst dort schon einmal über HTTPS angemeldet, und der Browser behält das sichere Cookie. Nimm `https://<deine Domain>` |
+| Der Harvester startet immer wieder neu, und im Log steht `database_start_failed` | Meist ist das eine ältere Version mit den Daten einer neueren: [Zurück zur Version von vorher](#zurück-zur-version-von-vorher) |
 | „Die Zeit zum Einrichten ist abgelaufen“ | Starte das Projekt neu und lege das Konto innerhalb von 60 Minuten an |
 | Die Seite öffnet sich gar nicht | Die Webkonsole zeigt die Meldungen: `cd /docker/text-extraction-harvester && docker compose logs --tail 50` |
-
-## Das Image muss öffentlich sein
-
-Dieser Teil ist nur für die Person, die den Harvester veröffentlicht. Die Compose-Datei holt das
-fertige Image `ghcr.io/janschachtschabel/text-extraction-harvester` ohne Anmeldung, deshalb muss es
-auf GitHub öffentlich sein. Ein neues Paket ist dort zuerst privat. Einmal, nach dem ersten Bau auf
-`main`: das Paket auf GitHub öffnen, „Package settings“, „Change visibility“, „Public“.

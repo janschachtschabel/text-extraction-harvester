@@ -4,13 +4,14 @@ English: [Harvest websites](../en/sources.md)
 
 Diese Anleitung bringt dich von der Adresse einer Website bis zur fertigen Datei auf deinem
 Computer. Wer nur seine Adressen in einer Liste hat, kommt genauso ans Ziel. Ist eine KI verbunden, kannst
-du auch [im Chat sagen](chat.md), was du willst.
+du auch [im Chat sagen](chat.md), was du willst. Ist das deine allererste Website, nimm lieber
+[Die erste Stunde](first-hour.md).
 
 ## Bevor du anfängst
 
 - Der Harvester ist [installiert](install.md), und du bist angemeldet.
 - Mindestens ein Worker ist verbunden. Das ist der Dienst, der die Seiten öffnet und liest.
-  Verbinden kann ihn nur ein Admin, unter „Worker“.
+  Verbinden kann ihn nur ein Admin, unter „Worker“. Wie das geht, steht in [Worker](workers.md).
 
 ## Eine Quelle wiederfinden
 
@@ -102,7 +103,9 @@ Werden gerade noch Metadaten berechnet, wartet die Datei darauf, höchstens 10 M
 länger, entsteht sie trotzdem, und daneben steht, wie viele Seiten noch nicht fertig waren.
 
 Öffne eine Tabelle für Excel nur mit dem Trennzeichen, das du unter „Weitere Einstellungen“ gewählt
-hast. Nur damit ist sicher, dass Excel nichts aus fremden Seiten als Formel ausführt.
+hast. Nur damit ist sicher, dass Excel nichts aus fremden Seiten als Formel ausführt. Ein englisches Excel
+braucht das Komma. Steht alles in einer Spalte oder sehen Umlaute seltsam aus, hilft
+[Hilfe](help.md#ergebnisse-und-dateien).
 
 Die Website ändert sich später? Dann drücke „Aktualisieren“, oder lass das den Harvester von selbst
 machen: [Quellen aktuell halten](updates.md).
@@ -208,7 +211,8 @@ hochladen“.
 ## Im ganzen Netz suchen
 
 Willst du zu einem Thema Seiten von vielen Websites sammeln, leg eine Suche an. Dafür braucht
-mindestens ein Worker eine Suchmaschine. Fehlt sie, steht das da, wo du die Suche anlegen würdest.
+mindestens ein Worker eine Suchmaschine. Fehlt sie, steht das da, wo du die Suche anlegen würdest. Ein Admin findet
+dann Hilfe unter [Im Netz suchen](workers.md#im-netz-suchen).
 
 1. Öffne „Quellen“, „Neue Quelle“ und dann „Eine Suche im Netz“.
 2. Schreibe, wonach du suchst, eine Suche pro Zeile, und drücke „Suchen“.
@@ -239,13 +243,14 @@ Viele Treffer haben kein Datum. Wählst du einen Zeitraum, können darum auch ä
 | Es fehlen Seiten | Trage in den Einstellungen Übersichtsseiten ein, also Seiten mit vielen Links, und suche noch einmal |
 | Seiten wurden nicht gelesen | Wähle rechts unter „Zeigen“ „Lesen nicht geklappt“: Bei jeder Seite steht der Grund. Der Knopf oben versucht sie noch einmal |
 | Nicht aktuell | Das letzte Lesen dieser Seite hat nicht geklappt. Der frühere Text ist noch da |
-| Alles wartet | Kein Worker ist bereit. Sag einem Admin Bescheid |
+| Alles wartet | Kein Worker ist bereit. Sag einem Admin Bescheid: [Was auf der Karte steht](workers.md#was-auf-der-karte-steht) |
 
 ## Wenn eine Website keine Programme will
 
 Viele Websites legen fest, was Programme lesen dürfen. Daran hält sich der Harvester. Hast du eine
 Vereinbarung mit den Betreibern, kann ein Admin in den Einstellungen der Quelle unter „Weitere
-Einstellungen“ die „Volle Erschließung“ einschalten. Dabei schreibt er auf, wer wann zugestimmt hat.
+Einstellungen“ die „Volle Erschließung“ einschalten. Dabei schreibt er auf, wer wann zugestimmt hat. Was der
+Worker dafür braucht, steht in [Vereinbarungen mit einer Website](workers.md#vereinbarungen-mit-einer-website).
 
 Danach können nur noch Admins diese Quelle ändern oder löschen und eine neue Liste hochladen. Alle
 anderen können weiter suchen, Seiten auswählen und das Lesen starten.

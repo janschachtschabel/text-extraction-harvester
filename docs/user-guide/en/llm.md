@@ -16,6 +16,8 @@ same interface. A server of your own works, too.
    address, the model and the prices, too. Press "Test the connection".
 3. If the test works, press "Save".
 
+![The card of an AI: its address, its model, what it is used for and what it has cost](../images/en/ai.webp)
+
 The prices of the model are under "Prices". Check them at the provider: only with the right prices are
 the estimate and the limit right.
 

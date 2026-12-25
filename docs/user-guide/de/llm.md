@@ -16,6 +16,8 @@ Anbieter mit der gleichen Schnittstelle. Auch ein eigener Server geht.
    oder Modell änderst du auch Adresse, Modell und Preise. Drücke „Verbindung testen“.
 3. Klappt der Test, drücke „Speichern“.
 
+![Die Karte einer KI: ihre Adresse, ihr Modell, wofür sie benutzt wird und was sie gekostet hat](../images/de/ai.webp)
+
 Die Preise des Modells stehen unter „Preise“. Prüfe sie beim Anbieter: Nur mit richtigen Preisen
 stimmen die Schätzung und die Grenze.
 

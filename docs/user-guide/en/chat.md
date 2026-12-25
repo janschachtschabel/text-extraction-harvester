@@ -9,6 +9,8 @@ the chat; it only saves you the way through the pages.
 For this the harvester needs an AI. An admin [connects one](llm.md#connect-an-ai), once for everybody.
 As long as there is none, you do not see the chat; admins see "Set up the chat" on the start page.
 
+Reading also takes a [worker](workers.md). If something does not go on, look into [Help](help.md).
+
 ## From a sentence to the texts
 
 1. Write on the start page what you want, for example "Get all articles of www.example.org".

@@ -9,6 +9,8 @@ geht auch ohne den Chat; er spart dir nur den Weg durch die Seiten.
 Dafür braucht der Harvester eine KI. Ein Admin [verbindet sie](llm.md#eine-ki-verbinden), einmal für alle.
 Solange es keine gibt, siehst du den Chat nicht; Admins sehen auf der Startseite „Chat einrichten“.
 
+Zum Lesen braucht er auch einen [Worker](workers.md). Geht etwas nicht weiter, sieh in die [Hilfe](help.md).
+
 ## Vom Satz zu den Texten
 
 1. Schreib auf der Startseite, was du willst, zum Beispiel „Erschließe alle Artikel von www.example.org“.
