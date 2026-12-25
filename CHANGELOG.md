@@ -143,6 +143,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   reading is stored. Pages that have stayed the same cost no AI.
 - The column with the titles of an uploaded list is now kept as a column, too, so that it can go into
   a field.
+- The results show the pages first and the files below them; "Download" at the top leads there. A very long
+  title takes three lines at most.
+- The page of a result shows a long text in a box of its own, so that the rest stays in reach.
+- The start page marks what has gone wrong with "Problem", and the workers with a problem come first.
+- The lists of values can be searched by name and come in pages. In a set, a group whose fields are all off
+  is folded.
+- The head of a source says how many pages are gone, and why "Start reading" cannot be pressed yet. Names with
+  numbers are sorted as people count: "Source 2" before "Source 10".
+- Addresses are shown with their real letters, such as "Übung" instead of "%C3%9Cbung", and can be searched
+  either way. Links and files keep the address as it is.
+- Some texts are shorter or clearer, such as "Create missing preview images" and "Check report".
 
 ### Fixed
 
@@ -162,6 +173,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The test of a CSS selector begins with a page that was read as a web page, and not with a PDF.
 - The installation guide says why the port has to be closed once a domain works.
 - A clock of the server that is set back no longer stops the reading.
+- "Back" in the browser returns to the list as it was before a filter or a change of page.
+- The page of a source shows by itself when the AI has finished or stopped.
 - The AI needs a quote from the page for a licence and an author in every set, also in one of your own. Such
   fields of your own sets are therefore asked again when the AI next fills the fields, which costs once more.
 - Large files and answers no longer fill the memory: an uploaded file, a worker or the endpoint of an AI

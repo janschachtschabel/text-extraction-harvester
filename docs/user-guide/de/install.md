@@ -299,8 +299,8 @@ docker compose exec harvester harvester-admin delete-replaced --yes
 Alle müssen sich neu anmelden. Nutzer, Rollen, Passwörter und feste Links sind die vom Tag der
 Sicherung: Prüfe „Nutzer“ und die festen Links, und schalte ab, was seitdem beendet wurde.
 
-Fehlen danach Vorschaubilder, öffne bei der Quelle „Ergebnisse“ und drücke „Vorschaubilder neu
-erstellen“. Das gilt auch auf einem neuen Server.
+Fehlen danach Vorschaubilder, öffne bei der Quelle „Ergebnisse“ und drücke „Fehlende
+Vorschaubilder erstellen“. Das gilt auch auf einem neuen Server.
 
 ### Auf einem neuen Server weitermachen
 

@@ -82,7 +82,7 @@ Die Vorgänge aller Quellen stehen im Menü unter „Warteschlange“.
 
 ### 5. Datei herunterladen
 
-1. Öffne „Ergebnisse“ und wähle ein Format.
+1. Öffne „Ergebnisse“. Wähle unter der Liste bei „Herunterladen“ ein Format.
 2. Drücke „Datei erstellen“. Bei vielen Seiten dauert das einen Moment.
 3. Drücke „Herunterladen“.
 
@@ -187,7 +187,7 @@ Einstellungen der Quelle unter „Weitere Einstellungen“:
 
 Unter „Ergebnisse“ stehen kleine Bilder in der Liste. Ein Bild der Seite liegt auf einer fremden
 Website, darum siehst du dort nur ein Zeichen, das zum Bild führt. Ganz unten steht, wie viel Platz die
-Bildschirmfotos brauchen und ob welche fehlen. „Vorschaubilder neu erstellen“ holt die fehlenden nach,
+Bildschirmfotos brauchen und ob welche fehlen. „Fehlende Vorschaubilder erstellen“ holt sie nach,
 zum Beispiel wenn du die Einstellung nach dem Lesen geändert hast.
 
 Willst du keine mehr, kannst du dort auch die alten löschen. Ihre Adressen in Dateien, die du

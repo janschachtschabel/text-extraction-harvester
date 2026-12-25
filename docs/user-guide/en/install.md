@@ -290,8 +290,8 @@ docker compose exec harvester harvester-admin delete-replaced --yes
 Everybody has to log in again. The users, roles, passwords and stable links are those of the day of the
 backup: check "Users" and the stable links, and switch off what has been ended since.
 
-If preview images are missing then, open "Results" at the source and press "Create preview images
-again". This is the same on a new server.
+If preview images are missing then, open "Results" at the source and press "Create missing
+preview images". This is the same on a new server.
 
 ### Move to a new server
 

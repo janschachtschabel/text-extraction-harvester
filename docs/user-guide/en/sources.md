@@ -80,7 +80,7 @@ the menu under "Queue".
 
 ### 5. Download the file
 
-1. Open "Results" and choose a format.
+1. Open "Results". Below the list, under "Download", choose a format.
 2. Press "Create the file". With many pages this takes a moment.
 3. Press "Download".
 
@@ -182,7 +182,7 @@ under "More settings":
 
 Under "Results" the list has small images. The image of a page is on somebody else's website, so there
 you only see a symbol that leads to it. At the very bottom you see how much space the screenshots take
-and whether any are missing. "Create preview images again" takes the missing ones, for example when you
+and whether any are missing. "Create missing preview images" takes those, for example when you
 have changed the setting after reading.
 
 If you do not want any more, you can also delete the old ones there. Their addresses in files that you
