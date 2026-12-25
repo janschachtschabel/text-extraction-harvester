@@ -3511,16 +3511,20 @@ form:has(#take-all:checked) .only-fitting {
   margin: 0;
 }
 
-@container page (max-width: 1199.98px) {
-  .new-field {
-    grid-template-columns: 1fr 1fr;
-  }
+.new-field-name {
+  flex: 3 1 10rem;
+}
 
-  .new-field > button {
-    grid-column: 1 / -1;
-    justify-self: start;
-    order: 2;
-  }
+.new-field-type {
+  flex: 2 1 17.5rem; /* the longest kind of value */
+}
+
+.new-field-type select {
+  padding-inline: 8px;
+}
+
+.new-field > button {
+  order: 2;
 }
 
 .new-field label {
@@ -3620,7 +3624,7 @@ button.remove-link {
       top: 16px;
       display: flex;
       flex-direction: column;
-      max-height: max(360px, 100vh - 330px);
+      max-height: max(540px, 100vh - 280px);
     }
 
     .set-rows {
