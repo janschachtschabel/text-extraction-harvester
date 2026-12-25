@@ -521,6 +521,47 @@ def test_every_page_beside_the_chat(
     assert wrong == []
 
 
+_LINES: Final = """() => [...document.querySelectorAll("#tree-rows summary")].map(one => {
+  const mid = box => box.top + box.height / 2;
+  const name = one.querySelector(".node-name").getClientRects()[0];
+  const node = one.closest(".node"), top = one.getBoundingClientRect().top;
+  const arrow = getComputedStyle(one, "::before"), style = getComputedStyle(one);
+  const middle = top + parseFloat(style.paddingTop) + parseFloat(arrow.marginTop) + 4.5;
+  const parts = [".tick", ".node-count"].map(which =>
+    mid(node.querySelector(`:scope > div ${which}`).getBoundingClientRect()) - mid(name));
+  return [style.alignItems, middle - mid(name), ...parts];
+})"""
+
+
+@pytest.mark.parametrize("width", [1200, 1440, 1920])
+def test_a_narrow_tree_and_a_narrow_set(
+    chromium: Browser, full: tuple[FastAPI, str, dict[str, str]], width: int
+) -> None:
+    app, origin, paths = full
+    with browsing(chromium, "de", width) as page:
+        enter(page, app, origin)
+        page.goto(origin + paths["chat"])
+        page.goto(origin + paths["source"])
+        expect(page.locator(THERE)).to_be_visible()
+        rows = page.evaluate(_LINES)
+        assert len(rows) > 5
+        for align, *away in rows:  # the arrow, the tick and the number are in line with the name
+            assert align != "center"
+            assert max(map(abs, away)) <= 4, away
+        page.goto(origin + paths["set"])
+        kinds = page.locator("#add---type")
+        # Room for the longest kind: as wide as it would be by itself.
+        there, wanted = kinds.evaluate("""one => {
+          const copy = one.cloneNode(true);
+          copy.style.cssText = "position: absolute; width: auto; max-width: none";
+          one.parentElement.append(copy);
+          const wanted = copy.offsetWidth;
+          copy.remove();
+          return [one.offsetWidth, wanted];
+        }""")
+        assert there >= wanted
+
+
 def test_a_new_record_page_is_opened_beside_the_chat(
     chromium: Browser, full: tuple[FastAPI, str, dict[str, str]], database: Database
 ) -> None:

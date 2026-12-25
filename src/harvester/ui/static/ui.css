@@ -2678,9 +2678,10 @@ form:has(#take-all:checked) .only-fitting {
   border-top: 1px solid var(--line);
 }
 
+/* The tick, the arrow, the button and the number are all in line with the name. */
 .node-tick {
   position: absolute;
-  top: 4px;
+  top: 0;
   left: 0;
 }
 
@@ -2722,13 +2723,17 @@ form:has(#take-all:checked) .only-fitting {
 .node summary,
 .leaf {
   display: flex;
-  min-height: 48px;
-  padding: 6px 15rem 6px 4px; /* the button and the number stand there */
+  align-items: flex-start;
+  min-height: 40px;
+  padding: 8px 15rem 6px 4px; /* the button and the number stand there */
   text-decoration: none;
 }
 
+.node summary::before {
+  margin-top: 8px;
+}
+
 .leaf {
-  align-items: center;
   padding-left: 24px;
 }
 
@@ -2764,14 +2769,14 @@ form:has(#take-all:checked) .only-fitting {
   align-items: center;
   justify-content: flex-end;
   min-width: 6.5rem;
-  min-height: 48px;
+  min-height: 40px;
   padding: 0 8px;
   font-size: 14px;
   text-align: right;
 }
 
 .node-only {
-  min-height: 36px;
+  min-height: 32px;
   padding: 0 10px;
   border-color: var(--line);
   font-size: 14px;
@@ -2801,24 +2806,59 @@ form:has(#take-all:checked) .only-fitting {
   padding: 12px 0;
 }
 
-/* In a narrow tree the button stands below the number, and longer texts go on below both. */
+/* In a narrow tree only the first line leaves room for the button and the number; what is below
+   the name has the whole width. */
 @container tree (max-width: 639.98px) {
   .tree-level .leaf,
   .tree-level summary {
-    min-height: 72px;
     padding-right: 0;
   }
 
   .leaf {
-    align-items: flex-start;
     padding-left: 4px;
   }
 
   .node-text::before {
     content: "";
     float: right;
-    width: 7rem;
-    height: 62px;
+    width: 13rem;
+    height: 27px;
+  }
+
+  .proposal-tree .node-text::before {
+    width: 17rem; /* "4.068 von 6.229 Seiten" */
+  }
+
+  .tree-level .samples {
+    clear: right;
+  }
+
+  .tree-level .node-count {
+    min-width: 6.25rem;
+    padding: 0;
+  }
+}
+
+/* In a very narrow one the button stands beside the samples. */
+@container tree (max-width: 459.98px) {
+  .node:has(> .node-side > .node-only) > .leaf,
+  .node:has(> .node-side > .node-only) > details > summary {
+    min-height: 62px;
+  }
+
+  .node-text::before,
+  .proposal-tree .node-text::before {
+    width: 6.75rem;
+    height: 48px;
+  }
+
+  /* The number may take two lines there. */
+  .proposal-tree .node:has(> .node-side > .node-only) > :is(.leaf, details) .node-text::before {
+    height: 58px;
+  }
+
+  .tree-level .samples {
+    clear: none;
   }
 
   .node-side {
@@ -2831,12 +2871,12 @@ form:has(#take-all:checked) .only-fitting {
   .tree-level .node-count {
     min-width: 0;
     min-height: 32px;
-    padding: 4px 0 0;
-    line-height: 1.3;
+    padding-top: 8px;
+    line-height: 18px;
   }
 
   .node-only {
-    min-height: 32px;
+    min-height: 28px;
     padding: 0 8px;
   }
 }
@@ -3494,8 +3534,8 @@ form:has(#take-all:checked) .only-fitting {
 
 /* A name, a kind of value, a button; with the choice of a list below them. */
 .new-field {
-  display: grid;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) auto;
+  display: flex;
+  flex-wrap: wrap;
   gap: 8px 12px;
   align-items: end;
   padding-top: 16px;
@@ -3503,11 +3543,12 @@ form:has(#take-all:checked) .only-fitting {
 }
 
 .new-field-title {
-  grid-column: 1 / -1;
+  flex: 1 0 100%;
   font-size: 15px;
 }
 
 .new-field .field {
+  min-width: 0;
   margin: 0;
 }
 
@@ -3534,7 +3575,7 @@ form:has(#take-all:checked) .only-fitting {
 }
 
 .new-field-list {
-  grid-column: 1 / -1;
+  flex: 1 0 100%;
   order: 1;
 }
 
