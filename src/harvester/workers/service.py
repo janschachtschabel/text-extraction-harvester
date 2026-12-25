@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 
 from harvester.db import Database
 from harvester.secrets import SecretBox
+from harvester.sources.models import Source
 from harvester.workers.client import WorkerClient, WorkerFeatures, WorkerInfo, WorkerLimits
 from harvester.workers.errors import (
     InputProblem,
@@ -326,8 +327,13 @@ class WorkerService:
         _log.info("worker_changed", worker_id=worker_id)
 
     def remove(self, worker_id: int) -> None:
+        """It leaves the choices of the sources, too. One that has chosen nobody else then has an
+        empty choice, and waits: that all may work for it is for a user to say."""
         with self._database.write() as session:
             session.delete(_worker(session, worker_id))
+            for source in session.scalars(select(Source).where(Source.worker_ids.is_not(None))):
+                if worker_id in (chosen := source.worker_ids or []):
+                    source.worker_ids = [one for one in chosen if one != worker_id]
         _log.info("worker_removed", worker_id=worker_id)
 
     def set_enabled(self, worker_id: int, enabled: bool) -> None:

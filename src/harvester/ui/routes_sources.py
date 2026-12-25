@@ -112,6 +112,7 @@ _FIELDS: Final[dict[InputProblem, str]] = {
     "allowed_invalid": "allowed",
     "blocked_invalid": "blocked",
     "most_new_range": "most_new",
+    "workers_missing": "workers",
 }
 _LIMITS: Final = {
     "most_pages": MAX_PAGES,

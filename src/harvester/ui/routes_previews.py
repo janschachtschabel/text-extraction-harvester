@@ -99,7 +99,9 @@ def preview_values(request: Request, source: SourceView) -> dict[str, Any]:
     counts, wanted = service.counts(source.id), source.preview in SCREENSHOTS
     obstacle: str | None = None
     if wanted and counts.waiting:
-        able, obstacle = able_workers(request, browser=True, contract=source.contract)
+        able, obstacle = able_workers(
+            request, browser=True, contract=source.contract, chosen=source.worker_ids
+        )
         if service.is_disk_full():
             obstacle = "disk_full"
         elif obstacle is None and preview_runner_of(request).in_trouble([one.id for one in able]):

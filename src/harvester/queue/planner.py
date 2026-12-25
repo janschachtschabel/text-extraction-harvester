@@ -50,12 +50,15 @@ class PlanRun:
     active: bool = True
     contract: bool = False
     browser: bool = False  # its pages are read in a browser
+    worker_ids: frozenset[int] | None = None  # the workers that its source has chosen; None: all
     more_at: datetime | None = None  # when other pages than the candidates may go out, if soon
 
     def fits(self, worker: PlanWorker) -> bool:
-        """Whether the worker is able to read its pages."""
-        return (worker.can_unblock or not self.contract) and (
-            worker.has_browser or not self.browser
+        """Whether the worker is able to read its pages, and may."""
+        return (
+            (self.worker_ids is None or worker.id in self.worker_ids)
+            and (worker.can_unblock or not self.contract)
+            and (worker.has_browser or not self.browser)
         )
 
 

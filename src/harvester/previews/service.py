@@ -71,6 +71,7 @@ class Shot:
     limit: SiteLimit
     content_hash: str
     attempts: int
+    workers: frozenset[int] | None = None  # that the source has chosen; None: all
 
 
 @dataclass(frozen=True)
@@ -193,6 +194,7 @@ class PreviewService:
             )
             for source in sources.all():
                 limit = SiteLimit(source.pages_per_minute, source.pages_at_once)
+                chosen = None if source.worker_ids is None else frozenset(source.worker_ids)
                 rows = session.execute(
                     select(
                         *(Preview.record_id, Page.url, Preview.content_hash, Preview.attempts),
@@ -210,7 +212,7 @@ class PreviewService:
                     [
                         Shot(
                             *(record_id, source.id, url, site_of(url) or "", source.contract),
-                            *(limit, content_hash, attempts),
+                            *(limit, content_hash, attempts, chosen),
                         )
                         for record_id, url, content_hash, attempts in rows
                     ]

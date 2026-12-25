@@ -582,7 +582,11 @@ class Toolbox:
             languages=tuple(source.languages),
             contract=source.contract,
         )
-        needs = Needs(contract=source.contract, browser=source.mode == "browser")
+        needs = Needs(
+            contract=source.contract,
+            browser=source.mode == "browser",
+            workers=source.workers,
+        )
         site = SiteVisit(host, SiteLimit(source.pages_per_minute, source.pages_at_once))
         until = self._now() + _PATIENCE
         while True:
@@ -1006,12 +1010,13 @@ def _usd(amount: float) -> Decimal:
 
 
 def _able(workers: Sequence[WorkerView], source: SourceView) -> list[WorkerView]:
-    """The workers that can read the pages of the source; what one can do is not known before its
-    first good check."""
+    """The workers that can read the pages of the source and may; what one can do is not known
+    before its first good check."""
     return [
         one
         for one in workers
         if one.enabled
+        and (source.worker_ids is None or one.id in source.worker_ids)
         and (
             one.version is None
             or (

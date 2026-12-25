@@ -1,6 +1,6 @@
 """What all pages of a source have in common: the head with its state, numbers and buttons."""
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Any, Final, Literal
 
@@ -194,9 +194,15 @@ def source_page(
 
 
 def able_workers(
-    request: Request, *, browser: bool = False, contract: bool = False, search: bool = False
+    request: Request,
+    *,
+    browser: bool = False,
+    contract: bool = False,
+    search: bool = False,
+    chosen: Collection[int] | None = None,
 ) -> tuple[list[WorkerView], WaitReason | None]:
-    """The workers that can read such pages or can search the web, or why there is none."""
+    """The workers that can read such pages or can search the web, or why there is none.
+    ``chosen``: the only ones that a source allows."""
     able = [one for one in workers_of(request).list_workers() if one.enabled]
     missing: WaitReason | None = None if able else "no_worker"
     if contract and able:
@@ -208,6 +214,9 @@ def able_workers(
     if search and able:
         able = [one for one in able if one.version is None or one.features.search]
         missing = None if able else "no_search_worker"
+    if chosen is not None and able:
+        able = [one for one in able if one.id in chosen]
+        missing = None if able else "no_chosen_worker"
     return able, missing
 
 
@@ -232,7 +241,9 @@ def estimate(
     contract: bool,
 ) -> Estimate:
     """The least time for ``pages`` of the selected ones, see `least_minutes`."""
-    able, missing = able_workers(request, browser=browser, contract=contract)
+    able, missing = able_workers(
+        request, browser=browser, contract=contract, chosen=card.source.worker_ids
+    )
     minutes = least_minutes(
         *(pages, card.selected, sources_of(request).tree(card.source.id), able),
         per_minute=per_minute,

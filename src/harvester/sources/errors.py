@@ -24,6 +24,7 @@ type InputProblem = Literal[
     "allowed_invalid",
     "blocked_invalid",
     "most_new_range",
+    "workers_missing",
 ]
 
 type FileProblem = Literal[

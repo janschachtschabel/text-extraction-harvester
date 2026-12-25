@@ -272,7 +272,12 @@ def _reading(
     if payload.file is not None:
         file = translate(language, f"file_format.{payload.file}")
         facts.append(Fact(translate(language, "change.file"), file))
-    missing = able_workers(request, browser=source.mode == "browser", contract=source.contract)[1]
+    missing = able_workers(
+        request,
+        browser=source.mode == "browser",
+        contract=source.contract,
+        chosen=source.worker_ids,
+    )[1]
     return _card(
         lead=translate(language, "change.at_most", what=pages) if is_all else pages,
         facts=facts,

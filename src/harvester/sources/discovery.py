@@ -449,10 +449,14 @@ class DiscoveryService:
         self, order: _Order, needs: Needs, *, alone: bool = False, avoid: int | None = None
     ) -> WorkerView:
         """A worker that is ready, once there is one; why the discovery waits until then is
-        stored. ``alone``: one without another discovery, which the order then has for itself,
-        and ``avoid`` only when there is no other."""
+        stored. Only the workers count that its source has chosen. ``alone``: one without another
+        discovery, which the order then has for itself, and ``avoid`` only when there is no
+        other."""
         told: DiscoveryWait | None = None
         while True:
+            # Each time, since a user may have chosen others while it waits.
+            chosen = await self._in_thread(self._sources.workers_of, order.source_id)
+            needs = replace(needs, workers=chosen)
             taken: set[int] = set()
             if alone:
                 taken = {worker for one, worker in self._workers.items() if one != order.id}

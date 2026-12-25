@@ -95,6 +95,7 @@ from harvester.workers.client import (
     Scope,
     Selector,
 )
+from harvester.workers.models import Worker
 
 type SourceKind = Literal["website", "list", "search"]
 type ReadState = Literal["success", "partial", "failed"]
@@ -183,6 +184,12 @@ class SourceView:
     # Whether the language model says of each page that is read if it fits; None: nobody has
     # chosen yet, so it does not.
     check_fit: bool | None
+    worker_ids: Sequence[int] | None  # that may work for it; None: all
+
+    @property
+    def workers(self) -> frozenset[int] | None:
+        """The same, as `Needs` wants it."""
+        return None if self.worker_ids is None else frozenset(self.worker_ids)
 
 
 @dataclass(frozen=True)
@@ -450,6 +457,13 @@ def _source(session: Session, source_id: int) -> Source:
     return source
 
 
+def workers_of(session: Session, source_id: int) -> frozenset[int] | None:
+    """The workers that may work for the source at this moment, as `Needs` wants them. None: all,
+    also when the source is gone."""
+    chosen = session.scalar(select(Source.worker_ids).where(Source.id == source_id))
+    return None if chosen is None else frozenset(chosen)
+
+
 def _metadata_of(source: Source) -> str:
     """The metadata settings as a text. The order of the columns counts."""
     settings = [
@@ -660,15 +674,17 @@ class SourceService:
         queue: QueueStore | None = None,
         on_removed: Callable[[], None] = lambda: None,
         on_agreement: Callable[[], None] = lambda: None,
+        on_workers: Callable[[], None] = lambda: None,
     ) -> None:
         """``queue`` is the store that others use, too, so that both know which sources are being
         changed. ``on_removed`` is called after a source is gone, for what lies outside the
         database, and ``on_agreement`` after contract mode was switched on or off, for whoever has
-        work with the source at a worker."""
+        work with the source at a worker; ``on_workers`` after other workers were chosen."""
         self._database = database
         self._now = now
         self._on_removed = on_removed
         self._on_agreement = on_agreement
+        self._on_workers = on_workers
         self._queue = queue or QueueStore(database, now)
 
     # Sources
@@ -798,6 +814,29 @@ class SourceService:
             self.refuse_changing(session, source_id)
             _source(session, source_id).check_fit = on
         _log.info("source_check_fit_changed", source_id=source_id, on=on)
+
+    def set_workers(self, source_id: int, ids: Collection[int] | None) -> None:
+        """Which workers may work for the source: find its pages, read them, and take pictures of
+        them; None: all. This counts from the next batch or call on: what a worker has already it
+        finishes. Ids of workers that are not there any more are left out; `SourceInputError` if
+        no other is left, `SourceBusyError` as in ``update``."""
+        with self._database.write() as session:
+            self.refuse_changing(session, source_id)
+            chosen: list[int] | None = None
+            if ids is not None:
+                known = select(Worker.id).where(Worker.id.in_(ids)).order_by(Worker.id)
+                chosen = list(session.scalars(known))
+                if not chosen:
+                    raise SourceInputError("workers_missing")
+            source = _source(session, source_id)
+            source.worker_ids, source.updated_at = chosen, self._now()
+        _log.info("source_workers_changed", source_id=source_id, worker_ids=chosen)
+        self._on_workers()
+
+    def workers_of(self, source_id: int) -> frozenset[int] | None:
+        """See `workers_of`."""
+        with self._database.read() as session:
+            return workers_of(session, source_id)
 
     def metadata_mark(self, source_id: int) -> str:
         """Another one whenever the metadata of the source or the version of its set are, for

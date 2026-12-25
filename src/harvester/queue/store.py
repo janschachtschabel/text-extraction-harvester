@@ -29,6 +29,9 @@ type TaskState = Literal["queued", "sent", "done", "partial", "failed", "cancell
 # Why an active run with waiting pages has none in work.
 type WaitReason = Literal[
     "no_worker",  # none is registered or switched on
+    # None of those that the source has chosen can do it now, but another one could, or they are
+    # all removed or switched off
+    "no_chosen_worker",
     "no_contract_worker",  # none that is on has an admin key and unblock mode
     "no_browser_worker",  # the pages need a browser, and none that could do the rest has one
     "no_search_worker",  # none that is on can search the web; only for single calls
@@ -562,6 +565,13 @@ class QueueStore:
         enabled = session.scalars(select(Worker).where(Worker.enabled)).all()
         if not enabled:
             return _Wait("no_worker")
+        chosen = session.scalar(select(Source.worker_ids).where(Source.id == run.source_id))
+
+        def none_is_chosen(workers: Sequence[Worker]) -> bool:
+            return chosen is not None and all(one.id not in chosen for one in workers)
+
+        if none_is_chosen(enabled):
+            return _Wait("no_chosen_worker")
         # What a worker can do is not known before its first good check.
         able = [
             one
@@ -572,12 +582,19 @@ class QueueStore:
         ]
         if not able:
             return _Wait("no_contract_worker")
+        if none_is_chosen(able):
+            return _Wait("no_chosen_worker")
         if run.options.get("mode") == "browser":
             able = [one for one in able if one.version is None or one.features.get("browser")]
             if not able:
                 return _Wait("no_browser_worker")
-        if all(one.state != "ready" for one in able):
+            if none_is_chosen(able):
+                return _Wait("no_chosen_worker")
+        ready = [one for one in able if one.state == "ready"]
+        if not ready:
             return _Wait("no_ready_worker")
+        if none_is_chosen(ready):
+            return _Wait("no_chosen_worker")
 
         queued = (Task.run_id == run.id, Task.state == "queued")
         in_pause = Task.host.in_(select(SitePause.host).where(SitePause.until > now))

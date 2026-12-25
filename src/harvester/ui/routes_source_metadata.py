@@ -573,7 +573,11 @@ def _test(
     except ValidationError:
         return failed("selector.too_long")
     dispatcher: Dispatcher = request.app.state.dispatcher
-    needs = Needs(contract=source.contract, browser=mode == "browser")
+    needs = Needs(
+        contract=source.contract,
+        browser=mode == "browser",
+        workers=source.workers,
+    )
 
     async def read() -> PageResult:
         chosen = dispatcher.pick(needs)

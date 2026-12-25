@@ -74,6 +74,9 @@ class Source(Base):
     wish: Mapped[str | None] = mapped_column(String)  # which pages a user wants, in own words
     # Whether the language model also says of each page that it reads if it fits the wish.
     check_fit: Mapped[bool | None]  # None: nobody has chosen yet
+    # The ids of the workers that may work for it, in their order. None: all. A removed worker
+    # leaves the list, and an empty one is none, not all.
+    worker_ids: Mapped[list[int] | None] = mapped_column(JSON(none_as_null=True))
 
 
 class Page(Base):

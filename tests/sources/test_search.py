@@ -493,6 +493,20 @@ def test_it_waits_for_a_worker_that_can_search(tools: Tools) -> None:
     run(test)
 
 
+def test_only_the_chosen_workers_search(tools: Tools) -> None:
+    async def test() -> None:
+        with tools.fake() as first, tools.fake() as second:
+            tools.register(first, "One")
+            chosen = tools.register(second, "Two")
+            source_id = order_for(tools, "one", "two")
+            tools.sources.set_workers(source_id, [chosen])
+            async with tools.running():
+                await tools.discover(source_id)
+            assert (len(first.searches), len(second.searches)) == (0, 2)
+
+    run(test)
+
+
 def test_a_search_is_cancelled(tools: Tools) -> None:
     async def test() -> None:
         with tools.fake() as fake:

@@ -18,6 +18,7 @@ from harvester.sources.service import FoundPage, SourceDraft, SourceMetadata
 from harvester.ui.i18n import CATALOGUES
 from harvester.workers.client import Selector
 from harvester.workers.errors import WorkerError
+from queue_tools import ready_worker
 from ui.conftest import browse, error_at, text_of
 from ui.source_data import HTMX, SITE, StubDispatcher, add_records, add_website, sources_of
 
@@ -305,6 +306,7 @@ def test_a_place_on_the_page(ben: TestClient, app: FastAPI, old: int, sets: dict
     assert "Found: Ada Emmy" in words
     ((url, options),) = stub.asked
     assert url == URLS[0]
+    assert stub.needs[-1].workers is None
     assert options.selectors == {
         "f1": Selector(css=".subject"),
         "f2": Selector(css=".by", all=True),
@@ -312,8 +314,11 @@ def test_a_place_on_the_page(ben: TestClient, app: FastAPI, old: int, sets: dict
     assert sources_of(app).get(old).selectors == {}
 
     stub.values = {}
+    chosen = ready_worker(app.state.workers).id
+    sources_of(app).set_workers(old, [chosen])
     test = form | {"action": "test", "test_url": URLS[0]}
     assert "Nothing was found here" in ben.post(path, data=test).text
+    assert stub.needs[-1].workers == frozenset({chosen})
     for error, text in (
         (NoWorkerError("no_worker"), CATALOGUES["en"]["wait.no_worker"]),
         (TimeoutError(), "took too long"),

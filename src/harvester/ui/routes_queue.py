@@ -38,7 +38,10 @@ _OPEN_SHOWN: Final = 5  # the others are folded away
 _ENDED_SHOWN: Final = 3  # none while there are more open ones than are shown
 # Why a run waits until somebody does something about it.
 _NEEDS_HELP: Final = frozenset(
-    {"no_worker", "no_contract_worker", "no_browser_worker", "no_ready_worker", "disk_full"}
+    {
+        *("no_worker", "no_chosen_worker", "no_contract_worker", "no_browser_worker"),
+        *("no_ready_worker", "disk_full"),
+    }
 )
 _MAX_TEXT: Final = 200
 _CODE: Final = re.compile(r"[a-z0-9_]{1,64}")

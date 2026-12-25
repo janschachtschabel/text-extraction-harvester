@@ -80,6 +80,7 @@ class Needs:
     contract: bool = False  # contract mode: an admin key and unblock mode
     browser: bool = False
     search: bool = False
+    workers: frozenset[int] | None = None  # those that the source has chosen; None: all
 
 
 class _ClockSetBackError(Exception):
@@ -257,13 +258,22 @@ class Dispatcher:
         return False
 
     def pick(self, needs: Needs = Needs(), *, avoid: Collection[int] = ()) -> WorkerView:
-        """The ready worker for a call that has the most free requests, or ``NoWorkerError``."""
+        """The ready worker for a call that has the most free requests, or ``NoWorkerError``. Its
+        reason is ``no_chosen_worker`` when only one that is not chosen could take the call."""
         if not self.healthy:  # what it knows of the workers is not complete
             raise NoWorkerError("no_ready_worker")
         if self._disk_full:
             raise NoWorkerError("disk_full")
         # What a worker can do is not known before its first good check.
         able = [loop for loop in self._loops.values() if loop.view.enabled]
+
+        def require_chosen(loops: list[WorkerLoop]) -> list[WorkerLoop]:
+            chosen = needs.workers
+            found = [loop for loop in loops if chosen is None or loop.view.id in chosen]
+            if not found:
+                raise NoWorkerError("no_chosen_worker")
+            return found
+
         steps: list[tuple[WaitReason, Callable[[WorkerView], bool]]] = [
             ("no_worker", lambda view: True),
             ("no_contract_worker", lambda view: view.can_unblock or not needs.contract),
@@ -274,11 +284,12 @@ class Dispatcher:
             able = [loop for loop in able if loop.view.version is None or fits(loop.view)]
             if not able:
                 raise NoWorkerError(reason)
+            require_chosen(able)
         now = self._now()
         ready = [loop for loop in able if loop.view.id not in avoid and loop.takes_calls(now)]
         if not ready:
             raise NoWorkerError("no_ready_worker")
-        return max(ready, key=lambda loop: loop.call_order(now)).view
+        return max(require_chosen(ready), key=lambda loop: loop.call_order(now)).view
 
     def poll_seconds(self, worker_id: int) -> float:
         """How often to ask this worker for something that one waits for."""

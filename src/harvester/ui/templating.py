@@ -310,9 +310,10 @@ def about_text(language: Language, amount: Decimal) -> str:
 
 
 def wait_text(language: Language, is_admin: bool, reason: str) -> str:
-    """Why something waits, and for whoever is no admin, whom to tell."""
+    """Why something waits, and for whoever is no admin, whom to tell. The workers of a source
+    everybody can choose."""
     text = translate(language, f"wait.{reason}")
-    if is_admin or not reason.startswith("no_"):
+    if is_admin or not reason.startswith("no_") or reason == "no_chosen_worker":
         return text
     return f"{text} {translate(language, 'queue.tell_admin')}"
 

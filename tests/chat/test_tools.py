@@ -263,6 +263,21 @@ def test_read_page(live: LiveStage) -> None:
     assert live.worker.extracts[0]["mode"] == "auto"
 
 
+def test_read_page_with_the_chosen_workers(live: LiveStage) -> None:
+    """The search in the web is no work for the source, so all workers may do it."""
+    state = live.app.state
+    other = state.workers.add("Other", "https://other.invalid", "key").id
+    state.sources.set_workers(live.source_id, [other])
+    live.worker.hits["klima"] = [{"url": f"{HOME}a", "title": "Klima"}]
+    live.talk(
+        use("list_pages", ALL_PAGES),
+        together(use("read_page", {"page": 1}), use("search_web", {"terms": "klima"})),
+        say("Gut."),
+    )
+    assert ["No worker can" in one for one in live.results()] == [False, True, False]
+    assert live.worker.extracts == []
+
+
 def test_read_page_without_a_worker(stage: Stage) -> None:
     stage.talk(
         use("list_pages", ALL_PAGES),
