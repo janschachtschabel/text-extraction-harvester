@@ -2,11 +2,12 @@
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from typing import Any, Final, Literal, get_args
 from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter
+from starlette.datastructures import QueryParams
 from starlette.requests import Request
 from starlette.responses import FileResponse, Response
 
@@ -71,9 +72,18 @@ router = APIRouter()
 _MAX_TEXT: Final = 200
 _MOST_SHOWN: Final = 200_000  # letters of a text on its page; the files have all of it
 _MOST_COLUMNS: Final = 4
+_USUAL_COLUMNS: Final = 5  # at most: the width decides (`ui.css`)
+_FIRST_LISTS: Final = 2  # fields with a list, before the keywords
+# What the list says already, or what says nothing about the content.
+_NO_COLUMN: Final = frozenset(
+    {"title", "url", "image", "image_origin", "language", "site_name", "published", "modified"}
+    | {"license_version", "custom_license"}
+)
+_MOST_LIST: Final = 2000  # letters of the address of a list
 _MAX_CELL: Final = 120  # letters of a value in the list
 _COLUMNS_COOKIE: Final = "result_columns"  # what a user has chosen for a source, in this browser
 _COOKIE_SECONDS: Final = 365 * 86400
+_JUST_NOW: Final = timedelta(minutes=2)
 _SEPARATORS: Final = (";", ",")
 FORMATS: Final[tuple[ExportFormat, ...]] = ("csv", "json", "jsonl", "zip")
 STATUSES: Final[tuple[RecordStatus, ...]] = get_args(RecordStatus.__value__)
@@ -130,6 +140,8 @@ class Query:
     value: str = ""
     update: UpdateView | None = None  # of which only the figures are wanted: `RecordFilter.run_id`
     since: str = ""  # a day
+    # Fields that the reader has not chosen, but that say the most, as many as there is room for.
+    usual: Sequence[str] = ()
 
     @property
     def is_filtered(self) -> bool:
@@ -158,9 +170,25 @@ class Query:
         base = f"/sources/{self.source_id}/results{part}"
         return f"{base}?{query}" if query else base
 
+    def record_path(self, record_id: int) -> str:
+        """The page of a record, which knows this list for the way to the next one and back."""
+        return record_path(self.source_id, record_id, list=self.path().partition("?")[2])
 
-def _query(request: Request, source_id: int, fields: Mapping[str, FieldDef]) -> Query:
-    values = request.query_params
+
+def record_path(source_id: int, record_id: int, part: str = "", **values: str | None) -> str:
+    path = f"/sources/{source_id}/results/{record_id}{part}"
+    query = urlencode({name: value for name, value in values.items() if value})
+    return f"{path}?{query}" if query else path
+
+
+def _query(
+    request: Request,
+    source_id: int,
+    fields: Mapping[str, FieldDef],
+    values: QueryParams | None = None,
+) -> Query:
+    """``values``: those of another address than this one."""
+    values = request.query_params if values is None else values
     columns = values.getlist("column") or request.cookies.get(_COLUMNS_COOKIE, "").split("|")
     field, value = values.get("field", ""), values.get("value", "").strip()[:_MAX_TEXT]
     wanted = None
@@ -171,6 +199,7 @@ def _query(request: Request, source_id: int, fields: Mapping[str, FieldDef]) -> 
     missing = values.get("missing", "")
     since = _day_begins(request, values.get("since", ""))
     update = _update_in(request, source_id, values.get("update", ""))
+    chosen = [one for one in dict.fromkeys(columns) if one in fields][:_MOST_COLUMNS]
     return Query(
         source_id,
         RecordFilter(
@@ -185,12 +214,35 @@ def _query(request: Request, source_id: int, fields: Mapping[str, FieldDef]) -> 
             run_id=update.run_id if update else None,
         ),
         place_of(request, values),
-        [one for one in dict.fromkeys(columns) if one in fields][:_MOST_COLUMNS],
+        chosen,
         field if field in fields and fields[field].vocabulary else "",
         value if wanted else "",
         update,
         values["since"] if since else "",
+        () if chosen else _usual_columns(fields.values()),
     )
+
+
+def _usual_columns(fields: Iterable[FieldDef]) -> list[str]:
+    """What a reader wants to see of a page beside its title: what it is about, what it must have,
+    and where it belongs. A set of one's own has no such hints, so there it is its first fields."""
+    ranks: dict[str, int] = {}
+    listed = 0
+    for one in fields:
+        first = one.page_sources[0] if one.page_sources else ""
+        if one.type in ("object", "url") or first in _NO_COLUMN or not one.active:
+            continue
+        rank = 5
+        if first == "description":
+            rank = 0
+        elif one.required:
+            rank = 1
+        elif one.vocabulary and one.multiple:
+            rank, listed = (2 if listed < _FIRST_LISTS else 4), listed + 1
+        elif first == "keywords":
+            rank = 3
+        ranks[one.key] = rank
+    return sorted(ranks, key=lambda key: ranks[key])[:_USUAL_COLUMNS]
 
 
 def _day_begins(request: Request, text: str) -> datetime | None:
@@ -281,7 +333,7 @@ def _record_values(
     rows = query.place.rows
     records = records_of(request).records(query.source_id, query.filter, query.place.page, rows)
     card = sources_of(request).card(query.source_id)
-    columns = [fields[key] for key in query.columns]
+    columns = [fields[key] for key in query.columns or query.usual]
     known = records_of(request).values([one.id for one in records.items])
     unknown = ""  # a word that a closed list does not have, so no page can have it
     if query.value and not records.total:
@@ -350,6 +402,7 @@ def _results_page(
         "news": metadata_news(request, source_id),
         "feed_count": len(feeds_of(request).list(source_id)),
         "return_to": values["query"].path(page=values["records"].page),
+        "files_open": _files_open(request, values, problem),
     }
     if first:
         if values["reading"] and not values["counts"].total:
@@ -366,6 +419,14 @@ def _results_page(
             samesite="lax",
         )
     return response
+
+
+def _files_open(request: Request, values: Mapping[str, Any], problem: Problem | None) -> bool:
+    """Whether the files are what the reader has come for."""
+    if problem is not None or values["pending"]:
+        return True
+    since = request.app.state.now() - _JUST_NOW
+    return any(one.finished_at is not None and one.finished_at > since for one in values["files"])
 
 
 def _choices(request: Request, field: FieldDef) -> list[str]:
@@ -426,6 +487,37 @@ def _gone_text(request: Request, record: RecordView) -> str:
     return translate(language_of(request), f"record_gone.{record.gone_by or 'answer'}", day=day)
 
 
+@dataclass(frozen=True)
+class InList:
+    """The list that a reader goes through, page by page."""
+
+    text: str  # the query of its address
+    back: str
+    number: int | None  # None: this one does not fit into it any more
+    total: int
+    previous: str  # the addresses of those around it; empty: there is none
+    next: str
+
+
+def _in_list(request: Request, record: RecordView, source: SourceView) -> InList:
+    text = request.query_params.get("list", "")[:_MOST_LIST]
+    fields = {one.key: one for group in _field_groups(request, source) for one in group.fields}
+    query = _query(request, source.id, fields, QueryParams(text))
+    found = records_of(request).neighbours(source.id, query.filter, record.id)
+
+    def path(record_id: int | None) -> str:
+        return "" if record_id is None else record_path(source.id, record_id, list=text)
+
+    return InList(
+        text,
+        query.path(page=found.before // query.place.rows + 1) + "#records",
+        found.before + 1 if found.is_in else None,
+        found.total,
+        path(found.previous),
+        path(found.next),
+    )
+
+
 def _record_page(
     request: Request,
     record: RecordView,
@@ -434,7 +526,7 @@ def _record_page(
     problem: Problem | None = None,
 ) -> Response:
     source, shown = sources_of(request).get(record.source_id), record.content[:_MOST_SHOWN]
-    evidence = evidence_in(shown, record)
+    evidence, in_list = evidence_in(shown, record), _in_list(request, record, source)
     note = request.query_params.get("note")
     values: dict[str, Any] = {
         "record": record,
@@ -444,7 +536,10 @@ def _record_page(
         "ai": record_ai(request, record, source),
         "ask_note": note if note in _ASK_NOTES else None,
         "edit": edit,
-        "path": f"/sources/{record.source_id}/results/{record.id}",
+        "in_list": in_list,
+        "way": lambda part="", **more: record_path(
+            source.id, record.id, part, **more, list=in_list.text
+        ),
     }
     place = place_of(request, request.query_params)
     if for_live_part(request):
@@ -452,7 +547,7 @@ def _record_page(
     values |= {
         "content": evidence.parts,
         "cut": len(record.content) > _MOST_SHOWN,
-        "history": history_of(request, record, place),
+        "history": history_of(request, record, place, in_list.text),
         "history_open": "page" in request.query_params,
     }
     return render(request, "record.html", problem=problem, **values)
@@ -461,14 +556,16 @@ def _record_page(
 @router.get("/sources/{source_id}/results/{record_id}")
 def result(request: Request, _user: CurrentUser, source_id: RowId, record_id: SecondId) -> Response:
     record, place = _record(request, source_id, record_id), place_of(request, request.query_params)
-    path = f"/sources/{source_id}/results/{record_id}?page={place.page}"
+    kept = request.query_params.get("list", "")[:_MOST_LIST]
+    path = record_path(source_id, record_id, page=str(place.page), list=kept)
     if elsewhere := other_rows(request, place, path):
         return elsewhere
     return _record_page(request, record, request.query_params.get("edit"))
 
 
-def _back_to_field(source_id: int, record_id: int, key: str) -> Response:
-    return see_other(f"/sources/{source_id}/results/{record_id}#field-{quote(key)}")
+def _back_to_field(request: Request, source_id: int, record_id: int, key: str) -> Response:
+    kept = request.query_params.get("list", "")[:_MOST_LIST]
+    return see_other(f"{record_path(source_id, record_id, list=kept)}#field-{quote(key)}")
 
 
 @router.post("/sources/{source_id}/results/{record_id}/correct")
@@ -487,7 +584,7 @@ def correct(
         text = problem_text(language_of(request), field, error.problem, error.left)
         return _record_page(request, record, key, raw, Problem(422, text, "value"))
     runner_of(request).wake()
-    return _back_to_field(source_id, record_id, key)
+    return _back_to_field(request, source_id, record_id, key)
 
 
 @router.post("/sources/{source_id}/results/{record_id}/reset")
@@ -498,7 +595,7 @@ def reset(
     _record(request, source_id, record_id)
     records_of(request).clear_manual(record_id, form["key"])
     runner_of(request).wake()
-    return _back_to_field(source_id, record_id, form["key"])
+    return _back_to_field(request, source_id, record_id, form["key"])
 
 
 # The files

@@ -87,6 +87,8 @@ AXE_SHA256: Final = "20c09fe157a8a34a30e241aaa1fcdade657734f08ab379ecfbeb7d45cc4
 _AS_BEFORE: Final = """() => {
   document.querySelectorAll('[style=""]').forEach(one => one.removeAttribute("style"));
 }"""
+_AT_REST: Final = """() => document.getAnimations()
+  .filter(one => one instanceof CSSTransition).forEach(one => one.finish())"""
 _RUN_AXE: Final = """async () => {
   const tags = ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "best-practice"];
   const result = await axe.run(document, {runOnly: {type: "tag", values: tags}});
@@ -165,6 +167,7 @@ def look(page: Page, name: str) -> None:
         page.screenshot(path=Path(folder) / f"{label}.png", full_page=True)
         page.evaluate(_AS_BEFORE)
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), label
+    page.evaluate(_AT_REST)  # a button on its way to its colour has none that can be measured
     page.evaluate(AXE.read_text("utf-8"))
     assert page.evaluate(_RUN_AXE) == [], label
 
@@ -817,8 +820,7 @@ def test_from_an_address_to_a_file(
         look(page, "source-new-whole")
         page.locator("#start_url").press("Enter")
 
-        expect(page.locator("#search-result")).to_be_visible(timeout=WAIT * 1000)
-        expect(page.locator(".node-name").nth(1)).to_have_text("mathe")
+        expect(page.locator(".node-name").nth(1)).to_have_text("mathe", timeout=WAIT * 1000)
         look(page, "source-found")
         maths = page.locator(".node", has_text="mathe").last
         page.get_by_role("checkbox", name=re.compile(r"(Read|lesen).*mathe|mathe.*lesen")).click()
@@ -846,6 +848,7 @@ def test_from_an_address_to_a_file(
         look(page, "source-runs")
         page.click("#tab-results")
         look(page, "source-results")
+        page.click("#to-files")
         page.locator(".order button").click()
         with page.expect_download() as download:
             page.locator(".files a.button").click()
@@ -921,8 +924,7 @@ def test_the_tree_stays_as_it_is(
         page.goto(f"{origin}/sources/{source_id}")
         look(page, "source-many-parts")
         old = page.get_by_role("checkbox", name=re.compile("old"))
-        expect(old).to_have_count(0)
-        page.locator("summary", has_text="articles").click()
+        # What is chosen in part is open from the start: there is something to see.
         expect(old).to_have_attribute("aria-checked", "false")
         rows = page.locator("#tree-rows")
         rows.evaluate("one => one.scrollTop = 400")
@@ -942,7 +944,6 @@ def test_the_tree_stays_as_it_is(
         # Neither does a refresh while the search goes on.
         add_discovery(database, clock, source_id, state="running", finished_at=None, found=90)
         page.reload()
-        page.locator("summary", has_text="articles").click()
         expect(old).to_have_count(1)
         rows.evaluate("one => one.scrollTop = 300")
         with database.write() as session:
@@ -998,13 +999,16 @@ def test_the_pages_of_a_source(
         page.goto(f"{origin}/sources")
         look(page, "sources")
         page.goto(base)
-        page.locator("#search-result-summary").click()
         look(page, "source")
+        page.goto(f"{base}/runs")
+        page.locator("#search-result-summary").click()
+        look(page, "source-search")
         page.goto(f"{base}?show=failed")
         look(page, "source-failed-pages")
         page.goto(f"{base}?node=school.example%2Fabout%2F")
         look(page, "source-one-folder")
         page.goto(f"{base}/results")
+        page.click("#to-files")
         page.locator("#file-options summary").click()
         look(page, "results")
         page.locator("#records table a").first.click()
@@ -1093,7 +1097,7 @@ def test_the_metadata_of_a_source(
         if first.get_attribute("type") == "checkbox":
             first.check()
         else:
-            first.select_option(index=2)
+            first.fill(page.locator("datalist option").first.get_attribute("value") or "")
         page.locator("#selectors summary").click()
         page.select_option("#new_selector", "cm:author")
         page.click("#add_selector")
@@ -1132,7 +1136,8 @@ def test_the_metadata_of_a_source(
         expect(words).to_contain_text(text("origin_badge.manual"))
         page.locator("#empty-fields summary").click()
         page.locator("[id='edit-ccm:taxonid']").click()
-        page.locator("#value").select_option(index=3)
+        entry = page.locator("#value-list option").nth(3).get_attribute("value")
+        page.fill("#value", entry or "")
         page.click("#save-value")
         expect(page.locator("[id='field-ccm:taxonid']")).to_contain_text("jan")
         look(page, "record-corrected")
@@ -1157,12 +1162,10 @@ def test_the_tree_without_a_script(chromium: Browser, school: tuple[FastAPI, str
     with browsing(chromium, "en", java_script_enabled=False) as page:
         enter(page, app, origin, "user")
         page.goto(f"{origin}/sources/{source_id}")
-        page.locator("summary", has_text="articles").click()
-        page.locator("a", has_text=re.compile("^Open$")).first.click()
         old = page.get_by_role("checkbox", name=re.compile("old"))
         expect(old).to_have_attribute("aria-checked", "false")
         old.click()
-        expect(old).to_have_attribute("aria-checked", "true")
+        expect(page.locator("#decide-chosen")).to_contain_text("65 of 67")
         expect(page.locator("#source-start")).to_contain_text("10 pages")
         page.fill("#filter-text", "articles/6")
         page.locator("#filter-submit").click()
@@ -1170,6 +1173,7 @@ def test_the_tree_without_a_script(chromium: Browser, school: tuple[FastAPI, str
         page.locator("#take-all").click()
         expect(page.locator(".page-title")).to_have_count(2)
         page.goto(f"{origin}/sources/{source_id}/results")
+        page.click("#to-files")
         page.locator(".order button").click()
         expect(page.locator(".files li")).to_have_count(1)
 
@@ -1430,9 +1434,10 @@ def test_updates_stay_short(
                 assert screens <= (desktop if width >= 720 else phone), (name, screens)
         page.goto(base)
         # Without scrolling: the button, the last report and the schedule.
-        for one in ("#source-update", "#last-update", "#to-schedule"):
+        for one in ("#source-update", "#last-update"):
             expect(page.locator(one)).to_be_in_viewport()
         page.locator("#source-more-summary").click()
+        expect(page.locator("#to-schedule")).to_be_in_viewport()
         look(page, "updates-more")
         page.locator("#to-schedule").click()
         expect(page.locator("#schedule-title")).to_be_in_viewport()
@@ -1503,6 +1508,7 @@ def test_a_stable_link(chromium: Browser, large: tuple[FastAPI, str, int], width
     with browsing(chromium, "de", width) as page:
         enter(page, app, origin)
         page.goto(f"{base}/results")
+        page.click("#to-files")
         page.locator("#to-feeds").click()
         page.fill("#name", "Suche im Portal")
         look(page, "feeds-new")
@@ -1529,6 +1535,7 @@ def test_a_stable_link(chromium: Browser, large: tuple[FastAPI, str, int], width
         expect(page.locator("#feeds li")).to_have_count(0)
         # Only what has changed: the day is there when it is wanted.
         page.goto(f"{base}/results")
+        page.click("#to-files")
         page.locator(".order summary").first.click()
         look(page, "results-options")
 
@@ -1551,6 +1558,7 @@ def test_a_stable_link_and_the_numbers_without_a_script(
         page.goto(f"{base}/statistics")
         expect(page.locator("#chart-pages")).to_be_visible()
         page.goto(f"{base}/results")
+        page.click("#to-files")
         page.locator(".order summary").first.click()
         page.select_option("#changes", "day")
         page.fill("#since", "2026-12-01")

@@ -103,6 +103,8 @@ def suggestion_of(
     elif proposal is not None and proposal.chat_id is None and not is_open:
         card = card_of(request, proposal)
     decided = _decided(request, language, source.id, user.id)
+    if asked is not None and asked.state == "accepted":  # one line says it, and the tree is next
+        card, decided = None, done_text(language, asked.kind, asked.figures)
     progress = None
     if judgement is not None and is_open:
         progress = progress_of(language, judgement, is_searching=values["searching"])

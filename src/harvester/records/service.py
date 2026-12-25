@@ -322,6 +322,17 @@ class RecordFilter:
 
 
 @dataclass(frozen=True)
+class Neighbours:
+    """The place of a record in a list."""
+
+    total: int
+    before: int  # it
+    is_in: bool  # the list
+    previous: int | None
+    next: int | None
+
+
+@dataclass(frozen=True)
 class ManualView:
     """What a user has set; ``value`` None: the field stays empty."""
 
@@ -452,6 +463,23 @@ class RecordService:
             )
             items = [RecordRow(*row) for row in session.execute(query)]
         return RecordPage(items, total, page, pages)
+
+    def neighbours(self, source_id: int, filter: RecordFilter, record_id: int) -> Neighbours:
+        """Where a record stands in the list of `records`. It may have left the list, as when what
+        was missing has been corrected; the ones around its place are there all the same."""
+        wanted = _matching(source_id, filter)
+
+        def of(what: Any, *more: Any) -> Any:
+            return select(what).select_from(Record).join(Page).where(*wanted, *more)
+
+        with self._database.read() as session:
+            return Neighbours(
+                session.scalar(of(func.count())) or 0,
+                session.scalar(of(func.count(), Record.id < record_id)) or 0,
+                session.scalar(of(Record.id, Record.id == record_id)) is not None,
+                session.scalar(of(func.max(Record.id), Record.id < record_id)),
+                session.scalar(of(func.min(Record.id), Record.id > record_id)),
+            )
 
     def get(self, record_id: int) -> RecordView:
         more = (Record, Page.gone_at, Page.gone_by, Page.extra, RecordText.content)

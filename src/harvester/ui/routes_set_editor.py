@@ -67,7 +67,7 @@ from harvester.ui.metadata_words import (
 )
 from harvester.ui.routes_sets import card_of, name_problem, note_in, own_set
 from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other
-from harvester.ui.source_page import sources_of
+from harvester.ui.source_page import sources_for_set
 from harvester.ui.templating import render
 
 router = APIRouter()
@@ -87,7 +87,6 @@ _NAME_NOTES: Final = frozenset({"named"})
 _FIELD_NOTES: Final = frozenset({"saved", "added"})
 _SWITCHES: Final = {"on": True, "off": False}
 _STEPS: Final = {"up": -1, "down": 1}
-_MOST_WAITING: Final = 3  # sources on their way that are offered the set
 _LIST: Final = "live-fields"  # the part with the list alone
 
 
@@ -509,27 +508,13 @@ def _head_values(
     return {
         "view": view,
         "card": card_of(request, user, view),
-        "waiting": _waiting(request, user, view) if is_own else [],
+        "waiting": sources_for_set(request, user, view.id) if is_own else [],
         "name_form": form or Form(name=view.name, description=view.description),
         "name_problem": problem,
+        "is_fresh_copy": request.query_params.get("note") in ("own", "copied"),
         "name_note": note_in(request, _NAME_NOTES) if problem is None else None,
         "name_seen": mark(view.name, view.description),
     }
-
-
-def _waiting(request: Request, user: UserView, view: SetView) -> list[tuple[int, str]]:
-    """The sources that are being set up and can take the set at once, the last ones first."""
-    found = [
-        one
-        for one in sources_of(request).list_sources()
-        if one.last_run is None
-        and one.selected
-        and one.source.removing_at is None
-        and one.source.metadata_set_id != view.id
-        and (user.role == "admin" or not one.source.contract)
-    ]
-    found.sort(key=lambda one: one.active_at, reverse=True)
-    return [(one.source.id, one.source.name) for one in found[:_MOST_WAITING]]
 
 
 @router.post("/metadata/sets/{set_id}/settings")

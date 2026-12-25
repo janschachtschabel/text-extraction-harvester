@@ -265,7 +265,7 @@ def test_the_pages_that_are_gone_are_in_the_head(
     with database.write() as session:
         some = Page.url.in_([article(1).url, article(2).url])
         session.execute(update(Page).where(some).values(gone_at=app.state.now()))
-    assert "Found 65 Chosen 0 Read 0 Gone 2" in text_of(ben.get(path).text)
+    assert "Found 65 Chosen 0 Gone 2" in text_of(ben.get(path).text)
 
 
 def test_a_grey_button_says_what_is_missing(ben: TestClient, school: int) -> None:
@@ -300,13 +300,19 @@ def test_how_a_search_ended(
     texts = CATALOGUES[language]
     client = browse(app, language=language, token=ben.cookies["harvester_session"])
 
-    def news(**values: Any) -> str:
+    def news(tab: str = "", **values: Any) -> str:
         source_id = add_website(app, database, name="x")
         add_discovery(database, clock, source_id, **values)
-        return text_of(client.get(f"/sources/{source_id}").text)
+        return text_of(client.get(f"/sources/{source_id}{tab}").text)
 
     page = news(
-        found=67, added=60, stage={"missing": 2}, outside=3, blocked=4, warnings=["limits_lowered"]
+        "/runs",
+        found=67,
+        added=60,
+        stage={"missing": 2},
+        outside=3,
+        blocked=4,
+        warnings=["limits_lowered"],
     )
     for key, count in (("added", 60), ("missing", 2), ("outside", 3), ("blocked", 4)):
         assert texts[f"search.{key}.other"].format(count=count) in page
@@ -315,6 +321,8 @@ def test_how_a_search_ended(
     assert texts["search.more_pages"] in page
     assert texts["search.more_pages_user"] in page
     assert "SITE_MAX_PAGES" not in page
+    assert texts["search_note.links_truncated"] not in page  # this is told with the jobs
+    page = news("/runs", found=67, warnings=["links_truncated"])
     assert texts["search_note.links_truncated"] in page
     page = news(state="failed", error_code="bot_protection")
     assert texts["error.bot_protection.what"] in page
@@ -322,7 +330,7 @@ def test_how_a_search_ended(
     assert texts["error.bot_protection.do"] not in page
     page = news(state="failed", error_code="timeout")
     assert texts["error.timeout.do"] in page
-    page = news(found=3, warnings=["brand_new_warning"])
+    page = news("/runs", found=3, warnings=["brand_new_warning"])
     assert "brand_new" not in page
     assert texts["error.unknown.what"] in page
 

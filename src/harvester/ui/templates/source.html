@@ -1,47 +1,24 @@
-{#- A source with its tabs. ``part`` is the template of the one that is open. -#}
+{#- A source with its tabs. ``part`` is the template of the one that is open. The head, with the title
+    of the page, is live on every tab. -#}
 {% extends "frame.html" %}
 {% from "fields.html" import form_problem %}
-{% from "_steps.html" import steps %}
-{% set user_title = true %}
 {% block title %}{{ source.name }}{% endblock %}
-{% block heading %}{{ source.name }}{% endblock %}
-{% block actions %}
-{% if has_chat() %}
-{% set opened = open_chat() %}
-<form class="chat-open page-actions{{ ' is-open' if opened and opened.source_id == source.id }}" method="post" action="/chats/open" hx-post="/chats/open" hx-target=".workspace" hx-swap="afterbegin">
-  <input type="hidden" name="source_id" value="{{ source.id }}">
-  <input type="hidden" name="next" value="{{ return_to | default(here) }}" data-here>
-  <button class="secondary only-beside" id="open-chat">{{ t("chat.title") }}</button>
-  <button class="secondary only-alone" id="open-chat-page" name="to" value="chat">{{ t("chat.title") }}</button>
-</form>
-{% endif %}
-{% endblock %}
+{% block head %}{% if is_chat_page | default(false) %}<div class="page-head only-alone"><h1>{{ source.name }}</h1></div>{% endif %}{% endblock %}
 {% block content %}
-{% if source.start_url and address(source.start_url).link %}
-<p class="lead"><a href="{{ source.start_url }}" target="_blank" rel="noopener noreferrer">{{ address(source.start_url).text }}</a></p>
-{% elif source.search %}
-<p class="lead one-line">{{ search_place(source.search) }}</p>
-{% else %}
-<p class="lead">{{ t("sources.is_list") }}</p>
-{% endif %}
-{% set is_new = card.last_run is none %}
-{% set starting = part == "source_start.html" or is_new and tab == "metadata" %}
-{% if is_new and tab in ("pages", "metadata") %}{{ steps(t, 3 if tab == "metadata" else 4 if starting else 2) }}{% endif %}
+{% set starting = part == "source_start.html" %}
+<p class="visually-hidden" role="status" id="live-status"></p>
 {% if choose_pages %}<p class="notice notice-good" role="status" id="choose-pages">{{ t("saved.title") }} {{ t("start_needs.choose") }}</p>{% endif %}
 {{ form_problem(problem) }}
 <p class="notice notice-warn" data-stale hidden>{{ t("live.stale") }}</p>
-<p class="visually-hidden" role="status" id="live-status"></p>
 {% if part == "_source_pages.html" %}
 {# One live part for the head, the tree and the list, since a tick changes all of them. #}
 <div class="live" id="live-source" tabindex="-1" data-live data-source="/sources/{{ source.id }}" data-reveal="suggestion" hx-post="/sources/{{ source.id }}/view" hx-trigger="selection-changed from:body, chat-news" hx-target="#live-source" hx-swap="innerHTML" hx-sync="#live-source:replace" hx-include="#view-path, #live-source [name=loaded], #live-source [name=wide]">
 {% include part %}
 </div>
 {% else %}
-{% if not starting %}
 <div class="live" id="live-head" tabindex="-1" data-live>
 {% include "_source_head.html" %}
 </div>
-{% endif %}
 {% include part %}
 {% endif %}
 {% endblock %}

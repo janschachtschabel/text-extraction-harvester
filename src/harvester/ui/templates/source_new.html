@@ -28,7 +28,9 @@
   <section class="card goal-website" aria-label="{{ t('source_new.address') }}">
     {% if search_missing %}<div class="only-topic">{{ no_search("topic-missing") }}</div>{% endif %}
     <div class="goal-fields{% if search_missing %} not-topic{% endif %}">
-      {{ field("start_url", t("source_new.address"), problem, value=form["start_url"], hint=t("source_new.address_hint"), required=false) }}
+      {# The words follow the choice above (ui.css), and are those of the whole website without it. #}
+      {% macro by_goal(usual, area) %}<span class="not-area">{{ usual }}</span><span class="only-area">{{ area }}</span>{% endmacro %}
+      {{ field("start_url", by_goal(t("source_new.address"), t("source_new.area")), problem, value=form["start_url"], hint=by_goal(t("source_new.address_hint"), t("source_new.area_hint")), required=false) }}
       {% if not search_missing %}<div class="only-topic">{{ field("topic", t("source_new.topic"), problem, value=form["topic"], hint=t("source_new.topic_hint"), required=false) }}</div>{% endif %}
       {% if judge.ready or form["need"] %}{{ field("need", t("source_new.need"), problem, value=form["need"], hint=t("source_new.need_hint"), required=false) }}{% endif %}
     </div>

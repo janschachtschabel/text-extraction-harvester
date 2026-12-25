@@ -48,7 +48,7 @@
 </header>
 {% set own_chat = is_chat_page | default(false) %}
 {% set column = open_chat() %}
-<div class="workspace{{ ' small' if small is defined and small }}{{ ' with-chat' if own_chat or column }}{{ ' chat-page' if own_chat }}{{ ' chat-begins' if own_chat and not talk.chat and not talk.source_id }}">
+<div class="workspace{{ ' small' if small is defined and small }}{{ ' with-chat' if own_chat or column }}{{ ' chat-page' if own_chat }}{{ ' chat-begins' if own_chat and not talk.chat and not talk.source_id }}{{ ' chat-wide' if own_chat and not talk.source_id }}">
 {% if own_chat %}
 <aside id="chat-column" class="chat-column" aria-label="{{ t('chat.title') }}" data-key="{{ talk.opened.key }}">
   <div class="chat-body">
@@ -60,19 +60,23 @@
 {% endif %}
 {# The answer to a form has the address of the form, which nobody can open: it says its own. #}
 <main id="main" class="column" tabindex="-1"{% if is_answer %} data-address="{{ own_address | default(return_to | default(here)) }}"{% endif %}>
+  {% block head %}
   <div class="page-head">
     <h1{% if user_title is defined %} class="one-line" title="{{ self.heading() }}"{% endif %}>{% block heading %}{% endblock %}</h1>
     {% block actions %}{% endblock %}
 
   </div>
+  {% endblock %}
   {% if job_over %}<p class="notice" role="status" id="job-over">{{ t("jobs.over") }}</p>{% endif %}
   {% if has_chat() %}<p class="notice notice-warn" id="work-outdated" role="status" hidden>{{ t("chat.outdated") }} <a href="">{{ t("chat.reload") }}</a></p>{% endif %}
 
   {% block content %}{% endblock %}
 </main>
+{% if user %}
+<footer class="footer"><a href="{{ guide() }}" target="_blank" rel="noopener noreferrer">{{ t("page.guide") }}</a> · Harvester {{ version }}</footer>
+{% endif %}
 </div>
 {% if user %}
 {% block confirm %}{% include "_confirm.html" %}{% endblock %}
-<footer class="footer"><a href="{{ guide() }}" target="_blank" rel="noopener noreferrer">{{ t("page.guide") }}</a> · Harvester {{ version }}</footer>
 {% endif %}
 {% endblock %}

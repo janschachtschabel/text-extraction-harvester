@@ -33,6 +33,7 @@ from harvester.ui.llm_words import (
     offer_of,
     read_cap,
 )
+from harvester.ui.routes_results import record_path
 from harvester.ui.routes_sources import runs_page
 from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other, visitor
 from harvester.ui.source_page import (
@@ -199,12 +200,12 @@ def ask_again(
     record, source = records_of(request).get(record_id), sources_of(request).get(source_id)
     if record.source_id != source_id:
         raise RecordNotFoundError
-    path, note = f"/sources/{source_id}/results/{record_id}", ""
+    note: str | None = None
     try:
         prospect = figures_of(request).prospect(record_id)
         task = figures_of(request).task(record_id)
         if prospect != "asks":
-            note = f"?note={prospect}"
+            note = prospect
         elif task is None or task.state != "waiting":  # else the second one of two clicks
             cap = source.llm_cap
             if cap is None and not may_change(source, user):
@@ -213,7 +214,8 @@ def ask_again(
     except JobOpenError:
         pass  # another job will come to it
     except LlmOffError:
-        note = "?note=llm_off"
+        note = "llm_off"
     except NoProfileError:
-        note = "?note=no_profile"
-    return see_other(f"{path}{note}#ask")
+        note = "no_profile"
+    kept = request.query_params.get("list", "")
+    return see_other(f"{record_path(source_id, record_id, note=note, list=kept)}#ask")

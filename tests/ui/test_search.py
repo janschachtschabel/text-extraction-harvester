@@ -199,6 +199,8 @@ def test_how_a_search_ended(
     warnings = ["term_failed", "engines_failed", "most_new_reached"]
     add_discovery(database, clock, source_id, found=3, added=3, outside=2, warnings=warnings)
     words = text_of(german(app, ben).get(f"/sources/{source_id}").text)
+    assert "2 Treffer passen" not in words  # here only what somebody has to do something about
+    words = text_of(german(app, ben).get(f"/sources/{source_id}/runs").text)
     assert "2 Treffer passen nicht zu deinen Domains" in words
     assert "Nicht alle Suchmaschinen" in words
     assert "Startseite" not in words

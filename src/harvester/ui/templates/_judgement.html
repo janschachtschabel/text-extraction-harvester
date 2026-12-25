@@ -36,7 +36,7 @@
 </div>
 {% endif %}
 {% if suggestion.progress %}
-<section class="card suggestion" id="suggestion" aria-labelledby="suggestion-title">
+<section class="card suggestion suggestion-runs" id="suggestion" aria-labelledby="suggestion-title">
   <h2 id="suggestion-title">{{ t("suggest.title") }}</h2>
   <div class="source-news">
     <progress aria-label="{{ t('suggest.title') }}"{% if suggestion.progress.total %} max="{{ suggestion.progress.total }}" value="{{ suggestion.progress.done }}"{% endif %}></progress>
@@ -46,7 +46,6 @@
 </section>
 {% elif suggestion.card %}
 <section class="card suggestion" id="suggestion" aria-labelledby="{{ suggestion.card.id }}-title" data-finished="{{ t('suggest.is_there') }}">
-  <p class="eyebrow">{{ t("suggest.title") }}</p>
   <div class="live" id="{{ suggestion.card.id }}" tabindex="-1" data-live hx-target="this" hx-swap="innerHTML" hx-include="unset" hx-sync="unset">
   {% with card = suggestion.card %}{% include "_proposal.html" %}{% endwith %}
   </div>
@@ -54,18 +53,13 @@
   <details class="more" id="suggest-again"><summary id="suggest-again-summary">{{ t("suggest.again") }}</summary>{{ ask() }}{{ cost() }}</details>
   {% endif %}
 </section>
-{% elif suggestion.can_ask and not card.selected %}
-<section class="card suggestion" id="suggestion" aria-labelledby="suggestion-title">
-  <h2 id="suggestion-title">{{ t("suggest.title") }}</h2>
-  {{ ask() }}
-  {{ cost() }}
-  {{ to_chat() }}
-</section>
 {% elif suggestion.can_ask %}
+{# One line: whoever wants it opens it, and what the page is about begins right below. #}
 <details class="card suggestion" id="suggestion">
-  <summary id="suggestion-summary"><h2>{{ t("suggest.title") }}</h2></summary>
+  <summary id="suggestion-summary"><h2>{{ t("suggest.misfits_line") if card.selected else t("suggest.line") }}</h2></summary>
   {{ ask() }}
-  {{ ask_misfits() }}
+  {% if card.selected %}{{ ask_misfits() }}{% endif %}
+
   {{ cost() }}
   {{ to_chat() }}
   {% if source.check_fit and source.wish %}

@@ -8,13 +8,15 @@
   {% endfor %}
 </dl>
 {% endmacro %}
+{% macro fields(some) %}<ul class="set-fields">{% for one in some %}<li>{{ one.label }} <span class="muted">{{ one.value }}</span></li>{% endfor %}</ul>{% endmacro %}
 <div class="proposal-change">
   {% if change.lead %}<p class="eyebrow">{{ card.title }}</p>{% endif %}
 
   <h2 class="proposal-heading" id="{{ card.id }}-title">{{ change.lead or t("proposal_lead." ~ card.words) }}</h2>
   {% if change.address %}<p class="muted">{{ change.address if proposal.kind == "file" else address(change.address).text }}</p>{% endif %}
   {% if change.extents %}
-  <div class="extents" role="group" aria-label="{{ t('change.extent') }}">
+  <p class="label" id="{{ card.id }}-extents">{{ t("change.extent") }}</p>
+  <div class="extents" role="group" aria-labelledby="{{ card.id }}-extents">
     {% for one in change.extents %}
     {% set id = card.id ~ "-" ~ one.extent %}
     {% if one.asks %}
@@ -28,7 +30,7 @@
       </form>
     </details>
     {% else %}
-    <form method="post" action="{{ base }}/extent"{{ live("extent") }}>{{ back() }}<button class="secondary small" id="{{ id }}" name="extent" value="{{ one.extent }}" aria-pressed="{{ 'true' if one.is_chosen else 'false' }}">{{ t("goal." ~ one.extent) }}</button></form>
+    <form method="post" action="{{ base }}/extent"{{ live("extent") }}>{{ back() }}<button class="extent" id="{{ id }}" name="extent" value="{{ one.extent }}" aria-pressed="{{ 'true' if one.is_chosen else 'false' }}">{{ t("goal." ~ one.extent) }}</button></form>
     {% endif %}
     {% endfor %}
   </div>
@@ -46,11 +48,11 @@
   {% endif %}
   {% for one in change.notes %}<p>{{ one }}</p>{% endfor %}
   {% if change.names %}
-  <ul class="tags">{% for one in change.names %}<li>{{ one }}</li>{% endfor %}</ul>
+  {{ fields(change.names) }}
   {% if change.more_names %}
   <details id="{{ card.id }}-more">
     <summary id="{{ card.id }}-more-summary">{{ t("proposal_card.more", count=num(change.more_names | length)) }}</summary>
-    <ul class="tags">{% for one in change.more_names %}<li>{{ one }}</li>{% endfor %}</ul>
+    {{ fields(change.more_names) }}
   </details>
   {% endif %}
   {% endif %}

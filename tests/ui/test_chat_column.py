@@ -343,3 +343,31 @@ def test_what_runs_is_the_same_row_as_elsewhere(
     assert paused.headers["hx-trigger"] == "jobs-changed"
     part = anna.get(f"/chats/{chat_id}/new", headers=HTMX).text
     assert f'id="{row}-resume"' in part
+
+
+def test_beside_the_page_of_its_source_one_line_says_what_runs(
+    app: FastAPI, database: Database, llm: FakeLlm, anna: TestClient
+) -> None:
+    source_id = add_website(app, database)
+    sources_of(app).decide_node(source_id, "school.example/", "", True)
+    chat_id = new_chat(app, source_id=source_id)
+    run_id = sources_of(app).start_run(source_id, 1, only_unread=False)
+    path = f"/chats/{chat_id}/new"
+
+    def column(beside: str) -> str:
+        there = {"hx-current-url": f"http://testserver{beside}"}
+        return anna.get(path, headers=HTMX | there).text
+
+    for beside in (f"/sources/{source_id}", f"/sources/{source_id}/results?page=2"):
+        part = column(beside)
+        assert 'class="job-line"' in part
+        assert "<table" not in part
+        assert f'id="chat-reading-{run_id}-pause"' in part
+        assert f'id="chat-reading-{run_id}-stop"' in part
+    for beside in (
+        "/jobs",
+        f"/sources/{source_id}0",
+        f"/sources/{source_id}/results/3",
+        "/chats/1",
+    ):
+        assert 'class="job-line"' not in column(beside), beside

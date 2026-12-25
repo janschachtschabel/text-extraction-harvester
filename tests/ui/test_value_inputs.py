@@ -35,7 +35,7 @@ def _sent(one: ValueInput) -> list[tuple[str, str]]:
         return [(f"{one.name}/n", str(len(one.items))), *inner]
     if one.kind == "boxes":
         return [(one.name, choice.value) for choice in one.choices if choice.chosen]
-    if one.kind == "menu":
+    if one.kind in ("menu", "words"):
         return [(one.name, value) for value in one.menus]
     return [(one.name, one.value)]
 

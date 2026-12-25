@@ -1,7 +1,7 @@
 {#- What a chat does now, and what a user can do about it. Asked by htmx (not ``is_page``) it
     brings along what is new elsewhere on the page: messages, cards that are over, the cost. -#}
 {% from "_chat_parts.html" import about, cost %}
-{% from "_jobs.html" import job_table with context %}
+{% from "_jobs.html" import job_line, job_table with context %}
 {% set base = "/chats/" ~ talk.chat.id %}
 {% set now = talk.now %}
 {% macro press(action, text, id, secondary=true) %}
@@ -12,7 +12,7 @@
 </form>
 {% endmacro %}
 <input type="hidden" id="chat-after" name="after" value="{{ talk.last }}">
-{% if talk.jobs %}{{ job_table(talk.jobs) }}{% endif %}
+{% if talk.jobs %}{{ job_line(talk.jobs) if talk.jobs.open else job_table(talk.jobs) }}{% endif %}
 {% if now.is_at_work %}
 <div hidden data-poll hx-get="{{ base }}/new" hx-trigger="every 1s"></div>
 {% if now.waits_for_job %}

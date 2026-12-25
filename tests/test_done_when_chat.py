@@ -321,7 +321,7 @@ def test_from_a_sentence_to_the_right_pages(
         page = service.confirm(page)
 
     card = page[page.rindex('class="proposal-heading"') :]
-    assert f">{len(wanted)} of {PAGES} pages in " in card
+    assert f"</span> {len(wanted)} of {PAGES} pages in " in card
     page = service.confirm(page)
     assert not worker.visits  # no page was read to judge it, and none is read yet
     assert f'id="count-selected">{len(wanted)}</dd>' in service.reader.get("/sources/1")

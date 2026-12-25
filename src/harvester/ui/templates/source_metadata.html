@@ -7,8 +7,8 @@
   <p class="hint" id="set-{{ one.id }}-hint">{{ one.text }}</p>
 </div>
 {% endmacro %}
-{% if saved %}<div class="notice notice-good" role="status"><p>{{ t("saved.title") }}{% if source.llm_enabled and card.read and offer.state == "ready" %} {{ t("source_metadata.llm_next") }} <a id="ai-now" href="/sources/{{ source.id }}/recompute">{{ t("source_metadata.llm_now") }}</a>{% endif %}</p></div>{% endif %}
-{{ metadata_news(t, tn, source, news) }}
+{% if saved and not news.stale %}<div class="notice notice-good" role="status"><p>{{ t("saved.title") }}{% if source.llm_enabled and card.read and offer.state == "ready" %} {{ t("source_metadata.llm_next") }} <a id="ai-now" href="/sources/{{ source.id }}/recompute">{{ t("source_metadata.llm_now") }}</a>{% endif %}</p></div>{% endif %}
+{{ metadata_news(t, tn, source, news, saved) }}
 {% if source.contract and user.role != "admin" %}
 <section class="card" aria-labelledby="set-title">
   <h2 id="set-title">{{ t("source_metadata.title") }}</h2>

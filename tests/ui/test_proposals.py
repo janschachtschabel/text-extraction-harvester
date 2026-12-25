@@ -90,7 +90,7 @@ def test_the_card(app: FastAPI, ben: TestClient, source_id: int, proposal_id: in
     assert "Still open: 1 area, 4 pages." in card_end(card)  # beside the button
     assert ticks(card) == {
         f"Read {HOST}": "mixed",
-        "Read wer": "mixed",
+        "Read wer (unsure, not decided yet)": "mixed",
         "Read blog": "true",
         "Read shop": "false",
         "Read misc": "mixed",

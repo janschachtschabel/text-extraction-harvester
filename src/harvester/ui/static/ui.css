@@ -222,7 +222,7 @@ button.plain[aria-current] {
 .workspace {
   max-width: var(--frame);
   margin: 0 auto;
-  padding: 24px var(--gutter) 64px;
+  padding: 16px var(--gutter) 24px;
 }
 
 .column {
@@ -245,11 +245,18 @@ button.plain[aria-current] {
   display: none !important;
 }
 
-.chat-open.is-open {
-  display: none;
+/* The head of a source has a way of its own to the chat. */
+@media (max-width: 1199.98px) {
+  .workspace:has(.source-head) .chat-way {
+    display: none;
+  }
 }
 
 @media (min-width: 1200px) {
+  .chat-open.is-open {
+    display: none;
+  }
+
   .only-beside {
     display: revert !important;
   }
@@ -261,15 +268,29 @@ button.plain[aria-current] {
 
   .workspace.with-chat {
     display: grid;
-    grid-template-columns: clamp(400px, 30%, 560px) minmax(0, 1fr);
-    gap: 24px;
+    grid-template: 1fr auto / clamp(400px, 30%, 560px) minmax(0, 1fr);
+    gap: 0 24px;
     align-items: start;
+    padding-bottom: 16px;
+  }
+
+  .with-chat > .chat-column {
+    grid-row: 1 / 3;
+  }
+
+  /* Until it is about a source, the conversation is what the page is for. */
+  .workspace.chat-wide {
+    grid-template-columns: minmax(0, 1fr) clamp(320px, 28%, 480px);
+  }
+
+  .with-chat > .footer {
+    grid-column: 2;
   }
 
   .chat-column {
     position: sticky;
     top: 16px;
-    height: max(400px, 100vh - 104px); /* at first the header is above it */
+    height: max(400px, 100vh - 97px); /* at first the header is above it, so nothing scrolls */
   }
 }
 
@@ -301,11 +322,8 @@ button.plain[aria-current] {
   max-width: 480px;
 }
 
-/* In the free space below the content. */
 .footer {
-  max-width: var(--frame);
-  margin: -44px auto 0;
-  padding: 0 var(--gutter) 20px;
+  margin-top: 16px;
   font-size: 14px;
   text-align: right;
   color: var(--muted);
@@ -1536,6 +1554,10 @@ form:has([name="which"][value="all"]:checked) .worker-names {
     overflow-y: auto;
   }
 
+  .selection .list-rows {
+    max-height: max(240px, 100vh - 540px); /* the page itself has no need to scroll */
+  }
+
   #live-updates .list-rows,
   #live-tasks .list-rows {
     max-height: max(240px, 100vh - 500px); /* the runs stand above it */
@@ -1736,7 +1758,9 @@ summary h2 {
 .goals:has(#goal-list:checked) .goal-website,
 .goals:not(:has(#goal-list:checked)) .goal-list,
 .goals:not(:has(#goal-topic:checked)) .only-topic,
-.goals:has(#goal-topic:checked) .not-topic {
+.goals:has(#goal-topic:checked) .not-topic,
+.goals:not(:has(#goal-area:checked)) .only-area,
+.goals:has(#goal-area:checked) .not-area {
   display: none;
 }
 
@@ -1778,7 +1802,8 @@ summary h2 {
   color: var(--muted);
 }
 
-.steps li {
+.steps li,
+.steps a {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1811,6 +1836,21 @@ summary h2 {
   color: var(--accent-strong);
 }
 
+/* On a phone the way has one line: only the step of the reader has its words in sight. */
+@media (max-width: 719.98px) {
+  .source-bar > .steps {
+    gap: 0 14px;
+  }
+
+  .source-bar li:not([aria-current]) .step-words {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
 .scroll-x {
   overflow-x: auto;
 }
@@ -1841,16 +1881,85 @@ summary h2 {
   padding: 16px 24px;
 }
 
-.source-head {
-  margin-bottom: 16px;
-  padding: 16px 24px;
-}
-
-.source-figures {
+/* Its head is slim, so that what the page is about begins high: the name, the address and the
+   buttons in one line, the way through its pages and the numbers in the next one. */
+.source-head,
+.source-title,
+.source-actions,
+.source-bar,
+.source-figures,
+.source-figures .figures {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px 32px;
+}
+
+.source-head {
+  gap: 4px 24px;
+  margin-bottom: 4px;
+}
+
+.source-title {
+  flex: 1 1 320px;
+  gap: 0 16px;
+  min-width: 0;
+}
+
+.source-title h1 {
+  flex: 0 1 auto;
+  margin: 0;
+}
+
+.source-address {
+  flex: 0 1 auto;
+  font-size: 15px;
+  color: var(--muted);
+}
+
+.source-actions {
+  gap: 8px;
+  max-width: 100%;
+}
+
+.source-actions form,
+.source-actions .hint {
+  margin: 0;
+}
+
+.source-bar {
+  gap: 0 28px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+.source-bar > .steps,
+.source-bar > .tabs {
+  margin: 0;
+  border: 0;
+}
+
+.source-bar > .steps {
+  gap: 0 24px;
+}
+
+.source-bar > .steps li {
+  min-height: var(--control);
+}
+
+.source-bar > .tabs a {
+  border-top: 3px solid transparent; /* so the words are in line with the figures */
+}
+
+.source-bar > .steps ~ .tabs a {
+  padding: 0 10px;
+  font-size: 15px;
+  color: var(--muted);
+}
+
+.source-figures {
+  gap: 4px 16px;
+  margin-left: auto;
+  padding: 4px 0;
 }
 
 .source-figures .state,
@@ -1859,18 +1968,114 @@ summary h2 {
 }
 
 .source-figures .figures {
+  gap: 4px 16px;
+}
+
+.source-figures .figures > div {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+}
+
+.source-figures dd {
+  font-size: 16px;
+}
+
+.source-jobs {
+  margin-bottom: 12px;
+  padding: 0 16px;
+}
+
+/* What is needed seldom, below its button. */
+.drop-menu {
+  position: relative;
+}
+
+.drop-menu > summary::before {
+  content: none;
+}
+
+.drop-items {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  z-index: 3;
+  width: max-content;
+  max-width: min(440px, 100vw - 2 * var(--gutter));
+  padding: 12px 16px;
+  border: 1px solid var(--field-line);
+  border-radius: var(--radius-field);
+  background: var(--paper);
+  box-shadow: 0 4px 16px rgb(31 35 40 / 16%);
+}
+
+/* The files of the results: a whole form. */
+.files-menu > .drop-items {
+  width: min(520px, 100vw - 2 * var(--gutter));
+  max-width: none;
+  max-height: calc(100vh - 160px);
+  padding: 16px 20px;
+  overflow-y: auto;
+}
+
+@media (max-width: 719.98px) {
+  /* As wide as the row of its button, wherever that stands in it. */
+  .source-actions {
+    position: relative;
+  }
+
+  .source-actions .drop-menu {
+    position: static;
+  }
+
+  .source-actions .drop-items {
+    right: 0;
+    left: 0;
+    width: auto;
+  }
+
+  .files-menu > .drop-items {
+    position: static;
+    width: 100%;
+    margin-top: 8px;
+  }
+
+  .files-menu[open] {
+    flex: 1 0 100%;
+  }
+}
+
+.drop-items li + li {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+
+.drop-items .hint {
+  display: block;
+  margin: 4px 0 0;
+}
+
+/* While the model works: one line above the tree. */
+.suggestion-runs {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 28px;
-}
-
-.source-actions {
   align-items: center;
-  margin-left: auto;
+  gap: 4px 20px;
 }
 
-.source-actions .hint {
+.suggestion-runs > h2 {
   margin: 0;
+}
+
+.suggestion-runs > .source-news {
+  flex: 1;
+  margin: 0;
+}
+
+.suggestion-runs progress {
+  flex: 1 1 120px;
+  width: auto;
 }
 
 .source-news {
@@ -1956,7 +2161,8 @@ div.notice {
 /* The tree and the list of pages */
 /* What the language model suggests, above the tree. */
 .suggestion {
-  margin-bottom: 24px;
+  margin-bottom: 12px;
+  padding: 16px 20px;
 }
 
 #suggestion-setup {
@@ -1965,6 +2171,7 @@ div.notice {
 
 .suggestion > summary h2 {
   display: inline;
+  font-size: 16px;
 }
 
 .suggestion[open] > summary {
@@ -1973,7 +2180,14 @@ div.notice {
 
 /* The row of a summary is higher than its text. */
 details.suggestion:not([open]) {
-  padding-block: 12px;
+  margin-bottom: 4px;
+  padding-block: 0;
+  border-color: transparent;
+  background: none;
+}
+
+details.suggestion > summary {
+  min-height: 36px;
 }
 
 .suggestion > .more:last-child {
@@ -2023,6 +2237,23 @@ details.suggestion:not([open]) {
 .proposal-heading {
   margin: 0 0 4px;
   font-size: 20px;
+}
+
+/* What it is, and what was asked for, in one line. */
+.proposal-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 16px;
+}
+
+.proposal-top .one-line {
+  flex: 0 1 auto;
+  margin: 0;
+}
+
+.proposal-of {
+  font-weight: 400;
 }
 
 .proposal-way {
@@ -2076,22 +2307,45 @@ details.suggestion:not([open]) {
   margin: 12px 0;
 }
 
-/* How much of a website: one press each, or a short field first. */
+/* How much of a website: one press each, or a short field first. The chosen one looks as on the
+   page for a new source. */
 .extents {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin: 12px 0;
+  margin: 4px 0 12px;
 }
 
+.extent,
 .extent-asks > summary {
   min-height: var(--control);
   padding: 0 12px;
   border: 1px solid var(--field-line);
   border-radius: var(--radius-field);
+  background: var(--paper);
   color: var(--ink);
   font-size: 14px;
+  font-weight: 400;
   text-decoration: none;
+}
+
+.extent:hover,
+.extent-asks > summary:hover,
+.extent[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+  color: var(--ink);
+}
+
+.extent[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px var(--accent);
+  font-weight: 700;
+}
+
+.extent[aria-pressed="true"]::before {
+  content: "✓" / "";
+  margin-right: 6px;
+  color: var(--accent);
 }
 
 .extent-asks[open] {
@@ -2119,6 +2373,24 @@ details.suggestion:not([open]) {
 .extent-asks form input {
   flex: 1 1 160px;
   width: auto;
+}
+
+/* The fields of a new set, each with its kind. */
+.set-fields {
+  margin: 8px 0;
+  padding: 0;
+  list-style: none;
+  columns: 2 180px;
+  column-gap: 20px;
+}
+
+.set-fields li {
+  padding: 3px 0;
+  break-inside: avoid;
+}
+
+.set-fields .muted {
+  font-size: 13px;
 }
 
 .proposal-facts {
@@ -2401,6 +2673,29 @@ details.suggestion:not([open]) {
   margin: 0;
 }
 
+/* What runs, in one line: the page beside the chat has the rest. */
+.job-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-field);
+}
+
+.job-line > p {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+}
+
+.job-line button {
+  min-height: 32px;
+  padding: 0 10px;
+  white-space: nowrap;
+}
+
 .chat-work p {
   flex: 1 1 160px;
   margin: 0;
@@ -2488,6 +2783,10 @@ details.suggestion:not([open]) {
 }
 
 @media (min-width: 1200px) {
+  .chat-end {
+    scroll-margin-top: 100vh; /* it is in sight, so its address moves nothing */
+  }
+
   .with-chat .chat-body {
     display: flex;
     flex-direction: column;
@@ -2504,6 +2803,13 @@ details.suggestion:not([open]) {
 
   .chat-begin {
     overflow-y: auto;
+  }
+
+  .chat-wide .chat-scroll > *,
+  .chat-wide .chat-end > * {
+    width: 100%;
+    max-width: 960px;
+    margin-inline: auto;
   }
 
   /* Nothing has been said yet, so it is as high as the question and its field. */
@@ -2539,14 +2845,14 @@ form:has(#take-all:checked) .only-fitting {
 
 .selection {
   display: grid;
-  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-  gap: 24px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
   align-items: start;
 }
 
 .selection .card {
   margin: 0;
-  padding: 20px;
+  padding: 12px 20px 16px;
 }
 
 .tree {
@@ -2565,17 +2871,24 @@ form:has(#take-all:checked) .only-fitting {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  margin-bottom: 12px;
 }
 
 .tree-chosen {
-  flex: 1 1 12rem;
-  margin: 0;
   font-weight: 600;
 }
 
+/* To find a branch, and to take or leave all of them, in one line where there is room. */
+.tree-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-bottom: 8px;
+}
+
 .proposal-tree {
-  margin-top: 12px;
+  margin-top: 8px;
 }
 
 .proposal-tree > p {
@@ -2583,6 +2896,7 @@ form:has(#take-all:checked) .only-fitting {
 }
 
 .proposal-unsure {
+  margin: 0;
   color: var(--warn);
 }
 
@@ -2608,9 +2922,14 @@ form:has(#take-all:checked) .only-fitting {
     align-items: start;
   }
 
+  /* The head of the page has it, right above. */
+  .suggestion .far-from-head {
+    display: none;
+  }
+
   .suggestion .proposal-side {
-    margin-top: 12px;
-    padding: 20px;
+    margin-top: 8px;
+    padding: 16px 20px;
     border: 1px solid var(--line);
     border-radius: var(--radius-card);
   }
@@ -2628,7 +2947,7 @@ form:has(#take-all:checked) .only-fitting {
 
 @media (min-width: 720px) and (min-height: 600px) {
   .suggestion .tree-rows {
-    max-height: max(280px, 100vh - 560px);
+    max-height: max(280px, 100vh - 470px);
   }
 }
 
@@ -2648,18 +2967,20 @@ form:has(#take-all:checked) .only-fitting {
 }
 
 .selection-fold:not([open]) {
-  padding-block: 12px;
+  padding-block: 0;
 }
 
 .selection-fold[open] > summary {
   margin-bottom: 12px;
 }
 
-.tree-find {
-  margin: 0 0 12px;
+.tree-bar > .tree-find {
+  flex: 1 1 220px;
+  max-width: 420px;
+  margin: 0;
 }
 
-.tree-find ~ p {
+.tree-bar ~ p {
   margin-bottom: 8px;
 }
 
@@ -2706,8 +3027,15 @@ form:has(#take-all:checked) .only-fitting {
   background: var(--paper) center / 18px no-repeat;
 }
 
+/* Nobody has decided, not even the AI: neither a tick nor "some of it". */
+.tick.is-open::before {
+  border-color: var(--warn);
+  background-color: var(--warn-wash);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='%237a4d00' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 6.6a3 3 0 1 1 4.6 2.6C9.5 9.9 9 10.3 9 11.4M9 14.5v.01'/%3E%3C/svg%3E");
+}
+
 .tick[aria-checked="true"]::before,
-.tick[aria-checked="mixed"]::before {
+.tick[aria-checked="mixed"]:not(.is-open)::before {
   border-color: var(--accent);
   background-color: var(--accent);
 }
@@ -2716,7 +3044,7 @@ form:has(#take-all:checked) .only-fitting {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' fill='none' stroke='white' stroke-width='2.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4 9.5l3.4 3.4L14 5.6'/%3E%3C/svg%3E");
 }
 
-.tick[aria-checked="mixed"]::before {
+.tick[aria-checked="mixed"]:not(.is-open)::before {
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' stroke='white' stroke-width='2.6' stroke-linecap='round'%3E%3Cpath d='M4.5 9h9'/%3E%3C/svg%3E");
 }
 
@@ -2895,7 +3223,7 @@ form:has(#take-all:checked) .only-fitting {
   flex-wrap: wrap;
   align-items: end;
   gap: 8px 12px;
-  margin: 8px 0 16px;
+  margin: 0 0 8px;
 }
 
 .page-filter .field {
@@ -3151,6 +3479,50 @@ form:has(#take-all:checked) .only-fitting {
   white-space: nowrap;
 }
 
+/* Without a choice of the user as many columns of the set as there is room for, see
+   `_usual_columns`; where there is no room, the words and the time. */
+.usual-columns [class*="column-"]:not(.column-plain) {
+  display: none;
+}
+
+@media (min-width: 720px) {
+  @container page (min-width: 820px) {
+    .usual-columns .column-plain {
+      display: none;
+    }
+
+    .usual-columns :is(.column-1, .column-2) {
+      display: table-cell !important;
+    }
+  }
+
+  @container page (min-width: 1100px) {
+    .usual-columns .column-3 {
+      display: table-cell !important;
+    }
+  }
+
+  @container page (min-width: 1380px) {
+    .usual-columns .column-4 {
+      display: table-cell !important;
+    }
+  }
+
+  @container page (min-width: 1750px) {
+    .usual-columns .column-5 {
+      display: table-cell !important;
+    }
+  }
+}
+
+.cell-text {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+}
+
 .records .number {
   text-align: right;
   font-variant-numeric: tabular-nums;
@@ -3216,6 +3588,16 @@ form:has(#take-all:checked) .only-fitting {
   border-radius: var(--radius-field);
 }
 
+/* From one result to the next, as the list has them. */
+.record-way {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  font-size: 15px;
+}
+
+/* The text stays beside its data, which can be longer. */
 .record {
   display: grid;
   grid-template: auto 1fr / minmax(0, 1fr) minmax(0, 1fr);
@@ -3223,8 +3605,24 @@ form:has(#take-all:checked) .only-fitting {
   align-items: start;
 }
 
-.record > :first-child {
-  grid-row: 1 / 3;
+.record-read {
+  grid-area: 1 / 2 / 3;
+}
+
+@container page (min-width: 860px) {
+  .record-read {
+    position: sticky;
+    top: 16px;
+    display: flex;
+    flex-direction: column;
+    max-height: calc(100vh - 32px);
+  }
+
+  .record-read .record-text {
+    flex: 1;
+    max-height: none;
+    min-height: 0;
+  }
 }
 
 @container page (min-width: 1500px) {
@@ -3232,7 +3630,7 @@ form:has(#take-all:checked) .only-fitting {
     grid-template: auto / minmax(0, 10fr) minmax(0, 10fr) minmax(0, 7fr);
   }
 
-  .record > :first-child {
+  .record-read {
     grid-row: auto;
   }
 }
@@ -3309,6 +3707,20 @@ form:has(#take-all:checked) .only-fitting {
 
 .sets .pill {
   margin: 0 4px;
+}
+
+/* A name is read, a button is only found: so the name has the room. */
+@container page (min-width: 860px) {
+  .sets tbody th {
+    min-width: 17rem;
+  }
+}
+
+.sets .actions button:not(.user-actions button) {
+  min-height: 0;
+  padding: 6px 12px;
+  font-size: 14px;
+  font-weight: 400;
 }
 
 .sets .actions > .row {
@@ -4006,6 +4418,15 @@ button.remove-link {
   margin: 0;
 }
 
+@container page (min-width: 672px) {
+  .filters > .more-filters:not([open]),
+  .filters:has(> .more-filters) > .filter-actions {
+    grid-column: auto;
+    align-self: end;
+    white-space: nowrap;
+  }
+}
+
 /* Fields as wide as what is chosen in them, the others beside them. */
 @container page (min-width: 1050px) {
   .filters {
@@ -4178,6 +4599,14 @@ button.remove-link {
   font-weight: 600;
 }
 
+.llm-without {
+  margin: 0 0 16px 30px; /* below the words of the box */
+}
+
+.llm-choice:has(#llm:checked) .llm-without {
+  display: none;
+}
+
 .llm-more {
   margin: 8px 0 0 32px;
 }
@@ -4254,47 +4683,12 @@ mark:target {
 
 
 /* Updates: their line in the head, their reports, the schedule and the history */
-.update-line {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 24px;
-  margin-top: 12px;
-  font-size: 15px;
-}
-
-.update-line p {
-  margin: 0;
-}
-
-.source-head .more {
-  margin: 4px 0 0;
-}
-
-.source-head .more:not([open]) > summary {
-  margin: 0;
-}
-
-.source-head .plain-list li {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 12px;
-}
-
-.source-head .hint {
-  margin: 0;
-}
-
 .updates {
   table-layout: fixed;
 }
 
 .updates th:first-child {
   width: 12rem;
-}
-
-.source-head .plain-list li + li {
-  margin-top: 8px;
 }
 
 #schedule-save {
@@ -4411,8 +4805,8 @@ mark:target {
     grid-template: none / minmax(0, 1fr);
   }
 
-  .record > :first-child {
-    grid-row: auto;
+  .record-read {
+    grid-area: auto;
   }
 
   .tree {

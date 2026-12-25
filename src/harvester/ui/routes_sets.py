@@ -205,12 +205,15 @@ def import_set(request: Request, user: CurrentUser, upload: SentUpload) -> Respo
 def _copy(request: Request, user: UserView, set_id: int) -> int:
     """At once, under a name that can be changed later."""
     service, language = metadata_of(request), language_of(request)
-    first = name_of(language, service.get_set(set_id))[:170]
+    view, text = service.get_set(set_id), None
+    if view.builtin_key is not None:
+        text = translate(language, f"set_template.{view.builtin_key}.text")
+    first = name_of(language, view)[:170]
     name = translate(language, "sets.copy_name", name=first)
     number = 2
     while True:
         try:
-            return service.copy(set_id, name, user.id)
+            return service.copy(set_id, name, user.id, text)
         except MetadataInputError as error:
             if error.problem != "name_taken":
                 raise

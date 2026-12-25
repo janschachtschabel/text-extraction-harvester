@@ -112,6 +112,7 @@ class JobTable:
     with_source: bool  # not where all of them are of the same one
     with_workers: bool
     with_details: bool  # not where they stand below
+    open: int = 0  # of all of them there are, where only the first one is a line, see `job_line`
 
 
 def worker_choice(

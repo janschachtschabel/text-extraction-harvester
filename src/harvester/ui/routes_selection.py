@@ -33,7 +33,7 @@ from harvester.ui.proposal_words import (
     title_of,
 )
 from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other
-from harvester.ui.source_page import head_values, source_page, sources_of
+from harvester.ui.source_page import head_values, source_page, sources_of, to_confirm
 from harvester.ui.templating import render
 from harvester.ui.tree_rows import Tick, Tree, TreeRow, id_of
 
@@ -41,6 +41,7 @@ router = APIRouter()
 
 _MAX_TEXT: Final = 200
 _MOST_BRANCHES: Final = 200  # that are open at once
+_MOST_PARTLY: Final = 12  # that open by themselves, since only a part of them is ticked
 # How many rows a level of the tree has: at first, with each "show more", and at last.
 _LEVEL: Final = 50
 _MORE_LEVEL: Final = 200
@@ -158,6 +159,7 @@ class _Rows:
         self._view = view
         self._language = language
         self._opened = opened
+        self._partly = _MOST_PARTLY
         order = service.get(view.source_id).search
         self._blocked = () if order is None else order.blocked
 
@@ -195,13 +197,19 @@ class _Rows:
         view, name = self._view, f"{node.key} {node.origin}"
         is_chosen = (view.node, view.origin) == (node.key, node.origin)
         is_open = is_all and node.has_children
+        is_news = False
         rows: Sequence[TreeRow] | None = ()
         if node.inside:
             rows = [self._row(one) for one in node.inside]
-            is_open = any(one.is_chosen for one in rows)
+            is_open = any(one.is_chosen for one in rows) or node.state == "some"
         elif node.has_children:
             on_the_way = view.node.startswith(node.key)
-            is_open = is_open or on_the_way or node.key in self._opened.loaded
+            is_known = node.key in self._opened.loaded
+            is_open = is_open or on_the_way or is_known
+            if not is_open and node.state == "some" and self._partly:
+                # What is ticked in it can be seen. Who has closed it knows that already.
+                self._partly -= 1
+                is_open = is_news = True
             rows = self.below(node.key) if is_open else None
         marks = []
         if not node.origin and node.depth == 0 and covers(self._blocked, _host(node.key)):
@@ -223,6 +231,7 @@ class _Rows:
             samples=short_samples(node.samples),
             rows=rows,
             is_open=is_open,
+            is_news=is_news,
             is_chosen=is_chosen,
             key="" if node.origin else node.key,
             way=view.path(node=node.key, origin="", show="", text=""),
@@ -339,6 +348,10 @@ def _values(request: Request, view: View, opened: Opened) -> dict[str, Any]:
     tree = _tree_of(service, view, language, opened)
     place = origin_text(language, view.origin) if view.origin else readable(view.node)
     order = values["source"].search
+    suggestion = suggestion_of(request, values, view.proposal or None)
+    card = suggestion.card if suggestion else None
+    if card is not None and card.selection is not None:
+        values["to_confirm"] = to_confirm(card.view, f"{card.id}-confirm-form")
     return values | {
         "host_of": lambda node: host_name(_host(node)),
         "topic_sites": _topic_sites(order),
@@ -364,7 +377,7 @@ def _values(request: Request, view: View, opened: Opened) -> dict[str, Any]:
             if one != "doubtful" or values["card"].doubtful or view.show == one
         ),
         "title_of": title_of,
-        "suggestion": suggestion_of(request, values, view.proposal or None),
+        "suggestion": suggestion,
     }
 
 

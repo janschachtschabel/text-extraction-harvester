@@ -9,6 +9,7 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any, Final, Literal, cast
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 from starlette.requests import Request
@@ -41,7 +42,13 @@ from harvester.ui.proposal_cards import (
 )
 from harvester.ui.proposal_words import ask_error_text, title_of
 from harvester.ui.session import language_of
-from harvester.ui.source_page import OPEN_DISCOVERY, discoveries_of, may_have_http, sources_of
+from harvester.ui.source_page import (
+    OPEN_DISCOVERY,
+    TABS,
+    discoveries_of,
+    may_have_http,
+    sources_of,
+)
 from harvester.ui.templating import error_text, limit_text, usd_text
 from harvester.ui.update_report import figure_texts
 
@@ -238,7 +245,7 @@ def talk_of(
         raise_text=_raise(language, state),
         once=uuid4().hex,
         questions=(),
-        jobs=_job_rows(request, jobs, next),
+        jobs=_job_rows(request, jobs, next, chat.source_id),
     )
 
 
@@ -249,10 +256,31 @@ def _jobs(request: Request, chat: ChatView) -> Sequence[Job]:
     return found[:_MOST_JOBS]
 
 
-def _job_rows(request: Request, jobs: Sequence[Job], next: str) -> JobTable | None:
+def _job_rows(
+    request: Request, jobs: Sequence[Job], next: str, source_id: int | None
+) -> JobTable | None:
+    """One line where the page of the source is beside the chat and tells the rest."""
     if not jobs:
         return None
-    return job_table(request, jobs, next, with_source=False, with_workers=False, prefix="chat")
+    is_line = _is_beside(request, source_id)
+    if is_line:  # what somebody waits for: the model follows the reading
+        jobs = sorted(jobs, key=lambda one: one.kind == "describing")
+    table = job_table(
+        request,
+        jobs[:1] if is_line else jobs,
+        next,
+        with_source=False,
+        with_workers=False,
+        prefix="chat",
+    )
+    return replace(table, open=len(jobs) if is_line else 0)
+
+
+def _is_beside(request: Request, source_id: int | None) -> bool:
+    """Whether the head of the source with all that runs is on the page of the chat."""
+    path = urlsplit(request.headers.get("hx-current-url", request.url.path)).path
+    base = f"/sources/{source_id}"
+    return path == base or path in {f"{base}/{one}" for one in (*TABS, "start")}
 
 
 def _items(
@@ -273,7 +301,12 @@ def _items(
             steps = []
             yield Item(one.id, "user", one.text)
         elif one.role == "assistant":
-            steps += [_step(language, step, titles, is_over=True) for step in one.steps]
+            # That it has made a card is seen: the card is there.
+            steps += [
+                _step(language, step, titles, is_over=True)
+                for step in one.steps
+                if not step.tool.startswith("suggest_")
+            ]
             if one.text:
                 led = () if one.steps else tuple(steps)
                 yield Item(one.id, "answer", one.text, led)

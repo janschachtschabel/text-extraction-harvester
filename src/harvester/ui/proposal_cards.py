@@ -1,11 +1,13 @@
 """What the card of a proposal shows: `_proposal.html`, on the page of a source and in the chat."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from urllib.parse import urlencode
 
 from starlette.requests import Request
 
 from harvester.accounts.service import Language
+from harvester.chat.errors import ChatNotFoundError
 from harvester.exports.service import ExportService, ExportView
 from harvester.llm.caller import Caller
 from harvester.proposals.kinds import Selection
@@ -14,12 +16,19 @@ from harvester.selection.errors import JudgementNotFoundError
 from harvester.selection.service import SelectionService
 from harvester.sources.errors import SourceNotFoundError
 from harvester.sources.service import SourceView
-from harvester.ui.change_cards import ChangeCard, by_hand, change_card, variant_of
+from harvester.ui.change_cards import ChangeCard, by_hand, change_card, chats_of, variant_of
+from harvester.ui.forms import whole_number
 from harvester.ui.i18n import format_number, translate, translate_count
 from harvester.ui.proposal_tree import ProposalTree, left_of, taken_of
 from harvester.ui.proposal_words import done_text, problem_text, state_text
-from harvester.ui.session import language_of
-from harvester.ui.source_page import OPEN_DISCOVERY, discoveries_of, sources_of
+from harvester.ui.session import language_of, visitor
+from harvester.ui.source_page import (
+    OPEN_DISCOVERY,
+    discoveries_of,
+    may_change,
+    sources_for_set,
+    sources_of,
+)
 from harvester.ui.tree_rows import Tree
 
 
@@ -47,6 +56,7 @@ class ProposalCard:
     words: str  # the end of the keys of its texts, as `variant_of`; else its kind
     file: ExportView | None  # that it has ordered, as long as it is there
     by_hand: str  # the page where a user can do the same
+    use_for: Sequence[tuple[int, str]]  # the sources that can have the set that it has made
     can_refresh: bool
     has_llm: bool  # the source has its language model switched on
     in_chat: bool  # its buttons replace only the card
@@ -153,6 +163,7 @@ def card_of(
         words=words,
         file=file,
         by_hand=by_hand(view),
+        use_for=_use_for(request, view),
         can_refresh=view.state == "expired" and view.kind == "selection" and source is not None,
         has_llm=source is not None and source.llm_enabled,
         in_chat=in_chat,
@@ -170,6 +181,23 @@ def _source_text(request: Request, language: Language, source_id: int) -> str:
     if found := sources_of(request).card(source_id).found:
         text += " " + translate_count(language, "search.found", found)
     return text
+
+
+def _use_for(request: Request, view: ProposalView) -> Sequence[tuple[int, str]]:
+    """That of the chat, or else those that are on their way to their first reading."""
+    user = visitor(request)
+    if view.kind != "set" or view.state != "accepted" or not view.link or user is None:
+        return ()
+    set_id = whole_number(view.link.rpartition("/")[2]) or 0
+    if view.chat_id is not None:
+        try:
+            source_id = chats_of(request).get(view.chat_id, user.id).source_id
+            source = None if source_id is None else sources_of(request).get(source_id)
+        except (ChatNotFoundError, SourceNotFoundError):
+            source = None
+        if source is not None and may_change(source, user):
+            return () if source.metadata_set_id == set_id else ((source.id, source.name),)
+    return sources_for_set(request, user, set_id)[:2]
 
 
 def _file_of(request: Request, view: ProposalView) -> ExportView | None:

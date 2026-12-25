@@ -242,12 +242,15 @@ class MetadataService:
         _log.info("metadata_set_saved", set_id=set_id, version=version)
         return version
 
-    def copy(self, set_id: int, name: str, by: int | None) -> int:
+    def copy(self, set_id: int, name: str, by: int | None, description: str | None = None) -> int:
+        """``description``: another one, since that of a template is a text of the interface."""
         with self._database.write() as session:
             row = _set(session, set_id)
             name, _ = _checked_names(session, name, "")
             definition = SetDefinition.model_validate(row.definition)
-            return self._add_set(session, definition, name, row.description, by)
+            if description is None:
+                description = row.description
+            return self._add_set(session, definition, name, description, by)
 
     def remove(self, set_id: int, by: int) -> None:
         """`InUseError` with the names of the sources while there are any. The place of the default

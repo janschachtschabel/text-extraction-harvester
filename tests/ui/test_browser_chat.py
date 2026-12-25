@@ -202,6 +202,7 @@ def test_from_a_sentence_to_the_ticks_beside_the_chat(
     with browsing(chromium, language) as page:
         enter(page, app, origin)
         page.goto(f"{origin}/sources/{source_id}")
+        page.click("#suggestion-summary")
         page.click(".to-chat a")
         expect(page.locator("#chat-text")).to_be_visible()
         look(page, "chat-source-1-new")

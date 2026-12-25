@@ -3,7 +3,7 @@
 {% macro folded(item) %}
 {% if item.steps %}
 <details class="chat-steps" id="steps-{{ item.id }}">
-  <summary id="steps-{{ item.id }}-summary">{{ tn("chat.steps", item.steps | length) }}</summary>
+  <summary id="steps-{{ item.id }}-summary">{{ t("chat.steps") }}</summary>
   <ul class="plain-list">{% for one in item.steps %}<li>{{ one }}</li>{% endfor %}</ul>
 </details>
 {% endif %}

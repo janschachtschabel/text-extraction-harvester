@@ -1,8 +1,11 @@
-{#- The way to a new source: ``step`` is the one that the reader is at. -#}
-{% macro steps(t, step) %}
+{#- The way to a new source: ``step`` is the one that the reader is at, 0: at none. ``ways``: the
+    addresses of the steps that can be opened. -#}
+{% macro steps(t, step, ways={}) %}
 <ol class="steps" aria-label="{{ t('steps.label') }}">
   {% for key in ("address", "pages", "metadata", "start") %}
-  <li{% if loop.index == step %} aria-current="step"{% elif loop.index < step %} class="step-done"{% endif %}><span class="step-number">{{ loop.index }}</span> {{ t("steps." ~ key) }}</li>
+  {% set number = loop.index %}
+  {% set words %}<span class="step-number">{{ number }}</span> <span class="step-words">{{ t("steps." ~ key) }}</span>{% endset %}
+  <li{% if number == step %} aria-current="step"{% elif number < step or number == 1 and step == 0 %} class="step-done"{% endif %}>{% if ways.get(number) and number != step %}<a id="step-{{ key }}" href="{{ ways[number] }}">{{ words }}</a>{% else %}{{ words }}{% endif %}</li>
   {% endfor %}
 </ol>
 {% endmacro %}

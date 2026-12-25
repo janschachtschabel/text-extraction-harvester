@@ -152,7 +152,8 @@ def test_from_an_address_to_the_files(reader: Reader, fake: FakeWorker) -> None:
     reader.send("/sources", start_url="school.example")
     source = "/sources/1"
     page = reader.wait(source, lambda page: "Looking for pages" not in page)
-    assert f"{len(EVERY) + 1} pages found." in page  # with the start page
+    found = r"<dt>Found</dt><dd>(\d+)</dd>"
+    assert re.search(found, page)[1] == str(len(EVERY) + 1)  # with the start page
 
     reader.send(f"{source}/decide", take="school.example/maths/")
     page = reader.send(f"{source}/decide", leave="school.example/maths/old/")

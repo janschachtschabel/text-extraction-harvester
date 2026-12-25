@@ -16,6 +16,7 @@ class TreeRow:
     id: str  # for the page
     label: str
     tick: Tick | None = None
+    is_undecided: bool = False  # its tick is a question: "mixed" says it only half
     press: tuple[str, str] = ("", "")  # name and value of the tick
     only: str = ""  # the value of the button that leaves out everything else
     count: str = ""
@@ -26,6 +27,7 @@ class TreeRow:
     notes: Sequence[str] = ()  # why it is as it is
     rows: Sequence["TreeRow"] | None = ()  # below it; None: they are not loaded
     is_open: bool = False  # when the page is loaded; later the reader decides
+    is_news: bool = False  # open also then, since its rows were not there before
     is_chosen: bool = False  # its pages are in the list beside the tree
     # Only in the tree of a source
     key: str = ""  # the node, if its rows can be loaded

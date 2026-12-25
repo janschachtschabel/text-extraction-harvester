@@ -28,7 +28,6 @@
 <div class="notice notice-good" role="status" id="domain-blocked"><p>{{ t("domain.blocked_now", name=blocked_now) }} <a href="/sources/{{ source.id }}/settings">{{ t("search.use_overview") }}</a></p></div>
 {% endif %}
 {% include "_search_result.html" %}
-{% if topic_sites and not searching %}{% include "_topic.html" %}{% endif %}
 {% if card.found or pages.total or view.is_filtered %}
 {% if undecided %}
 <p class="notice notice-warn">{{ tn("source.undecided", undecided) }} <a id="show-open" href="{{ view.path(node='', origin='', show='news', text='') }}#pages">{{ t("source.show_undecided") }}</a></p>
@@ -46,7 +45,12 @@
 {% endif %}
 <div class="selection">
   <section class="card tree" id="tree" aria-labelledby="tree-title">
-    <h2 id="tree-title">{{ t("tree.title") }}</h2>
+    <div class="card-head">
+      <h2 id="tree-title">{{ t("tree.title") }}</h2>
+      {% if tree.rows %}<p class="tree-chosen" id="{{ tree.form }}-chosen">{{ tree.chosen }}</p>{% endif %}
+
+    </div>
+    <div class="tree-bar">
     <form class="page-filter tree-find" method="get" action="/sources/{{ source.id }}#tree" hx-post="/sources/{{ source.id }}/view" hx-include="#live-source [name=loaded], #live-source [name=wide]">
       {% for name in ("node", "origin", "show", "text") if view[name] %}<input type="hidden" name="{{ name }}" value="{{ view[name] }}">{% endfor %}
       <div class="field">
@@ -55,8 +59,10 @@
       </div>
       <button class="secondary" id="tree-find-submit">{{ t("lists.search") }}</button>
     </form>
-    {% if view.find %}<p><a id="tree-all" href="{{ view.path(find='', page=view.page) }}#tree" hx-post="/sources/{{ source.id }}/view" hx-vals="{{ {'next': view.path(find='', page=view.page)} | tojson | forceescape }}">{{ t("tree.show_all") }}</a></p>{% endif %}
     {% if tree.rows %}{{ tree_tools(t, tree) }}{% endif %}
+
+    </div>
+    {% if view.find %}<p><a id="tree-all" href="{{ view.path(find='', page=view.page) }}#tree" hx-post="/sources/{{ source.id }}/view" hx-vals="{{ {'next': view.path(find='', page=view.page)} | tojson | forceescape }}">{{ t("tree.show_all") }}</a></p>{% endif %}
 
     <div class="tree-rows" id="tree-rows" data-keep-scroll data-shows="{{ view.find }}">
       {% if tree.rows %}{{ tree_level(t, tree, tree.rows, "", tree.wide, live | default(false)) }}{% else %}<p>{{ t("tree.none_found") }}</p>{% endif %}
@@ -156,6 +162,9 @@
 </div>
 {% if has_proposal %}</details>{% endif %}
 
-{% elif not searching %}
+{% elif searching %}
+<section class="card" id="source-waits"><p>{{ t("search.takes_topic") if source.search else t("search.takes") }}</p></section>
+{% else %}
 <section class="card"><p>{{ t("source.no_hits") if source.search else t("source.no_pages") }}</p></section>
 {% endif %}
+{% if topic_sites and not searching %}{% include "_topic.html" %}{% endif %}

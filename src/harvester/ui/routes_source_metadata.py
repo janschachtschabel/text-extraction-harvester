@@ -69,6 +69,9 @@ router = APIRouter()
 
 _TEST_SECONDS: Final = 60  # for a page in the browser of a worker
 _CHECK_SECONDS: Final = 15  # for the selectors alone, when they are saved
+_MOST_NAMED: Final = 4  # fields that stay empty
+# What few pages say of themselves:
+_RARE: Final = ("educational_level", "resource_type", "audience")
 _MOST_GROUPS: Final = 6  # names of groups on the card of a set
 _MOST_SETS: Final = 6  # that are shown at once; of more only the first ones
 _FIRST_SETS: Final = 4
@@ -364,9 +367,29 @@ def _form_values(
         "test_url": test_url,
         "opened": opened,
         "offer": offer,
+        "rarely_stated": _rarely_stated(language, draft),
         "set_for_ai": set_name(language, other.name) if other else "",
         "schedule_cost": _schedule_cost(request, card.source, draft.llm),
     }
+
+
+def _rarely_stated(language: Language, draft: _Draft) -> str:
+    """The names of what mostly stays empty unless a model or a user says it."""
+    given = {*draft.fixed, *draft.rules, *draft.columns.values()}
+    names = [
+        one.label.get(language)
+        for key, one in draft.fields("llm").items()
+        if key not in given
+        and (not one.page_sources or one.page_sources[0] in _RARE)
+        and one.vocabulary
+    ] or [
+        one.label.get(language)
+        for key, one in draft.fields("llm").items()
+        if key not in given and not one.page_sources
+    ]
+    if len(names) > _MOST_NAMED:
+        names = [*names[: _MOST_NAMED - 1], f"{names[_MOST_NAMED - 1]} …"]
+    return ", ".join(names)
 
 
 def _schedule_cost(request: Request, source: SourceView, llm: _Llm) -> ScheduleCost | None:
@@ -416,9 +439,11 @@ def _page(
 def source_metadata(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
     card = sources_of(request).card(source_id)
     draft = None
-    if (wanted := request.query_params.get("set")) and _is_new(card):  # from the page of a set
+    if wanted := request.query_params.get("set"):  # from the page of a set, or from the chat
         columns = sources_of(request).columns(source_id) if card.source.kind == "list" else []
         draft = _sent(request, Form(set=wanted), card, columns)
+        if draft is not None and not _is_new(card):  # what fits into this set, too, stays
+            draft = replace(_stored(request, card, columns), chosen=draft.chosen, extension=None)
     return _page(request, source_id, draft)
 
 

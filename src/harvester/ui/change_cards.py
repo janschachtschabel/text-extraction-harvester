@@ -73,8 +73,8 @@ class ChangeCard:
     warnings: Sequence[str]
     facts: Sequence[Fact]
     more_facts: Sequence[Fact]  # folded away
-    names: Sequence[str]  # of the fields of a set
-    more_names: Sequence[str]  # folded away
+    names: Sequence[Fact]  # the fields of a set, each with its kind
+    more_names: Sequence[Fact]  # folded away
     same: Sequence[SourceView]  # the sources that a new one is like
     extents: Sequence["ExtentChoice"]  # how much of a website a new one can be about
 
@@ -235,7 +235,10 @@ def _is_foreign(request: Request, view: ProposalView) -> bool:
 
 
 def _new_set(language: Language, payload: NewSet) -> ChangeCard:
-    names = [one.label.get(language) or one.key for one in payload.definition.fields]
+    names = [
+        Fact(one.label.get(language) or one.key, _kind_words(language, one))
+        for one in payload.definition.fields
+    ]
     most = _FIELDS if len(names) > _FIELDS + 1 else len(names)
     return _card(
         lead=payload.name,
@@ -244,6 +247,15 @@ def _new_set(language: Language, payload: NewSet) -> ChangeCard:
         names=names[:most],
         more_names=names[most:],
     )
+
+
+def _kind_words(language: Language, field: FieldDef) -> str:
+    words = [translate(language, f"field_type.{field.type}")]
+    if field.multiple:
+        words.append(translate(language, "change_field.several"))
+    if field.required:
+        words.append(translate(language, "change_field.required"))
+    return ", ".join(words)
 
 
 def _stop(request: Request, language: Language, payload: Stop) -> ChangeCard:

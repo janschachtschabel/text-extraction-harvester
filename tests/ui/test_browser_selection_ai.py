@@ -113,6 +113,7 @@ def test_from_the_wish_to_the_ticks(
     with browsing(chromium, language, width) as page:
         enter(page, app, origin)
         page.goto(path)
+        page.click("#suggestion-summary")
         look(page, "suggest-1-offer")
         page.fill("#suggest-wish", "Alle Artikel")
         page.click("#suggest-submit")
@@ -137,7 +138,8 @@ def test_from_the_wish_to_the_ticks(
         club = page.locator(LEAF, has_text="ags").locator(".tick")
         club.click()
         expect(club).to_have_attribute("aria-checked", "true")
-        page.click(".proposal-end button >> nth=0")
+        end = page.locator(".proposal-end button >> nth=0")
+        page.click("#proposal-take") if width > 1100 else end.click()  # the head has it in sight
         expect(page.locator("#proposal-done")).to_be_visible()
         look(page, "suggest-5-done")
         now = [one for one in decisions(database, source_id).values() if one == "selected"]
@@ -206,6 +208,7 @@ def test_nothing_is_lost_while_the_page_loads_itself(
     with browsing(chromium, "de") as page:
         enter(page, app, origin)
         page.goto(path)
+        page.click("#suggestion-summary")
         page.fill("#suggest-wish", "Alles über Bienen")
         polled()
         expect(page.locator("#suggest-wish")).to_be_focused()
@@ -246,6 +249,7 @@ def test_without_a_script(
     with browsing(chromium, "de", java_script_enabled=False) as page:
         enter(page, app, origin)
         page.goto(f"{origin}/sources/{source_id}")
+        page.click("#suggestion-summary")
         page.click("#suggest-submit")
         finish(app, source_id)
         page.reload()
@@ -255,7 +259,7 @@ def test_without_a_script(
         page.locator(LEAF, has_text="archiv").locator("a").click()
         page.locator(".page-table .tick").first.click()
         page.click("#back-to-proposal")
-        page.click(".proposal-end button >> nth=0")
+        page.click("#proposal-take")
         expect(page.locator("#proposal-done")).to_contain_text("Übernommen")
     assert json.dumps(sorted(set(decisions(database, source_id).values()))) == (
         '["rejected", "selected"]'

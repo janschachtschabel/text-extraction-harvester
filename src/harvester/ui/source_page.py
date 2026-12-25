@@ -9,16 +9,20 @@ from starlette.responses import Response
 
 from harvester.accounts.service import UserView
 from harvester.jobs.views import Job
+from harvester.proposals.kinds import Selection
+from harvester.proposals.service import ProposalService, ProposalView
 from harvester.queue.store import RunView, WaitReason
 from harvester.records.service import RecordService
 from harvester.sources.discovery import DiscoveryService, DiscoveryView
 from harvester.sources.reading import least_minutes
 from harvester.sources.service import SourceCard, SourceService, SourceView
+from harvester.ui.chat_column import open_chat
 from harvester.ui.forms import Problem
 from harvester.ui.i18n import CATALOGUES
 from harvester.ui.job_rows import JobTable, job_table, jobs_service
+from harvester.ui.proposal_tree import taken_of
 from harvester.ui.routes_workers import queue_of, workers_of
-from harvester.ui.session import language_of, see_other
+from harvester.ui.session import language_of, see_other, visitor
 from harvester.ui.templating import render
 from harvester.ui.update_report import report_of
 from harvester.updates.service import OPEN, UpdateService
@@ -42,6 +46,7 @@ TABS: Final[tuple[Tab, ...]] = (
     *("runs", "statistics", "settings"),
 )
 CHOOSE_PAGES: Final = "choose"  # `?note=`: the set is saved, and no page is chosen yet
+_MOST_WAITING: Final = 3  # sources on their way that are offered the set
 OPEN_DISCOVERY: Final = ("waiting", "running")
 
 
@@ -84,6 +89,21 @@ def may_change(source: SourceView, user: UserView) -> bool:
     """Whether the user may change or remove the source, or give it another list. Everybody may
     search, choose and read."""
     return user.role == "admin" or not source.contract
+
+
+def sources_for_set(request: Request, user: UserView, set_id: int) -> list[tuple[int, str]]:
+    """The sources that are being set up and can take the set at once, the last ones first."""
+    found = [
+        one
+        for one in sources_of(request).list_sources()
+        if one.last_run is None
+        and one.selected
+        and one.source.removing_at is None
+        and one.source.metadata_set_id != set_id
+        and may_change(one.source, user)
+    ]
+    found.sort(key=lambda one: one.active_at, reverse=True)
+    return [(one.source.id, one.source.name) for one in found[:_MOST_WAITING]]
 
 
 def links_to_stop(request: Request, source: SourceView) -> int:
@@ -168,6 +188,35 @@ def _head_jobs(request: Request, source_id: int, tab: Tab) -> JobTable:
     return job_table(request, found, path, with_source=False, prefix="head")
 
 
+@dataclass(frozen=True)
+class ToConfirm:
+    """A proposal for the selection that waits for a decision, so nothing else is next."""
+
+    path: str  # the page with its tree
+    pages: int | None  # that it would select; None: it is about what to leave out
+    form: str = ""  # the id of the form that confirms it, on the page that has it
+
+
+def to_confirm(view: ProposalView, form: str = "") -> ToConfirm:
+    payload = view.payload
+    pages = None
+    if isinstance(payload, Selection) and payload.among != "selected":
+        pages = sum(map(taken_of, payload.lines))
+    return ToConfirm(f"/sources/{view.source_id}?proposal={view.id}", pages, form)
+
+
+def _waiting(request: Request, source_id: int) -> ToConfirm | None:
+    """The one that the page with the tree would show, see `suggestion_of`."""
+    user, chat = visitor(request), open_chat(request)
+    if user is None:
+        return None
+    proposals: ProposalService = request.app.state.proposals
+    view = proposals.open_for(source_id, user.id, "selection")
+    if view is None or (view.chat_id is not None and (chat is None or chat.id != view.chat_id)):
+        return None
+    return to_confirm(view)
+
+
 def head_values(request: Request, source_id: int, tab: Tab) -> dict[str, Any]:
     card = sources_of(request).card(source_id)
     stage = stage_of(request, card)
@@ -193,6 +242,8 @@ def head_values(request: Request, source_id: int, tab: Tab) -> dict[str, Any]:
         "tab": tab,
         "head_jobs": _head_jobs(request, source_id, tab),
         "tabs": TABS,
+        "is_new": card.last_run is None and not card.read,  # on the way to its first reading
+        "to_confirm": _waiting(request, source_id) if tab != "pages" else None,
     }
 
 

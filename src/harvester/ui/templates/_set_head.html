@@ -13,7 +13,7 @@
     {% set wrong = wrong_field == key %}
     <div class="field">
       <label for="{{ key }}">{{ label }}</label>
-      <input id="{{ key }}" name="{{ key }}" type="text" value="{{ name_form[key] }}" autocomplete="off"{% if wrong %} aria-invalid="true" aria-describedby="{{ key }}-problem"{% endif %}>
+      <input id="{{ key }}" name="{{ key }}" type="text" value="{{ name_form[key] }}" autocomplete="off"{% if key == "name" and is_fresh_copy %} autofocus data-select{% endif %}{% if wrong %} aria-invalid="true" aria-describedby="{{ key }}-problem"{% endif %}>
       {% if wrong %}<p class="field-problem" id="{{ key }}-problem">{{ name_problem.text }}</p>{% endif %}
     </div>
     {% endfor %}

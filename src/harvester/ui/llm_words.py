@@ -25,7 +25,7 @@ from harvester.ui.metadata_words import metadata_of
 from harvester.ui.routes_llm import profiles_of
 from harvester.ui.routes_workers import queue_of
 from harvester.ui.session import language_of, visitor
-from harvester.ui.source_page import may_change
+from harvester.ui.source_page import may_change, records_of
 from harvester.ui.templating import cap_text
 
 USUAL_CAP: Final = Decimal(5)  # USD, for a source that has none yet
@@ -227,6 +227,7 @@ def line_values(request: Request, source: SourceView) -> dict[str, Any]:
         "source": source,
         "llm_on": source.llm_enabled,
         "llm_job": _card(request, job, with_figures=False) if job else None,
+        "stale": records_of(request).stale_count(source.id) > 0,
         "llm_working": job is not None and (job.state == "active" or job.reason == "filling"),
     }
 

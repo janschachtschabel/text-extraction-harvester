@@ -251,12 +251,12 @@ def test_the_steps_of_an_answer_are_one_folded_line(
 
     page = german.get(f"/chats/{chat_id}").text
     assert "for the model" not in page
-    assert "3 Schritte" in page
+    assert "Was die KI getan hat" in page
     assert "Im Web gesucht: Vulkane" in page
     assert "rm -rf" not in page
     # The same for the one who has seen the steps go by.
     answer = german.get(f"/chats/{chat_id}/new?after={last - 1}", headers=HTMX).text
-    assert "3 Schritte" in answer
+    assert "Was die KI getan hat" in answer
 
 
 def test_old_messages_come_when_asked_for(app: FastAPI, llm: FakeLlm, anna: TestClient) -> None:
@@ -580,6 +580,7 @@ def test_every_kind_of_card_can_be_confirmed(
     form = re.search(rf'<form[^>]*action="/proposals/{card}/confirm"[^>]*>', page)
     assert form
     main = re.findall(rf'<button(?![^>]*secondary)[^>]*id="chat-proposal-{card}-[^>]*>', page)
+    main = [one for one in main if 'class="extent"' not in one]  # a choice, not a step
     assert len(main) == 1  # one main button
 
     # Without a script it leads back to the chat, with one the card alone comes.
@@ -1202,7 +1203,7 @@ def test_while_the_chat_waits_for_the_search(
     page = german.get(f"/chats/{chat_id}/column", headers=HTMX).text
     assert text_of(page).count("7 Seiten gefunden") == 1
     assert f'id="chat-search-{search}-stop"' in page
-    assert "Nicht darauf warten" in text_of(page)
+    assert "Weiter chatten, Suche läuft weiter" in text_of(page)
     german.post(f"/chats/{chat_id}/stop")
     assert app.state.jobs.get("search", search).can_stop
     assert chats_of(app).get(chat_id, 1).state == "idle"

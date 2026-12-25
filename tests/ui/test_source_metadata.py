@@ -185,7 +185,7 @@ def test_a_value_for_all_pages(
     assert sources_of(app).get(old).fixed_values == known
     page = ben.get(f"{path}?saved=1").text
     assert "Saved" in text_of(page)
-    assert re.search(rf'value="{SUBJECT}" selected', page)
+    assert re.search(r'name="fixed/ccm:taxonid" type="text" value="Mathematics"', page)
 
     page = ben.post(path, data=form_of(page) | {"action": "drop_fixed:ccm:taxonid"}).text
     ben.post(path, data=form_of(page) | {"action": "save"})

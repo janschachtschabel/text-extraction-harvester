@@ -418,6 +418,34 @@ function showCurrentField() {
   }
 }
 showCurrentField();
+document.querySelector("[data-select]")?.select(); // the name of a copy, to be typed over
+
+// A menu below its button goes as soon as something else is meant. The address of the files opens
+// theirs.
+const MENUS = ".drop-menu[open]";
+function closeMenus(besides) {
+  for (const menu of document.querySelectorAll(MENUS)) {
+    if (!menu.contains(besides)) {
+      menu.open = false;
+    }
+  }
+}
+document.addEventListener("click", (event) => closeMenus(event.target));
+document.addEventListener("keydown", (event) => {
+  const menu = event.key === "Escape" && event.target.closest?.(MENUS);
+  if (menu) {
+    menu.open = false;
+    menu.querySelector("summary").focus();
+  }
+});
+function openFiles() {
+  const files = location.hash === "#files" && document.getElementById("files");
+  if (files) {
+    files.open = true;
+  }
+}
+openFiles();
+addEventListener("hashchange", openFiles);
 
 document.addEventListener("htmx:afterSettle", (event) => {
   if (event.detail.target.id !== "set-editor") {
@@ -819,8 +847,12 @@ async function openBeside(path, { isAsked = false } = {}) {
   const place = path.split("#")[1];
   history.pushState(null, "", found.path + (place ? `#${place}` : ""));
   shownAt = address();
+  if (document.querySelector("#chat-now .jobs, #chat-now .job-line")) {
+    htmx.trigger("#chat-now", "refresh"); // what runs is said once: here, or beside it
+  }
   scrollTo(0, 0);
   document.getElementById(place)?.scrollIntoView();
+  openFiles();
   if (isAsked) {
     work().focus({ preventScroll: true });
   }
@@ -928,6 +960,18 @@ function follow(fresh) {
     openBeside(tree.getAttribute("href"));
   }
 }
+
+// What a confirmed card has made opens beside the chat, such as a new set.
+document.addEventListener("htmx:afterSettle", (event) => {
+  const { target, requestConfig } = event.detail;
+  if (!requestConfig.path.endsWith("/confirm") || !target.closest("#chat-column")) {
+    return;
+  }
+  const made = target.querySelector("[data-beside]");
+  if (made && isBeside() && !holdsUnsaved()) {
+    openBeside(made.getAttribute("href"));
+  }
+});
 
 let wasAtEnd = false;
 let follows = false; // who has confirmed a card waits for what comes of it

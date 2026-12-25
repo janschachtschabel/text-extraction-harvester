@@ -2,8 +2,11 @@
     the page that has it (``card.compact``). Each press is stored at once. -#}
 {% from "_tree_rows.html" import tree_level, tree_tools %}
 {% set selection = card.selection %}
-<h2 id="{{ card.id }}-title" class="proposal-heading">{{ selection.heading }}</h2>
-{% if selection.wish %}<p class="muted one-line" title="{{ selection.wish }}">{{ t("proposal_card.wish", wish=selection.wish) }}</p>{% endif %}
+<div class="proposal-top">
+  <h2 id="{{ card.id }}-title" class="proposal-heading">{% if not card.in_chat %}<span class="proposal-of">{{ t("suggest.title") }}:</span> {% endif %}{{ selection.heading }}</h2>
+  {% if selection.wish %}<p class="muted one-line" title="{{ selection.wish }}">{{ t("proposal_card.wish", wish=selection.wish) }}</p>{% endif %}
+
+</div>
 {% if card.text %}<p class="notice notice-warn">{{ card.text }}</p>{% endif %}
 {% if card.compact %}
 <p class="proposal-way only-beside"><a id="{{ card.id }}-tree" data-tree href="{{ card.tree_path }}#suggestion">{{ t("proposal_card.to_tree") }}</a></p>
@@ -14,9 +17,11 @@
 <div class="proposal-body">
 <div class="proposal-tree">
   {% if selection.tree.keeps %}<p class="muted">{{ t("proposal_card.keeps") }}</p>{% endif %}
-  {% if selection.unsure %}<p class="proposal-unsure">{{ tn("proposal_card.unsure", selection.unsure) }}</p>{% endif %}
+  <div class="tree-bar">
+    {% if selection.unsure %}<p class="proposal-unsure">{{ tn("proposal_card.unsure", selection.unsure) }}</p>{% endif %}
 
-  {{ tree_tools(t, selection.tree) }}
+    {{ tree_tools(t, selection.tree) }}
+  </div>
   <div class="tree-rows" id="{{ selection.tree.form }}-rows" data-keep-scroll>
     {{ tree_level(t, selection.tree, selection.tree.rows, live=card.is_live) }}
   </div>
@@ -36,18 +41,21 @@
     {{ back() }}
     {% if selection.may_check_fit %}
     <input type="hidden" name="asks_fit" value="1">
+    {% if card.compact %}
+    {# It stands with the tree, whose box sets this one, too (ui.js). #}
+    <input type="checkbox" id="{{ card.id }}-fit" name="check_fit" value="on"{% if selection.checks_fit %} checked{% endif %} hidden>
+    {% else %}
     <div class="choice">
-      <input type="checkbox" id="{{ card.id }}-fit" name="check_fit" value="on" data-keep{% if selection.checks_fit %} checked{% endif %}{% if not card.compact %} aria-describedby="{{ card.id }}-fit-hint"{% endif %}>
+      <input type="checkbox" id="{{ card.id }}-fit" name="check_fit" value="on" data-keep{% if selection.checks_fit %} checked{% endif %} aria-describedby="{{ card.id }}-fit-hint">
       <label for="{{ card.id }}-fit">{{ t("fit.check") }}</label>
-      {% if not card.compact %}
       <p class="hint" id="{{ card.id }}-fit-hint">{{ t("fit.check_hint") }}{% if not card.has_llm %} {{ t("fit.needs_llm") }}{% endif %}</p>
-      {% endif %}
     </div>
+    {% endif %}
     {% endif %}
   </form>
   {% if selection.still_open %}<p class="hint" id="{{ card.id }}-open">{{ t("proposal_card.still_open", what=selection.still_open) }}</p>{% endif %}
   <div class="row">
-    <button form="{{ card.id }}-confirm-form" id="{{ card.id }}-confirm">{{ t("proposal_card.confirm") }}</button>
+    <button form="{{ card.id }}-confirm-form" id="{{ card.id }}-confirm"{% if not card.in_chat %} class="far-from-head"{% endif %}>{{ t("proposal_card.confirm") }}</button>
     <form method="post" action="{{ base }}/decline"{{ live("decline") }}>{{ back() }}<button class="secondary" id="{{ card.id }}-decline">{{ t("proposal_card.decline") }}</button></form>
     {% if card.in_chat and not card.compact %}{{ hand() }}{% endif %}
 

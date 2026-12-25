@@ -60,6 +60,19 @@
   </td>
 </tr>
 {% endmacro %}
+{#- The first job alone in one line, where a page beside it has all of them. What is stopped is
+    all that runs for the source. -#}
+{% macro job_line(table) %}
+{% set row = table.rows[0] %}
+{% set job = row.job %}
+<div class="job-line" id="{{ row.name }}"{% if row.news %} data-finished="{{ row.news }}"{% endif %}>
+  <p class="one-line" title="{{ row.kind }}{{ ' · ' if row.progress }}{{ row.progress }}"><strong>{{ row.kind }}</strong> {{ t("jobs.of", done=num(job.done), total=num(job.total)) if job.total else t("job_state." ~ job.state) }}{% if job.state == "paused" and job.total %} · {{ t("job_state.paused") }}{% endif %}</p>
+  {% if job.can_pause %}{{ button(table, row, "pause", t("queue.pause"), "secondary small") }}{% endif %}
+  {% if job.can_resume %}{{ button(table, row, "resume", t("queue.resume"), "small") }}{% endif %}
+  {% if table.open > 1 %}{{ stop_all(table.open, table.return_to, job.source_id, "chat-stop-all", t("jobs.stop")) }}
+  {% elif job.can_stop %}{{ button(table, row, "stop", t("jobs.stop"), "secondary small", asks=row.asks) }}{% endif %}
+</div>
+{% endmacro %}
 {% macro job_table(table) %}
 <div class="jobs">
 <table role="table" aria-label="{{ t('nav.jobs') }}"{% if not table.with_source %} class="of-source"{% endif %}>
@@ -82,13 +95,13 @@
 {% endmacro %}
 {#- Only where there is more than one: a single one has its own button. ``source_id``: of this
     source only. -#}
-{% macro stop_all(count, return_to, source_id=none) %}
+{% macro stop_all(count, return_to, source_id=none, id="stop-all", text="") %}
 {% if count > 1 %}
 <form method="post" action="/jobs/stop" data-confirm-title="{{ tn('jobs.stop_all_title', count) }}" data-confirm-text="{{ t('jobs.stop_all_text') }}" data-confirm-yes="{{ t('jobs.stop_all') }}">
   <input type="hidden" name="next" value="{{ return_to }}">
   <input type="hidden" name="sure" value="">
   {% if source_id is not none %}<input type="hidden" name="source" value="{{ source_id }}">{% endif %}
-  <button class="secondary small" id="stop-all">{{ t("jobs.stop_all") }}</button>
+  <button class="secondary small" id="{{ id }}">{{ text or t("jobs.stop_all") }}</button>
 </form>
 {% endif %}
 {% endmacro %}

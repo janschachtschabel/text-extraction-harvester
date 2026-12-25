@@ -371,7 +371,9 @@ def test_only_without_the_model(
     )
     words = text_of(ben.get(f"{base}/recompute").text)
     assert "3 results were computed with older settings." in words
-    assert "Compute again" in text_of(ben.get(f"{base}/results").text)
+    page = ben.get(f"{base}/results").text
+    assert "Compute the results again" in text_of(page)
+    assert page.count(f'href="{base}/recompute"') == 1  # one way, not two
     ben.post(f"{base}/recompute", data={"how": "plain", "cap": "junk"})
     compute(app)
     assert "All results are computed" in text_of(ben.get(f"{base}/recompute").text)

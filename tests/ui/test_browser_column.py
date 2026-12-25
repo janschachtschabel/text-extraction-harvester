@@ -83,7 +83,10 @@ def in_column(page: Page, height: int = 1080) -> None:
     column, main = page.locator("#chat-column").bounding_box(), page.locator("main").bounding_box()
     assert column
     assert main
-    assert 400 <= column["width"] <= 560
+    if page.locator(".chat-wide").count():  # about no source yet: the chat has the room
+        assert column["width"] > main["width"]
+    else:
+        assert 400 <= column["width"] <= 560
     assert column["x"] + column["width"] < main["x"]
     assert column["height"] <= height
     expect(page.locator(f"{COLUMN} #chat-text")).to_be_in_viewport(ratio=1)
@@ -161,17 +164,17 @@ def test_the_whole_way_without_leaving_the_chat(
 
             # The source takes the place at the right, and the chat stays where it is.
             mark(page)
-            first = page.locator(".message").first.bounding_box()
+            first = page.locator("#chat-column").bounding_box()
             page.locator(f"{COLUMN} .proposal-buttons button").first.click()
             expect(page).to_have_url(f"{origin}/sources/1")
             expect(page.locator("main h1")).to_have_text("school.example")
             assert is_same_page(page)
-            now = page.locator(".message").first.bounding_box()
+            now = page.locator("#chat-column").bounding_box()
             assert first
             assert now
             assert now["x"] == first["x"]
             in_column(page)
-            expect(page.locator(f"{COLUMN} .job")).to_contain_text("Seiten suchen")
+            expect(page.locator(f"{COLUMN} .job-line")).to_contain_text("Seiten suchen")
             look(page, "column-3-searching")
 
             # The tree of the proposal arrives beside its card.
@@ -188,7 +191,7 @@ def test_the_whole_way_without_leaving_the_chat(
             leaf.locator(".tick").click()
             expect(leaf.locator(".tick")).to_have_attribute("aria-checked", "true")
             expect(card).not_to_have_text(before)
-            expect(page.locator("main .proposal-heading")).to_have_text(card.inner_text())
+            expect(page.locator("main .proposal-heading")).to_contain_text(card.inner_text())
             in_column(page)
             page.locator(f"{COLUMN} .proposal-end button").first.click()
             expect(page.locator("#count-selected")).not_to_have_text("0")
@@ -466,12 +469,17 @@ def test_on_a_phone(
         expect(rows).to_be_visible()
         page.click("#chat-back")
         expect(page).to_have_url(f"{origin}/sources/{source_id}")
-        for path in ("/", "/jobs", f"/sources/{source_id}/settings"):
+        ways = {"/": "#to-chat", "/jobs": "#to-chat"}
+        ways[f"/sources/{source_id}/settings"] = "#open-chat-page"  # one button, not two
+        for path, way in ways.items():
             page.goto(origin + path)
-            expect(page.locator("#to-chat")).to_be_visible()
+            expect(page.locator("#to-chat, #open-chat-page").locator("visible=true")).to_have_count(
+                1
+            )
+            expect(page.locator(way)).to_be_visible()
             expect(page.locator(COLUMN)).to_be_hidden()
             look(page, f"column-phone-{path.rpartition('/')[2] or 'start'}")
-        page.click("#to-chat")
+        page.click("#open-chat-page")
         expect(page.locator("#chat-text")).to_be_visible()
         assert not [one for one in asked if one.endswith("/column")]
 

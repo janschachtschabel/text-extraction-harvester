@@ -68,6 +68,7 @@ def test_a_label_ticks_its_own_box(chromium: Browser, school: tuple[FastAPI, str
     with browsing(chromium, "de") as page:
         enter(page, app, origin)
         page.goto(f"{origin}/sources/{source_id}/results")
+        page.click("#to-files")
         for kind, name in (("csv", "table_content"), ("json", "content")):  # each has its own box
             page.select_option("#format", kind)
             box = page.locator(f"input[name={name}]")
@@ -364,7 +365,7 @@ def test_the_head_says_that_the_ai_has_stopped(
     with browsing(chromium, "de") as page:
         enter(page, app, origin)
         page.goto(f"{origin}/sources/{source_id}/runs")
-        state = page.locator(".source-head .state")
+        state = page.locator(".source-bar .state")
         expect(state).not_to_contain_text("KI angehalten")
         with database.write() as session:
             session.execute(update(LlmJob).values(state="paused", reason="cap"))

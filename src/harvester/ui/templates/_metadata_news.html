@@ -1,8 +1,8 @@
 {#- That the source asks for other metadata by now than the records have (`MetadataNews`). -#}
-{% macro metadata_news(t, tn, source, news) %}
+{% macro metadata_news(t, tn, source, news, saved=false) %}
 {% if news.stale %}
 <div class="notice notice-warn" id="stale">
-  <p>{{ tn("metadata_news.stale", news.stale) }}</p>
+  <p>{% if saved %}{{ t("saved.title") }} {% endif %}{{ tn("metadata_news.stale", news.stale) }}</p>
   {% if source.llm_enabled %}<a class="button secondary small" id="recompute" href="/sources/{{ source.id }}/recompute">{{ t("metadata_news.recompute") }}</a>
   {% else %}<form method="post" action="/sources/{{ source.id }}/recompute"><button class="secondary small" id="recompute">{{ t("metadata_news.recompute") }}</button></form>{% endif %}
 </div>

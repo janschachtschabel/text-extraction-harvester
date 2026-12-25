@@ -1,6 +1,7 @@
-{#- The state of a source, its numbers and what can be done next. Its buttons are there on
-    the tabs that have none of their own. -#}
+{#- A source on all of its pages: its name, what can be done next, the way through its pages, its
+    state in numbers, and what runs. Before the first reading the way is that of the steps. -#}
 {% from "_source_state.html" import state_pill %}
+{% from "_steps.html" import steps %}
 {% from "_report.html" import next_time, report_text %}
 {% from "_jobs.html" import job_table with context %}
 {% set base = "/sources/" ~ source.id %}
@@ -12,75 +13,108 @@
 {# Nothing goes on by itself, but what is paused can be stopped, also in the chat. #}
 <div hidden hx-get="{{ base }}/head?tab={{ tab }}" hx-target="#live-head" hx-trigger="jobs-changed from:body"></div>
 {% endif %}
-<section class="card source-head" aria-label="{{ t('source.head') }}">
-  <div class="source-figures">
-    <p class="state">{{ state_pill(t, stage, card.ai_paused) }}</p>
+{% set starting = starting | default(false) %}
+{% set step = none if not is_new else 4 if starting else {"pages": 2, "metadata": 3}.get(tab, 0) %}
+{% set was_read = card.read > 0 %}
+{% set results_first = was_read and not fresh and not has_file and tab != "results" %}
+{% set can_read = card.unread and not run and (fresh or not was_read) %}
+{# In step 3 and 4 the form has the button that goes on. #}
+{% set in_form = starting or is_new and tab == "metadata" %}
+<header class="source-head" id="source-head">
+  <div class="source-title">
+    <h1 class="one-line" title="{{ source.name }}">{{ source.name }}</h1>
+    {% if source.start_url and address(source.start_url).link %}
+    <a class="source-address one-line" href="{{ source.start_url }}" title="{{ address(source.start_url).text }}" target="_blank" rel="noopener noreferrer">{{ address(source.start_url).text }}</a>
+    {% elif source.search %}
+    <span class="source-address one-line">{{ search_place(source.search) }}</span>
+    {% else %}
+    <span class="source-address one-line">{{ t("sources.is_list") }}</span>
+    {% endif %}
+    {% if last_update %}<span class="source-address one-line" id="update-line"><a id="last-update" href="{{ base }}/runs">{{ at(last_update.update.finished_at, first=true) }}</a>: {{ report_text(t, last_update) }}</span>{% endif %}
+
+  </div>
+  <div class="row source-actions">
+    {% if in_form or update %}
+    {% elif to_confirm %}
+    {% set words = tn("source.take_pages", to_confirm.pages) if to_confirm.pages else t("proposal_card.confirm") %}
+    {% if to_confirm.form %}<button form="{{ to_confirm.form }}" id="proposal-take">{{ words }}</button>
+    {% else %}<a class="button" id="proposal-take" href="{{ to_confirm.path }}">{{ t("source_state.confirm") }}</a>{% endif %}
+
+    {% else %}
+    {% if stage == "choose" and is_new %}
+    {% if tab == "pages" %}
+    <p class="hint" id="start-hint">{{ t("source.choose_first") }}</p>
+    <button id="source-start" disabled aria-describedby="start-hint">{{ t("source_new.list_submit") }}</button>
+    {% else %}
+    <a class="button" id="source-start" href="{{ base }}">{{ t("source.to_choice") }}</a>
+    {% endif %}
+    {% endif %}
+    {% if can_read %}
+    <a class="button" id="source-start" href="{{ base }}/{{ 'metadata' if is_new and fresh else 'start' }}">{{ tn("source.next", fresh) if is_new and fresh else tn("source.start", fresh) if fresh else tn("source.start_again", card.unread) }}</a>
+    {% endif %}
+    {% if results_first %}<a class="button" id="source-results" href="{{ base }}/results">{{ t("source.to_results") }}</a>{% endif %}
+
+    {% if was_read and not run and not searching %}
+    <form method="post" action="{{ base }}/update">{{ came_from() }}<button id="source-update"{% if results_first or can_read or tab == "results" %} class="secondary"{% endif %}>{{ t("update.begin") }}</button></form>
+    {% elif not was_read and source.kind != "list" and not searching %}
+    <form method="post" action="{{ base }}/discover"><button id="source-search"{% if card.found %} class="secondary"{% endif %}>{{ t("source.search_again") if search else t("source.search") }}</button></form>
+    {% elif not was_read and source.kind == "list" and not run and may_change %}
+    <a class="button{{ ' secondary' if card.found }}" id="source-list" href="{{ base }}/list">{{ t("source.new_list") }}</a>
+    {% endif %}
+    {% endif %}
+    {% if was_read %}
+    <details class="drop-menu" id="source-more">
+      <summary class="button secondary" id="source-more-summary">{{ t("source.more") }}</summary>
+      <ul class="plain-list drop-items">
+        {% if not (update or run or searching) %}
+        {% if card.failed %}<li><a class="button secondary small" id="source-start-again" href="{{ base }}/start">{{ tn("source.start_again", card.failed) }}</a></li>{% endif %}
+
+        <li><form method="post" action="{{ base }}/update">{{ came_from() }}<button class="secondary small" id="update-all" name="read_all" value="on">{{ t("update.read_all") }}</button></form> <span class="hint">{{ t("update.read_all_hint") }}</span></li>
+        {% if source.kind != "list" %}
+        <li><form method="post" action="{{ base }}/discover"><button class="secondary small" id="source-search">{{ t("source.only_search") }}</button></form> <span class="hint">{{ t("source.only_search_hint") }}</span></li>
+        {% elif may_change %}
+        <li><a class="button secondary small" id="source-list" href="{{ base }}/list">{{ t("source.new_list") }}</a> <span class="hint">{{ t("source.new_list_hint") }}</span></li>
+        {% endif %}
+        {% endif %}
+        <li><span>{% if source.next_update_at %}{{ t("schedule.next") }} {{ next_time(t, at, source.next_update_at, now) }}.{% else %}{{ t("schedule.none") }}{% endif %}</span>{% if may_change %} <a id="to-schedule" href="{{ base }}/settings#schedule">{{ t("schedule.change") if source.next_update_at else t("schedule.set_up") }}</a>{% endif %}</li>
+      </ul>
+    </details>
+    {% endif %}
+    {% if has_chat() %}
+    {% set opened = open_chat() %}
+    {% set is_other = opened and opened.source_id != source.id %}
+    <form class="chat-open{{ ' is-open' if opened and not is_other }}" method="post" action="/chats/open" hx-post="/chats/open" hx-target=".workspace" hx-swap="afterbegin" hx-include="unset" hx-sync="unset">
+      <input type="hidden" name="source_id" value="{{ source.id }}">
+      <input type="hidden" name="next" value="{{ return_to | default(here) }}" data-here>
+      <button class="secondary only-beside" id="open-chat">{{ t("chat.about_source") if is_other else t("chat.title") }}</button>
+      <button class="secondary only-alone" id="open-chat-page" name="to" value="chat">{{ t("chat.about_source") if is_other else t("chat.to_chat") if opened else t("chat.title") }}</button>
+    </form>
+    {% endif %}
+  </div>
+</header>
+<div class="source-bar">
+  {% if is_new %}{{ steps(t, step, {2: base, 3: base ~ "/metadata" if card.selected else "", 4: base ~ "/start" if card.selected else ""}) }}{% endif %}
+
+  <nav class="tabs" aria-label="{{ t('source.tabs') }}">
+    {# On the way to a new source the steps are two of them, and there are no numbers yet. #}
+    {% for one in tabs if not is_new or one not in ("pages", "metadata", "statistics") or one == tab == "statistics" %}
+    <a id="tab-{{ one }}" href="{{ base }}{{ '' if one == 'pages' else '/' ~ one }}"{% if one == tab %} aria-current="page"{% endif %}>{{ t("source_tab." ~ one) }}</a>
+    {% endfor %}
+  </nav>
+  <div class="source-figures" role="group" aria-label="{{ t('source.head') }}">
+    <p class="state">{{ state_pill(t, "confirm" if to_confirm else stage, card.ai_paused) }}</p>
     <dl class="figures">
       <div><dt>{{ t("source.found") }}</dt><dd>{{ num(card.found) }}</dd></div>
       <div><dt>{{ t("source.selected") }}</dt><dd id="count-selected">{{ num(card.selected) }}</dd></div>
-      <div><dt>{{ t("source.read") }}</dt><dd>{{ num(card.read) }}</dd></div>
+      {% if not is_new %}<div><dt>{{ t("source.read") }}</dt><dd>{{ num(card.read) }}</dd></div>{% endif %}
+
       {% if card.failed %}<div><dt>{{ t("source.failed") }}</dt><dd>{{ num(card.failed) }}</dd></div>{% endif %}
       {% if card.gone %}<div><dt>{{ t("figure_name.gone") }}</dt><dd>{{ num(card.gone) }}</dd></div>{% endif %}
     </dl>
-    {% if tab in ("pages", "runs") and not update %}
-    {% set was_read = card.read > 0 %}
-    {% set results_first = was_read and not fresh and not has_file %}
-    <div class="row source-actions">
-      {% if tab == "pages" and stage == "choose" and card.last_run is none %}
-      <button id="source-start" disabled aria-describedby="start-hint">{{ t("source_new.list_submit") }}</button>
-      <p class="hint" id="start-hint">{{ t("source.choose_first") }}</p>
-      {% endif %}
-      {% if card.unread and not run and (fresh or not was_read) %}
-      <a class="button" id="source-start" href="{{ base }}/{{ 'metadata' if card.last_run is none and fresh else 'start' }}">{{ tn("source.next", fresh) if card.last_run is none and fresh else tn("source.start", fresh) if fresh else tn("source.start_again", card.unread) }}</a>
-      {% endif %}
-      {% if was_read %}
-      {% if results_first %}
-      <a class="button" id="source-results" href="{{ base }}/results">{{ t("source.to_results") }}</a>
-      {% endif %}
-      {% if not run and not searching %}
-      <form method="post" action="{{ base }}/update">{{ came_from() }}<button id="source-update"{% if fresh or results_first %} class="secondary"{% endif %}>{{ t("update.begin") }}</button></form>
-      {% endif %}
-      {% if not fresh and not results_first %}
-      <a class="button secondary" id="source-results" href="{{ base }}/results">{{ t("source.to_results") }}</a>
-      {% endif %}
-      {% elif source.kind != "list" and not searching %}
-      <form method="post" action="{{ base }}/discover"><button id="source-search"{% if card.found %} class="secondary"{% endif %}>{{ t("source.search_again") if search else t("source.search") }}</button></form>
-      {% elif source.kind == "list" and not run and may_change %}
-      <a class="button{{ ' secondary' if card.found }}" id="source-list" href="{{ base }}/list">{{ t("source.new_list") }}</a>
-      {% endif %}
-    </div>
-    {% endif %}
   </div>
-  {% if head_jobs.rows %}
-  <div class="source-jobs" id="head-jobs">
-    {{ job_table(head_jobs) }}
-    {% if searching and not update and tab == "pages" and search.view.found %}<p class="hint">{{ t("search.meanwhile") }}</p>{% endif %}
-  </div>
-  {% endif %}
-  {% if card.read and not run or last_update or source.next_update_at %}
-  <div class="update-line" id="update-line">
-    {% if last_update %}<p><a id="last-update" href="{{ base }}/runs">{{ at(last_update.update.finished_at, first=true) }}</a>: {{ report_text(t, last_update) }}</p>{% endif %}
-    <p>{% if source.next_update_at %}{{ t("schedule.next") }} {{ next_time(t, at, source.next_update_at, now) }}.{% if may_change %} <a id="to-schedule" href="{{ base }}/settings#schedule">{{ t("schedule.change") }}</a>{% endif %}
-      {% else %}{{ t("schedule.none") }}{% if may_change %} <a id="to-schedule" href="{{ base }}/settings#schedule">{{ t("schedule.set_up") }}</a>{% endif %}{% endif %}</p>
-  </div>
-  {% endif %}
-  {% if tab in ("pages", "runs") and card.read and not (update or run or searching) %}
-  <details class="more" id="source-more">
-    <summary id="source-more-summary">{{ t("source.more") }}</summary>
-    <ul class="plain-list">
-      {% if card.failed %}<li><a class="button secondary small" id="source-start-again" href="{{ base }}/start">{{ tn("source.start_again", card.failed) }}</a></li>{% endif %}
-      <li><form method="post" action="{{ base }}/update">{{ came_from() }}<button class="secondary small" id="update-all" name="read_all" value="on">{{ t("update.read_all") }}</button></form> <span class="hint">{{ t("update.read_all_hint") }}</span></li>
-      {% if source.kind != "list" %}
-      <li><form method="post" action="{{ base }}/discover"><button class="secondary small" id="source-search">{{ t("source.only_search") }}</button></form> <span class="hint">{{ t("source.only_search_hint") }}</span></li>
-      {% elif may_change %}
-      <li><a class="button secondary small" id="source-list" href="{{ base }}/list">{{ t("source.new_list") }}</a> <span class="hint">{{ t("source.new_list_hint") }}</span></li>
-      {% endif %}
-    </ul>
-  </details>
-  {% endif %}
-</section>
-<nav class="tabs" aria-label="{{ t('source.tabs') }}">
-  {% for one in tabs %}
-  <a id="tab-{{ one }}" href="{{ base }}{{ '' if one == 'pages' else '/' ~ one }}"{% if one == tab %} aria-current="page"{% endif %}>{{ t("source_tab." ~ one) }}</a>
-  {% endfor %}
-</nav>
+</div>
+{% if head_jobs.rows %}
+<div class="card source-jobs" id="head-jobs">
+  {{ job_table(head_jobs) }}
+</div>
+{% endif %}

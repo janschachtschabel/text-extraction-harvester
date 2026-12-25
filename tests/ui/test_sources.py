@@ -164,7 +164,7 @@ def test_a_website_is_searched_at_once(app: FastAPI, ben: TestClient) -> None:
     assert again.headers["location"] == "/sources/1"
 
     stopped = go(ben, ben.post("/jobs/search/1/stop", data={"next": "/sources/1"}))
-    assert "(stopped)" in text_of(stopped)
+    assert "(stopped)" in text_of(ben.get("/sources/1/runs").text)
     assert "data-poll" not in stopped
     assert 'id="source-search"' in stopped
 

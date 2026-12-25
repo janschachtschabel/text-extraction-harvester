@@ -247,7 +247,9 @@ class ProposalTree:
         leaf = Leaf(row, lines)
         if leaf.waits:
             mark = translate(self._language, "proposal_card.unsure_mark")
-            leaf = replace(leaf, row=replace(row, marks=((mark, True),)))
+            is_undecided = tick == "mixed" and not any(map(taken_of, lines))
+            marked = replace(row, marks=((mark, True),), is_undecided=is_undecided)
+            leaf = replace(leaf, row=marked)
         self.leaves.append(leaf)
         return _Made(leaf.row, lines)
 

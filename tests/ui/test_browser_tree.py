@@ -89,7 +89,15 @@ def proposal() -> Selection:
 
 
 def tick(page: Page, box: str, name: str) -> Any:
-    return page.locator(box).get_by_role("checkbox", name=re.compile(rf"(Read )?{name}( lesen)?$"))
+    return page.locator(box).get_by_role(
+        "checkbox", name=re.compile(rf"(Read )?{name}( lesen)?( \(.*\))?$")
+    )
+
+
+def confirm(page: Page, card: int) -> None:
+    """In the head where it is in sight, else below the tree."""
+    name = f"#proposal-{card}-confirm"
+    page.click(name if page.locator(name).is_visible() else "#proposal-take")
 
 
 WIDE = [(1920, "de"), (1920, "en"), (1440, "de"), (390, "de")]
@@ -173,14 +181,14 @@ def test_a_proposal_is_the_same_tree(
         page.locator(f"{box}").get_by_role(
             "button", name="Nur diese downloads" if german else "Only this downloads"
         ).click()
-        expect(heading).to_have_text(re.compile("^36 "))
+        expect(heading).to_have_text(re.compile(": 36 "))
         page.click(f"#proposal-{card}-lines-all")
-        expect(heading).to_have_text(re.compile(r"^6[.,]229 "))
+        expect(heading).to_have_text(re.compile(r": 6[.,]229 "))
         page.click(f"#proposal-{card}-lines-none")
         expect(heading).to_have_text(re.compile(r"6[.,]229 "))
         tick(page, box, "Portal").click()
-        expect(heading).to_have_text(re.compile(r"^2[.,]412 "))
-        page.click(f"#proposal-{card}-confirm")
+        expect(heading).to_have_text(re.compile(r": 2[.,]412 "))
+        confirm(page, card)
         expect(page.locator("#proposal-done")).to_be_visible()
         expect(page.locator("#decide-chosen")).to_have_text(re.compile(r"^2[.,]412 "))
 
@@ -211,8 +219,8 @@ def test_the_tree_in_a_chat(
         look(page, "tree-5-of-a-chat")
         page.click(f"#proposal-{card}-lines-none")
         expect(page.locator("main .proposal-heading")).to_contain_text("Keine der")
-        page.click(f"#proposal-{card}-confirm")
-        expect(page.locator("main .proposal-over")).to_contain_text("Übernommen")
+        confirm(page, card)
+        expect(page.locator("#proposal-done")).to_contain_text("Übernommen")
 
 
 def test_a_proposal_without_a_script(
@@ -231,6 +239,6 @@ def test_a_proposal_without_a_script(
         tick(page, box, "school.example").click()
         expect(page.locator(".proposal-heading")).to_contain_text("6.229 von")
         assert {one.choice for one in selection_of(app, card).lines} == {"take"}
-        page.click(f"#proposal-{card}-confirm")
+        confirm(page, card)
         page.click("#decide-none")
         expect(page.locator("#decide-chosen")).to_contain_text("0 von 6.247")
