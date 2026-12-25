@@ -77,8 +77,11 @@ vielleicht nur zu einem Bild gehört, übernimmt er nicht, sondern nennt sie dir
 ## Einen Wert korrigieren
 
 1. Öffne unter „Ergebnisse“ die Seite und drücke beim Wert „Korrigieren“. Bei leeren Feldern heißt es
-   „Eintragen“; du findest sie unten bei „Felder sind noch leer“.
-2. Ändere den Wert und drücke „Speichern“. Speicherst du nichts, bleibt das Feld mit Absicht leer.
+   „Eintragen“; du findest sie unten bei „Felder sind noch leer“. Der Text der Seite steht daneben.
+2. Ändere den Wert und drücke „Speichern“. Gehört zu dem Feld eine lange Liste, tippe die ersten Buchstaben und
+   nimm einen Vorschlag. Speicherst du nichts, bleibt das Feld mit Absicht leer.
+
+„Nächste“ und „Vorige“ oben führen durch die Seiten der Liste, mit dem Filter, den du dort gesetzt hast.
 
 Deine Korrektur bleibt, auch wenn die Seite neu gelesen oder das Set geändert wird. Mit „Korrektur
 zurücknehmen“ gilt wieder der frühere Wert.
@@ -86,7 +89,8 @@ zurücknehmen“ gilt wieder der frühere Wert.
 ## Seiten nach Metadaten finden
 
 Unter „Ergebnisse“ hilft dir „Weitere Filter“: Welchen Seiten fehlt das Fach? Wo wurde etwas
-von Hand eingetragen? Welche Seiten gehören zu Mathematik? Unter „Spalten wählen“ nimmst du bis zu
+von Hand eingetragen? Welche Seiten gehören zu Mathematik? Die Liste zeigt so viele wichtige Felder, wie Platz haben,
+und markiert, wo ein nötiges fehlt. Unter „Spalten wählen“ nimmst du bis zu
 vier Felder in die Liste auf.
 
 ## Ein eigenes Set

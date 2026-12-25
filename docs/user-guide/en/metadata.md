@@ -77,8 +77,11 @@ belong to a picture only; it tells you about it.
 ## Correct a value
 
 1. Open the page under "Results" and press "Correct" at the value. At empty fields this is "Enter a
-   value"; you find them at the bottom under "fields are still empty".
-2. Change the value and press "Save". If you save nothing, the field stays empty on purpose.
+   value"; you find them at the bottom under "fields are still empty". The text of the page stands beside it.
+2. Change the value and press "Save". Where a long list belongs to the field, type the first letters and take a
+   suggestion. If you save nothing, the field stays empty on purpose.
+
+"Next" and "Previous" at the top lead through the pages of the list, with the filter that you have set there.
 
 Your correction stays, even when the page is read again or the set changes. With "Take the correction
 back" the earlier value counts again.
@@ -86,7 +89,8 @@ back" the earlier value counts again.
 ## Find pages by metadata
 
 Under "Results", "More filters" helps you: which pages have no subject? Where was something
-entered by hand? Which pages belong to Mathematics? Under "Choose columns" you take up to four fields
+entered by hand? Which pages belong to Mathematics? The list shows as many important fields as there is room for, and
+marks where a needed one is missing. Under "Choose columns" you take up to four fields
 into the list.
 
 ## A set of your own

@@ -104,8 +104,8 @@ fields". Go on with step 5 only then. You need not wait for the preview images.
 
 ## 6. Table and update (2 minutes and waiting)
 
-1. Open the tab "Results" of one source. Below the list, under "Download", the table for Excel (CSV) is
-   chosen already, without the text of the pages. Press "Create the file", then "Download", and open the file in Excel.
+1. Open the tab "Results" of one source. Press "Download" above the list. The table for Excel (CSV) is
+   chosen already, without the text of the pages. Press "Create the file", then "Download" at the file, and open the file in Excel.
 2. Open the tab "Jobs" of the same source, press "Update" at the top and wait some minutes.
 
 **You should see:** in Excel a line for every page, with correct special characters. After the update "nothing new

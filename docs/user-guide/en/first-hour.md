@@ -67,7 +67,7 @@ possible with this key is fine: you do not need it.
 3. Enter the address of your small website, for example `www.example.org`, and press "Find pages".
 4. Wait until the search is over.
 
-**You should see:** "Last search" with the number of pages found, and below it the parts of the website.
+**You should see:** "Found" with the number of pages at the top, and below it the parts of the website.
 
 **Something else?** If the website is old, "Search with http://" often helps. All other cases are in
 [Harvest websites](sources.md#when-something-does-not-work).
@@ -105,13 +105,13 @@ possible with this key is fine: you do not need it.
 ## 9. Open the table in Excel (3 minutes)
 
 1. Press "Show the results".
-2. Below the list, under "Download", leave the table for Excel as it is, without the text of the pages.
+2. Press "Download" above the list. Leave the table for Excel as it is, without the text of the pages.
 3. If your Excel speaks another language than this page, open "More settings" and look at "Separator". An
    English Excel takes the comma, a German one the semicolon.
-4. Press "Create the file", wait a moment and press "Download".
+4. Press "Create the file", wait a moment and press "Download" at the file.
 5. Open the file with a double click.
 
-![The results of a made-up website: seven pages with their number of words, below them the format and the button Create the file](../images/en/results.webp)
+![The results of a made-up website: seven pages with their number of words, above them the filters and the button Download](../images/en/results.webp)
 
 **You should see:** a table with one row for each page. Many cells are empty, because most websites say
 little about their pages.

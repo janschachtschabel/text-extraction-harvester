@@ -76,22 +76,22 @@ Write as you like. These sentences show what is possible:
 
 On a wide screen the open chat is a column on the left, on every page. On the right you go on working: you open
 sources, choose pages or change a set. The chat stays where it is, also what you have typed and not sent yet.
-When a card creates a source, the page of this source opens beside it.
+When a card creates a source or a metadata set, its page opens beside it.
 
 - **Open:** press "Chat" at the top right of a source. The chat about it that you used last opens. You find all your
   chats under "Chat" in the menu.
 - **Begin another one:** press "New chat". Under "⋯" there is also "New chat about this source".
 - **Close:** press the cross at the top of the chat. You find it again under "Chat" in the menu.
 
-On a phone or in a narrow window the chat has a page of its own. While one is open, "To the chat" on every page
-leads there, and "Back" leads you back.
+On a phone or in a narrow window the chat has a page of its own. While one is open, "To the chat" leads
+there from every page, and "Back" leads you back.
 
 ## What is running
 
 If the Harvester is finding or reading pages for the source of the chat, you see this in the chat, with the
-progress. "Stop" ends the job itself. Reading can also be paused and go on later.
+progress. If the page of this source is beside the chat, one line is enough. "Stop" ends the job itself. Reading can also be paused and go on later.
 
-"Do not wait for it" is something else: only the chat stops waiting, and the search goes on. You find all jobs under
+"Go on chatting, the search goes on" is something else: only the chat stops waiting, and the search goes on. You find all jobs under
 "Jobs" in the menu: [See, pause and stop jobs](sources.md#see-pause-and-stop-jobs).
 
 ## What the chat cannot do

@@ -70,8 +70,7 @@ Schlüssel keine volle Erschließung geht, ist in Ordnung: Du brauchst sie nicht
 3. Gib die Adresse deiner kleinen Website ein, zum Beispiel `www.example.org`, und drücke „Seiten suchen“.
 4. Warte, bis die Suche fertig ist.
 
-**Das solltest du sehen:** „Letzte Suche“ mit der Zahl der gefundenen Seiten und darunter die Bereiche der
-Website.
+**Das solltest du sehen:** oben „Gefunden“ mit der Zahl der Seiten und darunter die Bereiche der Website.
 
 **Etwas anderes?** Bei einer alten Website hilft oft „Mit http:// suchen“. Alles andere steht in
 [Websites erschließen](sources.md#wenn-etwas-nicht-klappt).
@@ -109,13 +108,13 @@ Website.
 ## 9. Die Tabelle in Excel öffnen (3 Minuten)
 
 1. Drücke „Ergebnisse ansehen“.
-2. Lass unter der Liste, bei „Herunterladen“, die Tabelle für Excel, wie sie ist, ohne den Text der Seiten.
+2. Drücke über der Liste „Herunterladen“. Lass die Tabelle für Excel, wie sie ist, ohne den Text der Seiten.
 3. Hat dein Excel eine andere Sprache als diese Seite, öffne „Weitere Einstellungen“ und sieh bei
    „Trennzeichen“ nach. Ein deutsches Excel nimmt das Semikolon, ein englisches das Komma.
-4. Drücke „Datei erstellen“, warte einen Moment und drücke „Herunterladen“.
+4. Drücke „Datei erstellen“, warte einen Moment und drücke bei der Datei „Herunterladen“.
 5. Öffne die Datei mit einem Doppelklick.
 
-![Die Ergebnisse einer erfundenen Website: sieben Seiten mit der Zahl ihrer Wörter, darunter das Format und der Knopf Datei erstellen](../images/de/results.webp)
+![Die Ergebnisse einer erfundenen Website: sieben Seiten mit der Zahl ihrer Wörter, darüber die Filter und der Knopf Herunterladen](../images/de/results.webp)
 
 **Das solltest du sehen:** eine Tabelle mit einer Zeile für jede Seite. Viele Felder sind leer, denn die
 meisten Websites sagen wenig über ihre Seiten.

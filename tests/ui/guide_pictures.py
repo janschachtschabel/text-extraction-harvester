@@ -410,7 +410,7 @@ def take_all(browser: Browser, language: Language, data_dir: Path, folder: Path)
         context.clear_cookies(name=CHAT_COOKIE)  # else the chat is beside all pages
         take_set(camera, words)
         read_garden(app, clock, source_id, words)
-        camera.take("results", f"/sources/{source_id}/results", "main h1", "#files")
+        camera.take("results", f"/sources/{source_id}/results", "main h1", "#records")
         describe_soup(app, source_id, language, words)
         camera.take("record", f"/sources/{source_id}/results/1", "main h1", "main")
         keep_reading(database, clock)

@@ -144,6 +144,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- A source has one slim head on all of its pages, with the same buttons everywhere: what is next, "Update", "More"
+  and "Chat". Until the first reading the four steps lead through it. The tree of the pages begins near the top of
+  the window, and the suggestion of the AI is one line until you open it. "Unsure" has a sign of its own.
+- Results: "Download" opens in place above the list. The list shows as many important fields as there is room for,
+  marks a needed one that is missing, and "Previous" and "Next" lead from page to page with the same filter. The text stays
+  in sight beside the metadata. A value from a long list is typed, with suggestions.
+- Chat: as long as it is about no source it has the wide place. Beside the page of its source one line says what is
+  running. The chosen extent of a new source is marked, and a new set opens beside the chat and can be used for the
+  source with one click.
 - All pages use the whole width of the window, up to 2,560 px, and one frame. The menu is Start, Chat, Sources,
   Jobs and Metadata, and for admins also Workers, AI and Users. The addresses of the queue lead to the jobs.
 - The tab "Chat" of a source is gone; the button "Chat" opens the chat beside it. The tab "Runs" is now "Jobs".

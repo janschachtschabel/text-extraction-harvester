@@ -105,8 +105,8 @@ das Wort „Fertig“. Erst dann mach mit Schritt 5 weiter. Auf die Vorschaubild
 
 ## 6. Tabelle und Aktualisierung (2 Minuten und Warten)
 
-1. Öffne bei einer Quelle den Reiter „Ergebnisse“. Unter der Liste, bei „Herunterladen“, ist die Tabelle
-   für Excel (CSV) schon gewählt, ohne den Text der Seiten. Drücke „Datei erstellen“, dann „Herunterladen“, und
+1. Öffne bei einer Quelle den Reiter „Ergebnisse“. Drücke über der Liste „Herunterladen“. Die Tabelle
+   für Excel (CSV) ist schon gewählt, ohne den Text der Seiten. Drücke „Datei erstellen“, dann bei der Datei „Herunterladen“, und
    öffne die Datei in Excel.
 2. Öffne bei derselben Quelle den Reiter „Vorgänge“, drücke oben „Aktualisieren“ und warte einige Minuten.
 

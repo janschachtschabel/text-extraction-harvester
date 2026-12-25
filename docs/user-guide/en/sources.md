@@ -50,7 +50,7 @@ commas between them. At least one worker needs a search engine for it. If none h
 What it finds is selected at once, and you can begin to read. Take out again what does not fit. If the source is
 updated later, new pages on the topic are read without a question, too.
 
-Did it find too little? Above the pages you see the keywords. Change them and press "Search", or press "The whole
+Did it find too little? Below the pages you see the keywords. Change them and press "Search", or press "The whole
 website after all". That makes a new source with all pages, and the one with the topic stays. A search engine does not know
 every page. If you need all of them, take the whole website or one area.
 
@@ -80,11 +80,11 @@ entirely new parts it asks you: "New, please decide".
 If an AI is connected, it can choose for you. It judges by the titles and the addresses, and opens a few
 pages if these are not enough.
 
-1. Under "Suggestion by the AI" write what you want, for example "All articles", and press "Suggest pages".
-2. You see the parts of the website with ticks, and at each one the reason. What the AI is not sure about
-   stands at the top. Press the number behind a part to see its pages.
+1. Press "Have the AI suggest pages", write what you want, for example "All articles", and press "Suggest pages".
+2. You see the parts of the website with ticks, and at each one the reason. What the AI is not sure about has a
+   question mark and stands at the top. Press the number behind a part to see its pages.
 3. Change the ticks as you like. "Choose all", "Choose none" and "Only this" are here, too.
-4. Press "Use this selection". Before that nothing changes, and what you have ticked by hand stays.
+4. Press "Use this selection" at the top. Before that nothing changes, and what you have ticked by hand stays.
 
 As long as the suggestion is open, the other pages are below it, under "Look through all pages yourself".
 
@@ -110,9 +110,9 @@ the buttons "Pause" and "Stop". More is in [See, pause and stop jobs](#see-pause
 
 ### 5. Download the file
 
-1. Open "Results". Below the list, under "Download", choose a format.
+1. Open "Results", press "Download" above the list and choose a format.
 2. Press "Create the file". With many pages this takes a moment.
-3. Press "Download".
+3. Press "Download" at the file.
 
 | Format | What for |
 |---|---|

@@ -22,7 +22,7 @@ read by then stays.
 
 ## Update by itself
 
-1. Press "Set up a schedule" at the top of the source.
+1. Press "More" at the top of the source, and then "Set up a schedule".
 2. Choose "Daily", "Weekly" or "Monthly", with the day and the time.
 3. Below that you see when it will be next. Press "Save the schedule".
 
@@ -39,7 +39,8 @@ but only once. If a source has an agreement, only admins change its schedule.
 ## What has changed?
 
 At the top of the source the last result is in one line, for example "Today 6:00: 3 new, 2 changed,
-1 gone". Press a number to see exactly these pages. On the tab "Jobs" you also find the earlier updates.
+1 gone". Press a number to see exactly these pages. On the tab "Jobs" you find the earlier updates, and what the last
+search for pages has found.
 
 | What you see | What it means |
 |---|---|
@@ -78,7 +79,7 @@ Each part shows five lines at most, even with very many sources. What is running
 
 ## Less often needed
 
-Under "More options" at the source:
+Under "More" at the top of the source:
 
 - "Read everything again" opens every page, even if the website says that nothing has changed. This helps
   if what it says is wrong.

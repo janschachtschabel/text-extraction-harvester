@@ -22,7 +22,7 @@ sie. Was bis dahin gelesen ist, bleibt.
 
 ## Von selbst aktualisieren
 
-1. Drücke oben bei der Quelle auf „Zeitplan einrichten“.
+1. Drücke oben bei der Quelle auf „Mehr“ und dann auf „Zeitplan einrichten“.
 2. Wähle „Täglich“, „Wöchentlich“ oder „Monatlich“, dazu den Tag und die Uhrzeit.
 3. Darunter siehst du, wann es das nächste Mal so weit ist. Drücke „Zeitplan speichern“.
 
@@ -40,7 +40,7 @@ läuft, aber nur einmal. Hat eine Quelle eine Vereinbarung, ändern nur Admins i
 
 Oben bei der Quelle steht das letzte Ergebnis in einer Zeile, zum Beispiel „Heute 6:00: 3 neu, 2 geändert,
 1 verschwunden“. Drücke auf eine Zahl, um genau diese Seiten zu sehen. Auf dem Reiter „Vorgänge“ findest du
-auch die früheren Aktualisierungen.
+die früheren Aktualisierungen und das, was die letzte Suche nach Seiten gefunden hat.
 
 | Was du siehst | Was es heißt |
 |---|---|
@@ -82,7 +82,7 @@ dort anhalten oder stoppen.
 
 ## Seltener gebraucht
 
-Unter „Weitere Möglichkeiten“ bei der Quelle:
+Unter „Mehr“ oben bei der Quelle:
 
 - „Alles neu lesen“ öffnet jede Seite, auch wenn die Website sagt, dass sich nichts geändert hat. Das hilft,
   wenn ihre Angaben nicht stimmen.

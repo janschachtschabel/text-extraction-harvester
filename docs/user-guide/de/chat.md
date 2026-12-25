@@ -80,7 +80,7 @@ Schreib, wie du magst. Diese Sätze zeigen, was geht:
 
 Auf einem breiten Bildschirm steht der offene Chat als Spalte links, auf jeder Seite. Rechts arbeitest du weiter:
 Du öffnest Quellen, wählst Seiten aus oder änderst ein Set. Der Chat bleibt, wo er ist, auch was du getippt und
-noch nicht gesendet hast. Legt eine Karte eine Quelle an, öffnet sich daneben die Seite dieser Quelle.
+noch nicht gesendet hast. Legt eine Karte eine Quelle oder ein Metadaten-Set an, öffnet sich daneben die Seite dazu.
 
 - **Öffnen:** Drücke bei einer Quelle oben rechts auf „Chat“. Der Chat dazu, den du zuletzt benutzt hast, geht auf.
   Alle deine Chats findest du im Menü unter „Chat“.
@@ -93,9 +93,10 @@ Auf dem Handy oder in einem schmalen Fenster hat der Chat eine eigene Seite. Sol
 ## Was gerade läuft
 
 Sucht oder liest der Harvester gerade Seiten für die Quelle des Chats, siehst du das im Chat, mit dem Fortschritt.
+Steht die Seite dieser Quelle neben dem Chat, reicht dort eine Zeile.
 „Stoppen“ beendet den Vorgang selbst. Das Lesen kannst du auch anhalten und später fortsetzen.
 
-„Nicht darauf warten“ ist etwas anderes: Nur der Chat wartet dann nicht mehr, die Suche geht weiter. Alle Vorgänge
+„Weiter chatten, Suche läuft weiter“ ist etwas anderes: Nur der Chat wartet dann nicht mehr, die Suche geht weiter. Alle Vorgänge
 stehen im Menü unter „Vorgänge“: [Vorgänge ansehen, anhalten und stoppen](sources.md#vorgänge-ansehen-anhalten-und-stoppen).
 
 ## Was der Chat nicht kann

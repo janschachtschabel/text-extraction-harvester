@@ -52,7 +52,7 @@ das dort.
 Was sie findet, ist gleich ausgewählt, und du kannst mit dem Lesen anfangen. Nimm wieder heraus, was nicht passt. Wird
 die Quelle später aktualisiert, werden auch neue Seiten zum Thema ohne Frage gelesen.
 
-Ist zu wenig dabei? Über den Seiten stehen die Stichwörter. Ändere sie und drücke „Suchen“, oder drücke „Doch die ganze
+Ist zu wenig dabei? Unter den Seiten stehen die Stichwörter. Ändere sie und drücke „Suchen“, oder drücke „Doch die ganze
 Website“. Dann entsteht eine neue Quelle mit allen Seiten, und die mit dem Thema bleibt. Eine Suchmaschine kennt nicht
 jede Seite. Brauchst du alle, nimm die ganze Website oder einen Bereich.
 
@@ -83,12 +83,13 @@ Zu Seiten in ganz neuen Bereichen fragt er dich: „Neu, bitte entscheiden“.
 Ist eine KI verbunden, kann sie für dich auswählen. Sie urteilt nach den Titeln und den Adressen und öffnet
 ein paar Seiten, wenn das nicht reicht.
 
-1. Schreib unter „Vorschlag der KI“, was du haben möchtest, zum Beispiel „Alle Artikel“, und drücke „Seiten
-   vorschlagen lassen“.
-2. Du siehst die Bereiche der Website mit Haken und bei jedem den Grund. Wo die KI unsicher ist, steht es oben.
+1. Drücke „Die KI Seiten vorschlagen lassen“, schreib, was du haben möchtest, zum Beispiel „Alle Artikel“, und
+   drücke „Seiten vorschlagen lassen“.
+2. Du siehst die Bereiche der Website mit Haken und bei jedem den Grund. Wo die KI unsicher ist, steht ein
+   Fragezeichen, und zwar ganz oben.
    Drücke auf die Zahl hinter einem Bereich, um seine Seiten zu sehen.
 3. Ändere die Haken, wie du magst. „Alle auswählen“, „Alle abwählen“ und „Nur diese“ gibt es auch hier.
-4. Drücke „Auswahl übernehmen“. Vorher ändert sich nichts, und was du von Hand angehakt hast, bleibt.
+4. Drücke oben „Auswahl übernehmen“. Vorher ändert sich nichts, und was du von Hand angehakt hast, bleibt.
 
 Solange der Vorschlag offen ist, stehen die übrigen Seiten darunter, unter „Alle Seiten selbst durchsehen“.
 
@@ -115,9 +116,9 @@ mit den Knöpfen „Anhalten“ und „Stoppen“. Mehr steht in
 
 ### 5. Datei herunterladen
 
-1. Öffne „Ergebnisse“. Wähle unter der Liste bei „Herunterladen“ ein Format.
+1. Öffne „Ergebnisse“, drücke über der Liste „Herunterladen“ und wähle ein Format.
 2. Drücke „Datei erstellen“. Bei vielen Seiten dauert das einen Moment.
-3. Drücke „Herunterladen“.
+3. Drücke bei der Datei „Herunterladen“.
 
 | Format | Wofür |
 |---|---|
