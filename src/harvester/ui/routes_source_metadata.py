@@ -46,6 +46,7 @@ from harvester.ui.llm_words import USUAL_CAP, offer_for, read_cap, set_for_ai
 from harvester.ui.metadata_words import metadata_of, set_name
 from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other, visitor
 from harvester.ui.source_page import (
+    CHOOSE_PAGES,
     head_values,
     may_change,
     metadata_news,
@@ -414,8 +415,6 @@ def _page(
 @router.get("/sources/{source_id}/metadata")
 def source_metadata(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
     card = sources_of(request).card(source_id)
-    if _is_new(card) and not card.selected and card.source.removing_at is None:
-        return see_other(f"/sources/{source_id}")
     draft = None
     if (wanted := request.query_params.get("set")) and _is_new(card):  # from the page of a set
         columns = sources_of(request).columns(source_id) if card.source.kind == "list" else []
@@ -539,7 +538,9 @@ def _save(request: Request, card: SourceCard, draft: _Draft, by: int, seen: str)
     ):  # removed in this moment
         return _page(request, source.id, problem=incomplete(request))
     if _is_new(card):
-        return see_other(f"/sources/{source.id}/start")
+        # The set may be chosen before the pages, which come next then.
+        way = "/start" if card.selected else f"?note={CHOOSE_PAGES}"
+        return see_other(f"/sources/{source.id}{way}")
     return see_other(f"/sources/{source.id}/metadata?saved=1")
 
 

@@ -10,7 +10,8 @@ can be shown), ``is_picture`` (whether a text is the address of a screenshot her
 ``guide`` (the address of a page of the user guide),
 ``navigation``, ``open_chat`` (the chat beside the page, or None) and ``has_chat`` (functions, since
 only whole pages need them),
-``here`` (the page to come back to), ``is_answer`` (whether a form was sent), ``job_over`` (whether a button for a job came too late, see
+``here`` (the page to come back to), ``is_answer`` (whether a form was sent),
+``job_over`` (whether a button for a job came too late, see
 routes_jobs.py) and ``problem`` (what is wrong with the form that was sent, or None). A page
 may set ``return_to`` when ``here`` is not enough, since it lacks the query.
 """

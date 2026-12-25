@@ -41,6 +41,7 @@ TABS: Final[tuple[Tab, ...]] = (
     *("pages", "metadata", "results"),
     *("runs", "statistics", "settings"),
 )
+CHOOSE_PAGES: Final = "choose"  # `?note=`: the set is saved, and no page is chosen yet
 OPEN_DISCOVERY: Final = ("waiting", "running")
 
 
@@ -204,6 +205,8 @@ def source_page(
     if request.method != "GET":
         tab = "" if values["tab"] == "pages" else f"/{values['tab']}"
         values = {"return_to": f"/sources/{values['source'].id}{tab}"} | values
+    asks_pages = request.query_params.get("note") == CHOOSE_PAGES and not values["card"].selected
+    values = {"choose_pages": asks_pages} | values
     return render(request, "source.html", part=part, problem=problem, **values)
 
 

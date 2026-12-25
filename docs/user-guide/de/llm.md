@@ -14,7 +14,7 @@ Anbieter mit der gleichen Schnittstelle. Auch ein eigener Server geht.
 1. Öffne oben „KI“ und drücke „KI verbinden“.
 2. Trage den Schlüssel ein. OpenAI und eins seiner Modelle sind schon eingetragen; bei einem anderen Anbieter
    oder Modell änderst du auch Adresse, Modell und Preise. Drücke „Verbindung prüfen“.
-3. Klappt der Test, drücke „Speichern“.
+3. Klappt die Prüfung, drücke „Speichern“.
 
 ![Die Karte einer KI: ihre Adresse, ihr Modell, wofür sie benutzt wird und was sie gekostet hat](../images/de/ai.webp)
 

@@ -123,7 +123,7 @@ def of_run(view: RunView, source: Source, worker_ids: Sequence[int]) -> Job:
         source_id=source.id,
         source_name=source.name,
         state=state,
-        done=view.total - view.open,
+        done=view.total - view.open - view.counts["cancelled"],
         total=view.total,
         worker_ids=tuple(worker_ids),
         waits=view.waits,

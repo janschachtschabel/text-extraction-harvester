@@ -210,6 +210,9 @@ def _progress(language: Language, job: Job) -> str:
     is_search = job.kind == "search" or job.step == "finding"
     if is_search:
         words += [translate_count(language, "search.found", job.done)] if job.done else []
+    elif job.kind == "reading" and job.state == "cancelled" and job.run is not None:
+        read = format_number(language, job.run.counts["done"] + job.run.counts["partial"])
+        words.append(translate(language, "jobs.read_of", done=read, total=total or "0"))
     elif total is not None and job.total:
         text = translate(language, "queue.progress", done=done, total=total)
         words.append(text + _time_left(language, job))

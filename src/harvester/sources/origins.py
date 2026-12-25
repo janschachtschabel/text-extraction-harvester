@@ -22,6 +22,8 @@ _NAMES: Final = {
     "product": ("product", "products", "produkt", "produkte"),
     "course": ("course", "courses", "kurs", "kurse", "sfwd-courses"),
     "project": ("project", "projects", "projekt", "projekte"),
+    "source": ("source", "sources", "quelle", "quellen"),
+    "tool": ("tool", "tools", "werkzeug", "werkzeuge"),
     "media": ("media", "attachment", "attachments", "image", "images"),
     "video": ("video", "videos"),
     "category": ("category", "categories", "cat", "kategorie", "kategorien", "post-category"),

@@ -106,9 +106,18 @@ def test_the_way_to_a_new_source(
 def test_nothing_is_chosen_yet(
     ben: TestClient, app: FastAPI, database: Database, sets: Any
 ) -> None:
+    """The set can be chosen before the pages."""
     source_id = add_website(app, database)
-    answer = ben.get(f"/sources/{source_id}/metadata")
-    assert answer.headers["location"] == f"/sources/{source_id}"
+    base = f"/sources/{source_id}"
+    answer = ben.get(f"{base}/metadata")
+    assert answer.status_code == 200
+    form = form_of(answer.text) | {"set": [str(sets["wlo_base"])], "action": "save"}
+    answer = ben.post(f"{base}/metadata", data=form)
+    assert answer.headers["location"] == f"{base}?note=choose"
+    assert sources_of(app).get(source_id).metadata_set_id == sets["wlo_base"]
+    words = "Saved. Choose which pages are read."
+    assert words in text_of(ben.get(f"{base}?note=choose").text)
+    assert words not in text_of(ben.get(base).text)
 
 
 def test_another_set_brings_its_fields(

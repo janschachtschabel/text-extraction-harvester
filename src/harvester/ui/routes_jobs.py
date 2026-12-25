@@ -288,9 +288,12 @@ def resume_job(request: Request, user: CurrentUser, job_id: SecondId, form: Sent
     language = language_of(request)
     try:
         jobs_service(request).resume(job.kind, job.id)
-    except NoProfileError:
-        return jobs_page(request, user, Problem(409, translate(language, "llm_pause.no_profile")))
-    except CapTooLowError:
+    except (NoProfileError, CapTooLowError) as error:
+        if for_live_part(request):
+            return _done(request, form)  # its row says now what is missing
+        if isinstance(error, NoProfileError):
+            text = translate(language, "llm_pause.no_profile")
+            return jobs_page(request, user, Problem(409, text))
         return jobs_page(request, user, Problem(422, translate(language, "llm_pause.cap")))
     return _done(request, form)
 

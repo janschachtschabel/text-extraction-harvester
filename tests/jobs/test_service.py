@@ -296,6 +296,16 @@ def test_an_update_with_its_parts_is_one_job(jobs: Jobs) -> None:
     assert (page.total, page.open) == (3, 0)
 
 
+def test_a_stopped_reading_tells_what_was_read(jobs: Jobs) -> None:
+    source_id = jobs.list_of("a")
+    states = dict.fromkeys(("queued", "sent", "partial"), 0)
+    states |= {"done": 50, "failed": 2, "cancelled": 3448}
+    run_id = jobs.run(source_id, "cancelled", counts={"states": states, "errors": {}})
+    one = jobs.service.get("reading", run_id)
+    assert one is not None
+    assert (one.done, one.total) == (52, 3500)
+
+
 def test_the_states_of_what_is_over_or_waits(jobs: Jobs) -> None:
     source_id = jobs.list_of("a")
     failed = jobs.search(source_id, "failed", error_code="worker_lost")

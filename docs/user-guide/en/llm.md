@@ -14,7 +14,7 @@ same interface. A server of your own works, too.
 1. Open "AI" at the top and press "Connect an AI".
 2. Enter the key. OpenAI and one of its models are filled in already; for another provider or model change the
    address, the model and the prices, too. Press "Check connection".
-3. If the test works, press "Save".
+3. If the check works, press "Save".
 
 ![The card of an AI: its address, its model, what it is used for and what it has cost](../images/en/ai.webp)
 

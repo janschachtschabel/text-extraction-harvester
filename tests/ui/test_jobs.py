@@ -290,7 +290,20 @@ def test_an_ai_that_cannot_go_on(
     answer = ben.post("/jobs/describing/1/resume", data={"next": "/"})
     assert answer.status_code == 409
     assert "No AI is connected" in text_of(answer.text)
+    # A script hears why in the row, and the page stays where it is.
+    with database.write() as session:
+        session.execute(update(LlmJob).values(reason="user"))
+    answer = ben.post("/jobs/describing/1/resume", data={"next": "/jobs"}, headers=HTMX)
+    assert (answer.status_code, answer.headers["hx-trigger"]) == (204, "jobs-changed")
+    page = ben.get("/jobs").text
+    assert "No AI is connected" in job_row(page, "job-describing-1")
+    assert 'hx-post="/jobs/describing/1/resume"' in page
     # With the same limit it would only stop again.
+    with database.write() as session:
+        session.execute(update(LlmJob).values(reason="user", calls=2, cost=5, cap=5))
+    answer = ben.post("/jobs/describing/1/resume", data={"next": "/jobs"}, headers=HTMX)
+    assert (answer.status_code, answer.headers["hx-trigger"]) == (204, "jobs-changed")
+    assert "limit" in job_row(ben.get("/jobs").text, "job-describing-1")
     with database.write() as session:
         session.execute(update(LlmJob).values(reason="cap", calls=2, cost=5, cap=5))
     page = ben.get("/jobs").text
@@ -384,6 +397,8 @@ def test_a_cancelled_run_offers_no_retry(
     full: None, anna: TestClient, ben: TestClient, queue: QueueStore
 ) -> None:
     queue.cancel(3)
+    row = job_row(ben.get("/jobs").text, "job-reading-3")
+    assert re.search(r"Stopped 14 of 35 pages read", row), row
     page = ben.get("/jobs?run=3&state=failed").text
     assert len(rows(page)) == 7
     assert not re.search(r'id="task-\d+-retry"', page)
