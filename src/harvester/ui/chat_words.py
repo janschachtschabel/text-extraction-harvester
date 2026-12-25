@@ -6,7 +6,7 @@ result of a tool is only its card.
 """
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from typing import Any, Final, Literal, cast
 from uuid import uuid4
@@ -24,6 +24,7 @@ from harvester.selection.service import JudgementView
 from harvester.sources.errors import SourceNotFoundError
 from harvester.sources.service import SourceCard, SourceView
 from harvester.ui.change_cards import chats_of
+from harvester.ui.chat_jobs import JobLine, job_lines
 from harvester.ui.i18n import format_number, translate, translate_count
 from harvester.ui.judgements import progress_of
 from harvester.ui.llm_words import set_for_ai
@@ -97,6 +98,8 @@ class Now:
     problem: str = ""  # of a judgement that was to go on
     total: int = 0  # 0: nobody knows how much there is
     done: int = 0
+    is_job: bool = False  # what stops is the judgement itself
+    waits_for_job: bool = False  # whose line says it all
 
     @property
     def is_at_work(self) -> bool:
@@ -129,6 +132,7 @@ class Talk:
     raise_text: str
     once: str  # names the form
     questions: Sequence[Question]
+    jobs: Sequence[JobLine] = ()  # what runs for its source beside ``now``
 
     @property
     def path(self) -> str:
@@ -212,7 +216,10 @@ def talk_of(
             found = [one for one in items if one.id > after]
             changed = _over_now(request, user, messages, news, next)
     answers = [one for one in found if one.kind != "user"]
-    now = _now(request, language, chat, user)
+    jobs = job_lines(request, language, chat.source_id, user)
+    now = _now(request, language, chat, user, jobs)
+    if now.is_job:
+        jobs = [one for one in jobs if one.kind != "choosing"]
     return Talk(
         chat=chat,
         beside=beside,
@@ -228,6 +235,7 @@ def talk_of(
         raise_text=_raise(language, state),
         once=uuid4().hex,
         questions=(),
+        jobs=jobs,
     )
 
 
@@ -259,9 +267,7 @@ def _items(
             text = event_text(language, one, is_admin=user.role == "admin")
             if text and one.event in WITH_MORE:
                 results, offer = _results(request, one), None
-                if results:
-                    offer = _file_offer(language, one, results)
-                elif one.id == max(searches, default=0):
+                if one.id == max(searches, default=0):
                     offer = _http_offer(request, user, chat_id, one, next)
                 yield Item(one.id, "event", text, results=results, offer=offer)
             elif text:
@@ -283,23 +289,6 @@ def _results(request: Request, one: MessageView) -> str:
     except SourceNotFoundError:
         return ""
     return f"/sources/{source_id}/results"
-
-
-def _file_offer(language: Language, one: MessageView, results: str) -> Offer | None:
-    """The file that the user has wished for in the chat, with all that it can have in it."""
-    values = one.values
-    format = values.get("file")
-    if format is None or values["state"] == "failed":
-        return None
-    if values["what"] == "run" and not values["read"]:
-        return None
-    return Offer(
-        action=f"{results.removesuffix('/results')}/files",
-        fields={"format": format, "content": "on", "origins": "on"},
-        text=translate(
-            language, "chat.make_file", format=translate(language, f"file_format.{format}")
-        ),
-    )
 
 
 def _http_offer(
@@ -469,7 +458,13 @@ def _said(language: Language, one: Item) -> str:
 _NOTHING: Final = Now("", can_stop=False, is_over=False, asks_cap=False)
 
 
-def _now(request: Request, language: Language, chat: ChatView, user: UserView) -> Now:
+def _now(
+    request: Request,
+    language: Language,
+    chat: ChatView,
+    user: UserView,
+    jobs: Sequence[JobLine],
+) -> Now:
     judgement = None
     if chat.source_id is not None:
         judgement = judgements_of(request).latest(chat.source_id)
@@ -479,9 +474,9 @@ def _now(request: Request, language: Language, chat: ChatView, user: UserView) -
         if chat.waits == "judgement" and judgement is not None and judgement.finished_at is None:
             return _judging(request, language, judgement)
         text = translate(language, "chat.thinks")
-        if chat.waits == "discovery" and chat.source_id is not None:
-            text = _searching(request, language, chat.source_id) or text
-        elif chat.doing is not None:
+        if chat.waits == "discovery" and jobs:
+            return replace(_NOTHING, text=text, can_stop=True, waits_for_job=True)
+        if chat.doing is not None:
             text = _step(language, chat.doing, _titles(request, user, chat.id), is_over=False)
             text += " …"
         return Now(text, can_stop=True, is_over=False, asks_cap=False)
@@ -514,16 +509,8 @@ def _judging(request: Request, language: Language, one: JudgementView) -> Now:
         asks_cap=False,
         total=progress.total,
         done=progress.done,
+        is_job=True,
     )
-
-
-def _searching(request: Request, language: Language, source_id: int) -> str:
-    view = discoveries_of(request).latest(source_id)
-    if view is None or view.state not in OPEN_DISCOVERY:
-        return ""
-    if view.waits is not None:
-        return translate(language, f"wait.{view.waits}")
-    return translate_count(language, "chat.searches", view.found)
 
 
 def _cost(language: Language, chat: ChatView, state: ChatState) -> str:

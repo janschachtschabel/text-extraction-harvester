@@ -11,9 +11,10 @@
 {% include "_proposal_change.html" %}
 {% else %}
 <div class="proposal-over">
-  <h2 class="proposal-heading" id="proposal-{{ proposal.id }}-title">{{ card.title }}</h2>
+  <h2 class="proposal-heading" id="proposal-{{ proposal.id }}-title">{{ card.title }}{% if proposal.state == "accepted" and not card.file %} <span class="pill pill-good">{{ t("proposal_state.accepted") }}</span>{% endif %}</h2>
   {% if card.text %}<p>{{ card.text }}</p>{% endif %}
-  {% if proposal.state == "accepted" and proposal.link %}<p><a id="proposal-{{ proposal.id }}-result" href="{{ proposal.link }}">{{ t("proposal_result." ~ proposal.kind) }}</a></p>{% endif %}
+  {% if card.file %}{% include "_proposal_file.html" %}{% endif %}
+  {% if proposal.state == "accepted" and proposal.link and proposal.kind != "file" %}<p><a id="proposal-{{ proposal.id }}-result" href="{{ proposal.link }}">{{ t("proposal_result." ~ proposal.kind) }}</a></p>{% endif %}
   {% if proposal.state == "accepted" and proposal.kind == "reading" and card.source %}<p><a id="proposal-{{ proposal.id }}-texts" href="/sources/{{ card.source.id }}/results">{{ t("source.to_results") }}</a></p>{% endif %}
   {% if proposal.state in ("open", "expired") %}
   <div class="row">

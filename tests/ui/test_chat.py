@@ -2,6 +2,7 @@
 
 import html
 import re
+import time
 from collections.abc import Iterator
 from decimal import Decimal
 from typing import Any, get_args
@@ -532,6 +533,26 @@ def cards(source_id: int) -> dict[Kind, tuple[dict[str, Any], list[str], str]]:
             ["5 Seiten", "2 Minuten", "0,40 USD"],
             f"{page}/start",
         ),
+        "stop": (
+            {"jobs": [{"kind": "reading", "id": 1, "name": "Vulkane"}]},
+            ["Anhalten", "Seiten lesen", "Vulkane", "Was schon gelesen ist, bleibt."],
+            "/queue",
+        ),
+        "set_change": (
+            {
+                "set_id": 1,
+                "name": "Eigenes",
+                "changes": [
+                    {
+                        "key": "neu",
+                        "field": {"key": "neu", "label": {"de": "Dauer"}, "type": "text"},
+                    }
+                ],
+            },
+            ["Eigenes", "Neu", "Dauer", "Vorlage"],
+            "/metadata/sets/1",
+        ),
+        "file": ({"format": "csv"}, ["Tabelle für Excel (CSV)"], f"{page}/results"),
         "selection": (
             {
                 "wish": WISH,
@@ -576,8 +597,9 @@ def test_every_kind_of_card_can_be_confirmed(
     part = german.post(f"/proposals/{card}/confirm", headers=HTMX)
     assert part.headers["hx-trigger"] == "selection-changed"
     result = part.text
-    assert f'href="{done.link}"' in result
-    assert german.get(done.link).status_code == 200  # a page for each result
+    if kind != "file":  # which has to be made first
+        assert f'href="{done.link}"' in result
+        assert german.get(done.link).status_code == 200  # a page for each result
     assert "<form" not in result
 
 
@@ -685,7 +707,7 @@ def test_from_the_wish_to_the_new_source(app: FastAPI, llm: FakeLlm, german: Tes
     german.post(f"/proposals/{card}/confirm", data={"next": "/chats/1"})
     page = german.get("/chats/1").text
     assert 'href="/sources/1/chat?chat=1"' in page  # now the pages can stand beside it
-    assert "Sucht die Seiten" in text_of(page)
+    assert "Seiten suchen bisher 0 gefunden" in text_of(page)
 
 
 def test_the_card_switches_how_much_of_the_website(
@@ -876,17 +898,17 @@ def test_the_file_that_was_asked_for_is_one_click_away(
     chats_of(app).tell_readings()
 
     page = german.get(f"/chats/{chat_id}").text
-    form = re.search(r'<form method="post" action="(/sources/\d+/files)">(.*?)</form>', page)
     if file is None:
-        assert form is None
+        assert "Datei erstellen" not in page
         return
-    assert form
-    assert text_of(form[2]) == f"Datei erstellen: {name}"
-    sent = dict(re.findall(r'name="(\w+)" value="(\w+)"', form[2]))
-    answer = german.post(form[1], data=sent)
-    assert answer.headers["location"] == f"/sources/{source_id}/results#files"
+    order = card + 1  # a card of its own, so that nobody has to leave the chat
+    assert f'action="/proposals/{order}/confirm"' in page
+    answer = german.post(f"/proposals/{order}/confirm", data={"next": f"/chats/{chat_id}"})
+    assert answer.headers["location"] == f"/chats/{chat_id}#proposal-{order}"
     (made,) = app.state.exports.list_exports(source_id)
-    assert made.format == file
+    assert (made.format, made.options.language) == (file, "de")
+    assert made.options.content == (file == "json")  # the table is for people
+    assert not llm.bodies  # it has cost nothing
 
 
 def test_no_file_of_a_reading_that_has_brought_nothing(
@@ -1039,3 +1061,119 @@ def test_the_card_of_a_website_that_is_there_already(app: FastAPI, ben: TestClie
     page = ben.get(f"/chats/{chat_id}").text
     assert "This website is here already" in text_of(page)
     assert f'href="/sources/{source_id}">New blog</a>' in page
+
+
+# What runs, and what a card has made
+
+
+def test_a_file_is_loaded_down_in_the_chat(
+    app: FastAPI, database: Database, llm: FakeLlm, german: TestClient
+) -> None:
+    source_id = add_website(app, database)
+    chat_id = new_chat(app, source_id=source_id)
+    card = add_card(app, chat_id, "file", {"format": "json"}, source_id=source_id)
+    part = german.post(f"/proposals/{card}/confirm", headers=HTMX).text
+    assert "gleich geht es los" in text_of(part)
+    assert f'hx-get="/proposals/{card}"' in part  # until it is ready
+    exports = app.state.exports
+    exports.start()
+    try:
+        until = time.monotonic() + 20
+        while "/file" not in (part := german.get(f"/proposals/{card}", headers=HTMX).text):
+            assert time.monotonic() < until
+            time.sleep(0.05)
+    finally:
+        exports.stop()
+    (made,) = exports.list_exports(source_id)
+    assert f'href="/exports/{made.id}/file" download' in part
+    assert made.file_name in part
+    assert "data-poll" not in part
+    exports.remove(made.id)
+    assert "gibt es nicht mehr" in text_of(german.get(f"/chats/{chat_id}").text)
+    assert german.get(f"/proposals/{card}").headers["location"].startswith(f"/chats/{chat_id}")
+
+
+def test_what_runs_is_shown_and_stopped_in_the_chat(
+    app: FastAPI, database: Database, llm: FakeLlm, german: TestClient
+) -> None:
+    source_id = add_website(app, database)
+    sources_of(app).decide_node(source_id, "school.example/", "", True)
+    chat_id = new_chat(app, source_id=source_id)
+    path = f"/chats/{chat_id}"
+    assert "chat-jobs" not in german.get(path).text
+    run_id = sources_of(app).start_run(source_id, 1, only_unread=False)
+    pages = sources_of(app).card(source_id).selected
+
+    page = german.get(path).text
+    assert f"Seiten lesen 0 von {pages}" in text_of(page)
+    assert f'id="job-reading-{run_id}-stop"' in page
+    assert "every 5s" in page
+    job = {"kind": "reading", "id": str(run_id)}
+    app.state.jobs.pause("reading", run_id)
+    page = german.get(path).text
+    assert "pausiert" in text_of(page)
+    assert f'id="job-reading-{run_id}-resume"' in page
+    german.post(f"{path}/job", data=job | {"do": "resume"})
+    assert app.state.jobs.get("reading", run_id).can_pause
+
+    # Only what belongs to the source of this chat.
+    other = add_website(app, database, name="Other")
+    foreign = new_chat(app, source_id=other)
+    answer = german.post(f"/chats/{foreign}/job", data=job | {"do": "stop"})
+    assert answer.status_code == 404
+    for odd in ({"kind": "x"}, {"id": "x"}, {"do": "x"}):
+        assert german.post(f"{path}/job", data=job | {"do": "stop"} | odd).status_code == 404
+    assert app.state.jobs.get("reading", run_id).can_stop
+
+    part = german.post(f"{path}/job", data=job | {"do": "stop"}, headers=HTMX).text
+    assert app.state.jobs.get("reading", run_id).state == "cancelled"
+    assert "chat-jobs" not in part
+
+
+def test_while_the_chat_waits_for_the_search(
+    app: FastAPI, database: Database, llm: FakeLlm, german: TestClient
+) -> None:
+    """One line with its progress. Its button stops the search; another one only the waiting."""
+    source_id = add_website(app, database)
+    chat_id = new_chat(app, source_id=source_id)
+    add_discovery(database, app.state.now, source_id, state="running", found=7, finished_at=None)
+    search = app.state.discoveries.latest(source_id).id
+    set_chat(app, chat_id, state="waiting", waits_for={"discovery": search})
+    page = german.get(f"/chats/{chat_id}").text
+    assert text_of(page).count("bisher 7 gefunden") == 1
+    assert f'id="job-search-{search}-stop"' in page
+    assert "Nicht darauf warten" in text_of(page)
+    german.post(f"/chats/{chat_id}/stop")
+    assert app.state.jobs.get("search", search).can_stop
+    assert chats_of(app).get(chat_id, 1).state == "idle"
+    data = {"kind": "search", "id": str(search), "do": "stop"}
+    german.post(f"/chats/{chat_id}/job", data=data)
+    assert app.state.jobs.get("search", search).state == "cancelled"
+
+
+def test_the_card_of_a_changed_set(
+    app: FastAPI, database: Database, llm: FakeLlm, german: TestClient
+) -> None:
+    set_id = app.state.metadata.create(parse_definition(SET_CARD["definition"]), "Rezepte", "", 1)
+    changes = [
+        {"key": "neu", "field": {"key": "neu", "label": {"de": "Portionen"}, "type": "integer"}},
+        {
+            "key": "dauer",
+            "field": {
+                **{"key": "dauer", "label": {"de": "Kochzeit", "en": "Duration"}},
+                **{"type": "integer", "required": True},
+            },
+        },
+        {"key": "zutaten"},
+    ]
+    chat_id = new_chat(app)
+    card = add_card(app, chat_id, "set_change", {"set_id": set_id, "changes": changes})
+    shown = text_of(german.get(f"/chats/{chat_id}").text)
+    assert "Neu Portionen" in shown
+    assert "Entfernt Zutaten" in shown
+    assert "Geändert Dauer" in shown
+    assert "heißt jetzt „Kochzeit“" in shown
+    assert "Pflichtfeld" in shown
+    assert "Vorlage" not in shown
+    part = text_of(german.post(f"/proposals/{card}/confirm", headers=HTMX).text)
+    assert "Erledigt" in part  # its state is clear

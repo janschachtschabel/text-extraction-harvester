@@ -9,6 +9,7 @@ back to this chat, where it says itself why something was refused.
 import contextlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 from typing import Any, Final, cast, get_args
 
 import structlog
@@ -36,6 +37,7 @@ from harvester.ui.lists import keep_rows, other_rows, pager_of, place_of, sheet_
 from harvester.ui.proposal_cards import card_of, proposals_of
 from harvester.ui.proposal_tree import has_choice, line_name, lines_below, lines_path
 from harvester.ui.proposal_words import origin_text, problem_text, state_text, title_of
+from harvester.ui.routes_results import options_of
 from harvester.ui.routes_selection import pages_page
 from harvester.ui.security import is_local_path
 from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other
@@ -47,6 +49,9 @@ router = APIRouter()
 
 _ROWS: Final = 50  # single pages, for a reader who has not chosen
 _CHOICES: Final[dict[str, LineChoice]] = {one: one for one in TAKES}
+
+# With all that a file from the chat can have in it; a table has what a person reads.
+_WHOLE_FILE: Final = Form({"content": "on", "origins": "on"})
 
 _log = structlog.get_logger(__name__)
 
@@ -133,11 +138,20 @@ def _decide(
     return None
 
 
+@router.get("/proposals/{proposal_id}")
+def show(request: Request, user: CurrentUser, proposal_id: RowId) -> Response:
+    """The card as it is now, such as one that makes a file."""
+    view, query = proposals_of(request).get(proposal_id, user.id), Form(request.query_params)
+    return _card(request, view, query) if for_live_part(request) else _back(view, query)
+
+
 @router.post("/proposals/{proposal_id}/confirm")
 def confirm(request: Request, user: CurrentUser, proposal_id: RowId, form: SentForm) -> Response:
     service = proposals_of(request)
+    options = partial(options_of, request, _WHOLE_FILE, for_people=True)
     if answer := _decide(
-        request, user, proposal_id, form, lambda: service.confirm(proposal_id, user.id)
+        *(request, user, proposal_id, form),
+        lambda: service.confirm(proposal_id, user.id, options),
     ):
         return answer
     view = service.get(proposal_id, user.id)

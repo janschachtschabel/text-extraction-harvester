@@ -163,6 +163,7 @@ async def talk(app: FastAPI, tell: Callable[[Understood], None]) -> None:
         *(state.discoveries, state.records, state.metadata, state.updates, state.statistics),
         *(cast(Any, _ChatDispatcher(case)), state.llm_estimates, utcnow),
         workers=state.workers,
+        jobs=state.jobs,
     )
     judge.start()
     chats.start()

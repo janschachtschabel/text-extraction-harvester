@@ -17,6 +17,7 @@ from harvester.accounts.service import UserView
 from harvester.chat.errors import ChatBusyError, ChatInputError
 from harvester.chat.service import MAX_MESSAGE, PAGE_SIZE, ChatLine
 from harvester.ui.change_cards import chats_of
+from harvester.ui.chat_jobs import steer
 from harvester.ui.chat_words import (
     Talk,
     chat_path,
@@ -292,6 +293,13 @@ def stop_answer(request: Request, user: CurrentUser, chat_id: RowId, form: SentF
         judgement = judgements.latest(chat.source_id)
         if judgement is not None and judgement.chat_id == chat_id:
             judgements.cancel(judgement.id)
+    return _after(request, user, chat_id, form)
+
+
+@router.post("/chats/{chat_id}/job")
+def steer_job(request: Request, user: CurrentUser, chat_id: RowId, form: SentForm) -> Response:
+    """Stop what runs for the source of the chat, or have it go on; see `_chat_jobs.html`."""
+    steer(request, chats_of(request).get(chat_id, user.id).source_id, form)
     return _after(request, user, chat_id, form)
 
 

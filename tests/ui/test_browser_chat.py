@@ -9,12 +9,15 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from playwright.sync_api import Browser, Page, expect
+from sqlalchemy import select, update
 
 from conftest import Clock
 from fakes.chat import Script, Step, say, use
 from fakes.llm import FakeLlm, Reply
 from harvester.accounts.service import Language
 from harvester.db import Database
+from harvester.queue.models import Task
+from harvester.sources.service import SourceMetadata
 from harvester.ui.i18n import LANGUAGES, translate
 from ui.chatting import (
     SET_CARD,
@@ -398,6 +401,80 @@ def test_a_card_switches_how_much_of_the_website(
         page.click(f"#proposal-{card}-confirm")
         expect(page.locator(f"#proposal-{card}-result")).to_be_visible()
     assert app.state.sources.get(site[1] + 1).scope == "path"
+
+
+@pytest.mark.parametrize(
+    ("language", "width"), [("de", 1920), ("de", 1440), ("de", 390), ("en", 1920)]
+)
+def test_nobody_has_to_leave_the_chat(
+    chromium: Browser,
+    app: FastAPI,
+    site: tuple[str, int],
+    language: Language,
+    width: int,
+) -> None:
+    """What runs is stopped, a set is changed and a file is loaded down on the same page."""
+    origin, source_id = site
+    state, text = app.state, text_in(language)
+    sources_of(app).decide_node(source_id, "school.example/", "", True)
+    chat_id = old_chat(app, source_id)
+    run_id = sources_of(app).start_run(source_id, 1, only_unread=False)
+    with state.database.write() as session:
+        some = select(Task.id).where(Task.run_id == run_id).limit(60)
+        session.execute(update(Task).where(Task.id.in_(some)).values(state="done"))
+    template = next(one for one in state.metadata.list_sets() if one.name == "WLO Basis")
+    own = state.metadata.copy(template.id, "Unterrichtsmaterial", 1)
+    sources_of(app).change_metadata(source_id, SourceMetadata(own), 1)
+    first, second, third = state.metadata.get_set(own).definition.fields[:3]
+    renamed = {"label": {"de": "Kurztext", "en": "Short text"}, "required": True}
+    changes: list[dict[str, Any]] = [
+        {
+            "key": "klassenstufe",
+            "field": {
+                **{"key": "klassenstufe", "label": {"de": "Klassenstufe", "en": "Grade"}},
+                **{"type": "integer", "multiple": True},
+            },
+        },
+        {"key": second.key, "field": second.model_dump() | renamed},
+        {"key": third.key},
+    ]
+    stop = add_card(
+        *(app, chat_id, "stop"),
+        {"jobs": [{"kind": "reading", "id": run_id, "name": "Schule am See"}]},
+    )
+    change = add_card(app, chat_id, "set_change", {"set_id": own, "changes": changes})
+    copied = {"set_id": template.id, "name": "Mein Set", "changes": changes[:1]}
+    copy = add_card(app, chat_id, "set_change", copied)
+    file = add_card(app, chat_id, "file", {"format": "csv"}, source_id=source_id)
+    state.exports.start()
+    try:
+        with browsing(chromium, language, width) as page:
+            enter(page, app, origin)
+            page.goto(f"{origin}/chats/{chat_id}")
+            line = page.locator(f"#job-reading-{run_id}")
+            expect(line).to_contain_text(text("chat_job.done", done="60", total="168"))
+            line.scroll_into_view_if_needed()
+            look(page, "chat-does-1")
+            page.locator(f"#proposal-{stop}").scroll_into_view_if_needed()
+            look(page, "chat-does-2")
+            page.click(f"#job-reading-{run_id}-stop")
+            expect(line).to_have_count(0)
+            for card in (stop, change, copy):
+                page.click(f"#proposal-{card}-confirm")
+                expect(page.locator(f"#proposal-{card} .pill-good")).to_be_visible()
+            page.click(f"#proposal-{file}-confirm")
+            expect(page.locator(f"#proposal-{file}-get")).to_be_visible(timeout=20_000)
+            with page.expect_download() as download:
+                page.click(f"#proposal-{file}-get")
+            assert download.value.suggested_filename.endswith(".csv")
+            assert page.url == f"{origin}/chats/{chat_id}"
+            page.locator(f"#proposal-{file}").scroll_into_view_if_needed()
+            look(page, "chat-does-3")
+    finally:
+        state.exports.stop()
+    names = [one.key for one in state.metadata.get_set(own).definition.fields]
+    assert (names[:2], "klassenstufe" in names) == ([first.key, second.key], True)
+    assert third.key not in names
 
 
 @pytest.mark.parametrize("width", [1440, 390])

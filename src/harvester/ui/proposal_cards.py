@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from starlette.requests import Request
 
 from harvester.accounts.service import Language
+from harvester.exports.service import ExportService, ExportView
 from harvester.llm.caller import Caller
 from harvester.proposals.kinds import Selection
 from harvester.proposals.service import ProposalService, ProposalView
@@ -12,7 +13,7 @@ from harvester.selection.errors import JudgementNotFoundError
 from harvester.selection.service import SelectionService
 from harvester.sources.errors import SourceNotFoundError
 from harvester.sources.service import SourceView
-from harvester.ui.change_cards import ChangeCard, by_hand, change_card
+from harvester.ui.change_cards import ChangeCard, by_hand, change_card, variant_of
 from harvester.ui.i18n import format_number, translate, translate_count
 from harvester.ui.proposal_tree import ProposalTree, left_of, taken_of
 from harvester.ui.proposal_words import done_text, problem_text, state_text
@@ -42,6 +43,8 @@ class ProposalCard:
     text: str  # what became of it, or why it cannot be confirmed
     selection: SelectionCard | None  # only while it is open, as is the next one
     change: ChangeCard | None  # of all other kinds
+    words: str  # the end of the keys of its texts, as `variant_of`; else its kind
+    file: ExportView | None  # that it has ordered, as long as it is there
     by_hand: str  # the page where a user can do the same
     can_refresh: bool
     has_llm: bool  # the source has its language model switched on
@@ -107,8 +110,13 @@ def card_of(
         selection = _selection_card(request, language, view, payload, source, next)
     elif is_open:
         change = change_card(request, view, source)
-    if view.state == "accepted":
-        text = done_text(language, view.kind, view.figures)
+    words, file = variant_of(payload) or view.kind, None
+    if view.state == "accepted" and view.kind == "file":
+        file = _file_of(request, view)
+        text = "" if file is not None else translate(language, "proposal_done.file_gone")
+    elif view.state == "accepted":
+        is_late = view.kind == "stop" and not view.figures.get("jobs")
+        text = done_text(language, "stop_late" if is_late else words, view.figures)
     elif view.problem is not None:
         text = problem_text(language, view.problem)
     else:
@@ -117,10 +125,12 @@ def card_of(
         view=view,
         source=source,
         next=next,
-        title=translate(language, f"proposal_title.{view.kind}"),
+        title=translate(language, f"proposal_title.{words}"),
         text=text,
         selection=selection,
         change=change,
+        words=words,
+        file=file,
         by_hand=by_hand(view),
         can_refresh=view.state == "expired" and view.kind == "selection" and source is not None,
         has_llm=source is not None and source.llm_enabled,
@@ -128,6 +138,15 @@ def card_of(
         compact=compact,
         is_live=is_live,
     )
+
+
+def _file_of(request: Request, view: ProposalView) -> ExportView | None:
+    """None: it was deleted, by somebody or after its time."""
+    exports: ExportService = request.app.state.exports
+    if view.source_id is None:
+        return None
+    found = exports.list_exports(view.source_id)
+    return next((one for one in found if one.id == view.figures.get("export")), None)
 
 
 def _selection_card(

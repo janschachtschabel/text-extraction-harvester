@@ -814,7 +814,7 @@ def test_the_end_of_a_reading_is_told_after_a_restart(stage: Stage) -> None:
     told = " ".join(stage.script.sent[-1].texts)
     assert "reading was cancelled" in told
     assert "Pages read: 0" in told
-    assert "button here that makes the csv file" in told
+    assert "a card here" not in told  # there is nothing for one
     assert '"Ergebnisse" ("Results")' in str(stage.script.sent[-1].messages[0])
 
 

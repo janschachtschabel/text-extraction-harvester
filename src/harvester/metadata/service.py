@@ -198,11 +198,22 @@ class MetadataService:
             return self._add_set(session, definition, *values, by)
 
     def check_new(
-        self, session: Session, definition: SetDefinition, name: str, description: str
+        self,
+        session: Session,
+        definition: SetDefinition,
+        name: str,
+        description: str,
+        *,
+        of: MetadataSet | None = None,
     ) -> tuple[str, str]:
-        """The name and the description as ``create`` would store them, or its error."""
-        refuse(_unknown_in(definition, _vocabularies(session, definition)))
-        return _checked_names(session, name, description)
+        """The name and the description as ``create`` would store them, or its error; ``of``: as
+        ``save`` would do it for this set."""
+        lost: set[str] = set()
+        if of is not None:
+            old = SetDefinition.model_validate(of.definition)
+            lost = _lost_types(old, _vocabularies(session, old))
+        refuse(_unknown_in(definition, _vocabularies(session, definition), lost=lost))
+        return _checked_names(session, name, description, None if of is None else of.id)
 
     def save(
         self,

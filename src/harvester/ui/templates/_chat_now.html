@@ -13,13 +13,18 @@
 </form>
 {% endmacro %}
 <input type="hidden" id="chat-after" name="after" value="{{ talk.last }}">
+{% if talk.jobs %}{% include "_chat_jobs.html" %}{% endif %}
 {% if now.is_at_work %}
 <div hidden data-poll hx-get="{{ base }}/new{{ '?beside=' ~ talk.beside if talk.beside }}" hx-trigger="every 1s"></div>
+{% if now.waits_for_job %}
+{{ press("stop", t("chat.wait_no_more"), "chat-stop") }}
+{% else %}
 <div class="chat-work">
   <progress aria-label="{{ t('chat.works') }}"{% if now.total %} max="{{ now.total }}" value="{{ now.done }}"{% endif %}></progress>
   <p>{{ now.text }}</p>
-  {{ press("stop", t("chat.stop"), "chat-stop") }}
+  {{ press("stop", t("chat_job.stop") if now.is_job else t("chat.stop"), "chat-stop") }}
 </div>
+{% endif %}
 {% if is_page %}
 <p data-without-script><a id="chat-look" href="{{ base }}/new{{ '?beside=' ~ talk.beside if talk.beside }}">{{ t("chat.look") }}</a></p>
 {% endif %}
@@ -28,7 +33,7 @@
 {% if now.asks_cap %}{{ press("cap", talk.raise_text, "chat-cap", false) }}{% endif %}
 {% if now.is_over %}{{ press("again", t("chat.go_on") if now.was_cut else t("chat.again"), "chat-again") }}{% endif %}
 {% endif %}
-{% if talk.chat.is_reading and not now.is_at_work %}
+{% if (talk.chat.is_reading or talk.jobs) and not now.is_at_work %}
 <div hidden data-poll hx-get="{{ base }}/new{{ '?beside=' ~ talk.beside if talk.beside }}" hx-trigger="every 5s, refresh"></div>
 {% endif %}
 {% if talk.said %}<span hidden id="said-{{ talk.last }}" data-finished="{{ talk.said }}"></span>{% endif %}

@@ -34,7 +34,8 @@ from sqlalchemy.orm import Session
 
 from harvester.db import Database
 from harvester.jobs import views
-from harvester.jobs.views import Job, JobKind, JobPage, Judging
+from harvester.jobs.kinds import JobKind
+from harvester.jobs.views import Job, JobPage, Judging
 from harvester.llm.errors import JobNotFoundError
 from harvester.llm.jobs import JobService as LlmJobs
 from harvester.llm.models import LlmJob

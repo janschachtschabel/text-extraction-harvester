@@ -1,0 +1,22 @@
+{#- What runs for the source of the chat: see chat_jobs.py. "Stop" ends the job itself, not only
+    the answer. Needs ``talk``. -#}
+<ul class="chat-jobs" aria-label="{{ t('chat_job.title') }}">
+  {% for job in talk.jobs %}
+  {% set id = "job-" ~ job.kind ~ "-" ~ job.id %}
+  <li id="{{ id }}">
+    {% if not job.is_paused or job.total %}<progress aria-label="{{ job.name }}"{% if job.total %} max="{{ job.total }}" value="{{ job.done }}"{% endif %}></progress>{% endif %}
+
+    <p><strong>{{ job.name }}</strong>{% if job.status %} <span class="muted">{{ job.status }}</span>{% endif %}</p>
+    <form method="post" action="/chats/{{ talk.chat.id }}/job" hx-post="/chats/{{ talk.chat.id }}/job">
+      {% if talk.beside %}<input type="hidden" name="beside" value="{{ talk.beside }}">{% endif %}
+
+      <input type="hidden" name="kind" value="{{ job.kind }}">
+      <input type="hidden" name="id" value="{{ job.id }}">
+      {% if job.can_resume %}<button class="secondary small" id="{{ id }}-resume" name="do" value="resume">{{ t("chat_job.resume") }}</button>{% endif %}
+
+      <button class="secondary small" id="{{ id }}-stop" name="do" value="stop">{{ t("chat_job.stop") }}<span class="visually-hidden">: {{ job.name }}</span></button>
+    </form>
+    {% if job.note %}<p class="chat-job-note muted">{{ job.note }}</p>{% endif %}
+  </li>
+  {% endfor %}
+</ul>

@@ -12,8 +12,9 @@ from sqlalchemy import select
 from fakes.worker import FakeWorker
 from harvester.app import create_public_app
 from harvester.db import Database
+from harvester.jobs.kinds import JobKind
 from harvester.jobs.service import JobsService
-from harvester.jobs.views import Job, JobKind
+from harvester.jobs.views import Job
 from harvester.llm.errors import NoProfileError
 from harvester.llm.models import LlmJob
 from harvester.queue.models import Run

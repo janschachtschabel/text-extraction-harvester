@@ -55,6 +55,7 @@ from harvester.chat.tools import (
     reading_text,
 )
 from harvester.db import Database
+from harvester.jobs.service import JobsService
 from harvester.llm.caller import Caller, Used
 from harvester.llm.errors import AskError
 from harvester.llm.estimate import Estimator
@@ -90,7 +91,8 @@ type EventCode = Literal[
     "judging_stopped",  # one that a user had go on could ask nothing: the card from before stays
     "search_over",  # for the pages of a source: "state", "found", "error", "limits"
     # What a card has had read: "what" (a run or an update), "state", "source_id", "read" and
-    # "failed"; of an update "figures" and "error", too.
+    # "failed"; of an update "figures" and "error", too. With a "file" that the user has asked for
+    # the card for it: "proposal_id".
     "reading_over",
     "source_removed",  # while the chat waited for this search
     "stopped",  # by the user
@@ -112,6 +114,9 @@ _STARTS: Final = 2  # of the service, that one answer survives
 _LOOK_EVERY: Final = 1.0  # seconds, at what a chat waits for
 _LOOK_AT_READINGS: Final = 5.0
 _TRY_AGAIN: Final = 5.0  # seconds, after an error of the database
+# Cards after which there is nothing to add, so the model is not asked.
+_SAY_IT_ALL: Final = ("stop", "file")
+_WITH_CARD: Final = ("proposal_added", "reading_over")  # events that bring one
 _THREADS: Final = 4
 _REPEATS: Final = 2  # of the same call in one answer; the next one gets nothing new
 _MOST_LINES: Final = 15  # of a selection, that the model gets
@@ -231,6 +236,7 @@ class ChatService:
         now: Callable[[], datetime],
         *,
         workers: WorkerService,
+        jobs: JobsService,
         groups: ListedGroups | None = None,
         sleep: Sleep = asyncio.sleep,
     ) -> None:
@@ -248,7 +254,7 @@ class ChatService:
         self._sleep = sleep
         self._tools = Toolbox(
             *(database, selection, sources, discoveries, records, metadata, updates),
-            *(statistics, dispatcher, estimates, workers),
+            *(statistics, dispatcher, estimates, workers, jobs),
             groups or judged_groups(database),
             now,
             sleep,
@@ -476,7 +482,7 @@ class ChatService:
         more: dict[str, Any] = {"kind": proposal.kind, "proposal_id": proposal.id}
         is_source = state == "accepted" and proposal.kind == "source"
         search = None
-        if state == "accepted" and proposal.kind in ("metadata", "settings"):
+        if state == "accepted" and proposal.kind in ("metadata", "settings", "set_change"):
             more |= self._renew_reading(proposal)
         if is_source and proposal.source_id is not None:
             search = self._discoveries.latest(proposal.source_id)
@@ -491,11 +497,11 @@ class ChatService:
                     if search is not None and search.state in _SEARCHING:
                         more["searches"] = True
                         chat.waits_for = (chat.waits_for or {}) | {"discovery": search.id}
-                if proposal.kind == "set" and proposal.link:
+                if proposal.kind in ("set", "set_change") and proposal.link:
                     numbers = Numbers(_messages(session, chat.id))
                     numbers.give("set", int(proposal.link.rpartition("/")[2]))
                     more["numbers"] = numbers.new
-                if chat.state == "idle":
+                if chat.state == "idle" and proposal.kind not in _SAY_IT_ALL:
                     chat.state, chat.tries = "working", 0
                 if chat.waits_for:
                     chat.state = "waiting"
@@ -508,6 +514,10 @@ class ChatService:
         """The open card about reading follows a change of the metadata or the settings, so the
         user does not have to ask for it again. For the event: which one, and what it says."""
         chat_id, source_id = proposal.chat_id, proposal.source_id
+        if chat_id is not None and source_id is None:  # another set changes its sources, too
+            with self._database.read() as session:
+                chat = session.get(Chat, chat_id)
+                source_id = None if chat is None else chat.source_id
         if chat_id is None or source_id is None:
             return {}
         found = self._proposals.open_reading(chat_id, source_id)
@@ -683,6 +693,15 @@ class ChatService:
                     more = {"what": what, "source_id": row.source_id, **end}
                     if file := row.payload.get("file"):
                         more["file"] = file
+                        if end["state"] != "failed" and (what == "update" or end["read"]):
+                            more["proposal_id"] = self._proposals.add(
+                                session,
+                                "file",
+                                {"format": file},
+                                source_id=row.source_id,
+                                chat_id=chat.id,
+                                by=row.decided_by,
+                            )
                     self._event(session, chat, "reading_over", **more)
 
     def _end_of_run(self, run_id: int) -> dict[str, Any] | None:
@@ -1185,7 +1204,7 @@ def _view(message: Message) -> MessageView:
         more.pop("numbers", None)
         return MessageView(
             *(message.id, message.role, "", message.at),
-            proposal_id=more["proposal_id"] if code == "proposal_added" else None,
+            proposal_id=more.get("proposal_id") if code in _WITH_CARD else None,
             event=code,
             values=more,
         )

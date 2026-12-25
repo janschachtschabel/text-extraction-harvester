@@ -2234,6 +2234,50 @@ details.suggestion:not([open]) {
 .chat-work p {
   flex: 1 1 160px;
   margin: 0;
+  max-width: none;
+}
+
+/* What runs for the source of a chat, one line for each job */
+.chat-jobs {
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+
+.chat-jobs > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 8px 12px;
+  border-radius: var(--radius-field);
+  background: var(--page);
+}
+
+.chat-jobs > li + li {
+  margin-top: 8px;
+}
+
+.chat-jobs progress {
+  flex: 1 0 100%;
+  height: 4px;
+  margin: 0;
+}
+
+.chat-jobs p {
+  flex: 1 1 160px;
+  margin: 0;
+  max-width: none;
+}
+
+.chat-jobs form {
+  display: flex;
+  gap: 8px;
+}
+
+.chat-jobs .chat-job-note {
+  flex: 1 0 100%;
+  font-size: 14px;
 }
 
 .chat-end {

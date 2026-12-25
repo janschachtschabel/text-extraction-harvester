@@ -8,6 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 from fastapi import FastAPI
+from pydantic import ValidationError
 from sqlalchemy import delete, func, select, update
 from structlog.testing import capture_logs
 
@@ -15,8 +16,10 @@ from conftest import Clock, in_parallel
 from harvester.accounts.models import User
 from harvester.chat.models import Chat
 from harvester.db import Database
+from harvester.exports.writers import ExportOptions
 from harvester.llm.errors import AskError
 from harvester.metadata.definition import SetDefinition
+from harvester.metadata.editing import PlaceGoneError
 from harvester.metadata.errors import (
     ExtensionNotFoundError,
     MetadataInputError,
@@ -28,7 +31,13 @@ from harvester.proposals.errors import (
     ProposalOverError,
     UserInactiveError,
 )
-from harvester.proposals.kinds import MetadataChange, NewSource, Selection, SettingsChange
+from harvester.proposals.kinds import (
+    MetadataChange,
+    NewSource,
+    Selection,
+    SetChange,
+    SettingsChange,
+)
 from harvester.proposals.models import Proposal
 from harvester.proposals.refreshing import laid_over
 from harvester.proposals.service import Outcome, ProposalService
@@ -798,3 +807,91 @@ def test_a_chat_takes_its_proposals_along(
     with database.write() as session:
         session.execute(delete(Chat))
     assert count(database, Proposal) == 0
+
+
+# From the chat: what runs, a set, a file
+
+
+def _new_field(key: str, label: str, **more: Any) -> dict[str, Any]:
+    return {"key": key, "label": {"de": label}, "type": "text"} | more
+
+
+def test_stopping_and_pausing(
+    app: FastAPI, proposals: ProposalService, sources: SourceService, add: Add, site: int, chat: int
+) -> None:
+    sources.decide_node(site, "e.example/", "", True)
+    run = sources.start_run(site, BEN, only_unread=True)
+    job = {"kind": "reading", "id": run, "name": "Site"}
+    pause = add("stop", {"jobs": [job], "pauses": True}, None, chat_id=chat)
+    done = proposals.confirm(pause, BEN)
+    assert (done.link, done.figures) == ("/queue", {"jobs": 1})
+    assert app.state.jobs.get("reading", run).state == "paused"
+
+    old, new = (add("stop", {"jobs": [job]}, None, chat_id=chat) for _ in range(2))
+    assert proposals.get(old, BEN).state == "replaced"
+    assert proposals.confirm(new, BEN).figures == {"jobs": 1}
+    assert app.state.jobs.get("reading", run).state == "cancelled"
+    late = add("stop", {"jobs": [job]}, None, chat_id=chat)
+    assert proposals.confirm(late, BEN).figures == {"jobs": 0}  # it was over already
+    with pytest.raises(ValidationError):
+        add("stop", {"jobs": []}, None)
+
+
+def test_a_changed_set(app: FastAPI, proposals: ProposalService, add: Add, chat: int) -> None:
+    metadata = sets_of(app)
+    first = {"fields": [_new_field("a", "Alt"), _new_field("b", "Weg", max_length=9)]}
+    mine = metadata.create(SetDefinition.model_validate(first), "Mine", "For us", BEN)
+    changes = [
+        {"key": "c", "field": _new_field("c", "Neu")},
+        {"key": "a", "field": _new_field("a", "Anders", required=True)},
+        {"key": "b"},
+    ]
+    old = add("set_change", {"set_id": mine, "changes": changes}, None, chat_id=chat)
+    card = add("set_change", {"set_id": mine, "changes": changes}, None, chat_id=chat)
+    assert proposals.get(old, BEN).state == "replaced"
+    payload = proposals.get(card, BEN).payload
+    assert isinstance(payload, SetChange)
+    assert [one.before and one.before.label.de for one in payload.changes] == [None, "Alt", "Weg"]
+    assert (payload.name, payload.is_copy) == ("Mine", False)
+
+    done = proposals.confirm(card, BEN)
+    assert (done.link, done.words) == (f"/metadata/sets/{mine}", "set_change")
+    fields = metadata.get_set(mine).definition.fields
+    assert [(one.label.de, one.required) for one in fields] == [("Anders", True), ("Neu", False)]
+    with pytest.raises(PlaceGoneError):  # the field has gone
+        add("set_change", {"set_id": mine, "changes": [{"key": "b"}]}, None)
+
+    late = add("set_change", {"set_id": mine, "changes": [{"key": "a"}]}, None)
+    metadata.save(mine, SetDefinition(), "Mine", "", expected_edits=metadata.get_set(mine).edits)
+    with pytest.raises(ProposalOverError):
+        proposals.confirm(late, BEN)
+    assert proposals.get(late, BEN).problem == "changed"
+
+
+def test_a_template_is_copied_with_the_changes(
+    app: FastAPI, proposals: ProposalService, add: Add
+) -> None:
+    metadata = sets_of(app)
+    template = next(
+        one for one in metadata.list_sets() if one.builtin_key and one.definition.fields
+    )
+    changes = [{"key": "neu", "field": _new_field("neu", "Neu")}]
+    with pytest.raises(MetadataInputError):  # a copy needs a name of its own
+        add("set_change", {"set_id": template.id, "changes": changes}, None)
+    values = {"set_id": template.id, "name": "Eigenes", "changes": changes}
+    done = proposals.confirm(add("set_change", values, None), BEN)
+    copy = next(one for one in metadata.list_sets() if one.name == "Eigenes")
+    assert (done.link, done.words) == (f"/metadata/sets/{copy.id}", "set_copy")
+    assert copy.definition.fields == (*template.definition.fields, copy.definition.fields[-1])
+    assert copy.definition.fields[-1].key == "neu"
+    assert metadata.get_set(template.id).definition == template.definition
+
+
+def test_a_file(app: FastAPI, proposals: ProposalService, add: Add, site: int) -> None:
+    card = add("file", {"format": "csv"}, site)
+    with pytest.raises(ValueError, match="options"):
+        proposals.confirm(card, BEN)
+    done = proposals.confirm(card, BEN, lambda format: ExportOptions(headings="keys"))
+    (made,) = app.state.exports.list_exports(site)
+    assert (made.format, made.options.headings, made.created_by) == ("csv", "keys", BEN)
+    assert (done.link, done.figures) == (f"/exports/{made.id}/file", {"export": made.id})

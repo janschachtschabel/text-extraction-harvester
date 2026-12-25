@@ -142,11 +142,13 @@ def create_public_app(
     app.state.jobs = JobsService(
         *(database, queue, discoveries, updates, judgements, llm_jobs), on_runs=dispatcher.wake
     )
+    proposals.jobs, proposals.exports = app.state.jobs, exports
     chats = app.state.chats = ChatService(
         *(database, caller, proposals, judgements, sources, discoveries),
         *(app.state.records, metadata, updates, app.state.statistics, dispatcher),
         *(app.state.llm_estimates, now),
         workers=workers,
+        jobs=app.state.jobs,
     )
     proposals.on_decided = chats.note
     app.state.kept_keys = KeptKeys[WorkerCheck](now)

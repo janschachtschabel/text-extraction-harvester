@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
+from harvester.jobs.kinds import JobKind
 from harvester.llm.errors import PauseReason
 from harvester.llm.jobs import JobView as LlmJobView
 from harvester.queue.store import RunView
@@ -15,13 +16,6 @@ from harvester.sources.discovery import DiscoveryStage, DiscoveryView, Discovery
 from harvester.updates.service import OPEN as OPEN_UPDATE
 from harvester.updates.service import UpdateView, UpdateWait
 
-type JobKind = Literal[
-    "search",  # for pages: a discovery
-    "reading",  # a run
-    "update",  # with its search, its judgement, its reading and its work for the language model
-    "choosing",  # which pages fit a wish: a judgement
-    "describing",  # metadata by the language model
-]
 type JobState = Literal["waiting", "running", "paused", "finished", "failed", "cancelled"]
 # The texts are those of `wait.`; those of an update that has not begun `update_waits.`; and why a
 # language model is paused has those of `llm_words`.

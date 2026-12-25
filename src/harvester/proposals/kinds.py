@@ -9,7 +9,9 @@ from typing import Annotated, Any, Final, Literal, Self
 from pydantic import BaseModel, Field, model_validator
 
 from harvester.exports.service import ExportFormat
-from harvester.metadata.definition import SetDefinition, Strict, parse_definition
+from harvester.jobs.kinds import JobKind
+from harvester.metadata import editing
+from harvester.metadata.definition import FieldDef, SetDefinition, Strict, parse_definition
 from harvester.previews.paths import PreviewMode
 from harvester.sources.extent import Extent, draft_for
 from harvester.sources.search import Period, SearchOrder
@@ -17,7 +19,17 @@ from harvester.sources.service import MAX_CAP, MAX_CHOICES, SETTINGS, SourceDraf
 from harvester.updates.schedule import Every, Schedule
 from harvester.workers.client import MAX_URL_LENGTH, Format, Mode, Scope
 
-type Kind = Literal["selection", "source", "metadata", "set", "settings", "reading"]
+type Kind = Literal[
+    "selection",
+    "source",
+    "metadata",
+    "set",
+    "settings",
+    "reading",
+    "stop",  # or a pause
+    "set_change",
+    "file",
+]
 type Verdict = Literal["take", "leave", "mixed", "unsure"]
 type ReadingKind = Literal["new", "update", "update_all"]
 type LineChoice = Literal["take", "leave", "ask"]
@@ -234,7 +246,67 @@ class Reading(Strict):
     file: ExportFormat | None = None  # that the user wants to have at the end
 
 
-type Payload = Selection | NewSource | MetadataChange | NewSet | SettingsChange | Reading
+class NamedJob(Strict):
+    kind: JobKind
+    id: RowId
+    name: str = ""  # of its source, as it was shown
+
+
+class Stop(Strict):
+    jobs: tuple[NamedJob, ...] = Field(min_length=1, max_length=50)
+    pauses: bool = False  # else they end for good
+
+
+class FieldChange(Strict):
+    key: str  # of the field as it is now, or of the new one
+    place: str = editing.BASE  # the type of content that it belongs to; else it is for all
+    before: FieldDef | None = None  # None: it is new. Set when it is stored
+    field: FieldDef | None = None  # None: it is removed
+
+
+class SetChange(Strict):
+    set_id: RowId
+    changes: tuple[FieldChange, ...] = Field(max_length=100)
+    name: str | None = None  # another one; that of the copy, if there is one
+    # Set when it is stored, as are the next ones: a template stays as it is.
+    is_copy: bool = False
+    old_name: str = ""
+    edits: int = 0  # of the set, so that nothing gets lost that somebody else has saved
+
+    @model_validator(mode="after")
+    def _says_something(self) -> Self:
+        if not self.changes and self.name is None:
+            raise ValueError("nothing would change")
+        return self
+
+    def of(self, definition: SetDefinition) -> SetDefinition:
+        """The set with the changes. `PlaceGoneError` if it does not have such a field."""
+        for one in self.changes:
+            place = (one.place, one.key)
+            if one.field is None:
+                definition = editing.remove_field(definition, place)
+            elif one.before is None:
+                definition = editing.add_field(definition, place[:1], one.field)
+            else:
+                definition = editing.replace_field(definition, place, one.field)
+        return definition
+
+
+class FileOrder(Strict):
+    format: ExportFormat
+
+
+type Payload = (
+    Selection
+    | NewSource
+    | MetadataChange
+    | NewSet
+    | SettingsChange
+    | Reading
+    | Stop
+    | SetChange
+    | FileOrder
+)
 
 _MODELS: Final[Mapping[Kind, type[Payload]]] = {
     "selection": Selection,
@@ -243,6 +315,9 @@ _MODELS: Final[Mapping[Kind, type[Payload]]] = {
     "set": NewSet,
     "settings": SettingsChange,
     "reading": Reading,
+    "stop": Stop,
+    "set_change": SetChange,
+    "file": FileOrder,
 }
 
 
