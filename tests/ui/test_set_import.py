@@ -2,6 +2,7 @@
 
 import json
 import re
+import threading
 from typing import Any
 
 import pytest
@@ -94,3 +95,50 @@ def test_our_own_files_still_go(app: FastAPI, ben: TestClient) -> None:
     content = ben.get("/metadata/sets/2/file").content
     assert "with all of its lists" in text_of(go(ben, send(ben, ("a.json", content))))
     assert send(ben, ("a.json", content), ("core.json", CORE)).status_code == 422
+
+
+def test_a_slow_writer_does_not_stop_the_uploads(
+    app: FastAPI, ben: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the reading of a file is for one at a time, not the waiting for the database."""
+    service = service_of(app)
+    held = []
+
+    def kept(name: str) -> None:
+        real = getattr(service, name)
+
+        def called(*values: Any) -> int:
+            held.append(app.state.uploads.reading.locked())
+            return int(real(*values))
+
+        monkeypatch.setattr(service, name, called)
+
+    kept("import_schemas")
+    kept("import_set")
+    page = send(ben, ("e.zip", export())).text
+    token = form_in(page, "/metadata/import")["token"]
+    go(ben, ben.post("/metadata/import", data={"token": token, "version": "wlo/v2.0.0"}))
+    go(ben, send(ben, ("core.json", CORE)))
+    go(ben, send(ben, ("a.json", ben.get("/metadata/sets/2/file").content)))
+    assert held == [False] * 3
+
+
+def test_a_file_that_waits_takes_one_timer(app: FastAPI, ben: TestClient) -> None:
+    def timers() -> int:
+        return sum(isinstance(one, threading.Timer) for one in threading.enumerate())
+
+    before = timers()
+    for _ in range(5):
+        send(ben, ("e.zip", export()))
+    for one in threading.enumerate():
+        if isinstance(one, threading.Timer) and one.finished.is_set():
+            one.join(5)
+    assert timers() == before + 1
+
+
+def test_a_schema_that_does_not_fit_is_no_file_of_ours(app: FastAPI, ben: TestClient) -> None:
+    fields = [raw(f"f{number}") for number in range(201)]
+    answer = send(ben, ("a.json", json.dumps(schema(*fields)).encode()))
+    assert answer.status_code == 422
+    assert "These are too many." in error_at(answer.text, "file")
+    assert "Compare your file" not in answer.text

@@ -34,20 +34,22 @@ from harvester.ui.routes_sets import own_set
 from harvester.ui.routes_vocabularies import (
     copy_name,
     file_in,
-    find_entry,
     not_yet_in,
     nothing_or_both,
-    update_entries,
+    update_list,
 )
 from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other
 from harvester.ui.set_lists import (
     INPUTS,
+    NOT_YET,
     OTHER,
     ListPlace,
     Typed,
     entry_form,
+    is_typed,
     list_values,
     seen_row,
+    shared_with,
     undo_text,
 )
 from harvester.ui.templating import render
@@ -81,7 +83,7 @@ def _answer(
     place: Place,
     at: ListPlace,
     *,
-    typed: Mapping[str, Typed] | None = None,
+    typed: Sequence[Typed] = (),
     is_copied: bool = False,
     **more: Any,
 ) -> Response:
@@ -111,8 +113,12 @@ def _answer(
     return render(request, "_set_list.html", **values)
 
 
-def _gone(request: Request, user: UserView, set_id: int) -> Response:
-    text = translate(language_of(request), "sets.place_gone")
+def _gone(request: Request, user: UserView, set_id: int, typed: str = "") -> Response:
+    """``typed``: what has no place any more."""
+    language = language_of(request)
+    text = translate(language, "sets.place_gone")
+    if words := " ".join(typed.split())[:500]:
+        text = f"{text} {translate(language, 'field_list.not_saved', names=words)}"
     if for_live_part(request):
         return render(request, "_set_list.html", list=None, message=text)
     return editor_page(request, user, set_id, problem=Problem(409, text))
@@ -141,9 +147,13 @@ def _rows_in(form: Form) -> list[dict[str, str]]:
     return [dict(zip(_COLUMNS, row, strict=True)) for row in zip(*columns, strict=True)]
 
 
-def _entry_of(row: Typed, language: Language) -> Entry:
+def _entry_of(row: Typed, language: Language, old: Entry | None = None) -> Entry:
     """The same word in both languages is there once, so it goes along with the first one."""
-    label = {language: row["label"].strip(), OTHER[language]: row["other"].strip()}
+    other = OTHER[language]
+    label = {language: row["label"].strip(), other: row["other"].strip()}
+    if old is not None and not label[other] and not old.label.model_dump()[language]:
+        # The only word is that of the other language, and the reader has seen it as the name.
+        label = {language: "", other: label[language]}
     return validated(
         Entry,
         {
@@ -164,78 +174,154 @@ def _entry_problem(language: Language, error: DefinitionError) -> str:
     return translate(language, f"entry_form.{key}")
 
 
+class _ConflictError(Exception):
+    """Somebody else has changed what the form is about; ``key`` is the text that says so."""
+
+    def __init__(self, key: str) -> None:
+        super().__init__(key)
+        self.key = key
+
+
+def _changed_rows(
+    entries: Sequence[Entry], rows: Sequence[Typed], form: Form, language: Language
+) -> dict[int, Typed]:
+    """The rows that somebody has typed in, by the numbers of their entries. `_ConflictError` if
+    one of these is another one by now, or the one that is to go."""
+    numbers = {one.value: number for number, one in enumerate(entries)}
+    found = {}
+    conflicts = set()
+    for row in rows:
+        number, is_removed = numbers.get(row["old"]), row["old"] == form["remove"]
+        if row["seen"] == NOT_YET or not (is_removed or is_typed(row)):
+            continue
+        if number is None:
+            if not is_removed:
+                conflicts.add("field_list.gone")
+            continue
+        now = seen_row(entry_form(entries[number], language))
+        if row["seen"] != now and (is_removed or seen_row(row) != now):
+            conflicts.add("field_list.changed_remove" if is_removed else "entry_form.changed")
+        elif not is_removed:
+            found[number] = row
+    if conflicts:
+        raise _ConflictError(min(conflicts))  # one that is changed before one that is gone
+    return found
+
+
+def _with_changes(
+    entries: Sequence[Entry], rows: Sequence[Typed], form: Form, language: Language
+) -> tuple[list[Entry], str | None]:
+    """What the form makes of the entries, and what brings back the one that it removes."""
+    found, undo = list(entries), None
+    for number, row in _changed_rows(entries, rows, form, language).items():
+        found[number] = _entry_of(row, language, entries[number])
+    numbers = {one.value: number for number, one in enumerate(entries)}
+    if form["remove"] in numbers:
+        number = numbers[form["remove"]]
+        undo = undo_text(number, found.pop(number))
+    if form["undo"]:
+        number, entry = _undone(form["undo_entry"])
+        found.insert(number, entry)
+    for name, step in _STEPS.items():
+        if form[name]:
+            if form[name] not in numbers:
+                raise _ConflictError("sets.place_gone")
+            number = numbers[form[name]]
+            if 0 <= number + step < len(found):
+                found.insert(number + step, found.pop(number))
+    new = [
+        row for row in rows if row["seen"] == NOT_YET and any(row[one].strip() for one in INPUTS)
+    ]
+    return [*found, *(_entry_of(row, language) for row in new)], undo
+
+
 @router.post("/metadata/sets/{set_id}/list")
 def save_list(request: Request, user: CurrentUser, set_id: RowId, form: SentForm) -> Response:
     """Every button saves the words that are typed, and then does what it says."""
     language = language_of(request)
-    rows = _rows_in(form)
+    rows = [row for row in _rows_in(form) if row["seen"] != NOT_YET or row["old"] != form["drop"]]
+    before = ListPlace(form["text_was"].strip()[:200], whole_number(form["page"]) or 1)
     at = ListPlace(form["text"].strip()[:200], whole_number(form["go"] or form["page"]) or 1)
     if form["text"] != form["text_was"]:
         at = replace(at, page=1)
+    elif not form["go"] and any(row["seen"] == NOT_YET for row in rows):
+        at = replace(at, page=MAX_ENTRIES)  # they are at the end now
     undo = None
+    was_edits = form["edits"]
 
-    def change(entries: Sequence[Entry]) -> Sequence[Entry]:
-        nonlocal undo
-        found = list(entries)
-        for row in rows:
-            if seen_row(row) == row["seen"]:
-                continue
-            try:
-                number = find_entry(entries, row["old"])
-            except OtherwiseChangedError:
-                continue  # somebody has deleted it
-            if row["seen"] != seen_row(entry_form(entries[number], language)):
-                raise OtherwiseChangedError
-            found[number] = _entry_of(row, language)
-        if form["remove"]:
-            number = find_entry(entries, form["remove"])
-            undo = undo_text(number, found.pop(number))
-        if form["undo"]:
-            number, entry = _undone(form["undo_entry"])
-            found.insert(number, entry)
-        for name, step in _STEPS.items():
-            if form[name]:
-                number = find_entry(entries, form[name])
-                if 0 <= number + step < len(found):
-                    found.insert(number + step, found.pop(number))
-        return found
+    def change(view: VocabularyView) -> tuple[Label, Sequence[Entry], bool]:
+        nonlocal undo, was_edits
+        vocabulary = view.vocabulary
+        found, undo = _with_changes(vocabulary.entries, rows, form, language)
+        if form["edits"] == str(view.edits):
+            was_edits = ""
+        return vocabulary.name, found, vocabulary.closed
 
-    def again(text: str) -> Response:
-        typed = {row["old"]: row for row in rows}
-        problem = Problem(422, text)
-        return _answer(request, user, set_id, place, at, typed=typed, list_problem=problem)
+    def again(problem: Problem, typed: Sequence[Typed]) -> Response:
+        """Where the reader was, with everything that is typed and not saved."""
+        return _answer(request, user, set_id, place, before, typed=typed, list_problem=problem)
 
     try:
         place = _place(request)
         _, known = _list_at(request, own_set(request, set_id), place)
+        typed = [row for row in rows if is_typed(row)]
+        if form["list"] != str(known.id):
+            lost = [*typed, *_undone_row(form, language)]
+            text = _other_list(language, known, lost)
+            return again(Problem(409, text), [{**row, "seen": NOT_YET} for row in lost])
         try:
-            update_entries(request, known.id, change)
-        except OtherwiseChangedError:
-            return again(translate(language, "entry_form.changed"))
+            update_list(request, known.id, change)
+        except _ConflictError as error:
+            return again(Problem(409, translate(language, error.key)), typed)
         except DefinitionError as error:
-            return again(_entry_problem(language, error))
+            return again(Problem(422, _entry_problem(language, error)), typed)
         except InUseError as error:
-            return again(in_use(request, error, "entry_form.in_use").text)
+            return again(in_use(request, error, "entry_form.in_use"), typed)
         if not for_live_part(request) and undo is None:
             more = urlencode({"list_text": at.text, "list_page": at.page})
             return see_other(f"{address_at(set_id, place)}&{more}#list")
-        said = translate(language, "sets.note.saved")
-        if undo is not None:
-            said = translate(language, "lists.note.entry_removed")
-        return _answer(request, user, set_id, place, at, list_note=said, list_undo=undo)
+        key = "lists.note.entry_removed" if form["remove"] else "sets.note.saved"
+        news: dict[str, Any] = {"list_note": translate(language, key), "list_undo": undo}
+        if was_edits:  # what others have saved in between nobody has decided to replace
+            news["list_edits"] = was_edits
+        return _answer(request, user, set_id, place, at, **news)
     except PlaceGoneError:
-        return _gone(request, user, set_id)
+        return _gone(request, user, set_id, _words([row for row in rows if is_typed(row)]))
+
+
+def _words(rows: Sequence[Typed]) -> str:
+    return ", ".join(row["label"].strip() or row["value"].strip() for row in rows)
+
+
+def _other_list(language: Language, now: VocabularyView, lost: Sequence[Typed]) -> str:
+    """The field has got another list since the page was made."""
+    text = translate(language, "field_list.other")
+    if not lost:
+        return text
+    if now.builtin:  # which has no rows to type in
+        more = translate(language, "field_list.not_saved", names=_words(lost))
+    else:
+        more = translate(language, "field_list.other_typed")
+    return f"{text} {more}"
+
+
+def _undone_row(form: Form, language: Language) -> list[Typed]:
+    """The entry that somebody wants to bring back, as a row."""
+    if not form["undo"]:
+        return []
+    entry = _undone(form["undo_entry"])[1]
+    return [{"old": entry.value, "seen": NOT_YET, **entry_form(entry, language)}]
 
 
 def _undone(text: str) -> tuple[int, Entry]:
     try:
         data = json.loads(text)
-        number, entry = data["number"], data["entry"]
-    except (ValueError, KeyError, TypeError, RecursionError):
-        raise OtherwiseChangedError from None
+        number, entry = data["number"], validated(Entry, data["entry"])
+    except (ValueError, KeyError, TypeError, RecursionError, DefinitionError):
+        raise PlaceGoneError from None
     if type(number) is not int or number < 0:
-        raise OtherwiseChangedError
-    return number, validated(Entry, entry)
+        raise PlaceGoneError
+    return number, entry
 
 
 @router.post("/metadata/sets/{set_id}/list/upload")
@@ -244,13 +330,24 @@ def add_entries(request: Request, user: CurrentUser, set_id: RowId, upload: Sent
     form, language = upload.form, language_of(request)
     counts = {"added": 0, "known": 0}
 
-    def change(old: Sequence[Entry]) -> Sequence[Entry]:
+    def change(view: VocabularyView) -> tuple[Label, Sequence[Entry], bool]:
+        vocabulary = view.vocabulary
+        old, name, closed = vocabulary.entries, vocabulary.name, vocabulary.closed
         if form["replace"] == "on":
+            if form["edits"] != str(view.edits):
+                raise _ConflictError("field_list.replace_changed")
             counts.update(added=len(entries), known=0)
-            return entries
+            return name, entries, closed
         added = not_yet_in(old, entries)
         counts.update(added=len(added), known=len(entries) - len(added))
-        return (*old, *added)
+        return name, (*old, *added), closed
+
+    def conflict(key: str) -> Response:
+        text = translate(language, key)
+        if upload.name:  # no page can keep a file
+            again_text = translate(language, "field_list.file_again")
+            text = f"{text} {again_text}"
+        return again(Problem(409, text, "text"))
 
     def again(problem: Problem) -> Response:
         first = ListPlace()
@@ -261,6 +358,8 @@ def add_entries(request: Request, user: CurrentUser, set_id: RowId, upload: Sent
     try:
         place = _place(request)
         _, known = _list_at(request, own_set(request, set_id), place)
+        if form["list"] != str(known.id):
+            return conflict("field_list.other_add")
         if problem := nothing_or_both(request, upload):
             return again(problem)
         try:
@@ -268,7 +367,9 @@ def add_entries(request: Request, user: CurrentUser, set_id: RowId, upload: Sent
             entries = read_entries(*file)
             if not entries:
                 return again(Problem(422, translate(language, "metadata_file.no_entries"), "text"))
-            update_entries(request, known.id, change)
+            update_list(request, known.id, change)
+        except _ConflictError as error:
+            return conflict(error.key)
         except InUseError as error:
             return again(in_use(request, error, "entry_form.in_use"))
         except (DefinitionError, MetadataFileError) as error:
@@ -279,7 +380,7 @@ def add_entries(request: Request, user: CurrentUser, set_id: RowId, upload: Sent
         last = ListPlace(page=1 if form["replace"] == "on" else MAX_ENTRIES)
         return _answer(request, user, set_id, place, last, list_note=said, list_levels=levels)
     except PlaceGoneError:
-        return _gone(request, user, set_id)
+        return _gone(request, user, set_id, form["text"])
 
 
 def _counted(language: Language, counts: Mapping[str, int]) -> str:
@@ -293,25 +394,49 @@ def _counted(language: Language, counts: Mapping[str, int]) -> str:
 def own_copy(request: Request, user: CurrentUser, set_id: RowId, form: SentForm) -> Response:
     """A list of the package, or one that others use, as an own one for this field."""
     language = language_of(request)
+    at = ListPlace(form["text"].strip()[:200], whole_number(form["page"]) or 1)
+
+    def shown(key: str, *, is_problem: bool = False) -> Response:
+        """The list that the field has now."""
+        text = translate(language, key)
+        news = {"list_problem": Problem(409, text)} if is_problem else {"list_note": text}
+        field = field_at(metadata_of(request).get_set(set_id).definition, place)
+        # The form of the field learns of its new list, unless it is older than that anyway.
+        before = field.model_copy(update={"vocabulary": old_key})
+        knows = old_key is not None and form["seen"] == seen_field(before)
+        return _answer(request, user, set_id, place, at, is_copied=knows, **news)
+
     try:
         place = _place(request)
-        _, known = _list_at(request, own_set(request, set_id), place)
+        view = own_set(request, set_id)
+        _, known = _list_at(request, view, place)
+        lists = {
+            str(one.id): one.vocabulary.key for one in metadata_of(request).list_vocabularies()
+        }
+        old_key = lists.get(form["list"])
+        others = shared_with(view, place, known, language)
+        if not known.builtin and not any(others.values()):  # as after a second press
+            if not for_live_part(request):
+                return see_other(f"{address_at(set_id, place)}#list")
+            return shown("field_list.own")
+        if form["list"] != str(known.id):
+            return shown("field_list.other", is_problem=True)
         old = known.vocabulary
-        name = validated(Label, copy_name(old.name))
-        new = new_list_for(request, name, old.entries, closed=old.closed)
+        new = new_list_for(validated(Label, copy_name(old.name)), old.entries, closed=old.closed)
 
         def change(definition: SetDefinition) -> SetDefinition:
             field = field_at(definition, place)
             if field.vocabulary != old.key:
-                raise PlaceGoneError
+                raise OtherwiseChangedError
             changed = field.model_copy(update={"vocabulary": new.key})
             return replace_field(definition, place, changed)
 
-        update_fields(request, set_id, change, [new])
+        try:
+            update_fields(request, set_id, change, [new])
+        except OtherwiseChangedError:  # by another press just now, or by somebody else
+            return shown("field_list.other", is_problem=True)
         if not for_live_part(request):
             return see_other(f"{address_at(set_id, place)}#list")
-        said = translate(language, "field_list.copied")
-        at = ListPlace(form["text"].strip()[:200], whole_number(form["page"]) or 1)
-        return _answer(request, user, set_id, place, at, list_note=said, is_copied=True)
+        return shown("field_list.copied")
     except PlaceGoneError:
         return _gone(request, user, set_id)

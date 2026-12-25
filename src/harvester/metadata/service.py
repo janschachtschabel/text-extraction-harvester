@@ -57,7 +57,7 @@ from harvester.metadata.models import (
     VocabularyRow,
     is_set_of,
 )
-from harvester.metadata.schema_files import Archive, Imported, says_the_same, schemas_of
+from harvester.metadata.schema_files import MAX_VALUES, Archive, Imported, how_many, schemas_of
 from harvester.metadata.skos import read_scheme
 from harvester.metadata.vocabulary import (
     MAX_ENTRIES,
@@ -147,7 +147,7 @@ class Recipe:
     fingerprint: str  # another one whenever the same page could get other values
 
 
-class _SetFile(Strict):
+class SetFile(Strict):
     format: Literal["harvester-metadata-set"]
     version: Literal[1]
     name: str = Field(min_length=1, max_length=_MAX_NAME)
@@ -230,7 +230,8 @@ class MetadataService:
     ) -> int:
         """Another definition makes a new version, which this returns; another name does not.
         `SetChangedError` if somebody has saved it since it had the ``expected_edits``. ``brings``:
-        new vocabularies, which are stored with it or not at all."""
+        new vocabularies, which are stored with it or not at all. Each gets a key here that is made
+        from its name, so nobody else can have taken it; until then no other one has theirs."""
         definition = parse_definition(definition)
         brings = [parse_vocabulary(one) for one in brings]
         with self._database.write() as session:
@@ -240,10 +241,12 @@ class MetadataService:
             if row.edits != expected_edits:
                 raise SetChangedError
             taken = set(session.scalars(select(VocabularyRow.key)))
+            keys = {}
             for one in brings:
-                if one.key in taken:
-                    raise MetadataInputError("key_taken")
-                self._add_vocabulary(session, one)
+                keys[one.key] = make_key(one.name.get("de"), taken)
+                taken.add(keys[one.key])
+                self._add_vocabulary(session, one.model_copy(update={"key": keys[one.key]}))
+            definition = _with_keys(definition, keys) if keys else definition
             old = SetDefinition.model_validate(row.definition)
             lost = _lost_types(old, _vocabularies(session, old))
             refuse(_unknown_in(definition, _vocabularies(session, definition), lost=lost))
@@ -318,12 +321,14 @@ class MetadataService:
         )
 
     def import_file(self, content: bytes, by: int | None) -> int:
+        """`import_set` of what `read_set` finds in it."""
+        return self.import_set(read_set(content), by)
+
+    def import_set(self, file: SetFile, by: int | None) -> int:
         """A new set from an exported one, with all of its vocabularies or not at all. One that is
         here already with the same entries is used; otherwise the new one gets a key of its own.
         A name that is taken gets a number. A type of content may be missing in its vocabulary, as
         in a set from before a new package has left it out."""
-        file = validated(_SetFile, _from_json(content, _SET_FORMAT))
-        refuse(_problems_in(file))
         brought = {one.key: one for one in file.vocabularies}
         with self._database.write() as session:
             here = _vocabularies(session, file.definition)
@@ -340,14 +345,56 @@ class MetadataService:
             return self._add_set(session, definition, name, file.description, by)
 
     def import_schemas(self, new: Imported, by: int | None) -> int:
-        """A new set from the schema files of another program, whole or not at all. A list that is
-        here already with the same entries is used, whatever its name."""
+        """A new set from the schema files of another program, whole or not at all. A list with the
+        same name and the same entries in the same order is used again if it is one of the package
+        or in a set of this user; that of somebody else could change for reasons of their own."""
+        # All that takes long comes before the transaction, which only stores it.
+        lists = {one.key: one for one in new.vocabularies}
+        refuse(_unknown_in(new.definition, lists, "definition."))
+        known = _package_lists()
+        mine = self._lists_of(by)
+        found: dict[str, tuple[str, str]] = {}  # the keys and fingerprints of those that are here
+        rows = {}
+        for key, one in lists.items():
+            fingerprint = one.fingerprint
+            of_package = known.get(_outline(one))
+            if of_package is not None and _has_synonyms(of_package, one):
+                found[key] = of_package.key, of_package.fingerprint
+            elif own := mine.get((fingerprint, one.name)):
+                found[key] = own, fingerprint
+            rows[key] = self._fill(VocabularyRow(key=key, builtin=False), one)
         with self._database.write() as session:
-            keys = {one.key: self._take_equal(session, one) for one in new.vocabularies}
+            query = select(VocabularyRow.key, VocabularyRow.fingerprint)
+            here = {key: fingerprint for key, fingerprint in session.execute(query)}
+            taken, keys = set(here), {}
+            for key, row in rows.items():
+                other, fingerprint = found.get(key, ("", ""))
+                if fingerprint and here.get(other) == fingerprint:
+                    keys[key] = other
+                    continue
+                row.key = keys[key] = _users_key(key, taken)
+                taken.add(row.key)
+                session.add(row)
+            session.flush()
             definition = _with_keys(new.definition, keys)
-            refuse(_unknown_in(definition, _vocabularies(session, definition), "definition."))
             name = _free_name(session, new.name)
             return self._add_set(session, definition, name, new.description, by)
+
+    def _lists_of(self, user_id: int | None) -> dict[tuple[str, Label], str]:
+        """The keys of the lists in the sets that the user has made, by what is in them."""
+        if user_id is None:
+            return {}
+        with self._database.read() as session:
+            query = select(MetadataSet.definition).where(MetadataSet.created_by == user_id)
+            definitions = [SetDefinition.model_validate(one) for one in session.scalars(query)]
+            keys = {key for one in definitions for key in _keys_in(one)}
+            row = VocabularyRow
+            rows = session.execute(select(row.key, row.fingerprint, row.name).where(~row.builtin))
+            return {
+                (fingerprint, Label.model_validate(name)): key
+                for key, fingerprint, name in rows
+                if key in keys
+            }
 
     def users_of(self, set_id: int) -> list[tuple[int, str]]:
         """The ids and names of the sources that have chosen this set."""
@@ -577,26 +624,14 @@ class MetadataService:
         session.flush()
         return row.id
 
-    def _fill(self, row: VocabularyRow, vocabulary: Vocabulary) -> None:
+    def _fill(self, row: VocabularyRow, vocabulary: Vocabulary) -> VocabularyRow:
         row.name = vocabulary.name.model_dump(exclude_defaults=True)
         row.closed = vocabulary.closed
         row.entries = vocabulary.dump_entries()
         row.fingerprint = vocabulary.fingerprint
         row.edits = (row.edits or 0) + 1
         row.updated_at = self._now()
-
-    def _take_equal(self, session: Session, vocabulary: Vocabulary) -> str:
-        """The key of a list that says the same, first one of the package; a new one if there is
-        none."""
-        count = func.json_array_length(VocabularyRow.entries)
-        query = select(VocabularyRow).where(count == len(vocabulary.entries))
-        order = (VocabularyRow.builtin.desc(), VocabularyRow.id)
-        for row in session.scalars(query.order_by(*order)):
-            if says_the_same(_from_row(row), vocabulary):
-                return row.key
-        key = _users_key(vocabulary.key, set(session.scalars(select(VocabularyRow.key))))
-        self._add_vocabulary(session, vocabulary.model_copy(update={"key": key}))
-        return key
+        return row
 
     def _take(self, session: Session, vocabulary: Vocabulary) -> str:
         """The key under which this vocabulary of a file is here now."""
@@ -693,6 +728,26 @@ def _package() -> tuple[dict[str, tuple[str, dict[str, Any]]], dict[str, Vocabul
         {key: (one["name"], one["definition"]) for key, one in sets.items()},
         {one.key: one for one in vocabularies},
     )
+
+
+type _Outline = tuple[Label, bool, tuple[tuple[str, Label], ...]]
+
+
+def _outline(vocabulary: Vocabulary) -> _Outline:
+    """What a list shows, without its synonyms."""
+    entries = tuple((one.value, one.label) for one in vocabulary.entries)
+    return vocabulary.name, vocabulary.closed, entries
+
+
+@lru_cache(maxsize=1)
+def _package_lists() -> dict[_Outline, Vocabulary]:
+    return {_outline(one): one for one in _package()[1].values()}
+
+
+def _has_synonyms(known: Vocabulary, new: Vocabulary) -> bool:
+    """Whether every entry of the ``known`` list has at least the synonyms of the new one."""
+    pairs = zip(known.entries, new.entries, strict=True)
+    return all({*other.synonyms} <= {*one.synonyms} for one, other in pairs)
 
 
 # Rows
@@ -901,12 +956,21 @@ def open_files(
         if len(files) > 1:
             raise MetadataFileError("mixed")
         return Archive(zipped[0], _json)
+    if sum(how_many(content) for _, content in files) > MAX_VALUES:
+        raise MetadataFileError("too_much")
     data = [(name, _json(content)) for name, content in files]
     if any(isinstance(one, dict) and one.get("format") == _SET_FORMAT for _, one in data):
         if len(files) > 1:
             raise MetadataFileError("mixed")
         return files[0][1]
     return schemas_of(data)
+
+
+def read_set(content: bytes) -> SetFile:
+    """What `MetadataService.export_file` has written, checked."""
+    file = validated(SetFile, _from_json(content, _SET_FORMAT))
+    refuse(_problems_in(file))
+    return file
 
 
 def _to_json(data: object) -> bytes:
@@ -923,6 +987,8 @@ def _from_json(content: bytes, format: str) -> dict[str, Any]:
 def _json(content: bytes) -> object:
     if len(content) > MAX_FILE:
         raise MetadataFileError("too_large")
+    if how_many(content) > MAX_VALUES:
+        raise MetadataFileError("too_much")
     try:
         # Half characters are allowed in JSON, but not in the database.
         text = json.dumps(
@@ -943,7 +1009,7 @@ def _object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return found
 
 
-def _problems_in(file: _SetFile) -> Iterator[Problem]:
+def _problems_in(file: SetFile) -> Iterator[Problem]:
     if not file.name.isprintable():
         yield Problem("name", "invalid")
     for one in definition_problems(file.definition):

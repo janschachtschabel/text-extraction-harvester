@@ -147,7 +147,8 @@ class KeptFile:
     def __init__(self, data_dir: Path) -> None:
         self._folder = data_dir / _FOLDER
         self._lock = threading.Lock()
-        self._tokens: dict[int, str] = {}  # by the user
+        self._tokens: dict[int, str] = {}  # by the user, as are the timers
+        self._timers: dict[int, threading.Timer] = {}
 
     def keep(self, user_id: int, content: bytes) -> str:
         """Returns the token for `read`. `FileError` when the disk is full."""
@@ -165,10 +166,12 @@ class KeptFile:
             raise
         timer = threading.Timer(LIFETIME, self.drop, [user_id, token])
         timer.daemon = True
-        timer.start()
         with self._lock:
-            old = self._tokens.get(user_id)
-            self._tokens[user_id] = token
+            old, old_timer = self._tokens.get(user_id), self._timers.get(user_id)
+            self._tokens[user_id], self._timers[user_id] = token, timer
+        timer.start()
+        if old_timer is not None:
+            old_timer.cancel()
         if old is not None:
             self._path(old).unlink(missing_ok=True)
         return token
@@ -187,6 +190,8 @@ class KeptFile:
             if self._tokens.get(user_id) != token:
                 return
             del self._tokens[user_id]
+            timer = self._timers.pop(user_id)
+        timer.cancel()
         self._path(token).unlink(missing_ok=True)
 
     def _path(self, token: str) -> Path:

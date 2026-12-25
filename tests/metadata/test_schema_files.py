@@ -1,8 +1,10 @@
 """Sets from the files of the schemata editor."""
 
 import json
+import time
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from typing import Any
 
 import pytest
@@ -10,10 +12,12 @@ import pytest
 from conftest import Clock
 from harvester.db import Database
 from harvester.metadata import schema_files
-from harvester.metadata.definition import FieldDef
-from harvester.metadata.errors import MetadataFileError
+from harvester.metadata.definition import FieldDef, Label
+from harvester.metadata.errors import DefinitionError, MetadataFileError
+from harvester.metadata.patterns import fits
 from harvester.metadata.schema_files import Archive, Imported, convert, schemas_of
 from harvester.metadata.service import MetadataService, open_files
+from harvester.metadata.vocabulary import Entry, Vocabulary
 from metadata.schemata_files import CORE, EVENT, export, manifest, raw, schema, zipped
 from sourcing import add_users
 
@@ -41,6 +45,18 @@ def archive(content: bytes) -> Archive:
     found = open_files([("export.zip", content)])
     assert isinstance(found, Archive)
     return found
+
+
+def problems(*files: tuple[str, bytes]) -> list[tuple[str, str]]:
+    with pytest.raises(DefinitionError) as caught:
+        imported(*files)
+    return [(one.path, one.code) for one in caught.value.problems]
+
+
+def choices(*names: str) -> dict[str, Any]:
+    """A list with these entries."""
+    concepts = [{"value": one, "label": {"de": one}} for one in names]
+    return {"type": "closed", "concepts": concepts}
 
 
 def refused(*files: tuple[str, bytes]) -> str:
@@ -213,6 +229,194 @@ def test_archives_that_attack(monkeypatch: pytest.MonkeyPatch) -> None:
     assert refused(("x.zip", bytes(locked))) == "unreadable"
 
 
+def test_small_files_with_very_much_in_them_are_refused_before_it_is_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    empty = b'{"fields":[' + b",".join([b"{}"] * 600_000) + b"]}"
+    half = b'{"fields":[],"x":[' + b",".join([b"[]"] * 300_000) + b"]}"
+    archives = [zipped({f"s{n}.json": one for n in range(2)}) for one in (empty, half)]
+    monkeypatch.setattr(json, "loads", None)
+    assert refused(("a.json", empty)) == "too_much"
+    assert refused(("a.json", half), ("b.json", half)) == "too_much"
+    monkeypatch.undo()
+    assert [refused(("a.zip", one)) for one in archives] == ["zip_too_large"] * 2
+    # The library would make an object of each name in the directory.
+    monkeypatch.setattr(zipfile, "ZipFile", None)
+    assert refused(("a.zip", b"PK\3\4" + b"PK\1\2" * 2001)) == "zip_too_large"
+
+
+def test_too_many_fields_groups_and_files_are_refused_before_any_is_made(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(FieldDef, "model_construct", None)
+    monkeypatch.setattr(Label, "__init__", None)
+    many = [{"id": f"!{number}"} for number in range(2001)]
+    assert problems(("a.json", packed(schema(*many)))) == [("fields", "too_many")]
+    groups = packed(schema(raw("a"), groups=many[:201]))
+    assert problems(("a.json", groups)) == [("groups", "too_many")]
+    files = [(f"{number}.json", packed(schema(raw("a")))) for number in range(52)]
+    assert problems(*files) == [("extensions", "too_many")]
+    found = archive(zipped(dict(files)))
+    monkeypatch.setattr(found, "_json", None)
+    with pytest.raises(DefinitionError):
+        found.schemas(found.choices[0])
+
+
+def test_parts_count_as_fields() -> None:
+    parts = [raw(f"p{number}") for number in range(1000)]
+    fields = [raw(f"f{number}", items={"fields": parts}) for number in range(3)]
+    assert problems(("a.json", packed(schema(*fields)))) == [("fields", "too_many")]
+
+
+def test_equal_ids_get_numbers() -> None:
+    new = imported(("a.json", packed(schema(*[raw("a")] * 3, raw("a_2")))))
+    assert [one.key for one in new.definition.fields] == ["a", "a_2", "a_3", "a_2_2"]
+
+
+@pytest.mark.parametrize(
+    "prompt",
+    ["Gib Array ", "Gib strukturierte Objekte mit ", "Verwende EXAKT: ", "['", "'a' (", "a_b "],
+)
+@pytest.mark.xdist_group("measured")
+def test_no_prompt_takes_long(prompt: str) -> None:
+    entries = [{"value": f"a_{n}", "label": {"de": f"a_{n} (b"}} for n in range(5000)]
+    fields = [raw("list", vocabulary={"concepts": entries}), *(raw(f"f{n}") for n in range(40))]
+    files = packed(schema(*(one | {"prompt": {"de": (prompt * 2000)[:3990]}} for one in fields)))
+    start = time.monotonic()
+    imported(("a.json", files))
+    assert time.monotonic() - start < 5  # it was a second and more for each field
+
+
+@pytest.mark.parametrize(
+    ("examples", "expected", "is_told"),
+    [
+        ({"de": 5}, (), True),
+        ({"de": {"a": 1}}, (), True),
+        ({"de": "Zukunft"}, ("Zukunft",), False),
+        (["a", ["b", "a"]], ("a", "b"), False),
+        ({"de": [str(number) for number in range(12)]}, tuple("0123456789"), True),
+        (5, (), True),
+        (None, (), False),
+    ],
+)
+def test_examples_in_any_form(examples: Any, expected: tuple[str, ...], is_told: bool) -> None:
+    found, kinds = one_field(raw("a") | {"examples": examples})
+    assert (found.examples, "examples" in kinds) == (expected, is_told)
+
+
+def test_examples_of_a_list_are_its_words() -> None:
+    concepts = [{"uri": "http://x.example/1", "label": {"de": "Mathe", "en": "Maths"}}]
+    field = raw("a", vocabulary={"concepts": concepts})
+    found, _ = one_field(field | {"examples": {"de": ["https://x.example/1", "Physik"]}})
+    assert found.examples == ("Mathe", "Physik")
+
+
+@pytest.mark.parametrize(
+    ("pattern", "good", "bad"),
+    [
+        ("^a|b$", ("xxb", "axx"), "xax"),
+        (r"^\d+\$", ("5$ x",), "5"),
+        (r"^\d+\\$", ("5\\",), "5\\ x"),
+        ("^foo$|^bar$", ("foo", "bar"), "xbar"),
+        ("^[(|]+$", ("(|",), "x("),
+        ("^(a|b)$", ("a", "b"), "ab"),
+        ("^P(T[0-9]+M)$", ("PT5M", "P1D"), "x PT5M"),
+    ],
+)
+def test_a_pattern_means_the_same_here(pattern: str, good: tuple[str, ...], bad: str) -> None:
+    found, _ = one_field(raw("a", validation={"pattern": pattern}))
+    assert found.pattern
+    assert all(fits(found.pattern, one) for one in good)
+    assert not fits(found.pattern, bad)
+
+
+def concept(uri: str, file: str = "") -> dict[str, Any]:
+    return {"uri": uri, "label": {"de": uri[-6:]}} | ({"schema_file": file} if file else {})
+
+
+def test_types_that_share_a_file_and_two_ways_to_write_an_address() -> None:
+    concepts = [
+        concept("http://x.example/kurs"),
+        concept("https://x.example/kurs", "learn.json"),
+        concept("http://x.example/stoff", "learn.json"),
+    ]
+    new = imported(
+        ("core.json", packed(schema(raw("type", vocabulary={"concepts": concepts})))),
+        ("learn.json", packed(schema(raw("duration")))),
+    )
+    assert [(one.key, one.type_value, one.by_llm) for one in new.definition.extensions] == [
+        ("learn", "http://x.example/kurs", True),
+        ("learn_2", "http://x.example/stoff", True),
+    ]
+    assert [one.key for one in new.definition.extensions[1].fields] == ["duration"]
+    assert left(new) == {"twice": ["Type"]}
+
+
+def test_a_list_that_no_field_uses_is_left_out() -> None:
+    core = schema(raw("subject", vocabulary=choices("a")))
+    more = schema(raw("subject", vocabulary=choices("b")), raw("z"))
+    new = imported(("core.json", packed(core)), ("learn.json", packed(more)))
+    assert [one.key for one in new.vocabularies] == ["subject"]
+
+
+def test_long_names_of_files_and_groups() -> None:
+    groups = [{"id": sign * 60, "label": {"de": sign}} for sign in "gh"]
+    fields = [raw(sign) | {"group": sign * 60} for sign in "gh"]
+    more = packed(schema(*fields, groups=groups))
+    new = imported(("core.json", packed(schema(raw("y")))), ("a" * 95 + ".json", more))
+    assert [one.label.de for one in new.definition.groups] == ["g", "h"]
+    assert all(one.group for one in new.definition.extensions[0].fields)
+
+
+def test_archives_of_other_programs() -> None:
+    mac = {"wlo/core.json": CORE, "__MACOSX/wlo/._core.json": b"\0", ".git/a.json": CORE}
+    assert [one.key for one in archive(zipped(mac)).choices] == ["wlo"]
+    windows = archive(zipped({"wlo\\core.json": CORE}))
+    assert list(windows.schemas(windows.choices[0])) == ["core"]
+    assert refused(("x.zip", zipped({"..\\core.json": CORE}))) == "no_schemas"
+    broken = bytearray(zipped({"core.json": CORE}, zipfile.ZIP_LZMA))
+    broken[broken.index(b"core.json") + 13] = 0xFF
+    assert refused(("x.zip", bytes(broken))) == "unreadable"
+
+
+def test_only_an_equal_list_of_the_same_user_is_used_again(metadata: MetadataService) -> None:
+    def key_for(user: int, name: str, *words: str) -> str:
+        field = raw("f", vocabulary=choices(*words)) | {"label": {"de": name}}
+        set_id = metadata.import_schemas(imported(("a.json", packed(schema(field)))), user)
+        return metadata.get_set(set_id).definition.fields[0].vocabulary or ""
+
+    words = [Entry(value=one, label=Label(de=one)) for one in ("hoch", "tief")]
+    unused = metadata.create_vocabulary(Label(de="Stufe"), words)
+    first = key_for(1, "Stufe", "hoch", "tief")
+    assert first != metadata.get_vocabulary(unused).vocabulary.key
+    assert key_for(1, "Stufe", "hoch", "tief") == first
+    # Another order, another name or another user: a list of its own.
+    others = [
+        key_for(1, "Stufe", "tief", "hoch"),
+        key_for(1, "Niveau", "hoch", "tief"),
+        key_for(2, "Stufe", "hoch", "tief"),
+    ]
+    assert len({first, *others}) == 4
+
+
+def test_no_list_is_read_while_an_import_is_stored(
+    metadata: MetadataService, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Others wait for that: whatever takes long comes before."""
+    new = imported(("core.json", CORE), ("event.json", EVENT))
+    write = Database.write
+
+    @contextmanager
+    def writing(database: Database) -> Iterator[Any]:
+        with write(database) as session, monkeypatch.context() as patch:
+            patch.setattr(Vocabulary, "model_validate", None)
+            patch.setattr(Vocabulary, "dump_entries", None)
+            yield session
+
+    monkeypatch.setattr(Database, "write", writing)
+    metadata.import_schemas(new, 1)
+
+
 def test_there_and_back(metadata: MetadataService) -> None:
     """The set of an import, in a file of ours, is the same set again."""
     lists = len(metadata.list_vocabularies())
@@ -237,6 +441,7 @@ def test_a_list_of_the_package_is_used_again(metadata: MetadataService) -> None:
         for one in known.entries
     ]
     field = raw("a", vocabulary={"type": "closed", "concepts": concepts})
+    field["label"] = known.name.model_dump()
     set_id = metadata.import_schemas(imported(("a.json", packed(schema(field)))), 1)
     assert metadata.get_set(set_id).definition.fields[0].vocabulary == known.key
     assert len(metadata.list_vocabularies()) == len(lists)

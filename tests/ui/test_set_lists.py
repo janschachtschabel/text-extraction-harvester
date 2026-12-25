@@ -9,7 +9,11 @@ from fastapi import FastAPI
 from starlette.testclient import TestClient
 
 from harvester.metadata.definition import Label, SetDefinition, parse_definition
-from harvester.metadata.vocabulary import Entry
+from harvester.metadata.editing import replace_field
+from harvester.metadata.vocabulary import Entry, Vocabulary
+from harvester.ui import routes_set_editor
+from harvester.ui.metadata_words import mark
+from harvester.ui.security import MAX_TYPED_BYTES
 from metadata.test_skos import TREE
 from ui.conftest import text_of
 from ui.source_data import HTMX
@@ -59,6 +63,31 @@ def rows(client: TestClient, set_id: int, **query: Any) -> dict[str, Any]:
     return form_in(page.text, "/list?at")
 
 
+def sent_with(client: TestClient, set_id: int, what: str, at: str = "-/a") -> dict[str, Any]:
+    """What the form ``what`` of the list sends besides that which is typed: for ``/copy`` also the
+    mark of the form of the field, as htmx adds it."""
+    page = client.get(f"/metadata/sets/{set_id}", params={"at": at}).text
+    names = ("list", "edits", "text", "page")
+    form = {name: one for name, one in form_in(page, f"/list{what}?").items() if name in names}
+    seen = page.partition('id="field-seen" name="seen" value="')[2].partition('"')[0]
+    return form | {"seen": seen} if what == "/copy" else form | {"text": ""}
+
+
+def add(client: TestClient, set_id: int, sent: dict[str, Any] | None = None, **form: str) -> str:
+    """Press "Add" at the list; ``sent``: on a page that was open before."""
+    data = (sent or sent_with(client, set_id, "/upload")) | form
+    files = {"file": ("", b"")}
+    return client.post(path_of(set_id, "/upload"), data=data, files=files, headers=HTMX).text
+
+
+def give_list(app: FastAPI, set_id: int, key: str, **more: Any) -> None:
+    """Somebody gives the first field another list."""
+    view = service_of(app).get_set(set_id)
+    field = view.definition.fields[0].model_copy(update={"vocabulary": key} | more)
+    changed = replace_field(view.definition, ("-", "a"), field)
+    service_of(app).save(set_id, changed, view.name, "", expected_edits=view.edits)
+
+
 def test_the_values_are_changed_at_the_field(
     app: FastAPI, ben: TestClient, colours: tuple[int, int]
 ) -> None:
@@ -101,8 +130,10 @@ def test_a_removed_value_comes_back(
     ben.post(path_of(set_id), data=form)
     assert values(app, list_id) == ["Rot", "Grün", "Blau"]
     for broken in ("", "{}", '{"number": -1, "entry": {}}', '{"number": 0, "entry": 3}'):
-        answer = ben.post(path_of(set_id), data={"undo": "yes", "undo_entry": broken})
-        assert answer.status_code < 500
+        for sent in (form, {}):
+            broken_form = sent | {"undo": "yes", "undo_entry": broken}
+            answer = ben.post(path_of(set_id), data=broken_form)
+            assert answer.status_code < 500
     assert values(app, list_id) == ["Rot", "Grün", "Blau"]
 
 
@@ -141,11 +172,245 @@ def test_a_value_that_somebody_else_has_changed(
     assert form_in(page, "/list?at")["label"][0] == "Rosa"
 
 
+def test_a_mistake_in_one_row_does_not_undo_the_change_of_another_one(
+    app: FastAPI, ben: TestClient, anna: TestClient, colours: tuple[int, int]
+) -> None:
+    set_id, list_id = colours
+    mine, hers = rows(ben, set_id), rows(anna, set_id)
+    hers["label"][1] = "Annas Grün"
+    anna.post(path_of(set_id), data=hers, headers=HTMX)
+    mine["label"][0] = mine["value"][0] = ""
+    page = ben.post(path_of(set_id), data=mine, headers=HTMX).text
+    again = form_in(page, "/list?at")
+    assert again["label"] == ["", "Annas Grün", "Blau"]
+    again["label"][0] = "Weinrot"
+    assert "Saved." in ben.post(path_of(set_id), data=again, headers=HTMX).text
+    names = [one.label.get("en") for one in entries_of(app, list_id)]
+    assert names == ["Weinrot", "Annas Grün", "Blau"]
+
+
+def test_a_mistake_beside_a_change_of_somebody_else_tells_both(
+    app: FastAPI, ben: TestClient, anna: TestClient, colours: tuple[int, int]
+) -> None:
+    set_id, list_id = colours
+    mine, hers = rows(ben, set_id), rows(anna, set_id)
+    hers["label"][1], hers["synonyms"][1] = "Annas Grün", "Mint"
+    anna.post(path_of(set_id), data=hers, headers=HTMX)
+    mine["label"][0] = mine["value"][0] = ""
+    mine["label"][1] = "Bens Grün"
+    page = ben.post(path_of(set_id), data=mine, headers=HTMX).text
+    assert "Now saved: Entry: Annas Grün; Other words for it: Mint" in text_of(page)
+    assert form_in(page, "/list?at")["label"] == ["", "Bens Grün", "Blau"]
+    assert [one.label.get("en") for one in entries_of(app, list_id)][1] == "Annas Grün"
+
+
+@pytest.mark.parametrize("is_deleted", [True, False])
+def test_what_is_typed_for_an_entry_that_is_gone_is_kept(
+    app: FastAPI, ben: TestClient, anna: TestClient, colours: tuple[int, int], is_deleted: bool
+) -> None:
+    set_id, list_id = colours
+    mine, hers = rows(ben, set_id), rows(anna, set_id)
+    if is_deleted:
+        hers["remove"] = "Grün"
+    else:
+        hers["value"][1] = "gruen"
+    anna.post(path_of(set_id), data=hers, headers=HTMX)
+    now = values(app, list_id)
+    mine["label"][1], mine["synonyms"][1] = "Bens Grün", "Mint"
+    answer = ben.post(path_of(set_id), data=mine)
+    assert answer.status_code == 409
+    assert "Somebody has deleted this entry or changed its value" in text_of(answer.text)
+    assert "Saved." not in text_of(answer.text)
+    assert values(app, list_id) == now
+    again = form_in(answer.text, "/list?at")
+    assert again["label"][-1] == "Bens Grün"
+    # It can go, or become an entry again.
+    dropped = ben.post(path_of(set_id), data=again | {"drop": "Grün"}, headers=HTMX).text
+    assert "Bens Grün" not in dropped
+    assert values(app, list_id) == now
+    assert "Saved." in ben.post(path_of(set_id), data=again, headers=HTMX).text
+    assert values(app, list_id) == [*now, "Grün"]
+    assert entries_of(app, list_id)[-1].synonyms == ("Mint",)
+
+
+def test_an_entry_that_somebody_has_changed_is_not_deleted_at_once(
+    app: FastAPI, ben: TestClient, anna: TestClient, colours: tuple[int, int]
+) -> None:
+    set_id, list_id = colours
+    mine, hers = rows(ben, set_id), rows(anna, set_id)
+    hers["label"][1] = "Annas Grün"
+    anna.post(path_of(set_id), data=hers, headers=HTMX)
+    page = ben.post(path_of(set_id), data=mine | {"remove": "Grün"}, headers=HTMX).text
+    assert "Delete it once more" in text_of(page)
+    assert values(app, list_id) == ["Rot", "Grün", "Blau"]
+    again = form_in(page, "/list?at") | {"remove": "Grün"}
+    assert "Bring it back" in ben.post(path_of(set_id), data=again, headers=HTMX).text
+    assert values(app, list_id) == ["Rot", "Blau"]
+    # What is gone already needs no second deletion, and has no place to move to.
+    assert ben.post(path_of(set_id), data=again).status_code == 303
+    page = ben.post(path_of(set_id), data=mine | {"up": "Grün"}, headers=HTMX).text
+    assert "no longer" in text_of(page)
+
+
+def test_typed_rows_are_shown_wherever_their_entries_are_now(
+    app: FastAPI, ben: TestClient, anna: TestClient
+) -> None:
+    _, key = add_list_of(app, *(f"Wort {number}" for number in range(60)))
+    set_id = add_set(app, text("a", type="vocabulary", vocabulary=key))
+    mine = rows(ben, set_id, page=2)
+    # Anna deletes one of the first page, so this one moves there; and she renames it.
+    anna.post(path_of(set_id), data=rows(anna, set_id) | {"remove": "Wort 1"}, headers=HTMX)
+    hers = rows(anna, set_id)
+    hers["label"][24] = "Annas Wort"
+    anna.post(path_of(set_id), data=hers, headers=HTMX)
+    mine["label"][0] = "Bens Wort"
+    page = ben.post(path_of(set_id), data=mine | {"go": "3"}, headers=HTMX).text
+    assert "Page 2 of 3" in text_of(page)
+    assert "Now saved: Entry: Annas Wort" in text_of(page)
+    assert form_in(page, "/list?at")["label"][-1] == "Bens Wort"
+
+
+def test_replacing_asks_again_when_somebody_has_added_values(
+    app: FastAPI, ben: TestClient, anna: TestClient, colours: tuple[int, int]
+) -> None:
+    set_id, list_id = colours
+    mine = sent_with(ben, set_id, "/upload")
+    my_rows = rows(ben, set_id)
+    add(anna, set_id, text="Gelb")
+    page = add(ben, set_id, mine, text="Neu", replace="on")
+    assert "Nothing is replaced yet." in text_of(page)
+    assert values(app, list_id) == ["Rot", "Grün", "Blau", "Gelb"]
+    again = form_in(page, "/list/upload")
+    assert (again["text"], again["replace"]) == (["Neu"], ["on"])
+    # Saving a row does not count as having decided about what others have added.
+    my_rows["label"][0] = "Weinrot"
+    page = ben.post(path_of(set_id), data=my_rows, headers=HTMX).text
+    after = form_in(page, "/list/upload")
+    assert "Nothing is replaced yet." in add(ben, set_id, after, text="Neu", replace="on")
+    file = {"file": ("a.txt", b"Neu")}
+    path = path_of(set_id, "/upload")
+    answer = ben.post(path, data=mine | {"replace": "on"}, files=file)
+    assert answer.status_code == 409
+    assert "Choose your file again" in text_of(answer.text)
+    again = form_in(answer.text, "/list/upload")
+    assert "1 entry taken." in text_of(add(ben, set_id, again | {"text": "Neu"}))
+    assert values(app, list_id) == ["Neu"]
+
+
+def test_a_stale_page_changes_no_other_list(
+    app: FastAPI, ben: TestClient, colours: tuple[int, int]
+) -> None:
+    set_id, list_id = colours
+    other_id, other = add_list_of(app, "Rot", "Gelb")
+    mine, more = rows(ben, set_id), sent_with(ben, set_id, "/upload")
+    give_list(app, set_id, other)
+    mine["label"][0] = "Bens Rot"
+    page = ben.post(path_of(set_id), data=mine | {"remove": "Rot"}, headers=HTMX).text
+    assert "a different list now. Nothing is saved." in text_of(page)
+    assert form_in(page, "/list?at")["label"] == ["Rot", "Gelb", "Bens Rot"]
+    page = add(ben, set_id, more, text="Lila")
+    assert "Nothing is added yet." in text_of(page)
+    assert form_in(page, "/list/upload")["text"] == ["Lila"]
+    assert values(app, list_id) == ["Rot", "Grün", "Blau"]
+    assert values(app, other_id) == ["Rot", "Gelb"]
+    # An own copy for a field whose list is its own by now makes none.
+    lists = len(service_of(app).list_vocabularies())
+    page = ben.post(path_of(set_id, "/copy"), data=more, headers=HTMX).text
+    assert "This list belongs to this field only." in text_of(page)
+    assert len(service_of(app).list_vocabularies()) == lists
+    # The other list can be one that nobody changes, and the field can be gone.
+    package = next(one for one in service_of(app).list_vocabularies() if one.builtin)
+    give_list(app, set_id, package.vocabulary.key)
+    page = ben.post(path_of(set_id), data=mine, headers=HTMX).text
+    assert "You had typed: Bens Rot." in text_of(page)
+    page = ben.post(path_of(set_id, at="-/gone"), data=mine, headers=HTMX).text
+    assert "You had typed: Bens Rot." in text_of(page)
+
+
+def test_a_repeated_own_copy_makes_one_copy(app: FastAPI, ben: TestClient) -> None:
+    set_id = service_of(app).copy(2, "Mine", 1)
+    at = "-/ccm:taxonid"
+    lists = len(service_of(app).list_vocabularies())
+    sent = sent_with(ben, set_id, "/copy", at)
+    pages = [ben.post(path_of(set_id, "/copy", at), data=sent, headers=HTMX).text for _ in range(3)]
+    assert len(service_of(app).list_vocabularies()) == lists + 1
+    # Also the form of the field on that page learns which list it is.
+    assert [one.count("hx-swap-oob") for one in pages] == [3, 3, 3]
+    page = ben.post(path_of(set_id, "/copy", at), data=sent | {"seen": "older"}, headers=HTMX)
+    assert "hx-swap-oob" not in page.text
+
+
+def test_a_long_list_is_typed_and_saved(app: FastAPI, ben: TestClient) -> None:
+    set_id = add_set(app, text("a"))
+    lines = "\n".join(f"Fachgebiet Würzburg {number}" for number in range(5000))
+    form = {"label_en": "Area", "type": "vocabulary", "vocabulary": "+new", "new_values": lines}
+    assert ben.post(f"/metadata/sets/{set_id}/field?in=-", data=form).status_code == 303
+    words = tuple(f"Größenänderung {number}" for number in range(100))
+    entries = [Entry(value=f"v{n}", label=Label(de=f"v{n}"), synonyms=words) for n in range(25)]
+    list_id = service_of(app).create_vocabulary(Label(de="Lang"), entries)
+    give_list(app, set_id, key_of(app, list_id), type="vocabulary")
+    typed = rows(ben, set_id)
+    typed["label"][0] = "Neu"
+    assert "Saved." in ben.post(path_of(set_id), data=typed, headers=HTMX).text
+    # Only there.
+    answer = ben.post(f"/metadata/sets/{set_id}/groups", data={"new_group": "x" * 70_000})
+    assert answer.status_code == 413
+    answer = ben.post(path_of(set_id), data={"text": "x" * (MAX_TYPED_BYTES + 1)})
+    assert answer.status_code == 413
+
+
+def test_two_new_lists_with_one_name_at_once(
+    app: FastAPI, ben: TestClient, colours: tuple[int, int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    set_id, _ = colours
+    real = routes_set_editor.new_list_for
+
+    def raced(name: Label, *more: Any, **settings: Any) -> Vocabulary:
+        new = real(name, *more, **settings)
+        service_of(app).create_vocabulary(name)
+        return new
+
+    monkeypatch.setattr(routes_set_editor, "new_list_for", raced)
+    form = {"label_en": "Shape", "type": "vocabulary", "vocabulary": "+new", "new_values": "a\nb"}
+    ben.post(f"/metadata/sets/{set_id}/field?in=-", data=form)
+    field = definition(app, set_id).fields[-1]
+    assert (field.label.en, field.vocabulary) == ("Shape", "shape_2")
+
+
+def test_a_german_name_stays_german(
+    app: FastAPI, ben: TestClient, colours: tuple[int, int]
+) -> None:
+    set_id, list_id = colours
+    form = rows(ben, set_id)
+    form["synonyms"][0] = "Purpur"
+    form["label"][1] = "Hellgrün"
+    form["other"][2] = "Himmelblau"
+    ben.post(path_of(set_id), data=form, headers=HTMX)
+    assert [one.label for one in entries_of(app, list_id)] == [
+        Label(de="Rot"),
+        Label(de="Hellgrün"),
+        Label(de="Himmelblau", en="Blau"),
+    ]
+
+
+def test_a_mistake_has_its_status_without_a_script(
+    app: FastAPI, ben: TestClient, colours: tuple[int, int]
+) -> None:
+    set_id, _ = colours
+    form = rows(ben, set_id)
+    form["label"][0] = form["value"][0] = ""
+    assert ben.post(path_of(set_id), data=form).status_code == 422
+    sent = sent_with(ben, set_id, "/upload")
+    answer = ben.post(path_of(set_id, "/upload"), data=sent, files={"file": ("", b"")})
+    assert answer.status_code == 422
+
+
 def test_more_values(app: FastAPI, ben: TestClient, colours: tuple[int, int]) -> None:
     set_id, list_id = colours
 
     def add(content: tuple[str, bytes] = ("", b""), **form: str) -> str:
         path = path_of(set_id, "/upload")
+        form = sent_with(ben, set_id, "/upload") | form
         return text_of(ben.post(path, data=form, files={"file": content}, headers=HTMX).text)
 
     assert "1 entry taken. 1 was already there." in add(text="Rot\nGelb")
@@ -169,7 +434,8 @@ def test_a_list_of_others_becomes_an_own_copy(
     page = ben.get(path_of(set_id), headers=HTMX).text
     assert "These sets use the list, too: Schule." in text_of(page)
     _, form = edit(ben, set_id, "-/a")
-    page = ben.post(path_of(set_id, "/copy"), data={"page": "1"}, headers=HTMX).text
+    sent = sent_with(ben, set_id, "/copy")
+    page = ben.post(path_of(set_id, "/copy"), data=sent, headers=HTMX).text
     new = definition(app, set_id).fields[0].vocabulary
     assert new not in (None, key)
     assert "use the list, too" not in page
@@ -190,8 +456,9 @@ def test_a_list_of_the_package_is_not_changed(app: FastAPI, ben: TestClient) -> 
     page = ben.get(path_of(set_id, at=at), headers=HTMX).text
     assert "belongs to the templates" in text_of(page)
     assert 'id="list-form"' not in page
-    assert ben.post(path_of(set_id, at=at), data={"remove": "x"}).status_code == 403
-    go(ben, ben.post(path_of(set_id, "/copy", at)))
+    form = sent_with(ben, set_id, "/copy", at) | {"remove": "x"}
+    assert ben.post(path_of(set_id, at=at), data=form).status_code == 403
+    go(ben, ben.post(path_of(set_id, "/copy", at), data=sent_with(ben, set_id, "/copy", at)))
     page = ben.get(path_of(set_id, at=at), headers=HTMX).text
     assert 'id="list-form"' in page
 
@@ -274,15 +541,50 @@ def test_groups(app: FastAPI, ben: TestClient) -> None:
     people = definition(app, set_id).groups[1].id
     click(up=people)
     assert group_names(app, set_id) == ["People", "Time & place"]
-    click(rename=people, group_en="Persons", group_de="Leute")
+    people_seen = mark(definition(app, set_id).groups[0].label.model_dump())
+    click(rename=people, group_en="Persons", group_de="Leute", seen=people_seen)
     assert definition(app, set_id).groups[0].label == Label(de="Leute", en="Persons")
     page = click(remove=people)
     assert group_names(app, set_id) == ["Time & place"]
     assert [one.group for one in definition(app, set_id).fields] == [group.id, ""]
+    seen = mark(group.label.model_dump())
     assert "Give the group a name." in text_of(click(add="yes", new_group=" "))
-    assert "at most 300 characters" in text_of(click(rename=group.id, group_en="x" * 301))
+    assert "at most 300 characters" in text_of(
+        click(rename=group.id, group_en="x" * 301, seen=seen)
+    )
     assert "no longer" in text_of(click(put="-/b", group="gone"))
     assert "no longer" in text_of(click(put="-/gone", group=""))
+
+
+def test_a_group_that_somebody_else_has_renamed(
+    app: FastAPI, ben: TestClient, anna: TestClient
+) -> None:
+    set_id = add_set(app, text("a"))
+    path = f"/metadata/sets/{set_id}/groups"
+    page = ben.post(path, data=SHOWN | {"add": "yes", "new_group": "Basics"}, headers=HTMX).text
+    group = definition(app, set_id).groups[0].id
+    mine = form_in(page, "/groups")
+    hers = {"rename": group, "group_en": "Basics", "group_de": "Grundlagen"}
+    anna.post(path, data=mine | hers, headers=HTMX)
+    form = mine | {"rename": group, "group_en": "Basic data"}
+    page = ben.post(path, data=form, headers=HTMX).text
+    assert "Somebody has renamed this group in the meantime." in text_of(page)
+    again = form_in(page, "/groups")
+    assert again["group_en"] == ["Basic data"]
+    assert definition(app, set_id).groups[0].label == Label(de="Grundlagen", en="Basics")
+    answer = ben.post(path, data=form)
+    assert (answer.status_code, "Basic data" in answer.text) == (409, True)
+    ben.post(path, data=again | {"rename": group, "group_de": "Grundlagen"}, headers=HTMX)
+    assert definition(app, set_id).groups[0].label == Label(de="Grundlagen", en="Basic data")
+
+
+def test_too_many_groups(app: FastAPI, ben: TestClient) -> None:
+    groups = [{"id": f"g{number}", "label": {"de": f"G{number}"}} for number in range(200)]
+    full = parse_definition({"groups": groups, "fields": [text("a")]})
+    set_id = service_of(app).create(full, "Voll", "", 1)
+    form = SHOWN | {"add": "yes", "new_group": "Noch eine"}
+    page = ben.post(f"/metadata/sets/{set_id}/groups", data=form, headers=HTMX).text
+    assert "A set has at most 200 groups." in text_of(page)
 
 
 def test_groups_without_a_script(app: FastAPI, ben: TestClient) -> None:

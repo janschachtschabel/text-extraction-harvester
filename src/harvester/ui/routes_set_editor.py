@@ -6,8 +6,9 @@ answer is only what has to be new: both panes, the list, or the parts of a field
 somebody has typed in the other pane stays.
 """
 
+import secrets
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Final, get_args
 from urllib.parse import quote, urlencode
 
@@ -225,6 +226,12 @@ class FieldGroup:
     group: Group | None = None
     first: bool = True  # of the groups there
     last: bool = True
+    typed: Form | None = None  # names that are not saved, since somebody else has changed them
+
+    @property
+    def seen(self) -> str:
+        """The mark of its names."""
+        return mark(self.group.label.model_dump()) if self.group else ""
 
     @property
     def is_off(self) -> bool:
@@ -378,7 +385,7 @@ def editor_page(
 ) -> Response:
     """The page, or for htmx both panes. ``form``: what was entered for the field and could not be
     saved because of the ``problem``, and ``changed`` what somebody else has saved in between.
-    ``values_of_list``: what the list below the field says after its own form."""
+    ``values_of_list``: what a list says after its own form."""
     view = metadata_of(request).get_set(set_id)
     spot = spot or spot_at(view.definition)
     values = _shared_values(request, view, spot) | _list_values(request, view, spot)
@@ -391,7 +398,8 @@ def editor_page(
     }
     if for_live_part(request):  # with the status of the problem it would not show the answer
         return render(request, "_set_editor.html", **values)
-    answer = problem or (adding.problem if adding else None)
+    of_list = values.get("list_problem") or values.get("list_add_problem")
+    answer = problem or (adding.problem if adding else None) or of_list
     page_note = note_in(request, _NOTES) if answer is None else None
     return render(
         request,
@@ -524,6 +532,9 @@ def change_groups(request: Request, user: CurrentUser, set_id: RowId, form: Sent
             title = named({language: form["new_group"]})
             return add_group(definition, title)[0]
         if id_ := form["rename"]:
+            old = next((one.label for one in definition.groups if one.id == id_), None)
+            if old is not None and form["seen"] != mark(old.model_dump()):
+                raise OtherwiseChangedError
             label = {one: form[f"group_{one}"] for one in ("de", "en")}
             return rename_group(definition, id_, named(label))
         if id_ := form["remove"]:
@@ -544,21 +555,38 @@ def change_groups(request: Request, user: CurrentUser, set_id: RowId, form: Sent
         raise PlaceGoneError
 
     problem = None
+    is_renamed = False  # by somebody else
     try:
         update_fields(request, set_id, change)
     except PlaceGoneError:
         problem = Problem(409, translate(language, "sets.place_gone"))
+    except OtherwiseChangedError:
+        is_renamed = True
     except DefinitionError as error:
-        key = "group_missing" if error.problems[0].code == "missing" else "de_too_long"
+        keys = {"missing": "group_missing", "too_many": "group_too_many"}
+        key = keys.get(error.problems[0].code, "de_too_long")
         problem = Problem(422, translate(language, f"field_problem.{key}"))
     view = metadata_of(request).get_set(set_id)
     spot = _spot_of(view.definition, form)
+    typed: dict[str, Any] = {}
+    if is_renamed:
+        names = {one.id: one.label.get(language) for one in view.definition.groups}
+        name = names.get(form["rename"], "")
+        problem = Problem(409, translate(language, "groups.changed", name=name))
+        listed = _list_values(request, view, spot)
+        typed = {
+            part: [
+                replace(one, typed=form) if one.group and one.group.id == form["rename"] else one
+                for one in listed[part]
+            ]
+            for part in ("groups", "open_groups")
+        }
     if not for_live_part(request):
         if problem is not None:
-            return editor_page(request, user, set_id, spot, problem=problem)
+            return editor_page(request, user, set_id, spot, problem=problem, values_of_list=typed)
         anchor = quote(_anchor(touched)) if touched else "fields-title"
         return see_other(f"{spot.address(set_id)}#{anchor}")
-    values = _shared_values(request, view, spot) | _list_values(request, view, spot)
+    values = _shared_values(request, view, spot) | _list_values(request, view, spot) | typed
     values |= {"touched": touched, "message": None if problem is None else problem.text}
     if spot.place and len(spot.place) == 2:  # the form at the right has them, too
         group = field_at(view.definition, spot.place).group
@@ -980,7 +1008,7 @@ def save_field(request: Request, user: CurrentUser, set_id: RowId, form: SentFor
         place = _place(request, "in" if is_new else "at")
         parent = place if is_new else place[:-1]
         try:
-            new_list = _new_list(request, form)
+            new_list = _new_list(form)
         except (DefinitionError, MetadataFileError) as error:
             return again(file_problem(request, error, "new_values"))
         try:
@@ -1000,7 +1028,7 @@ def save_field(request: Request, user: CurrentUser, set_id: RowId, form: SentFor
     return editor_page(request, user, set_id, spot, note=note)
 
 
-def _new_list(request: Request, form: Form) -> Vocabulary | None:
+def _new_list(form: Form) -> Vocabulary | None:
     """The list that the field brings along, with the name of the field."""
     if (form["type"], form["vocabulary"]) != ("vocabulary", NEW_LIST):
         return None
@@ -1009,15 +1037,14 @@ def _new_list(request: Request, form: Form) -> Vocabulary | None:
         return None  # which is said at the field
     text = form["new_values"]
     entries = read_entries(*pasted(text)) if text.strip() else []
-    return new_list_for(request, name, entries)
+    return new_list_for(name, entries)
 
 
-def new_list_for(
-    request: Request, name: Label, entries: Sequence[Entry], *, closed: bool = True
-) -> Vocabulary:
-    taken = {one.vocabulary.key for one in metadata_of(request).list_vocabularies()}
+def new_list_for(name: Label, entries: Sequence[Entry], *, closed: bool = True) -> Vocabulary:
+    """Its real key comes when it is saved, and this one means no other list until then."""
+    key = f"new:{secrets.token_hex(16)}"
     vocabulary = Vocabulary.model_construct(
-        key=make_key(name.get("de"), taken), name=name, closed=closed, entries=tuple(entries)
+        key=key, name=name, closed=closed, entries=tuple(entries)
     )
     return parse_vocabulary(vocabulary)
 

@@ -36,6 +36,7 @@ type FileProblem = Literal[
     "unreadable",
     "unknown_format",
     "zip_too_large",  # unpacked, or with too many files
+    "too_much",  # more values than one set or list has
     "no_schemas",
     "several_cores",  # two schemas that name others
     "same_name",

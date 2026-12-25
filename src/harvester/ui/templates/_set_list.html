@@ -5,6 +5,8 @@
 {% if list %}
 {% set base = "/metadata/sets/" ~ set_id ~ "/list" %}
 {% set asked = {"at": at} | urlencode %}
+{#- Which list the form is about: the field may have another one by the time it is sent. -#}
+{% macro which() %}<input type="hidden" name="list" value="{{ list.id }}"><input type="hidden" name="edits" value="{{ list_edits }}">{% endmacro %}
 {% macro turns(as_buttons) %}
 {% if list_pages > 1 %}
 <div class="list-turns">
@@ -28,7 +30,7 @@
 </div>
 {% if list_undo %}
 <form class="list-undo" method="post" action="{{ base }}?{{ asked }}" hx-post="{{ base }}?{{ asked }}">
-  <input type="hidden" name="undo_entry" value="{{ list_undo }}"><input type="hidden" name="text" value="{{ list_text }}"><input type="hidden" name="text_was" value="{{ list_text }}"><input type="hidden" name="page" value="{{ list_page }}">
+  {{ which() }}<input type="hidden" name="undo_entry" value="{{ list_undo }}"><input type="hidden" name="text" value="{{ list_text }}"><input type="hidden" name="text_was" value="{{ list_text }}"><input type="hidden" name="page" value="{{ list_page }}">
   <button class="link" id="list-undo" name="undo" value="yes">{{ t("field_list.undo") }}</button>
 </form>
 {% endif %}
@@ -36,15 +38,15 @@
 {% if editable and (list.builtin or list_shared.sets or list_shared.fields) %}
 <div class="notice list-shared">
   <p>{% if list.builtin %}{{ t("field_list.builtin") }}{% else %}{% if list_shared.sets %}{{ t("field_list.sets", names=list_shared.sets) }} {% endif %}{% if list_shared.fields %}{{ t("field_list.fields", names=list_shared.fields) }} {% endif %}{{ t("field_list.for_all") }}{% endif %}</p>
-  <form method="post" action="{{ base }}/copy?{{ asked }}" hx-post="{{ base }}/copy?{{ asked }}"><input type="hidden" name="text" value="{{ list_text }}"><input type="hidden" name="page" value="{{ list_page }}"><button class="secondary small" id="list-copy">{{ t("field_list.copy") }}</button></form>
+  <form method="post" action="{{ base }}/copy?{{ asked }}" hx-post="{{ base }}/copy?{{ asked }}" hx-include="#field-seen">{{ which() }}<input type="hidden" name="text" value="{{ list_text }}"><input type="hidden" name="page" value="{{ list_page }}"><button class="secondary small" id="list-copy">{{ t("field_list.copy") }}</button></form>
 </div>
 {% endif %}
 {% if list_problem %}<p class="notice notice-error" role="alert">{{ list_problem.text }}</p>{% endif %}
 {% if list_editable %}
-{% if list_total %}
+{% if list_total or list_rows %}
 <form class="list-form" id="list-form" method="post" action="{{ base }}?{{ asked }}" hx-post="{{ base }}?{{ asked }}" data-clears data-guard{% if list_problem %} data-unsaved{% endif %}>
   <button class="visually-hidden" tabindex="-1" aria-hidden="true">{{ t("worker_form.save") }}</button>
-  <input type="hidden" name="text_was" value="{{ list_text }}"><input type="hidden" name="page" value="{{ list_page }}">
+  {{ which() }}<input type="hidden" name="text_was" value="{{ list_text }}"><input type="hidden" name="page" value="{{ list_page }}">
   {% if list_pages > 1 or list_text %}<div class="list-tools">{{ search() }}<button class="secondary small" id="list-find">{{ t("queue.show") }}</button></div>{% endif %}
   {% if not list_rows %}<p>{{ t("lists.none_found") }}</p>{% endif %}
   <ul class="entry-rows">
@@ -57,8 +59,8 @@
         {% if not row.first %}<button class="arrow" id="{{ row.id }}-up" name="up" value="{{ row.old }}"><span aria-hidden="true">↑</span><span class="visually-hidden">{{ t("sets.up", name=word) }}</span></button>{% endif %}
         {% if not row.last %}<button class="arrow arrow-down" id="{{ row.id }}-down" name="down" value="{{ row.old }}"><span aria-hidden="true">↓</span><span class="visually-hidden">{{ t("sets.down", name=word) }}</span></button>{% endif %}
       </div>
-      <button class="arrow entry-remove" id="{{ row.id }}-remove" name="remove" value="{{ row.old }}" title="{{ t('sets.remove') }}"><span aria-hidden="true">✕</span><span class="visually-hidden">{{ t("field_list.remove", name=word) }}</span></button>
-      <details class="entry-more" id="{{ row.id }}-more">
+      <button class="arrow entry-remove" id="{{ row.id }}-remove" name="{{ 'drop' if row.is_new else 'remove' }}" value="{{ row.old }}" title="{{ t('sets.remove') }}"><span aria-hidden="true">✕</span><span class="visually-hidden">{{ t("field_list.remove", name=word) }}</span></button>
+      <details class="entry-more" id="{{ row.id }}-more"{% if row.now or row.is_new %} open{% endif %}>
         <summary><span class="entry-more-word">{{ t("sets.more") }}<span class="visually-hidden"> {{ word }}</span></span></summary>
         <div class="pair">
           <div class="field"><label for="{{ row.id }}-other">{{ t("field_form.label_" ~ ("en" if lang == "de" else "de")) }}</label>
@@ -70,6 +72,7 @@
           <textarea id="{{ row.id }}-synonyms" name="synonyms" rows="2" aria-describedby="{{ row.id }}-hint" data-keep>{{ row.form["synonyms"] }}</textarea>
           <p class="hint" id="{{ row.id }}-hint">{{ t("entry_form.synonyms_hint") }}</p></div>
       </details>
+      {% if row.now or row.is_new %}<p class="hint entry-now" id="{{ row.id }}-now">{{ t("field_list.now", text=row.now) if row.now else t("field_list.unsaved") }}</p>{% endif %}
     </li>
     {% endfor %}
   </ul>
@@ -77,12 +80,13 @@
 </form>
 {% endif %}
 <form class="list-add" id="list-add" method="post" action="{{ base }}/upload?{{ asked }}" enctype="multipart/form-data" hx-post="{{ base }}/upload?{{ asked }}" hx-encoding="multipart/form-data" data-clears data-guard{% if list_add_problem %} data-unsaved{% endif %}>
+  {{ which() }}
   <div class="field">
     <label for="list-new">{{ t("field_list.add") }}</label>
     <textarea id="list-new" name="text" rows="3" autocapitalize="none" autocomplete="off" spellcheck="false" data-keep{% if list_add_problem %} aria-invalid="true"{% endif %} aria-describedby="list-new-{{ 'problem' if list_add_problem else 'hint' }}">{{ list_form["text"] }}</textarea>
     {% if list_add_problem %}<p class="field-problem" id="list-new-problem">{{ list_add_problem.text }}</p>{% else %}<p class="hint" id="list-new-hint">{{ t("field_list.add_hint") }}</p>{% endif %}
   </div>
-  <details class="more" id="list-file-more">
+  <details class="more" id="list-file-more"{% if list_form["replace"] == "on" %} open{% endif %}>
     <summary>{{ t("field_list.file") }}</summary>
     {{ file_field("file", t("set_new.file"), none, ".csv,.tsv,.txt,.json,.jsonld,.xlsx", 5000000, t("metadata_file.too_large"), t("field_list.file_hint")) }}
     {% if list_total %}{{ checkbox("replace", t("field_list.replace"), list_form["replace"] == "on") }}{% endif %}

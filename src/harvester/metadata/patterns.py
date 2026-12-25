@@ -21,6 +21,11 @@ def _compiled(pattern: str) -> Any:
     return re2.compile(pattern, _OPTIONS)  # RE2 keeps the last ones
 
 
+def linear(pattern: str) -> Any:
+    """One of our own patterns for texts that users bring, with ``sub`` as that of `re`."""
+    return re2.compile(pattern)
+
+
 def is_pattern(text: str) -> bool:
     """Whether RE2 can express it, in a reasonable size."""
     try:

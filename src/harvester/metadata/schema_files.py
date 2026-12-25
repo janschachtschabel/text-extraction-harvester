@@ -12,18 +12,23 @@ address in it is asked for.
 import re
 import zipfile
 import zlib
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from io import BytesIO
+from lzma import LZMAError
 from pathlib import PurePosixPath
 from typing import Any, Final, Literal
 
 from harvester.metadata.definition import (
     KEY,
+    MAX_ALL_FIELDS,
     MAX_EXAMPLES,
+    MAX_EXTENSIONS,
+    MAX_FIELDS,
     MAX_INSTRUCTION,
     MAX_LABEL,
     MAX_LEVELS,
+    MAX_PATTERN,
     ORIGINS,
     Extension,
     FieldDef,
@@ -34,7 +39,7 @@ from harvester.metadata.definition import (
     make_key,
     parse_definition,
 )
-from harvester.metadata.errors import MetadataFileError
+from harvester.metadata.errors import DefinitionError, MetadataFileError, Problem
 from harvester.metadata.patterns import is_pattern
 from harvester.metadata.schema_words import (
     DURATION,
@@ -49,14 +54,24 @@ from harvester.metadata.schema_words import (
     readable,
 )
 from harvester.metadata.skos import entry, label_of, words
-from harvester.metadata.vocabulary import Entry, Vocabulary, fold, parse_vocabulary
+from harvester.metadata.vocabulary import (
+    MAX_ENTRIES,
+    Entry,
+    Vocabulary,
+    fold,
+    parse_vocabulary,
+)
 
 MAX_ARCHIVE: Final = 20_000_000  # bytes of all files that are sent; the editor does not compress
 MAX_ONE: Final = 5_000_000  # bytes of one schema
-_MAX_UNPACKED: Final = 60_000_000  # bytes that are read of one ZIP file
+# Small files can hold a lot: 5 MB have room for millions of objects, each of which takes 64 bytes
+# and more. The largest version of the editor has 2.3 MB and 48,000 values.
+MAX_VALUES: Final = 1_000_000  # in all files that are read for one set
+_MAX_UNPACKED: Final = 10_000_000  # bytes that are read of one ZIP file: the lists and one version
 _MAX_FILES: Final = 2000  # in a ZIP file
+_MAX_RAW_FIELDS: Final = 2 * MAX_ALL_FIELDS  # in the files: a set has those of all types once
 MAX_CHOICES: Final = 100  # versions of all contexts
-_MAX_ALL_ENTRIES: Final = 60_000  # of all lists of one import
+_MAX_ALL_ENTRIES: Final = 30_000  # of all lists of one import; the largest version has 2,600
 _REGISTRY: Final = "context-registry.json"
 _MANIFEST: Final = "manifest.json"
 _NUMBERS: Final = ("min", "max", "minimum", "maximum", "minLength")
@@ -115,28 +130,39 @@ class Choice:
 # Files
 
 
+def how_many(content: bytes) -> int:
+    """At least as many as there are values in this JSON, known before any of them is made."""
+    return 1 + sum(content.count(sign) for sign in (b"{", b"[", b","))
+
+
+def _too_many(path: str) -> DefinitionError:
+    return DefinitionError([Problem(path, "too_many")])
+
+
 class Archive:
     """The schemas in a ZIP file. Only what is asked for is unpacked, up to a limit."""
 
     def __init__(self, content: bytes, read: Callable[[bytes], object]) -> None:
-        self._read, self._left = read, _MAX_UNPACKED
+        self._read, self._left, self._values = read, _MAX_UNPACKED, MAX_VALUES
+        # Each file has this mark in the directory, of which the library makes objects at once.
+        if content.count(b"PK\1\2") > _MAX_FILES:
+            raise MetadataFileError("zip_too_large")
         try:
             self._zip = zipfile.ZipFile(BytesIO(content))
         except (zipfile.BadZipFile, ValueError, OSError, NotImplementedError, OverflowError):
             raise MetadataFileError("unreadable") from None
-        infos = self._zip.infolist()
-        if len(infos) > _MAX_FILES:
-            raise MetadataFileError("zip_too_large")
+        # Old programs for Windows write backslashes.
+        named = [(one.filename.replace("\\", "/"), one) for one in self._zip.infolist()]
         self._files = {
-            one.filename: one
-            for one in infos
-            if one.filename.endswith(".json") and _is_plain(one.filename)
+            name: one for name, one in named if name.endswith(".json") and _is_plain(name)
         }
         self.choices = self._choices()
         if not self.choices:
             raise MetadataFileError("no_schemas")
 
     def schemas(self, choice: Choice) -> dict[str, _Json]:
+        if len(choice.files) > MAX_EXTENSIONS + 1:
+            raise _too_many("extensions")
         folder = PurePosixPath(choice.key)
         return schemas_of([(name, self._json(str(folder / name))) for name in choice.files])
 
@@ -148,11 +174,15 @@ class Archive:
         except (
             *(zipfile.BadZipFile, zlib.error, EOFError, OSError, ValueError),
             *(RuntimeError, NotImplementedError),  # with a password, or packed in a rare way
+            *(LZMAError, MemoryError),
         ):
             raise MetadataFileError("unreadable") from None
         if len(content) > most:
             raise MetadataFileError("zip_too_large")
         self._left -= len(content)
+        self._values -= how_many(content)
+        if self._values < 0:
+            raise MetadataFileError("zip_too_large")
         return self._read(content)
 
     def _choices(self) -> list[Choice]:
@@ -180,7 +210,7 @@ class Archive:
                 there = [
                     [
                         file
-                        for file in _texts(_dict(one).get(kind))
+                        for file in dict.fromkeys(_texts(_dict(one).get(kind)))
                         if self._has(folder, version, file)
                     ]
                     for kind in ("schemas", "deactivated")
@@ -222,9 +252,10 @@ class Archive:
 
 def _is_plain(name: str) -> bool:
     """Whether the name of a file stays in its folder. Nothing is written, but what looks like an
-    attack is not read either."""
+    attack is not read either, nor what a Mac or an editor adds for itself."""
     parts = PurePosixPath(name).parts
-    return "\\" not in name and not name.startswith("/") and ".." not in parts and ":" not in name
+    is_hidden = any(one.startswith(".") or one == "__MACOSX" for one in parts)
+    return not is_hidden and not name.startswith("/") and ":" not in name
 
 
 def _newest_first(version: str) -> list[int]:
@@ -287,9 +318,12 @@ def convert(schemas: Mapping[str, _Json], choice: Choice | None = None) -> Impor
     """One set from schemas by their names: the fields of ``core`` with an extension for each other
     one; without it those of a single schema, or an extension for each of several."""
     source = _Source(schemas)
-    definition = source.definition()
-    if not definition.fields and not any(one.fields for one in definition.extensions):
+    raw = source.definition()
+    if not raw.fields and not any(one.fields for one in raw.extensions):
         raise MetadataFileError("no_schemas")
+    definition = parse_definition(raw)
+    # A field that the set has already may have brought a list that nobody needs.
+    used = {one.vocabulary for _, one in definition.walk()}
     if choice is not None:
         name = " ".join(filter(None, (choice.name, choice.version)))
         for one in choice.switched_off:
@@ -301,10 +335,32 @@ def convert(schemas: Mapping[str, _Json], choice: Choice | None = None) -> Impor
     return Imported(
         name,
         "",
-        parse_definition(definition),
-        [parse_vocabulary(one) for one in source.vocabularies.values()],
-        source.left,
+        definition,
+        [parse_vocabulary(one) for key, one in source.vocabularies.items() if key in used],
+        {kind: list(names) for kind, names in source.left.items()},
     )
+
+
+class _Keys:
+    """Gives keys that nobody has yet, in the same time however many there are with one name."""
+
+    def __init__(self, taken: Iterable[str] = ()) -> None:
+        self._taken = set(taken)
+        self._next: dict[str, int] = {}
+
+    def take(self, key: str) -> bool:
+        """Whether it was free."""
+        was_free = key not in self._taken
+        self._taken.add(key)
+        return was_free
+
+    def free(self, name: str, prefix: str = "") -> str:
+        first = key = f"{prefix}{make_key(name, ())}"[:90]
+        number = self._next.get(first, 2)
+        while not self.take(key):
+            key, number = f"{first}_{number}", number + 1
+        self._next[first] = number
+        return key
 
 
 @dataclass
@@ -313,8 +369,12 @@ class _Source:
 
     schemas: Mapping[str, _Json]
     vocabularies: dict[str, Vocabulary] = field(default_factory=dict)
-    left: dict[LeftKind, list[Label]] = field(default_factory=dict)
+    left: dict[LeftKind, dict[Label, None]] = field(default_factory=dict)  # each once
+    _list_keys: _Keys = field(default_factory=_Keys)
+    _lists: dict[str, str] = field(default_factory=dict)  # their keys by their fingerprints
+    _group_ids: _Keys = field(default_factory=_Keys)
     _entries: int = 0
+    _raw_fields: int = 0
 
     @property
     def main(self) -> str | None:
@@ -329,56 +389,72 @@ class _Source:
         return naming[0] if naming else None
 
     def leave(self, kind: LeftKind, label: Label | None = None) -> None:
-        known = self.left.setdefault(kind, [])
-        if label is not None and label not in known:
-            known.append(label)
+        known = self.left.setdefault(kind, {})
+        if label is not None:
+            known[label] = None
+
+    def _refuse_too_many(self) -> None:
+        """Before anything is made of it."""
+        if len(self.schemas) > MAX_EXTENSIONS + 1:
+            raise _too_many("extensions")
+        fields = [len(_dicts(one.get("fields"))) for one in self.schemas.values()]
+        if sum(fields) > _MAX_RAW_FIELDS:
+            raise _too_many("fields")
+        if any(len(_dicts(one.get("groups"))) > MAX_FIELDS for one in self.schemas.values()):
+            raise _too_many("groups")
 
     def definition(self) -> SetDefinition:
+        self._refuse_too_many()
         main = self.main
         schema = self.schemas[main] if main else {}
         groups, ids = self._groups(schema, "")
         fields = self._fields(schema, ids, {})
         base = {one.key: one for one in fields}
         chooser = _type_field(schema)
-        types: dict[str, tuple[Label, str]] = {}  # by the names of their files
+        types: dict[str, dict[str, Label]] = {}  # their values, by the names of their files
         type_field = None
         if chooser is not None:
+            chosen = next((one for one in fields if one.key == _key(chooser)), None)
+            known = self.vocabularies.get((chosen and chosen.vocabulary) or "")
+            # Of two ways to write an address the list has only the first one.
+            kept = {fold(one.value): one.value for one in known.entries} if known else {}
             for one in _dicts(_vocabulary_in(chooser).get("concepts")):
                 stem = PurePosixPath(_text(one.get("schema_file"))).stem
                 if stem:
-                    label = _label(one, stem)
-                    types.setdefault(stem, (label, _value(one)))
+                    label, value = _label(one, stem), _value(one)
+                    types.setdefault(stem, {}).setdefault(kept.get(fold(value), value), label)
                     if stem not in self.schemas:
                         self.leave("no_file", label)
-            chosen = next((one for one in fields if one.key == _key(chooser)), None)
             if chosen is not None and chosen.type == "vocabulary" and not chosen.multiple:
                 type_field = chosen.key
             elif chosen is not None and len(self.schemas) > 1:
                 self.leave("by_hand", chosen.label)
+        others = [name for name in self.schemas if name != main]
+        if sum(len(types.get(name, " ")) for name in others) > MAX_EXTENSIONS:
+            raise _too_many("extensions")
         extensions = []
         values: set[str] = set()
-        taken: set[str] = set()
-        for name, one in self.schemas.items():
-            if name == main:
-                continue
-            key = make_key(name, taken)
-            taken.add(key)
+        keys = _Keys()
+        for name in others:
+            key, one = keys.free(name), self.schemas[name]
             more, ids = self._groups(one, f"{key}:")
             extra = self._fields(one, ids, base)
             used = {one.group for one in extra}
             groups += [group for group in more if group.id in used]
-            label, value = types.get(name, (Label(de=name.replace("_", " ")[:MAX_LABEL]), ""))
-            by_type = bool(type_field and value and value not in values)
-            values.add(value)
-            extensions.append(
-                Extension(
-                    key=key,
-                    label=label,
-                    type_value=value if by_type else None,
-                    by_llm=by_type,
-                    fields=tuple(extra),
+            of_no_type = {"": Label(de=name.replace("_", " ")[:MAX_LABEL])}
+            # Several types can have the same fields: each gets an extension.
+            for number, (value, label) in enumerate(types.get(name, of_no_type).items()):
+                by_type = bool(type_field and value and value not in values)
+                values.add(value)
+                extensions.append(
+                    Extension(
+                        key=keys.free(name) if number else key,
+                        label=label,
+                        type_value=value if by_type else None,
+                        by_llm=by_type,
+                        fields=tuple(extra),
+                    )
                 )
-            )
         has_types = any(one.type_value for one in extensions)
         return SetDefinition.model_construct(
             groups=tuple(groups),
@@ -396,14 +472,13 @@ class _Source:
             if old in ids:
                 continue
             id_ = f"{prefix}{old}"
-            ids[old] = (
-                id_
-                if re.fullmatch(KEY, id_) and len(id_) <= 100
-                else (prefix + make_key(old, {new.removeprefix(prefix) for new in ids.values()}))
-            )
+            is_key = len(id_) <= 100 and re.fullmatch(KEY, id_)
+            if not is_key or not self._group_ids.take(id_):
+                id_ = self._group_ids.free(old, prefix)
+            ids[old] = id_
             order = one.get("order")
             place = order if isinstance(order, int | float) else 0
-            found.append((place, Group.model_construct(id=ids[old], label=_label(one, old or "?"))))
+            found.append((place, Group.model_construct(id=id_, label=_label(one, old or "?"))))
             if one.get("icon"):
                 self.leave("technical")
         found.sort(key=lambda one: one[0])
@@ -413,25 +488,27 @@ class _Source:
         self, schema: _Json, groups: Mapping[str, str], base: Mapping[str, FieldDef]
     ) -> list[FieldDef]:
         """``base``: the fields that a page has anyway; these win."""
-        found: list[FieldDef] = []
-        taken = set(base)
+        found: dict[str, FieldDef] = {}
+        keys = _Keys(base)
         for raw in _dicts(schema.get("fields")):
-            one = self._field(raw, groups, taken - base.keys())
+            one = self._field(raw, groups, found, keys)
             same = base.get(one.key)
             if same is None:
-                found.append(one)
-                taken.add(one.key)
+                found[one.key] = one
+                keys.take(one.key)
             elif same.model_copy(update={"group": one.group}) != one:
                 self.leave("repeated", one.label)
-        return found
+        return list(found.values())
 
     # Fields
 
-    def _field(self, raw: _Json, groups: Mapping[str, str], taken: set[str]) -> FieldDef:
+    def _field(
+        self, raw: _Json, groups: Mapping[str, str], taken: Collection[str], keys: _Keys
+    ) -> FieldDef:
         key = _key(raw)
         label = _label(raw, _text(raw.get("id")) or key)
         if key != _text(raw.get("id")) or key in taken:
-            key = make_key(key, taken) if key in taken else key
+            key = keys.free(key) if key in taken else key
             self.leave("renamed", label)
         group = _text(raw.get("group"))
         if group and group not in groups:
@@ -452,6 +529,9 @@ class _Source:
     def _values(self, raw: _Json, key: str, top: Label, level: int) -> dict[str, Any]:
         """What a field and a sub-field have in common. ``top``: the name of the whole field, which
         a message says."""
+        self._raw_fields += 1
+        if self._raw_fields > _MAX_RAW_FIELDS:
+            raise _too_many("fields")
         system = _dict(raw.get("system"))
         rules = _dict(system.get("validation"))
         values: dict[str, Any] = {
@@ -460,12 +540,14 @@ class _Source:
             "multiple": system.get("multiple") is True or system.get("datatype") == "array",
             "required": system.get("required") is True,
             "instruction": self._instruction(raw),
-            "examples": self._examples(raw, top),
         }
         if system.get("multiple") is False:
             values["multiple"] = False
         values |= self._typed(raw, key, top, level)
         type_ = values["type"]
+        values["examples"] = self._examples(
+            raw, top, self.vocabularies.get(values.get("vocabulary", ""))
+        )
         if any(name in rules for name in _NUMBERS):
             self.leave("numbers", top)
         if "default" in system:
@@ -489,7 +571,7 @@ class _Source:
             values["type"] = "url"
         if not pattern:
             return
-        if not isinstance(pattern, str):
+        if not isinstance(pattern, str) or len(pattern) > MAX_PATTERN:
             self.leave("pattern", top)
             return
         type_ = values["type"]
@@ -499,14 +581,9 @@ class _Source:
             if not _ADDRESS.match(pattern) or _ENDING.search(pattern):
                 self.leave("pattern", top)
         elif type_ in ("text", "long_text"):
-            if pattern.startswith("^P(T"):  # each file has another one for the same
-                pattern = DURATION
-            # Here a pattern is for the whole text, there it could be anywhere in it.
-            if not pattern.startswith("^"):
-                pattern = f"(?s:.*)(?:{pattern})"
-            if not pattern.endswith("$") and pattern != DURATION:
-                pattern = f"(?:{pattern})(?s:.*)"
-            if len(pattern) <= 500 and is_pattern(pattern):
+            # Each file has another one for a length of time.
+            pattern = DURATION if pattern.startswith("^P(T") else _for_the_whole(pattern)
+            if len(pattern) <= MAX_PATTERN and is_pattern(pattern):
                 values["pattern"] = pattern
             else:
                 self.leave("pattern", top)
@@ -576,11 +653,11 @@ class _Source:
         concepts = [
             {"value": _text(one.get("value")), "label": label}
             for one in _dicts(_vocabulary_in(raw).get("concepts"))
-            if (label := label_of(one.get("label"))).get("de")
+            if prompts and (label := label_of(one.get("label"))).get("de")
         ]
         for language in ("de", "en"):
             prompt = " ".join(prompts.get(language) or prompts.get("", []))[:MAX_INSTRUCTION]
-            prompt = readable(prompt, language, concepts) if prompt else ""
+            prompt = readable(prompt, language, concepts)[:MAX_INSTRUCTION] if prompt else ""
             text = " ".join(" ".join(about.get(language) or about.get("", [])).split())
             if fold(text).rstrip(".") in fold(prompt):
                 text = ""
@@ -591,19 +668,28 @@ class _Source:
             found[language] = whole
         return Instruction.model_construct(de=found["de"], en=found["en"])
 
-    def _examples(self, raw: _Json, top: Label) -> tuple[str, ...]:
-        examples = _dict(raw.get("examples"))
-        found: list[str] = []
-        every = 0
-        for one in examples.get("de") or examples.get("en") or ():
-            for value in one if isinstance(one, list) else [one]:
-                every += 1
-                text = _text(value)
-                if text and len(text) <= MAX_LABEL and text not in found:
-                    found.append(text)
-        if len(found) < every or len(found) > MAX_EXAMPLES:
-            self.leave("examples", top)
-        return tuple(found[:MAX_EXAMPLES])
+    def _examples(self, raw: _Json, top: Label, known: Vocabulary | None) -> tuple[str, ...]:
+        """``known``: the list of the field, whose examples are its words, as in the question to
+        the AI, and not its values."""
+        given = raw.get("examples")
+        if isinstance(given, dict):
+            given = given.get("de") or given.get("en")
+        entries = known.entries if known and given else ()
+        labels = {fold(one.value): one.label.get("de") for one in entries}
+        found: dict[str, None] = {}
+        lines = given if isinstance(given, list) else [given] if given else []
+        for value in (
+            one for line in lines for one in (line if isinstance(line, list) else [line])
+        ):
+            text = _text(value)
+            text = labels.get(fold(text), text)
+            if text in found:
+                continue
+            if not text or len(text) > MAX_LABEL or len(found) == MAX_EXAMPLES:
+                self.leave("examples", top)
+            else:
+                found[text] = None
+        return tuple(found)
 
     # Lists
 
@@ -616,6 +702,8 @@ class _Source:
         self._entries += len(concepts)
         if self._entries > _MAX_ALL_ENTRIES:
             raise MetadataFileError("zip_too_large")
+        if len(concepts) > MAX_ENTRIES + 100:  # some are headings
+            raise _too_many("entries")
         headings = [one for one in concepts if one.get("type") == "ConceptScheme"]
         concepts = [one for one in concepts if one.get("type") != "ConceptScheme"]
         if headings or any(_text(one.get("broader")) for one in concepts):
@@ -640,26 +728,32 @@ class _Source:
         vocabulary = Vocabulary.model_construct(
             key="x", name=name, closed=closed, entries=tuple(entries)
         )
-        for key, known in self.vocabularies.items():
-            if says_the_same(known, vocabulary):
-                return key
-        key = make_key(name.get("de"), self.vocabularies)
-        self.vocabularies[key] = vocabulary.model_copy(update={"key": key})
-        return key
+        mark = vocabulary.fingerprint
+        if mark not in self._lists:
+            key = self._lists[mark] = self._list_keys.free(name.get("de"))
+            self.vocabularies[key] = vocabulary.model_copy(update={"key": key})
+        return self._lists[mark]
 
 
-def says_the_same(known: Vocabulary, new: Vocabulary) -> bool:
-    """Whether a field can use the ``known`` list in place of the ``new`` one: the same values with
-    the same labels, and at least the same synonyms, in any order."""
-    if known.closed != new.closed or len(known.entries) != len(new.entries):
-        return False
-    here = {one.value: one for one in known.entries}
-    return all(
-        (one := here.get(entry.value)) is not None
-        and one.label == entry.label
-        and {*entry.synonyms} <= {*one.synonyms}
-        for entry in new.entries
-    )
+def _for_the_whole(pattern: str) -> str:
+    """Here a pattern is for the whole text, there it could be anywhere in it."""
+    ends = re.search(r"(\\*)\$$", pattern)
+    has_end = ends is not None and len(ends[1]) % 2 == 0  # else it is the sign itself
+    if pattern.startswith("^") and has_end and not _has_choices(pattern):
+        return pattern
+    return f"(?s:.*)(?:{pattern})(?s:.*)"
+
+
+def _has_choices(pattern: str) -> bool:
+    """Whether it is ``a|b``, where ``^`` and ``$`` belong to one of them only."""
+    # Without what is escaped and without the sets of signs, which can hold any of these.
+    plain = re.sub(r"\\.|\[\^?\]?(?:\\.|[^\]\\])*\]", "", pattern, flags=re.DOTALL)
+    depth = 0
+    for sign in plain:
+        depth += (sign == "(") - (sign == ")")
+        if sign == "|" and depth == 0:
+            return True
+    return False
 
 
 def _key(raw: _Json) -> str:

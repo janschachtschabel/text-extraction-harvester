@@ -273,7 +273,7 @@ def _own_list(request: Request, list_id: int) -> VocabularyView:
     return view
 
 
-def _update(
+def update_list(
     request: Request,
     list_id: int,
     change: Callable[[VocabularyView], tuple[Label, Sequence[Entry], bool]],
@@ -301,7 +301,7 @@ def update_entries(
         vocabulary = view.vocabulary
         return vocabulary.name, change(vocabulary.entries), vocabulary.closed
 
-    _update(request, list_id, of)
+    update_list(request, list_id, of)
 
 
 # Its name
@@ -345,7 +345,7 @@ def change_settings(
         return name, view.vocabulary.entries, form["closed"] != "no"
 
     try:
-        _update(request, list_id, change)
+        update_list(request, list_id, change)
     except OtherwiseChangedError:
         view = _own_list(request, list_id)
         rule = "closed" if view.vocabulary.closed else "open"
@@ -598,7 +598,7 @@ def upload_entries(
             counts.update(added=len(added), known=len(entries) - len(added))
             return name, (*old, *added), closed
 
-        _update(request, list_id, change)
+        update_list(request, list_id, change)
     except OtherwiseChangedError:
         view = _own_list(request, list_id)
         count = len(view.vocabulary.entries)

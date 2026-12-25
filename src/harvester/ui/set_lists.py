@@ -13,12 +13,14 @@ from harvester.metadata.editing import Place
 from harvester.metadata.service import SetView, VocabularyView
 from harvester.metadata.vocabulary import Entry, fold
 from harvester.ui.forms import Form
+from harvester.ui.i18n import translate
 from harvester.ui.metadata_words import mark, metadata_of, some_names
 
 ROWS: Final = 25
 OTHER: Final[Mapping[Language, Language]] = {"de": "en", "en": "de"}
 INPUTS: Final = ("label", "other", "synonyms", "value")  # of a row
 NEW_LIST: Final = "+new"  # no key of a list begins with a plus
+NOT_YET: Final = "new"  # the mark of a row that is in the form and not in the list
 type Typed = Mapping[str, str]  # one row of the form, by the names of its inputs
 
 
@@ -30,6 +32,12 @@ class EntryRow:
     form: Typed  # what its inputs show
     first: bool
     last: bool
+    now: str = ""  # what somebody else has saved, where the inputs show something else
+
+    @property
+    def is_new(self) -> bool:
+        """Typed for an entry that is not in the list any more."""
+        return self.seen == NOT_YET
 
 
 def entry_form(entry: Entry, language: Language) -> dict[str, str]:
@@ -48,6 +56,26 @@ def entry_form(entry: Entry, language: Language) -> dict[str, str]:
 def seen_row(row: Typed) -> str:
     """The mark of what its inputs show: so an untouched row is known as such."""
     return mark(*(row[one].replace("\r\n", "\n") for one in INPUTS))
+
+
+def is_typed(row: Typed) -> bool:
+    """Whether somebody has changed the row since the page was made."""
+    return row["seen"] == NOT_YET or seen_row(row) != row["seen"]
+
+
+def _differs(row: Typed, now: Typed, language: Language) -> str:
+    """What is stored where the row says something else."""
+    names = {
+        "label": "entry_form.word",
+        "other": f"field_form.label_{OTHER[language]}",
+        "synonyms": "entry_form.synonyms",
+        "value": "entry_form.value",
+    }
+    return "; ".join(
+        f"{translate(language, names[one])}: {', '.join(now[one].splitlines()) or '-'}"
+        for one in INPUTS
+        if row[one].replace("\r\n", "\n") != now[one]
+    )
 
 
 @dataclass(frozen=True)
@@ -70,9 +98,10 @@ def list_values(
     field: FieldDef,
     language: Language,
     at: ListPlace | None = None,
-    typed: Mapping[str, Typed] | None = None,
+    typed: Sequence[Typed] = (),
 ) -> dict[str, Any]:
-    """``typed``: rows of the form by their old values, which could not be saved."""
+    """``typed``: changed rows of a form that could not be saved. All of them are shown, wherever
+    their entries are now, and beside each what somebody else has saved there in between."""
     lists = metadata_of(request).list_vocabularies()
     found = next((one for one in lists if one.vocabulary.key == field.vocabulary), None)
     if found is None:
@@ -84,17 +113,26 @@ def list_values(
     pages = max(-(-len(entries) // ROWS), 1)
     page = min(max(at.page, 1), pages)
     first = (page - 1) * ROWS
-    typed = typed or {}
+    here = {one.value for one in every}
+    waiting = {row["old"]: row for row in typed if row["seen"] != NOT_YET and row["old"] in here}
+
+    def row_of(entry: Entry, is_first: bool, is_last: bool) -> EntryRow:
+        now = entry_form(entry, language)
+        seen, mine = seen_row(now), waiting.pop(entry.value, now)
+        differs = _differs(mine, now, language) if mine.get("seen", seen) != seen else ""
+        name = f"entry-{mark(entry.value)}"
+        return EntryRow(name, entry.value, seen, mine, is_first, is_last, differs)
+
     rows = [
-        EntryRow(
-            f"entry-{mark(one.value)}",
-            one.value,
-            seen_row(entry_form(one, language)),
-            typed.get(one.value) or entry_form(one, language),
-            number == 0 or bool(wanted),
-            number == len(entries) - 1 or bool(wanted),
-        )
+        row_of(one, number == 0 or bool(wanted), number == len(entries) - 1 or bool(wanted))
         for number, one in enumerate(entries[first : first + ROWS], first)
+    ]
+    # Others have moved these to another page.
+    rows += [row_of(one, True, True) for one in every if one.value in waiting]
+    lost = [row for row in typed if row["seen"] == NOT_YET or row["old"] not in here]
+    rows += [
+        EntryRow(f"entry-new-{number}", row["old"], NOT_YET, row, True, True)
+        for number, row in enumerate(lost)
     ]
     return {
         "list": found,
@@ -106,7 +144,8 @@ def list_values(
         "list_pages": pages,
         "list_text": at.text,
         "list_editable": view.builtin_key is None and not found.builtin,
-        "list_shared": _shared(view, place, found, language),
+        "list_shared": shared_with(view, place, found, language),
+        "list_edits": found.edits,
         "list_note": "",
         "list_problem": None,
         "list_add_problem": None,
@@ -117,7 +156,7 @@ def list_values(
     }
 
 
-def _shared(
+def shared_with(
     view: SetView, place: Place, found: VocabularyView, language: Language
 ) -> dict[str, str]:
     """Who else uses the list: other sets, and other fields of this one."""

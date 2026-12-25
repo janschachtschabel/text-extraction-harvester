@@ -4263,6 +4263,11 @@ button.remove-link {
   grid-column: 1 / -1;
 }
 
+.entry-now {
+  grid-column: 1 / -1;
+  margin: 4px 0;
+}
+
 .entry-words {
   columns: 16rem;
 }

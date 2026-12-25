@@ -69,7 +69,7 @@ _AUTHOR_WORDS: Final = re.compile(
     r"(?:autor|author)(?!i[tz])|urheber(?!recht)|verfasser|creator", re.IGNORECASE
 )
 _WORDY: Final = ("text", "long_text", "vocabulary")
-_MAX_PATTERN: Final = 500
+MAX_PATTERN: Final = 500
 _MAX_PROBLEMS: Final = 50
 KEY: Final = r"^[A-Za-z0-9@][A-Za-z0-9_:.@-]*$"
 _CODES: Final[dict[str, ProblemCode]] = {
@@ -133,7 +133,7 @@ class FieldDef(Strict):
     origins: tuple[Origin, ...] = Field(default=ORIGINS, max_length=len(ORIGINS))
     page_sources: tuple[PageSource, ...] = Field(default=(), max_length=20)  # the first one wins
     quote: bool = False  # a value of the LLM needs a verbatim quote from the page
-    pattern: str | None = Field(default=None, max_length=_MAX_PATTERN)  # for the whole text
+    pattern: str | None = Field(default=None, max_length=MAX_PATTERN)  # for the whole text
     max_length: int | None = Field(default=None, ge=1, le=100_000)
     fields: tuple["FieldDef", ...] = Field(default=(), max_length=50)  # of an object
 

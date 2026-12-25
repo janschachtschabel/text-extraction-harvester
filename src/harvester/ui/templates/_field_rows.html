@@ -21,9 +21,10 @@
 <form class="group-form" id="{{ group.id }}-form" method="post" action="{{ address }}" hx-post="{{ address }}" data-clears>
   <input type="hidden" name="shown" value="{{ shown }}">
   {{ where(spot, at) }}
+  <input type="hidden" name="seen" value="{{ group.seen }}">
   {% set label = group.group.label %}
   <div class="field"><label for="{{ group.id }}-{{ lang }}">{{ t("field.name") }}</label>
-    <input id="{{ group.id }}-{{ lang }}" name="group_{{ lang }}" type="text" value="{{ group.title }}" autocomplete="off" data-keep></div>
+    <input id="{{ group.id }}-{{ lang }}" name="group_{{ lang }}" type="text" value="{{ group.typed["group_" ~ lang] if group.typed else group.title }}" autocomplete="off" data-keep></div>
   <div class="row">
     <button class="secondary small" id="{{ group.id }}-rename" name="rename" value="{{ group.group.id }}">{{ t("worker_form.save") }}</button>
     {% if not group.first %}<button class="secondary small" id="{{ group.id }}-up" name="up" value="{{ group.group.id }}">↑&nbsp;{{ t("groups.up") }}</button>{% endif %}
@@ -32,7 +33,7 @@
   </div>
   <details class="more" id="{{ group.id }}-language">
     <summary>{{ t("field_form.label_" ~ other) }}</summary>
-    <input id="{{ group.id }}-{{ other }}" name="group_{{ other }}" type="text" aria-label="{{ t("field_form.label_" ~ other) }}" value="{{ label.de if other == "de" else label.en }}" autocomplete="off" data-keep>
+    <input id="{{ group.id }}-{{ other }}" name="group_{{ other }}" type="text" aria-label="{{ t("field_form.label_" ~ other) }}" value="{{ group.typed["group_" ~ other] if group.typed else label.de if other == "de" else label.en }}" autocomplete="off" data-keep>
   </details>
 </form>
 {% endmacro %}
@@ -64,10 +65,10 @@
 {% if folded %}
 <details class="fold" id="{{ group.id }}"{% if group.rows | selectattr("at", "in", (touched, current)) | list %} open{% endif %}>
 <summary><span><strong>{{ title }}</strong> <span class="aside-line">{{ tn("sets.group_off", group.rows | length) }}</span></span></summary>
-{% if changes %}<details class="group-edit" id="{{ group.id }}-edit"><summary><span class="group-change">{{ t("groups.change") }}</span></summary>
+{% if changes %}<details class="group-edit" id="{{ group.id }}-edit"{% if group.typed %} open{% endif %}><summary><span class="group-change">{{ t("groups.change") }}</span></summary>
 {{ group_form(t, lang, set_id, shown, spot, at, group) }}</details>{% endif %}
 {% elif changes %}
-<details class="group-edit" id="{{ group.id }}-edit">
+<details class="group-edit" id="{{ group.id }}-edit"{% if group.typed %} open{% endif %}>
   <summary><h3 class="group-title">{{ title }}</h3> <span class="group-change">{{ t("groups.change") }}</span></summary>
   {{ group_form(t, lang, set_id, shown, spot, at, group) }}
 </details>

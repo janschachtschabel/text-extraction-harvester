@@ -6,9 +6,11 @@ somebody loads from such files.
 """
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from functools import cache
 from typing import Any, Final
 
+from harvester.metadata.patterns import linear
 from harvester.metadata.vocabulary import fold
 
 # What the page itself says about a field; the first one that it has counts.
@@ -69,13 +71,17 @@ KLDB: Final = "/vocabs/kldb/"  # the classification of occupations; its code is 
 
 # Prompts
 
-# In this order, on what the schema says. The first ones cut examples in JSON or with URIs.
+_WORD: Final = re.compile(r"'([^']+)'")
+_BREAK: Final = re.compile(r" [(/]")
+# In this order, on what the schema says. The first ones cut examples in JSON or with URIs. They
+# also run on what users upload, so RE2 matches them: Python's own `re` can need seconds for that.
+_SEVERAL: Final = r"'\1'; "  # one of several examples
 PHRASES: Final[dict[str, tuple[tuple[str, str], ...]]] = {
     "de": (
         (r"Beispiele?: \[\{.*\}\](?: \([^)]*\))?\.", ""),
         (r"Beispiele?: \['http://w3id.*$", ""),
         (r", Quelle \(z\.B\. Datenportale.*$", "."),  # types that the list does not have
-        (r"\['([^\]]*)'\], (?=\[)", r"'\1'; "),
+        (r"\['([^\]]*)'\], ", _SEVERAL),
         (r"\['([^\]]*)'\]", r"'\1'"),
         (r"\bGENERIERE\b", "Schreibe"),
         (r"Extrahiere oder erstelle eine Zusammenfassung", "Schreibe eine Zusammenfassung"),
@@ -98,7 +104,7 @@ PHRASES: Final[dict[str, tuple[tuple[str, str], ...]]] = {
             r"aus de[mr] (?:hierarchischen |vorgegebenen )?(?:SKOS-)?Vokabular(?:liste)?",
             "aus der Liste",
         ),
-        (r"Verwende EXAKT: .*?'\.(?= |$)", "Wähle aus der Liste."),
+        (r"Verwende EXAKT: .*?'\.( |$)", r"Wähle aus der Liste.\1"),
         (
             r"Verwende EXAKT(?:E|(?: die| eines der))? Labels(?: aus der Liste)?",
             "Wähle aus der Liste",
@@ -141,7 +147,7 @@ PHRASES: Final[dict[str, tuple[tuple[str, str], ...]]] = {
         (r"Examples?: \[\{.*\}\](?: \([^)]*\))?\.", ""),
         (r"Examples?: \['http://w3id.*$", ""),
         (r", Source \(e\.g\. data portals.*$", "."),
-        (r"\['([^\]]*)'\], (?=\[)", r"'\1'; "),
+        (r"\['([^\]]*)'\], ", _SEVERAL),
         (r"\['([^\]]*)'\]", r"'\1'"),
         (r"\bGENERATE\b", "Write"),
         (r"Extract or create an accessibility summary", "Write a summary of the accessibility"),
@@ -164,7 +170,7 @@ PHRASES: Final[dict[str, tuple[tuple[str, str], ...]]] = {
             r"from (?:the |provided )?(?:hierarchical )?(?:SKOS )?vocabulary(?: list)?",
             "from the list",
         ),
-        (r"Use EXACT: .*?'\.(?= |$)", "Choose from the list."),
+        (r"Use EXACT: .*?'\.( |$)", r"Choose from the list.\1"),
         (r"Use EXACT (?:one of the )?labels(?: from the list| as given)?", "Choose from the list"),
         (
             r"from the list\. Multiple selection possible\. Choose from the list\.",
@@ -207,39 +213,88 @@ PHRASES: Final[dict[str, tuple[tuple[str, str], ...]]] = {
 }
 
 
+@cache
+def _phrases(language: str) -> list[tuple[Any, Callable[[Any], str]]]:
+    return [(linear(pattern), _new_words(new)) for pattern, new in PHRASES[language]]
+
+
+def _new_words(new: str) -> Callable[[Any], str]:
+    """What takes the place of a match. The templates of RE2 itself break letters with accents."""
+
+    def words(found: Any) -> str:
+        if new == _SEVERAL:  # only where another one follows
+            follows = found.string[found.end() : found.end() + 1] == "["
+            return f"'{found[1]}'; " if follows else str(found[0])
+        return new.replace(r"\1", found[1]) if r"\1" in new else new
+
+    return words
+
+
 def readable(text: str, language: str, entries: Sequence[Mapping[str, Any]]) -> str:
     """A prompt of the schema for people: without JSON and URIs, and with the labels of this
     language where it names values or labels of the other one."""
-    for pattern, new in PHRASES[language]:
-        text = re.sub(pattern, new, text)
+    for pattern, new in _phrases(language):
+        text = pattern.sub(new, text)
     names: dict[str, str] = {}
     for entry in entries:
         label = entry["label"].get(language) or entry["label"]["de"]
         for name in (entry.get("value"), *entry["label"].values()):
-            names.setdefault(name, label)
+            if name in names:
+                continue
+            names[name] = label
             # A technical value, also where it has no quotes.
             if name and "_" in name and name in text:
-                text = re.sub(rf"(?<!')\b{re.escape(name)}\b(?!')", f"'{name}'", text)
-    shown = [fold(one) for one in names.values()], list(names.values())
+                text = _quoted(text, name)
+    wanted = {fold(one) for one in _WORD.findall(text)}
+    whole = _by_beginning(wanted, dict.fromkeys(names.values())) if wanted else {}
 
     def label_of(found: re.Match[str]) -> str:
         """The whole label, also for its beginning: 'Few-Shot' is 'Few-Shot (with examples)'."""
-        name = fold(found[1])
-        whole = {
-            label
-            for folded, label in zip(*shown, strict=True)
-            if folded == name or folded.startswith((f"{name} (", f"{name} /"))
-        }
-        return f"'{names.get(found[1]) or (whole.pop() if len(whole) == 1 else found[1])}'"
+        labels = whole.get(fold(found[1]), ())
+        return f"'{names.get(found[1]) or (labels[0] if len(labels) == 1 else found[1])}'"
 
     def once(found: re.Match[str]) -> str:
         """'Accessibility' = accessibility: ..."""
         same = _letters(found[1]) == _letters(found[2] or found[3])
         return f"'{found[1]}'" if same else found[0]
 
-    text = re.sub(r"'([^']+)'", label_of, text)
-    text = re.sub(r"'([^']+)' (?:\(([^)]*)\)|= ([^':]*)(?=:))", once, text)
+    text = _WORD.sub(label_of, text)
+    # A bound, since without one a text full of open brackets would take long.
+    text = re.sub(r"'([^']+)' (?:\(([^)]{0,400})\)|= ([^':]*)(?=:))", once, text)
     return " ".join(text.split())
+
+
+def _by_beginning(wanted: set[str], labels: Iterable[str]) -> dict[str, list[str]]:
+    """The labels that are one of these words, or have it before a bracket or a slash."""
+    found: dict[str, list[str]] = {}
+    for label in labels:
+        folded = fold(label)
+        ends = {len(folded), *(one.start() for one in _BREAK.finditer(folded))}
+        for beginning in {folded[:end] for end in ends} & wanted:
+            found.setdefault(beginning, []).append(label)
+    return found
+
+
+def _quoted(text: str, name: str) -> str:
+    """The text with quotes around this name wherever it stands as a word and has none."""
+    pieces, end = [], 0
+    at = text.find(name)
+    while at >= 0:
+        after = at + len(name)
+        before, behind = text[at - 1 : at], text[after : after + 1]
+        is_word = _is_letter(before) != _is_letter(name[0]) and before != "'"
+        if is_word and _is_letter(behind) != _is_letter(name[-1]) and behind != "'":
+            pieces += [text[end:at], f"'{name}'"]
+            at = end = after
+        else:
+            at += 1
+        at = text.find(name, at)
+    return "".join((*pieces, text[end:]))
+
+
+def _is_letter(sign: str) -> bool:
+    """As ``\\w``; nothing is none."""
+    return sign.isalnum() or sign == "_"
 
 
 def _letters(text: str) -> str:

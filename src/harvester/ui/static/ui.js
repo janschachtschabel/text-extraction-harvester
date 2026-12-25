@@ -138,13 +138,15 @@ function newlyFinished(root) {
 prepare(document);
 
 // What somebody has typed or ticked and not sent yet ([data-keep]) stays when a live part is
-// loaded again, but not in a form ([data-clears]) that has just sent it.
+// loaded again, but not in a form ([data-clears]) that has just sent it. An entry of a list and a
+// group also keep the mark of what the reader has seen, so that nobody else's change goes unnoticed.
+const seenMark = (field) => field.closest(".entry-rows > li, .group-form")?.querySelector("[name=seen]");
 function unsent(part, asking) {
   const sent = asking.matches("[data-clears]") ? asking : null;
   return [...part.querySelectorAll("[data-keep]")]
     .filter((one) => !sent?.contains(one))
     .filter(isChanged)
-    .map(({ id, value, checked }) => ({ id, value, checked }));
+    .map((one) => ({ id: one.id, value: one.value, checked: one.checked, mark: seenMark(one)?.value }));
 }
 
 function inUse(part) {
@@ -254,10 +256,13 @@ document.addEventListener("htmx:afterSwap", (event) => {
       details.open = true;
     }
   }
-  for (const { id, value, checked } of typed) {
+  for (const { id, value, checked, mark } of typed) {
     const field = document.getElementById(id);
     if (field) {
       Object.assign(field, { value, checked });
+      if (mark !== undefined && seenMark(field)) {
+        seenMark(field).value = mark;
+      }
     }
   }
   // htmx gives the focus back by id, but not to what was folded away until now.
