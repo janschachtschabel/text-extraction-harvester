@@ -57,7 +57,7 @@ def test_an_area() -> None:
 def test_pages_on_a_topic() -> None:
     draft = draft_for("topic", "https://www.a.example/blog", "Optik, Linsen")
     assert (draft.kind, draft.start_url) == ("search", None)
-    assert draft.search == SearchOrder(("Optik", "Linsen"), allowed=("a.example",))
+    assert draft.search == SearchOrder(("Optik", "Linsen"), allowed=("a.example",), take="all")
     for address, words, problem in (
         ("a.example", " , ", "terms_missing"),
         ("", "Optik", "start_url_missing"),

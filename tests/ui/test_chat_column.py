@@ -271,6 +271,9 @@ def test_the_answer_to_a_form_says_its_own_address(
     wrong = anna.post(f"{path}/settings", data={"name": " "})
     assert wrong.status_code == 422
     assert f'data-address="{path}/settings"' in wrong.text
+    refused = anna.post("/proposals/99/confirm")
+    assert refused.status_code == 404
+    assert 'data-address="/"' in refused.text
 
 
 def test_the_tree_of_a_proposal_stands_beside_its_chat(
