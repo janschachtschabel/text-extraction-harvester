@@ -15,7 +15,6 @@ import uvicorn
 from fastapi import FastAPI
 from fastapi.dependencies.models import Dependant
 from fastapi.routing import APIRoute, iter_route_contexts
-from sqlalchemy import event
 from sqlalchemy.exc import OperationalError
 from starlette.responses import Response
 from starlette.testclient import TestClient
@@ -431,12 +430,9 @@ def test_a_database_error(
     assert '<html lang="de"' in answer.text
 
 
-def test_a_real_lock(database: Database, anna: TestClient) -> None:
-    """Another writer that does not finish within ``busy_timeout``, which is short here."""
-
-    @event.listens_for(database.engine, "checkout")
-    def wait_less(connection: Any, *_: object) -> None:
-        connection.execute("PRAGMA busy_timeout=100")
+def test_a_real_lock(database: Database, anna: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Another writer that does not finish in time, which is short here."""
+    monkeypatch.setattr("harvester.db.WRITE_WAIT_SECONDS", 0.1)
 
     with database.write():
         answer = anna.post("/account/language", data={"language": "de"})

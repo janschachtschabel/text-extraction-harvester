@@ -59,9 +59,13 @@ MAX_INSTRUCTION: Final = 4000
 MAX_LEVELS: Final = 2  # of sub-fields
 ORIGINS: Final[tuple[Origin, ...]] = get_args(Origin.__value__)
 _PROVEN: Final = ("license", "license_version", "custom_license", "authors")
-# What a label calls them. The law ("Urheberrecht") and an authority are something else.
-_LICENSE_WORDS: Final = re.compile(r"lizenz|licen[cs]e", re.IGNORECASE)
-_AUTHOR_WORDS: Final = re.compile(r"(?:autor|author)(?!i[tz])|urheber(?!recht)", re.IGNORECASE)
+# What a label or a key calls them. The law ("Urheberrecht") and an authority are something else.
+_LICENSE_WORDS: Final = re.compile(
+    r"lizenz|licen[cs]e|nutzungsrecht|nutzungsbeding|terms of use", re.IGNORECASE
+)
+_AUTHOR_WORDS: Final = re.compile(
+    r"(?:autor|author)(?!i[tz])|urheber(?!recht)|verfasser|creator", re.IGNORECASE
+)
 _WORDY: Final = ("text", "long_text", "vocabulary")
 _MAX_PATTERN: Final = 500
 _MAX_PROBLEMS: Final = 50
@@ -139,11 +143,13 @@ class FieldDef(Strict):
 
     @property
     def names_license(self) -> bool:
-        """Whether the label says that a licence belongs here."""
+        """Whether the label or the key says that a licence belongs here."""
         return self._names(_LICENSE_WORDS)
 
     def _names(self, words: re.Pattern[str]) -> bool:
-        return self.type in _WORDY and bool(words.search(f"{self.label.de} {self.label.en}"))
+        return self.type in _WORDY and bool(
+            words.search(f"{self.key} {self.label.de} {self.label.en}")
+        )
 
 
 class Extension(Strict):

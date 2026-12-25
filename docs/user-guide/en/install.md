@@ -70,6 +70,9 @@ it, and sources, schedules and results stay. So do the
 [stable links](sources.md#stable-links-for-other-programs), which need no login: switch off those that
 this person knows, and create new ones.
 
+The harvester remembers for 90 days from which IP addresses somebody has logged in. This way failed
+attempts of strangers cannot lock out anybody who has logged in from there before.
+
 ### 5. What comes next
 
 To read pages, the harvester needs at least one worker. That is the service

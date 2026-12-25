@@ -9,7 +9,9 @@ auffrischen. Ein Container, alle Daten in einem Volume, Seiten auf Deutsch und E
 
 ## Stand
 
-In Entwicklung: Pakete 1 bis 7 von 8. Du gibst die Adresse einer Website oder eine Liste ein oder
+Fertig gebaut und mit simulierten Modellen und Test-Websites geprüft. Die
+[Prüfung](docs/user-guide/de/release-check.md) mit einem echten Modell und echten Websites steht noch aus,
+danach folgt Version 1.0. Du gibst die Adresse einer Website oder eine Liste ein oder
 lässt das Web nach einem Thema durchsuchen und wählst die Seiten aus, oder du sagst im Chat, welche
 du willst. Sie werden gelesen und mit Metadaten beschrieben, auf Wunsch durch KI, und du lädst das
 Ergebnis als Tabelle, JSON oder ZIP herunter. Nach Zeitplan holt der Harvester nach, was neu,

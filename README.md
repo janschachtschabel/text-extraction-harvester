@@ -9,7 +9,9 @@ one volume, pages in German and English.
 
 ## Status
 
-In development: packages 1 to 7 of 8. You enter the address of a website or a list, or have the web
+Complete, and tested with simulated models and test websites. The
+[check](docs/user-guide/en/release-check.md) with a real model and real websites is still to come; version
+1.0 follows after it. You enter the address of a website or a list, or have the web
 searched for a subject, and choose the pages, or say in a chat which ones you want. They are read
 and described with metadata, by AI if you like, and you download the result as a table, JSON or ZIP.
 On a schedule the Harvester catches up with what is new, changed or gone, and other programs fetch

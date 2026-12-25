@@ -553,6 +553,19 @@ def test_what_a_killed_backup_leaves(
     assert whole.name.startswith("harvester-")
 
 
+def test_a_backup_elsewhere_removes_nothing(
+    token: str, secrets: SecretBox, engine: Engine, data_dir: Path, tmp_path: Path
+) -> None:
+    elsewhere = tmp_path / "elsewhere"
+    foreign = elsewhere / ".backup-photos" / "a.jpg"
+    foreign.parent.mkdir(parents=True)
+    foreign.touch()
+
+    assert main(["backup", "--output", str(elsewhere / "h.tar.gz")]) == 0
+
+    assert foreign.exists()
+
+
 def test_what_a_killed_restore_leaves(archive: Path, engine: Engine, data_dir: Path) -> None:
     engine.dispose()
     killed_at("harvester.backup._replace", "restore", archive, data_dir=data_dir)

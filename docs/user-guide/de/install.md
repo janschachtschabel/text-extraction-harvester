@@ -73,6 +73,9 @@ mit, und Quellen, Zeitpläne und Ergebnisse bleiben. Es bleiben auch die
 [festen Links](sources.md#feste-links-für-andere-programme), die keine Anmeldung brauchen: Schalte
 die ab, die diese Person kennt, und erstelle neue.
 
+Der Harvester merkt sich 90 Tage lang, von welchen IP-Adressen sich jemand angemeldet hat. So können
+fremde Fehlversuche niemanden aussperren, der von dort schon angemeldet war.
+
 ### 5. Wie es weitergeht
 
 Damit der Harvester Seiten lesen kann, braucht er mindestens einen Worker. Das ist der Dienst

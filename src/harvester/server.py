@@ -297,7 +297,8 @@ def _start(settings: Settings) -> None:
     try:
         try:
             for path in settings.data_dir.glob(f"{settings.database_path.name}*"):
-                path.chmod(0o600)  # older versions let others read it
+                with contextlib.suppress(OSError):  # of another owner, or just gone
+                    path.chmod(0o600)  # older versions let others read it
             migrate(engine)
         except Exception as error:  # corrupt, locked, not writable, disk full
             if disk.is_why(error, settings.data_dir):

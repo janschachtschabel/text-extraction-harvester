@@ -612,6 +612,22 @@ def test_a_number_that_is_none(number: str) -> None:
 # Fields of a set that only their labels tell about
 
 
+@pytest.mark.parametrize(
+    ("key", "name"),
+    [
+        ("license", "Rechte"),
+        ("dc:creator", "Von"),
+        ("a", "Verfasser:in"),
+        ("a", "Creator"),
+        ("a", "Nutzungsrechte"),
+        ("a", "Nutzungsbedingungen"),
+    ],
+)
+def test_the_key_and_other_words_ask_for_a_quote_too(key: str, name: str) -> None:
+    one = field(key, "text", label={"de": name})
+    assert build(definition(one), "base", None, MATCHERS, 8000).fields[0].needs_quote
+
+
 @pytest.mark.parametrize("type_", ["text", "long_text", "vocabulary"])
 @pytest.mark.parametrize("name", ["Lizenz", "Image licence", "Autor:in", "Buchautorin", "Urheber"])
 def test_a_licence_and_an_author_need_a_quote_in_every_set(type_: str, name: str) -> None:

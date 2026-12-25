@@ -153,7 +153,8 @@ def write_backup(data_dir: Path, output: Path) -> None:
     """Write the state of the last commit and the secret key into the new file ``output``,
     readable only for its owner. It gets its name when it is whole. This also works while the
     harvester runs."""
-    _remove_abandoned(_BACKUP_WORK, output.parent)
+    if output.parent.resolve() == (data_dir / BACKUPS).resolve():  # elsewhere nothing is ours
+        _remove_abandoned(_BACKUP_WORK, output.parent)
     _require_new(output)
     with _work_folder(_BACKUP_WORK, output.parent) as folder:
         copy, whole = folder / _DATABASE, folder / "backup.tar.gz"

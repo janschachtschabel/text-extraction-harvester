@@ -145,6 +145,7 @@ def test_data_of_a_newer_version_end_the_start_with_the_way_out(tmp_path: Path) 
 def test_the_data_are_for_nobody_else(tmp_path: Path) -> None:
     """Neither those of an older version, which let every account of the server read them."""
     env = environment(DATA_DIR=str(tmp_path))
+    (tmp_path / "harvester.db.gone").symlink_to("nothing")  # whose rights cannot be set
     for _ in range(2):
         with running(env) as process:
             wait_for(env["INTERNAL_PORT"], "/ready", 200)

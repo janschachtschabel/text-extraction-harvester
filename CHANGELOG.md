@@ -147,6 +147,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - A clock of the server that is set back no longer stops the reading.
+- The AI needs a quote from the page for a licence and an author in every set, also in one of your own. Such
+  fields of your own sets are therefore asked again when the AI next fills the fields, which costs once more.
 - Large files and answers no longer fill the memory: an uploaded file, a worker or the endpoint of an AI
   that sends too much gets an error instead. Several uploads at once wait for each other on the disk.
 - A login no longer fails while a large list is stored.
@@ -156,8 +158,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Security
 
-- Nobody can lock another user out by failed logins from elsewhere: where you have logged in before, only
-  your own failed attempts count.
+- Failed logins from elsewhere no longer lock you out where you have logged in before: there only your own
+  failed attempts count. For this the addresses from which users log in are kept for 90 days.
 - The harvester only believes a proxy about the address of a visitor if the proxy is in a private network.
 - A restore ends all logins, a form that takes too long is ended, and all files of the data belong to the
   harvester alone.
