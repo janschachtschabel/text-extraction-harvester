@@ -41,7 +41,7 @@
   <div class="source-news">
     <progress aria-label="{{ t('suggest.title') }}"{% if suggestion.progress.total %} max="{{ suggestion.progress.total }}" value="{{ suggestion.progress.done }}"{% endif %}></progress>
     <p>{{ suggestion.progress.text }}</p>
-    {% if suggestion.progress.can_cancel %}<form method="post" action="{{ base }}/suggest/cancel"><button class="secondary small" id="suggest-cancel">{{ t("suggest.cancel") }}</button></form>{% endif %}
+    {% if suggestion.progress.can_cancel %}<form method="post" action="{{ base }}/suggest/cancel"><button class="secondary small" id="suggest-cancel">{{ t("jobs.stop") }}</button></form>{% endif %}
   </div>
 </section>
 {% elif suggestion.card %}

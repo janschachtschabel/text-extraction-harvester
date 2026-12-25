@@ -168,7 +168,7 @@ def _reading_over(more: Mapping[str, Any]) -> str:
     if more["state"] == "failed":
         text = f"The {what} has failed. {explain(more.get('error'))}"
     elif more["state"] == "cancelled":
-        text = f"The {what} was cancelled. What was read stays."
+        text = f"The {what} was stopped. What was read stays."
     else:
         text = f"The {what} is over."
     figures = {"read": more["read"], "failed": more["failed"]} | more.get("figures", {})
@@ -235,7 +235,7 @@ def event_text(more: Mapping[str, Any]) -> str | None:
                 return f"{text} {MORE_PAGES}" if more.get("limits") else text
             if more["state"] == "failed":
                 return f"The search for pages has failed. {explain(more.get('error'))}"
-            return "The search for pages was cancelled. What it has found stays."
+            return "The search for pages was stopped. What it has found stays."
         case "source_removed":
             return "The source was removed while the harvester was looking for its pages."
         case "stopped":

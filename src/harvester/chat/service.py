@@ -1065,7 +1065,7 @@ class ChatService:
             return "The source was removed, so there is no card.", about
         if state != "done" or judged.proposal_id is None:
             why = {
-                "cancelled": "It was cancelled.",
+                "cancelled": "It was stopped.",
                 "done": "There was no page to judge, or none that does not belong there.",
             }.get(state or "", f"Reason: {judged.reason}.")
             return f"There is no card with a selection. {why}", about
