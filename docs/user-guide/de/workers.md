@@ -105,8 +105,8 @@ Diese Sätze können auf der Karte stehen:
 | Unter dieser Adresse antwortet kein text-extraction-Dienst | Steht am Ende ein `/ui` zu viel? Muss es `https://` oder `http://` sein? |
 | Der Worker nimmt keine Aufträge mit mehreren Seiten an | Setze `JOBS_ENABLED=true` in der `.env` des Workers und stelle ihn noch einmal bereit |
 | Der Worker ist überlastet oder hat selbst einen Fehler | Warte ein paar Minuten. Starte dann sein Projekt neu |
-| Volle Erschließung ist mit diesem Schlüssel nicht möglich | Nichts, außer du brauchst die [volle Erschließung](#vereinbarungen-mit-einer-website) |
-| Volle Erschließung ist mit diesem Worker nicht möglich | Nur wenn du sie brauchst: Setze dort `BROWSER_UNBLOCK_ENABLED=true` |
+| Keine volle Erschließung, mit dem Hinweis auf einen Schlüssel mit Admin-Rolle | Nichts, außer du brauchst die [volle Erschließung](#vereinbarungen-mit-einer-website) |
+| Keine volle Erschließung; bei diesem Worker ist sie ausgeschaltet | Nur wenn du sie brauchst: Setze dort `BROWSER_UNBLOCK_ENABLED=true` |
 
 ## Beide auf einem Server
 
@@ -204,7 +204,7 @@ Internet“ sehen.
 - Er fragt Wikipedia und andere freie Quellen, einige davon für Wissenschaft, und dazu Bing und DuckDuckGo.
 - Bing und DuckDuckGo sperren einen Server manchmal für eine Weile. Dann gibt es weniger Treffer, vor allem
   deutsche. Warte einen Tag und suche noch einmal.
-- Fehlt „Sucht im Netz“, setze `SEARCH_ENABLED=true` in der `.env` des Workers und stelle ihn noch einmal
+- Fehlt „Sucht im Internet“, setze `SEARCH_ENABLED=true` in der `.env` des Workers und stelle ihn noch einmal
   bereit.
 - Fehlt es dann immer noch, dürfen dort nur Schlüssel mit der Rolle `admin` suchen (`SEARCH_ALLOW_USERS`).
 

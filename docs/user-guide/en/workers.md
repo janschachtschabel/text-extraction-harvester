@@ -101,8 +101,8 @@ These sentences can stand on the card:
 | There is no text-extraction service at this address | Is there a `/ui` too much at the end? Is it `https://` or `http://`? |
 | The worker takes no jobs with several pages | Set `JOBS_ENABLED=true` in the `.env` of the worker and deploy it again |
 | The worker is overloaded or has an error of its own | Wait a few minutes. Then restart its project |
-| Full extraction is not possible with this key | Nothing, unless you need [full extraction](#agreements-with-a-website) |
-| Full extraction is not possible with this worker | Only if you need it: set `BROWSER_UNBLOCK_ENABLED=true` there |
+| Not full extraction, with a hint at a key with the admin role | Nothing, unless you need [full extraction](#agreements-with-a-website) |
+| Not full extraction; it is switched off at this worker | Only if you need it: set `BROWSER_UNBLOCK_ENABLED=true` there |
 
 ## Both on one server
 
