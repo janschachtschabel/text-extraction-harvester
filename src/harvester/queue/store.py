@@ -475,14 +475,17 @@ class QueueStore:
         self,
         *,
         run_id: int | None = None,
+        run_ids: Collection[int] | None = None,
         source_id: int | None = None,
         states: Collection[RunState] | None = None,
         limit: int = PAGE_SIZE,
     ) -> list[RunView]:
-        """The newest runs, or one."""
+        """The newest runs, or one, or these."""
         query = select(Run).order_by(Run.id.desc()).limit(limit)
         if run_id is not None:
             query = query.where(Run.id == run_id)
+        if run_ids is not None:
+            query = query.where(Run.id.in_(run_ids))
         if source_id is not None:
             query = query.where(Run.source_id == source_id)
         if states is not None:

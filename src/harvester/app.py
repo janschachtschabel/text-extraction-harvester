@@ -11,6 +11,7 @@ from harvester.chat.service import ChatService
 from harvester.db import Database, utcnow
 from harvester.exports.service import ExportService
 from harvester.feeds.service import FeedService
+from harvester.jobs.service import JobsService
 from harvester.llm.caller import Caller
 from harvester.llm.estimate import Estimator
 from harvester.llm.figures import LlmFigures
@@ -137,6 +138,9 @@ def create_public_app(
     proposals.settle_interrupted()
     judgements = updates.judges = app.state.judgements = SelectionService(
         *(database, sources, dispatcher, caller, proposals, now)
+    )
+    app.state.jobs = JobsService(
+        *(database, queue, discoveries, updates, judgements, llm_jobs), on_runs=dispatcher.wake
     )
     chats = app.state.chats = ChatService(
         *(database, caller, proposals, judgements, sources, discoveries),
