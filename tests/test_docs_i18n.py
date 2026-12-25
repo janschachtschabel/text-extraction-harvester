@@ -15,7 +15,7 @@ PAIRS: Final = [
 _FENCED: Final = re.compile(r"^```.*?^```$", re.MULTILINE | re.DOTALL)
 _LINK: Final = re.compile(r"\]\(([^)#\s]+)[^)]*\)")
 _PLACE: Final = re.compile(r"\]\(([^)#\s]*)#([^)\s]+)\)")
-_PICTURE: Final = re.compile(r"!\[([^\]]*)\]\(\.\./images/(en|de)/([^)\s]+)\)")
+_PICTURE: Final = re.compile(r"!\[([^\]]*)\]\((?:\.\.|docs/user-guide)/images/(en|de)/([^)\s]+)\)")
 _MOST_BYTES: Final = 80 * 1024  # of a picture
 
 
@@ -58,19 +58,20 @@ def test_the_overview_links_to_every_guide(language: str) -> None:
 
 
 def _pictures(language: str) -> list[tuple[str, str, str]]:
-    """The guide, the file and the text of every picture."""
+    """The page, the file and the text of every picture, in the README and in the guides."""
     found = []
-    for page in sorted((GUIDE / language).glob("*.md")):
+    readme = ROOT / ("README.md" if language == "en" else "README.de.md")
+    for page in (readme, *sorted((GUIDE / language).glob("*.md"))):
         for text, folder, name in _PICTURE.findall(_prose(page)):
             assert folder == language, page
-            found.append((page.name, name, text))
+            found.append((page.name if page != readme else "README", name, text))
     return found
 
 
 def test_both_languages_have_the_same_pictures() -> None:
     english, german = _pictures("en"), _pictures("de")
     assert [one[:2] for one in english] == [one[:2] for one in german]
-    assert len(english) == 6
+    assert len(english) == 11
     for ours, theirs in zip(english, german, strict=True):
         assert min(len(ours[2]), len(theirs[2])) > 40, "a picture needs a text that says it all"
         assert ours[2] != theirs[2]

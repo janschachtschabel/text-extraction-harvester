@@ -27,7 +27,7 @@
   {% if run.state == "paused" %}
   <p class="notice notice-warn">{{ t("queue.paused") }}{% if run.counts["sent"] %} {{ t("queue.paused_rest") }}{% endif %}</p>
   {% elif waits %}
-  <p class="notice notice-warn">{{ t("wait.sites_paused_by", host=run.paused_host, url=run.paused_url | truncate(200)) if run.waits == "sites_paused" and run.paused_url else t("wait." ~ run.waits, host=run.paused_host) }}
+  <p class="notice notice-warn">{{ t("wait.sites_paused_by", host=run.paused_host, url=address(run.paused_url).text) if run.waits == "sites_paused" and run.paused_url else t("wait." ~ run.waits, host=run.paused_host) }}
     {% if goes_on %}{{ t("queue.goes_on") }} {{ when(goes_on) }}.{% endif %}
     {% if run.waits in ("no_worker", "no_contract_worker", "no_browser_worker", "no_ready_worker") %}
     {% if user.role == "admin" %}<a id="{{ name }}-workers" href="/workers">{{ t("queue.to_workers") }}</a>{% else %}{{ t("queue.tell_admin") }}{% endif %}

@@ -110,7 +110,7 @@ possible with this key is fine: you do not need it.
 4. Press "Create the file", wait a moment and press "Download".
 5. Open the file with a double click.
 
-![The results of a made-up website: at the top the format and the button Create the file, below it seven pages with their number of words](../images/en/results.webp)
+![The results of a made-up website: seven pages with their number of words, below them the format and the button Create the file](../images/en/results.webp)
 
 **You should see:** a table with one row for each page. Many cells are empty, because most websites say
 little about their pages.

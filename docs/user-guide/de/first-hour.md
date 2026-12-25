@@ -114,7 +114,7 @@ Website.
 4. Drücke „Datei erstellen“, warte einen Moment und drücke „Herunterladen“.
 5. Öffne die Datei mit einem Doppelklick.
 
-![Die Ergebnisse einer erfundenen Website: oben das Format und der Knopf Datei erstellen, darunter sieben Seiten mit der Zahl ihrer Wörter](../images/de/results.webp)
+![Die Ergebnisse einer erfundenen Website: sieben Seiten mit der Zahl ihrer Wörter, darunter das Format und der Knopf Datei erstellen](../images/de/results.webp)
 
 **Das solltest du sehen:** eine Tabelle mit einer Zeile für jede Seite. Viele Felder sind leer, denn die
 meisten Websites sagen wenig über ihre Seiten.

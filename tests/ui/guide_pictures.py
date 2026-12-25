@@ -18,7 +18,7 @@ from typing import Any, Final
 
 from fastapi import FastAPI
 from playwright.sync_api import Browser, Page, sync_playwright
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from conftest import Clock
 from harvester.accounts.service import Language
@@ -28,13 +28,16 @@ from harvester.llm.models import LlmUsage
 from harvester.llm.profiles import CheckResult as LlmCheck
 from harvester.llm.profiles import ProfileData
 from harvester.logging import configure_logging
+from harvester.metadata.models import RecordMetadata
+from harvester.proposals.kinds import Line, LineChoice, Selection, Verdict
 from harvester.queue.models import Task
-from harvester.records.models import Record
+from harvester.records.models import Record, RecordText
 from harvester.secrets import SecretBox
 from harvester.settings import Settings
-from harvester.sources.service import FoundPage, SourceDraft
+from harvester.sources.service import FoundPage, SourceDraft, SourceMetadata
 from harvester.workers.service import CheckResult
 from queue_tools import OPTIONS
+from ui.chatting import add_card, add_message, chats_of, set_chat
 from ui.queue_data import info, queue_of, workers_of
 from ui.source_data import add_discovery, add_records, add_update, compute, page_ids, sources_of
 from ui.test_browser import served
@@ -58,6 +61,14 @@ class Words:
     other: str
     third: str
     undecided: str
+    author: str
+    byline: str  # the words of the page that name the author
+    text: str
+    about: str
+    keywords: Sequence[str]
+    wish: str
+    answer: str
+    reasons: Sequence[str]  # for every folder
 
 
 WORDS: Final[Mapping[Language, Words]] = {
@@ -73,6 +84,19 @@ WORDS: Final[Mapping[Language, Words]] = {
         other="Physics Club",
         third="Town Library",
         undecided="Experiment",
+        author="Mia Green",
+        byline="Recipe by Mia Green, class 6b",
+        text="We cook this soup in September, when the tomatoes in the school garden are ripe.",
+        about="A tomato soup from the school garden, with a list of what you need for 20 children.",
+        keywords=["tomatoes", "soup", "school garden"],
+        wish="Get all recipes of the garden school",
+        answer="I have looked at the 12 pages. This is what fits your wish:",
+        reasons=[
+            "Every page is one recipe.",
+            "Advice for the garden. One page is about herbs for the kitchen.",
+            "News of the school, no recipes.",
+            "About the people, no recipes.",
+        ],
     ),
     "de": Words(
         site="Gartenschule",
@@ -86,6 +110,19 @@ WORDS: Final[Mapping[Language, Words]] = {
         other="Physik-AG",
         third="Stadtbücherei",
         undecided="Versuch",
+        author="Mia Grün",
+        byline="Rezept von Mia Grün, Klasse 6b",
+        text="Wir kochen diese Suppe im September, wenn die Tomaten im Schulgarten reif sind.",
+        about="Eine Tomatensuppe aus dem Schulgarten, mit allen Zutaten für 20 Kinder.",
+        keywords=["Tomaten", "Suppe", "Schulgarten"],
+        wish="Erschließe alle Rezepte der Gartenschule",
+        answer="Ich habe mir die 12 Seiten angesehen. Das passt zu deinem Wunsch:",
+        reasons=[
+            "Jede Seite ist ein Rezept.",
+            "Tipps für den Garten. Eine Seite handelt von Kräutern für die Küche.",
+            "Neues aus der Schule, keine Rezepte.",
+            "Über die Leute, keine Rezepte.",
+        ],
     ),
 }
 
@@ -107,6 +144,26 @@ def add_worker(app: FastAPI, database: Database, clock: Clock, title: str) -> No
         session.execute(
             update(Task).where(tasks, Task.id > 628).values(state="sent", finished_at=None)
         )
+
+
+def keep_reading(database: Database, clock: Clock) -> None:
+    """The run of the worker is not over yet, and two pages could not be read. The newest pages
+    stand first in the list, so there is something of everything to see."""
+    now = clock()
+    failed = {"state": "failed", "error_code": "target_http_error", "upstream_status": 404}
+    failed |= {"error_message": "404", "finished_at": now - timedelta(seconds=20)}
+    waits = {"state": "queued", "attempts": 0, "worker_id": None, "sent_at": None}
+    waits |= {"finished_at": None, "mode_used": None}
+    done = {"state": "done", "finished_at": now - timedelta(seconds=30)}
+    sent = {"sent_at": now - timedelta(seconds=4)}
+    with database.write() as session:
+        for which, values in (
+            (Task.id <= 240, waits),
+            (Task.id > 628, done),
+            (Task.id.in_((635, 637)), failed),
+            (Task.id > 637, {"state": "sent", "finished_at": None} | sent),
+        ):
+            session.execute(update(Task).where(which).values(**values))
 
 
 def add_model(app: FastAPI, database: Database, clock: Clock) -> None:
@@ -155,6 +212,60 @@ def read_garden(app: FastAPI, clock: Clock, source_id: int, words: Words) -> Non
             values |= {"warnings": [], "page_data": {"description": title}}
             session.execute(update(Record).where(Record.page_id == ids[url]).values(**values))
     compute(app)
+
+
+def describe_soup(app: FastAPI, source_id: int, language: Language, words: Words) -> None:
+    """The first page has metadata of every origin that a new source can have."""
+    database = app.state.database
+    sets = {one.builtin_key: one.id for one in app.state.metadata.list_sets()}
+    fixed = {"ccm:educationalcontext": "Sekundarstufe I"}
+    chosen = SourceMetadata(sets["wlo_base"], fixed_values=fixed)
+    sources_of(app).change_metadata(source_id, chosen, 1)
+    first = Record.source_id == source_id, Record.title == next(iter(words.folders.values()))[0]
+    licence = {"id": "CC-BY-SA-4.0", "source": "json-ld", "confidence": "high"}
+    page_data = {"description": words.about, "keywords": words.keywords, "license": licence}
+    with database.write() as session:
+        record_id = session.scalars(select(Record.id).where(*first)).one()
+        values = {"page_data": page_data, "language": language}
+        session.execute(update(Record).where(Record.id == record_id).values(**values))
+        text = f"{words.text}\n\n{words.byline}"
+        of_page = RecordText.record_id == record_id
+        session.execute(update(RecordText).where(of_page).values(content=text))
+    app.state.metadata_runner.recompute(source_id)
+    compute(app)
+    with database.write() as session:
+        row = session.get_one(RecordMetadata, record_id)
+        by_ai = {"origin": "llm", "detail": "gpt-6-luna"}
+        row.values = row.values | {
+            "hv:short_title": by_ai | {"value": next(iter(words.folders.values()))[0]},
+            "cm:author": by_ai | {"value": words.author, "evidence": words.byline},
+        }
+
+
+def add_chat(app: FastAPI, source_id: int, words: Words) -> int:
+    """A wish, and the card with what the model suggests."""
+    host = words.host.split("/")[2]
+    verdicts: tuple[Verdict, ...] = ("take", "unsure", "leave", "leave")
+    choices: tuple[LineChoice, ...] = ("take", "ask", "leave", "leave")
+    lines = tuple(
+        Line(
+            number=number,
+            node=f"{host}/{folder}/",
+            verdict=verdicts[number - 1],
+            reason=words.reasons[number - 1],
+            pages=len(titles),
+            samples=tuple(titles[:3]),
+            choice=choices[number - 1],
+        )
+        for number, (folder, titles) in enumerate(words.folders.items(), 1)
+    )
+    chat_id = chats_of(app).create(1, source_id)
+    chats_of(app).send(chat_id, 1, words.wish, "first")
+    add_message(app, chat_id, "assistant", words.answer)
+    card = Selection(wish=words.wish, lines=lines).model_dump(mode="json")
+    add_card(app, chat_id, "selection", card, source_id=source_id)
+    set_chat(app, chat_id, state="idle")
+    return chat_id
 
 
 def add_others(app: FastAPI, clock: Clock, words: Words) -> None:
@@ -231,8 +342,16 @@ def take_all(browser: Browser, language: Language, data_dir: Path) -> None:
         camera.take("worker", "/workers", "#worker-1")
         read_garden(app, clock, source_id, words)
         camera.take("results", f"/sources/{source_id}/results", "#records", "#files")
+        describe_soup(app, source_id, language, words)
+        camera.take("record", f"/sources/{source_id}/results/1", "main h1", "#live-metadata")
+        keep_reading(database, clock)
+        camera.take("queue", "/queue", "main h1", "#pages")
         add_model(app, database, clock)
         camera.take("ai", "/llm", "#llm-1")
+        chat_id = add_chat(app, source_id, words)
+        camera.page.set_viewport_size({"width": WIDTH, "height": 1180})  # the chat fills it
+        camera.take("chat", f"/chats/{chat_id}", "main h1", ".message-card")
+        camera.page.set_viewport_size({"width": WIDTH, "height": 900})
         add_others(app, clock, words)
         camera.take("start", "/", "main h1", ".tiles")
     context.close()
