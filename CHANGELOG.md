@@ -132,6 +132,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The column with the titles of an uploaded list is now kept as a column, too, so that it can go into
   a field.
 
+### Fixed
+
+- A clock of the server that is set back no longer stops the reading.
+- Large files and answers no longer fill the memory: an uploaded file, a worker or the endpoint of an AI
+  that sends too much gets an error instead. Several uploads at once wait for each other on the disk.
+- A login no longer fails while a large list is stored.
+- With a full disk an admin can still log in and make room: the harvester keeps 20 MB for this.
+- A backup or restore that was killed leaves no copy of the data behind, and a backup only gets its name
+  when it is whole. Data of a newer version are refused with a clear message.
+
+### Security
+
+- Nobody can lock another user out by failed logins from elsewhere: where you have logged in before, only
+  your own failed attempts count.
+- The harvester only believes a proxy about the address of a visitor if the proxy is in a private network.
+- A restore ends all logins, a form that takes too long is ended, and all files of the data belong to the
+  harvester alone.
+
 ## [0.1.0] - not released yet
 
 The first usable version: from the address of a website to a downloaded file.

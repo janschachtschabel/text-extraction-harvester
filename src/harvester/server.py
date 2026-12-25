@@ -60,6 +60,7 @@ from harvester.internal import Readiness, create_internal_app
 from harvester.llm import profiles as llm_profiles
 from harvester.llm.runner import LlmRunner
 from harvester.logging import configure_logging
+from harvester.memory import give_back_large_blocks
 from harvester.metadata.runner import MetadataRunner
 from harvester.previews.runner import PreviewRunner
 from harvester.queue.dispatcher import Dispatcher
@@ -251,6 +252,7 @@ def main() -> None:
     belongs to another process, a restore of it was interrupted, the disk is full, also
     for the backup before an update, the database cannot be opened or migrated, or the secret key
     is lost."""
+    give_back_large_blocks()
     os.umask(0o077)  # the data are for nobody else on the server
     configure_logging("INFO", "json")  # until the settings are known
     try:
