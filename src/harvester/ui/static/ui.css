@@ -2936,24 +2936,6 @@ form:has(#take-all:checked) .only-fitting {
   margin-bottom: 8px;
 }
 
-.holds {
-  margin: 0;
-  font-size: 15px;
-}
-
-.holds span {
-  white-space: nowrap;
-}
-
-.tiles h3 + p:has(> .pill) {
-  margin-bottom: 8px;
-}
-
-.tiles .holds {
-  margin-bottom: 20px;
-}
-
-.set-card,
 .set-head {
   display: flex;
   flex-wrap: wrap;
@@ -2962,24 +2944,139 @@ form:has(#take-all:checked) .only-fitting {
   gap: 12px 24px;
 }
 
-.set-card > div:first-child,
 .set-head > div:first-child {
   flex: 1 1 320px;
   min-width: 0;
 }
 
-.set-card p,
 .set-head p {
   margin: 4px 0 0;
 }
 
-.set-head + .more {
-  margin-top: -12px;
+.pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 0 24px;
+}
+
+.under {
+  margin: -12px 0 20px;
+}
+
+/* The table of the metadata sets */
+.sets tbody th {
+  max-width: none;
+}
+
+.set-text {
+  font-weight: 400;
+}
+
+.sets .pill {
+  margin: 0 4px;
+}
+
+.sets .actions > .row {
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.sets .actions .button {
+  padding: 6px 12px;
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.sets .user-actions > summary {
+  padding: 0 8px;
+  font-size: 14px;
+}
+
+@media (max-width: 719.98px) {
+  .sets .actions > .row {
+    flex-wrap: wrap;
+  }
+
+  .sets .actions form,
+  .sets .actions button {
+    width: auto;
+  }
+
+  .sets .actions form {
+    flex: none;
+  }
+}
+
+/* The editor of a metadata set: the list at the left, the chosen field at the right. Where there is
+   room for one of them only, the list comes first and the field when it is chosen. */
+#set-head > .card {
+  display: block;
+  padding-block: 20px;
+}
+
+.set-name {
+  display: grid;
+  gap: 0 24px;
+}
+
+.set-name .field {
+  margin-bottom: 12px;
+}
+
+.set-name-end {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.saved {
+  color: var(--accent-strong);
+  font-weight: 600;
+}
+
+.saved::before {
+  content: "✓ ";
+}
+
+.set-waiting {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  max-width: none;
+}
+
+.panes > *,
+.field-pane > * {
+  min-width: 0;
+}
+
+@container page (max-width: 699.98px) {
+  .panes:not(.is-chosen) > .field-pane,
+  .panes.is-chosen > .set-list {
+    display: none;
+  }
+
+  .new-field {
+    grid-template-columns: 1fr;
+  }
+
+  .new-field > button {
+    justify-self: start;
+    order: 2;
+  }
 }
 
 .group-title {
-  margin: 24px 0 4px;
-  font-size: 15px;
+  margin: 20px 0 4px;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.group-title:first-of-type {
+  margin-top: 8px;
 }
 
 .field-list,
@@ -2989,70 +3086,77 @@ form:has(#take-all:checked) .only-fitting {
   list-style: none;
 }
 
-.field-list li[id] {
+.field-row {
   display: flex;
   align-items: center;
-  gap: 4px 12px;
-  min-height: 56px;
-  padding: 6px 0;
   border-top: 1px solid var(--line);
 }
 
-.field-list li:target {
+.field-row:hover {
+  background: var(--neutral-wash);
+}
+
+.field-row.is-current {
   background: var(--accent-wash);
+  box-shadow: inset 3px 0 var(--accent);
+}
+
+.field-row .tick {
+  flex: none;
 }
 
 .field-text {
+  display: flex;
   flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
   min-width: 0;
+  min-height: var(--control);
+  padding: 4px 8px;
   overflow-wrap: anywhere;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.field-text:hover .field-name,
+.is-current .field-name {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.field-name {
+  font-weight: 600;
 }
 
 .field-text .aside-line {
-  margin-top: 0;
-}
-
-.field-off .field-text a {
-  color: var(--muted);
-}
-
-.marks {
-  display: flex;
-  flex: 0 0 252px; /* one below the other */
-  flex-wrap: wrap;
-  gap: 4px;
+  display: inline;
   margin: 0;
-  padding: 0;
-  list-style: none;
 }
 
-.marks li,
-.mark {
-  padding: 1px 8px;
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  font-size: 13px;
+.field-off .field-name {
   color: var(--muted);
+  font-weight: 400;
 }
 
 .moves {
   display: flex;
   flex: none;
-  width: 80px;
+  width: 72px;
 }
 
 .arrow {
-  width: 40px;
+  width: 36px;
   min-height: 40px;
   padding: 0;
   border: 0;
   background: none;
-  color: var(--accent-strong);
-  font-size: 18px;
+  color: var(--muted);
+  font-size: 17px;
 }
 
 .arrow:hover {
-  background: var(--neutral-wash);
+  background: var(--paper);
   color: var(--accent-strong);
 }
 
@@ -3060,8 +3164,12 @@ form:has(#take-all:checked) .only-fitting {
   margin-left: auto; /* in its column also without the other one */
 }
 
+.set-extensions {
+  margin-top: 28px;
+}
+
 .extensions > li {
-  padding: 4px 0;
+  padding: 2px 0;
   border-top: 1px solid var(--line);
 }
 
@@ -3088,17 +3196,81 @@ form:has(#take-all:checked) .only-fitting {
 }
 
 .extension-open {
-  padding: 0 0 20px 20px;
+  padding: 0 0 20px 12px;
 }
 
-.extension-open > .row {
+/* A name, a kind of value, a button; with the choice of a list below them. */
+.new-field {
+  display: grid;
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) auto;
+  gap: 8px 12px;
+  align-items: end;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+.new-field-title {
+  grid-column: 1 / -1;
+  font-size: 15px;
+}
+
+.new-field .field {
+  margin: 0;
+}
+
+.new-field label {
+  margin-bottom: 4px;
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.new-field-list {
+  grid-column: 1 / -1;
+  order: 1;
+}
+
+.new-field:has(.new-field-type option:checked:not([value="vocabulary"])) .new-field-list {
+  display: none;
+}
+
+.extension-open > form:last-child {
   margin-top: 16px;
 }
 
-.pair {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
-  gap: 0 24px;
+button.remove-link {
+  color: var(--error);
+}
+
+.field-form .more {
+  margin-bottom: 0;
+}
+
+.field-form .more[open] {
+  margin-bottom: 12px;
+}
+
+.field-end {
+  align-items: center;
+  margin-top: 16px;
+}
+
+.field-end .remove-link {
+  margin-left: auto;
+}
+
+.to-list {
+  margin-bottom: 8px;
+}
+
+#field-title {
+  margin-bottom: 16px;
+}
+
+.now-stored {
+  margin-bottom: 20px;
+  padding: 16px;
+  border-radius: var(--radius-field);
+  background: var(--neutral-wash);
 }
 
 .ranks {
@@ -3113,14 +3285,83 @@ form:has(#take-all:checked) .only-fitting {
   color: var(--muted);
 }
 
-.under {
-  margin: -12px 0 20px;
-}
-
 /* What a kind of value does not have. A browser that does not know :has() shows it all. */
 .field-form:has(#type option:checked:not([value="vocabulary"])) .only-vocabulary,
 .field-form:has(#type option:checked:not([value="text"], [value="long_text"])) .only-text {
   display: none;
+}
+
+@container page (min-width: 700px) {
+  .set-name {
+    grid-template-columns: minmax(0, var(--field)) minmax(0, var(--field)) auto;
+    align-items: end;
+    justify-content: start;
+  }
+
+  .panes {
+    display: grid;
+    grid-template-columns: minmax(300px, 2fr) minmax(0, 3fr);
+    gap: 24px;
+    align-items: start;
+  }
+
+  .to-list {
+    display: none;
+  }
+
+  @media (min-height: 600px) {
+    .panes > .set-list {
+      position: sticky;
+      top: 16px;
+      display: flex;
+      flex-direction: column;
+      max-height: max(360px, 100vh - 330px);
+    }
+
+    .set-rows {
+      flex: 1;
+      min-height: 0;
+      position: relative; /* what is hidden in it does not make the page longer */
+      overflow-y: auto;
+      margin: 0 -12px;
+      padding: 0 12px;
+    }
+
+    .set-list > :not(.set-rows) {
+      flex: none;
+    }
+  }
+}
+
+/* The ways to a new set */
+.set-ways {
+  display: grid;
+  gap: 24px;
+  align-items: start;
+}
+
+.set-ways > .card {
+  min-width: 0;
+  margin: 0;
+}
+
+.set-templates li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 24px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+
+.set-templates .aside-line {
+  display: block;
+}
+
+@container page (min-width: 900px) {
+  .set-ways {
+    grid-template-columns: 1fr 1fr;
+  }
 }
 
 /* The statistics */
@@ -4232,24 +4473,6 @@ mark:target {
 }
 
 @media (max-width: 719.98px) {
-  .field-list li[id] {
-    flex-wrap: wrap;
-  }
-
-  .field-list .marks {
-    order: 1;
-    flex: 1 0 100%;
-  }
-
-  .field-list .tick + .field-text ~ .marks {
-    flex-basis: calc(100% - 52px);
-    margin-left: 52px;
-  }
-
-  .extension-open {
-    padding-left: 0;
-  }
-
   .lists tr {
     display: grid;
     grid-template-columns: 1fr auto;

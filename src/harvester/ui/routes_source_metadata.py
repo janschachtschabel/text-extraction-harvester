@@ -416,7 +416,11 @@ def source_metadata(request: Request, _user: CurrentUser, source_id: RowId) -> R
     card = sources_of(request).card(source_id)
     if _is_new(card) and not card.selected and card.source.removing_at is None:
         return see_other(f"/sources/{source_id}")
-    return _page(request, source_id)
+    draft = None
+    if (wanted := request.query_params.get("set")) and _is_new(card):  # from the page of a set
+        columns = sources_of(request).columns(source_id) if card.source.kind == "list" else []
+        draft = _sent(request, Form(set=wanted), card, columns)
+    return _page(request, source_id, draft)
 
 
 @router.get("/sources/{source_id}/metadata/cost")

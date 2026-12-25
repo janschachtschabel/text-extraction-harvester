@@ -314,6 +314,13 @@ class MetadataService:
             name = _free_name(session, file.name)
             return self._add_set(session, definition, name, file.description, by)
 
+    def users_of(self, set_id: int) -> list[tuple[int, str]]:
+        """The ids and names of the sources that have chosen this set."""
+        with self._database.read() as session:
+            query = select(Source.id, Source.name).where(Source.metadata_set_id == set_id)
+            rows = session.execute(query.order_by(func.lower(Source.name), Source.id))
+            return [(id_, name) for id_, name in rows]
+
     def sources_using(
         self, set_id: int, keys: Collection[str], extension: str | None = None
     ) -> list[str]:

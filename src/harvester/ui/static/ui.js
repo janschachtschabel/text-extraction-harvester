@@ -35,6 +35,7 @@ for (const part of document.querySelectorAll("[data-without-script]")) {
 // bring new forms.
 const dialog = document.getElementById("confirm");
 let waiting = null;
+let dropsUnsaved = false; // what is typed belongs to what is being deleted
 
 document.addEventListener("submit", (event) => {
   const form = event.target;
@@ -65,6 +66,7 @@ dialog?.addEventListener("close", () => {
     if (form.elements.stop_jobs) {
       form.elements.stop_jobs.value = document.getElementById("confirm-box").checked ? "yes" : "no";
     }
+    dropsUnsaved = form.dataset.dropsUnsaved !== undefined;
     form.submit(); // sends no "submit" event, so it does not ask again
   }
 });
@@ -124,9 +126,11 @@ function newlyFinished(root) {
 newlyFinished(document);
 
 // What somebody has typed or ticked and not sent yet ([data-keep]) stays when a live part is
-// loaded again.
-function unsent(part) {
+// loaded again, but not in a form ([data-clears]) that has just sent it.
+function unsent(part, asking) {
+  const sent = asking.matches("[data-clears]") ? asking : null;
   return [...part.querySelectorAll("[data-keep]")]
+    .filter((one) => !sent?.contains(one))
     .filter((one) => one.value !== one.defaultValue || one.checked !== one.defaultChecked)
     .map(({ id, value, checked }) => ({ id, value, checked }));
 }
@@ -170,6 +174,9 @@ let isLeaving = false;
 
 addEventListener("popstate", () => {
   if (isLeaving || address() !== shownAt) { // else only another place on the same page
+    if (holdsBack(address())) {
+      return;
+    }
     isLeaving = true;
     location.reload();
   }
@@ -206,13 +213,11 @@ document.addEventListener("htmx:beforeSwap", (event) => {
   const { bottom, height } = part.getBoundingClientRect();
   seen.set(part, {
     open,
-    typed: unsent(part),
+    typed: unsent(part, asking),
     reveal: asking.dataset.reveal, // what a link in it is about
-    scrolled: [...part.querySelectorAll("[data-keep-scroll]")].map((one) => [
-      one.id,
-      one.scrollTop,
-      one.dataset.shows,
-    ]),
+    scrolled: [part, ...part.querySelectorAll("[data-keep-scroll]")]
+      .filter((one) => one.matches("[data-keep-scroll]"))
+      .map((one) => [one.id, one.scrollTop, one.dataset.shows]),
     focused: part.contains(document.activeElement) ? document.activeElement.id : null,
     next: asking.dataset.focus, // where the focus goes when what had it is gone
     scroll: scrollY,
@@ -268,7 +273,8 @@ document.addEventListener("htmx:afterSwap", (event) => {
   if (path && !part.matches("[data-beside]")) {
     // So that a reload shows the same. A refresh or a tick is no step.
     const { elt, path: asked } = event.detail.requestConfig;
-    const isStep = asked.endsWith("/view") && !elt.matches(ASKING) && path.value !== shownAt;
+    const isView = asked.endsWith("/view") || elt.matches("[data-step]");
+    const isStep = isView && !elt.matches(ASKING) && path.value !== shownAt;
     history[isStep ? "pushState" : "replaceState"](null, "", path.value);
     shownAt = address();
   }
@@ -285,6 +291,126 @@ document.addEventListener("htmx:afterSettle", (event) => {
   if (event.detail.target.matches("[data-live]")) {
     for (const branch of event.detail.target.querySelectorAll("details[open][hx-get]")) {
       branch.dispatchEvent(new Event("toggle"));
+    }
+  }
+});
+
+// The editor of a metadata set. What somebody has typed in a form with [data-guard] never goes
+// without a question: of this page for another field, of the browser for another page.
+const unsaved = document.getElementById("unsaved");
+let next = null; // what the reader wants to do then
+let isSaving = false; // and first the field is saved
+
+function isChanged(field) {
+  if (field.matches("select")) {
+    const first = [...field.options].findIndex((one) => one.defaultSelected);
+    return field.selectedIndex !== Math.max(first, 0);
+  }
+  return field.value !== field.defaultValue || field.checked !== field.defaultChecked;
+}
+
+function isUnsaved(form) {
+  const fields = form.querySelectorAll("input:not([type=hidden]), select, textarea");
+  return form.dataset.unsaved !== undefined || [...fields].some(isChanged);
+}
+
+function asksFirst(action) {
+  const form = document.getElementById("field-form");
+  if (!unsaved || !form || !isUnsaved(form)) {
+    return false;
+  }
+  next = action;
+  unsaved.returnValue = "stay"; // what the Escape key means
+  unsaved.showModal();
+  return true;
+}
+
+// A step back that would drop something is taken back until the reader has decided.
+function holdsBack(wanted) {
+  const go = () => {
+    dropsUnsaved = true;
+    location.assign(wanted);
+  };
+  const isHeld = asksFirst({ now: go, afterSaving: go });
+  if (isHeld) {
+    history.pushState(null, "", shownAt);
+  }
+  return isHeld;
+}
+
+document.addEventListener("htmx:confirm", (event) => {
+  const { elt, target, issueRequest } = event.detail;
+  if (target?.id !== "set-editor" || elt.id === "field-form") {
+    return;
+  }
+  const again = () => {
+    const one = document.getElementById(elt.id); // the page has a new one by then
+    if (one?.matches("form")) {
+      one.requestSubmit();
+    } else {
+      one?.click();
+    }
+  };
+  if (asksFirst({ now: () => issueRequest(true), afterSaving: again })) {
+    event.preventDefault();
+  }
+});
+
+unsaved?.addEventListener("close", () => {
+  if (unsaved.returnValue === "drop") {
+    next.now();
+  } else if (unsaved.returnValue === "save") {
+    isSaving = true;
+    document.getElementById("field-form").requestSubmit();
+  }
+});
+
+for (const kind of ["htmx:sendError", "htmx:timeout", "htmx:responseError"]) {
+  document.addEventListener(kind, () => {
+    isSaving = false;
+  });
+}
+
+addEventListener("beforeunload", (event) => {
+  if (!dropsUnsaved && [...document.querySelectorAll("form[data-guard]")].some(isUnsaved)) {
+    event.preventDefault();
+    setTimeout(() => {
+      isLeaving = false; // whoever is still here has stayed
+    });
+  }
+});
+
+document.addEventListener("input", (event) => {
+  event.target.closest("form[data-guard]")?.querySelector(".saved")?.remove();
+});
+
+// The chosen field is in sight in its list, which scrolls by itself.
+function showCurrentField() {
+  const box = document.getElementById("live-fields");
+  const row = box?.querySelector(".is-current");
+  if (!row?.getClientRects().length || box.scrollHeight <= box.clientHeight) {
+    return;
+  }
+  const [view, place] = [box.getBoundingClientRect(), row.getBoundingClientRect()];
+  if (place.top < view.top || place.bottom > view.bottom) {
+    box.scrollTop += place.top - view.top - (view.height - place.height) / 2;
+  }
+}
+showCurrentField();
+
+document.addEventListener("htmx:afterSettle", (event) => {
+  if (event.detail.target.id !== "set-editor") {
+    return;
+  }
+  if (event.detail.requestConfig.elt.matches("[data-step]")) {
+    showCurrentField();
+  }
+  const said = document.getElementById("saved")?.textContent ?? "";
+  document.getElementById("editor-status").textContent = said;
+  if (isSaving) {
+    isSaving = false;
+    if (said) { // else there was a mistake, which is on the page now
+      next.afterSaving();
     }
   }
 });

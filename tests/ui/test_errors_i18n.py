@@ -104,8 +104,6 @@ def test_every_word_of_the_metadata_has_a_text(language: Language) -> None:
         "metadata_file": metadata_errors.FileProblem,
         "field_type": definition.FieldType,
         "origin": definition.Origin,
-        "origin_mark": definition.Origin,
-        "origin_text": definition.Origin,
         "page_source": definition.PageSource,
     }
     keys = {f"{group}.{one}" for group, names in words.items() for one in get_args(names.__value__)}

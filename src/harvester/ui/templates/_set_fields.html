@@ -1,84 +1,32 @@
-{#- The fields of a set, of its open extension or of an object, as a live part. -#}
-{% macro field_list(groups, base) %}
-{% for group in groups %}
-{% set title = group.title or (t("sets.no_group") if groups | length > 1 else "") %}
-{# What nobody uses takes one line. The only group there is is what one has come for. #}
-{% set folded = group.is_off and groups | length > 1 %}
-{% if folded %}
-<details class="fold" id="{{ group.id }}"{% if group.rows | selectattr("at", "equalto", touched) | list %} open{% endif %}>
-<summary><span><strong>{{ title }}</strong> <span class="aside-line">{{ tn("sets.group_off", group.rows | length) }}</span></span></summary>
-{% elif title %}<h3 class="group-title">{{ title }}</h3>{% endif %}
-<ul class="field-list">
-  {% for row in group.rows %}
-  {% set one = row.field %}
-  {% set name = one.label.get(lang) %}
-  {% set id = anchor(row.at) %}
-  <li id="{{ id }}"{% if not one.active %} class="field-off"{% endif %}>
-    {% if editable %}<button type="submit" form="change" class="tick" role="checkbox" aria-checked="{{ 'true' if one.active else 'false' }}" id="{{ id }}-tick" name="{{ 'off' if one.active else 'on' }}" value="{{ row.at }}"><span class="visually-hidden">{{ t("sets.switch", name=name) }}</span></button>{% endif %}
-    <div class="field-text">
-      <a id="{{ id }}-link" href="{{ base }}/field?{{ {'at': row.at} | urlencode }}">{{ name }}</a>
-      {% if one.required %}<span class="pill">{{ t("sets.required") }}</span>{% endif %}
-      {% if not one.active %}<span class="pill">{{ t("sets.off") }}</span>{% endif %}
-      <span class="aside-line">{{ t("field_type." ~ one.type) }}{% if one.fields %}: {% for part in one.fields %}{{ part.label.get(lang) }}{{ ", " if not loop.last }}{% endfor %}{% endif %}{% if one.multiple %} · {{ t("sets.several") }}{% endif %}</span>
-    </div>
-    {% if whole_set %}
-    <ol class="marks" aria-label="{{ t('field_form.origins') }}">{% for origin in one.origins %}<li>{{ t("origin_mark." ~ origin) }}</li>{% endfor %}</ol>
-    {% endif %}
-    {% if editable %}
-    <div class="moves">
-      {% if not row.first %}<button type="submit" form="change" class="arrow" id="{{ id }}-up" name="up" value="{{ row.at }}"><span aria-hidden="true">↑</span><span class="visually-hidden">{{ t("sets.up", name=name) }}</span></button>{% endif %}
-      {% if not row.last %}<button type="submit" form="change" class="arrow arrow-down" id="{{ id }}-down" name="down" value="{{ row.at }}"><span aria-hidden="true">↓</span><span class="visually-hidden">{{ t("sets.down", name=name) }}</span></button>{% endif %}
-    </div>
-    {% endif %}
-  </li>
-  {% endfor %}
-</ul>
-{% if folded %}</details>{% endif %}
-{% endfor %}
-{% endmacro %}
-{% set base = "/metadata/sets/" ~ set_id %}
-{% if message | default(none) %}<p class="notice notice-error" role="alert">{{ message }}</p>{% endif %}
-{% if editable %}
-<form id="change" method="post" action="{{ base }}/fields" hx-post="{{ base }}/fields">
-  <input type="hidden" name="shown" value="{{ open or parent }}">
-</form>
-{% endif %}
-<section class="card" id="parts" aria-labelledby="fields-title">
-  <div class="card-head">
-    <h2 id="fields-title">{{ t("sets.fields_title") if whole_set else t("field_form.parts") }}</h2>
-    {% if editable %}<a class="button secondary small" id="add-field" href="{{ base }}/field?{{ {'in': parent} | urlencode }}">{{ t("sets.add_field") if whole_set else t("field_form.add_part") }}</a>{% endif %}
-  </div>
-  {% if groups %}
-  <p class="muted">{{ (t("sets.fields_help") if whole_set else t("field_form.parts_help")) if editable else t("sets.read_help") }}</p>
-  {{ field_list(groups, base) }}
-  {% else %}
-  <p>{{ t("sets.no_fields") }}</p>
-  {% endif %}
-</section>
+{#- The fields of a set and of its open extension, as a live part. -#}
+{% from "_field_rows.html" import change_form, field_list, new_field %}
+{% if message %}<p class="notice notice-error" role="alert">{{ message }}</p>{% endif %}
+{% if editable %}{{ change_form("change", set_id, spot.open or "-", spot, at) }}{% endif %}
+{% if groups %}{{ field_list(t, tn, lang, groups, "change", editable, current, touched, anchor, address_of) }}
+{% else %}<p>{{ t("sets.no_fields") }}</p>{% endif %}
 {% if extensions %}
-<section class="card" id="extensions" aria-labelledby="extensions-title">
+<section class="set-extensions" id="extensions" aria-labelledby="extensions-title">
   <h2 id="extensions-title">{{ t("sets.extensions_title") }}</h2>
   <p class="muted">{{ t("sets.extensions_text", field=chooser) if chooser else t("sets.extensions_by_hand") }}</p>
   <ul class="extensions">
     {% for one in extensions %}
-    {% set is_open = one.key == open %}
+    {% set is_open = one.key == spot.open %}
     {% set name = one.label.get(lang) %}
+    {% set asked = "/metadata/sets/" ~ set_id ~ "?" ~ ({"at": at, "chosen": "yes" if spot.chosen else "no", "open": "" if is_open else one.key} | urlencode) %}
     <li id="extension-{{ one.key }}">
-      <a class="opener" href="{{ base }}{{ '' if is_open else '?' ~ ({'open': one.key} | urlencode) }}#extension-{{ one.key | urlencode }}" aria-expanded="{{ 'true' if is_open else 'false' }}">{{ name }}</a>
+      <a class="opener" id="open-{{ one.key }}" href="{{ closer if is_open else opener(one.key) }}#extension-{{ one.key | urlencode }}" aria-expanded="{{ 'true' if is_open else 'false' }}"{% if not (is_open and at.startswith(one.key ~ "/")) %} hx-get="{{ asked }}" hx-target="#live-fields"{% endif %}>{{ name }}</a>
       <span class="muted">{{ tn("sets.fields", one.fields | length) }}{% if chooser and one.type_value is none %} · {{ t("sets.by_hand") }}{% endif %}</span>
       {% if is_open %}
       <div class="extension-open">
-        {{ field_list(open_groups, base) }}
+        {{ field_list(t, tn, lang, open_groups, "change", editable, current, touched, anchor, address_of) }}
         {% if editable %}
-        <div class="row">
-          <a class="button secondary small" id="add-extension-field" href="{{ base }}/field?{{ {'in': one.key} | urlencode }}">{{ t("sets.add_field") }}</a>
-          <form method="post" action="{{ base }}/extension/remove" data-confirm-title="{{ t('sets.extension_remove_title', name=name) }}" data-confirm-text="{{ open_remove_text }}" data-confirm-yes="{{ t('workers.remove_yes') }}">
-            <input type="hidden" name="key" value="{{ one.key }}">
-            <input type="hidden" name="sure" value="">
-            <input type="hidden" name="seen" value="{{ open_seen }}">
-            <button class="secondary small" id="remove-extension">{{ t("sets.extension_remove") }}</button>
-          </form>
-        </div>
+        {{ new_field(t, lang, set_id, spot, at, one.key, types_in(one.key), vocabularies, origins, adding, t("sets.add_field")) }}
+        <form method="post" action="/metadata/sets/{{ set_id }}/extension/remove" data-confirm-title="{{ t('sets.extension_remove_title', name=name) }}" data-confirm-text="{{ open_remove_text }}" data-confirm-yes="{{ t('workers.remove_yes') }}">
+          <input type="hidden" name="key" value="{{ one.key }}">
+          <input type="hidden" name="sure" value="">
+          <input type="hidden" name="seen" value="{{ open_seen }}">
+          <button class="link remove-link" id="remove-extension">{{ t("sets.extension_remove") }}</button>
+        </form>
         {% endif %}
       </div>
       {% endif %}

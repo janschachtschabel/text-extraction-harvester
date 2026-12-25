@@ -1,32 +1,46 @@
-{#- One metadata set. -#}
+{#- The editor of a metadata set; of a template only what is in it. -#}
 {% extends "frame.html" %}
-{% from "fields.html" import form_problem %}
 {% set user_title = true %}
 {% block title %}{{ card.name }}{% endblock %}
-{% block heading %}{{ card.name }}{% endblock %}
+{% block heading %}{{ card.name if card.builtin else t("sets.edit_title") }}{% endblock %}
+{% block actions %}
+<div class="row page-actions">
+  {% if card.builtin %}
+  <form method="post" action="/metadata/sets/{{ view.id }}/edit"><button id="edit">{{ t("sets.edit") }}</button></form>
+  {% endif %}
+  <a class="button secondary" id="export" href="/metadata/sets/{{ view.id }}/file" download>{{ t("sets.export") }}</a>
+  <form method="post" action="/metadata/sets/{{ view.id }}/copy"><button class="secondary" id="copy">{{ t("sets.copy") }}</button></form>
+  {% if not card.builtin and not card.is_locked %}
+  <form method="post" action="/metadata/sets/{{ view.id }}/remove" data-drops-unsaved{% if card.remove_text %} data-confirm-title="{{ t('source.remove_title', name=card.name) }}" data-confirm-text="{{ card.remove_text }}" data-confirm-yes="{{ t('source.remove_yes') }}"{% endif %}>
+    {% if card.remove_text %}<input type="hidden" name="sure" value="">{% endif %}
+    <input type="hidden" name="default" value="{{ 'yes' if card.is_default }}">
+    <button class="secondary" id="remove-set">{{ t("sets.remove") }}</button>
+  </form>
+  {% endif %}
+</div>
+{% endblock %}
 {% block content %}
-<p class="lead">{% if card.description %}{{ card.description }}<br>{% endif %}<a href="/metadata">{{ t("sets.back") }}</a></p>
-{% if note %}<p class="notice notice-good" role="status">{{ t("sets.note." ~ note) }}</p>{% endif %}
-{{ form_problem(problem) }}
-<section class="card set-head" aria-label="{{ t('sets.head') }}">
-  <div>
-    {% if card.builtin %}
-    <p>{{ t("sets.is_template") }}</p>
-    {% else %}
-    <p>{{ t("sets.version", number=num(view.version)) }} {{ when(view.updated_at) }}</p>
-    {% endif %}
-    {% if card.used_by %}<p class="muted">{{ t("sets.used_by", names=card.used_by) }}{% if not card.builtin %} {{ t("sets.effect") }}{% endif %}</p>{% endif %}
-  </div>
-  <div class="row">
-    {% if card.builtin %}
-    <form method="post" action="/metadata/sets/{{ view.id }}/copy"><button id="copy">{{ t("sets.copy_and_change") }}</button></form>
-    {% else %}
-    <a class="button secondary" id="settings" href="/metadata/sets/{{ view.id }}/settings">{{ t("sets.settings") }}</a>
-    {% endif %}
-    <a class="button secondary" id="export" href="/metadata/sets/{{ view.id }}/file" download>{{ t("sets.export") }}</a>
-  </div>
-</section>
-{% include "_origins_help.html" %}
-{% include "_live_fields.html" %}
+<p class="lead"><a href="/metadata">{{ t("sets.back") }}</a></p>
+{% if page_note %}<div class="notice notice-good" role="status"><p>{{ t("sets.note." ~ page_note) }}</p>{% if template %}
+  <form method="post" action="/metadata/sets/{{ template }}/copy"><button class="link" id="another-copy">{{ t("sets.another_copy") }}</button></form>{% endif %}</div>{% endif %}
+<div id="set-head">
+{% include "_set_head.html" %}
+</div>
+<p class="notice notice-warn" data-stale hidden>{{ t("live.stale") }}</p>
+<p class="visually-hidden" role="status" id="editor-status"></p>
+<div class="live" id="set-editor" tabindex="-1" data-live hx-target="#set-editor" hx-swap="innerHTML" hx-sync="#set-editor:queue all">
+{% include "_set_editor.html" %}
+</div>
 {% include "_confirm.html" %}
+{% if not card.builtin %}
+<dialog id="unsaved" aria-labelledby="unsaved-title" aria-describedby="unsaved-text">
+  <h2 id="unsaved-title">{{ t("unsaved.title") }}</h2>
+  <p id="unsaved-text">{{ t("unsaved.text") }}</p>
+  <form class="row" method="dialog">
+    <button id="unsaved-save" value="save" autofocus>{{ t("worker_form.save") }}</button>
+    <button class="secondary" id="unsaved-drop" value="drop">{{ t("unsaved.drop") }}</button>
+    <button class="secondary" value="stay">{{ t("confirm.no") }}</button>
+  </form>
+</dialog>
+{% endif %}
 {% endblock %}

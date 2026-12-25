@@ -1,13 +1,39 @@
+{#- The ways to a new set, the easiest one first. -#}
 {% extends "frame.html" %}
 {% from "fields.html" import field, text_area, file_field, form_problem %}
 {% block title %}{{ t("set_new.title") }}{% endblock %}
 {% block heading %}{{ t("set_new.title") }}{% endblock %}
 {% block content %}
-<p class="lead">{{ t("set_new.text") }} <a href="/metadata">{{ t("set_new.to_templates") }}</a></p>
+<p class="lead"><a href="/metadata">{{ t("sets.back") }}</a></p>
 {{ form_problem(problem) }}
-<div class="form-grid">
+<div class="set-ways">
+<section class="card" aria-labelledby="template-title">
+  <h2 id="template-title">{{ t("set_new.template") }}</h2>
+  <p class="muted">{{ t("set_new.template_text") }}</p>
+  <ul class="plain-list set-templates">
+    {% for id, name, text in templates %}
+    <li>
+      <div><strong>{{ name }}</strong><span class="aside-line">{{ text }}</span></div>
+      <form method="post" action="/metadata/sets/{{ id }}/copy"><button class="secondary" id="take-{{ id }}">{{ t("set_new.take") }}<span class="visually-hidden"> {{ name }}</span></button></form>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% if has_ai %}
+<section class="card" aria-labelledby="words-title">
+  <h2 id="words-title">{{ t("set_new.words") }}</h2>
+  <p class="muted">{{ t("set_new.words_text") }}</p>
+  <form method="get" action="/chats">
+    <div class="field">
+      <label for="text">{{ t("set_new.words_label") }}</label>
+      <textarea id="text" name="text" rows="3">{{ t("set_new.words_begin") ~ " " }}</textarea>
+    </div>
+    <button>{{ t("set_new.words_submit") }}</button>
+  </form>
+</section>
+{% endif %}
 <section class="card" aria-labelledby="empty-title">
-  <h2 id="empty-title">{{ t("sets.new") }}</h2>
+  <h2 id="empty-title">{{ t("set_new.empty") }}</h2>
   <form method="post" action="/metadata/new">
     {{ field("name", t("field.name"), problem, value=form["name"], hint=t("set_new.name_hint"), required=false) }}
     {{ text_area("description", t("set_new.description"), problem, value=form["description"], hint=t("set_new.description_hint"), rows=2) }}
@@ -15,7 +41,7 @@
   </form>
 </section>
 <section class="card" id="import" aria-labelledby="import-title">
-  <h2 id="import-title">{{ t("sets.import") }}</h2>
+  <h2 id="import-title">{{ t("set_new.import") }}</h2>
   <form method="post" action="/metadata/upload" enctype="multipart/form-data">
     {{ file_field("file", t("set_new.file"), problem, ".json", 5000000, t("metadata_file.too_large"), t("set_new.file_hint")) }}
     <button>{{ t("set_new.import_submit") }}</button>

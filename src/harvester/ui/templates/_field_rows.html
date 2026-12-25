@@ -1,0 +1,82 @@
+{#- What the list of a set and the parts of a field have in common: their rows, the buttons in
+    these, and the row for a new field. -#}
+
+{#- The buttons of the rows belong to this form. ``shown``: the place whose fields these are. -#}
+{% macro change_form(id, set_id, shown, spot, at) %}
+<form id="{{ id }}" method="post" action="/metadata/sets/{{ set_id }}/fields" hx-post="/metadata/sets/{{ set_id }}/fields">
+  <input type="hidden" name="shown" value="{{ shown }}">
+  {{ where(spot, at) }}
+</form>
+{% endmacro %}
+
+{#- What the page shows, so that it can show it again. -#}
+{% macro where(spot, at) %}
+<input type="hidden" name="at" value="{{ at }}"><input type="hidden" name="chosen" value="{{ 'yes' if spot.chosen }}"><input type="hidden" name="open" value="{{ spot.open }}">
+{% endmacro %}
+
+{% macro field_list(t, tn, lang, groups, form, editable, current, touched, anchor, address_of) %}
+{% for group in groups %}
+{% set title = group.title or (t("sets.no_group") if groups | length > 1 else "") %}
+{# What nobody uses takes one line, unless it is what one has come for. #}
+{% set folded = group.is_off and groups | length > 1 %}
+{% if folded %}
+<details class="fold" id="{{ group.id }}"{% if group.rows | selectattr("at", "in", (touched, current)) | list %} open{% endif %}>
+<summary><span><strong>{{ title }}</strong> <span class="aside-line">{{ tn("sets.group_off", group.rows | length) }}</span></span></summary>
+{% elif title %}<h3 class="group-title">{{ title }}</h3>{% endif %}
+<ul class="field-list">
+  {% for row in group.rows %}
+  {% set one = row.field %}
+  {% set name = one.label.get(lang) %}
+  {% set id = anchor(row.at) %}
+  {% set is_current = row.at == current %}
+  <li id="{{ id }}" class="field-row{{ ' field-off' if not one.active }}{{ ' is-current' if is_current }}">
+    {% if editable %}<button type="submit" form="{{ form }}" class="tick" role="checkbox" aria-checked="{{ 'true' if one.active else 'false' }}" id="{{ id }}-tick" name="{{ 'off' if one.active else 'on' }}" value="{{ row.at }}"><span class="visually-hidden">{{ t("sets.switch", name=name) }}</span></button>{% endif %}
+    <a class="field-text" id="{{ id }}-link" href="{{ address_of(row.at) }}"{% if is_current %} aria-current="true"{% endif %} hx-get="{{ address_of(row.at) }}" hx-target="#set-editor" data-step data-reveal="field-pane"><span class="field-name">{{ name }}</span>{% if one.required %} <span class="pill">{{ t("sets.required") }}</span>{% endif %} <span class="aside-line">{{ t("field_type." ~ one.type) }}{% if one.multiple %} · {{ t("sets.several") }}{% endif %}</span></a>
+    {% if editable %}
+    <div class="moves">
+      {% if not row.first %}<button type="submit" form="{{ form }}" class="arrow" id="{{ id }}-up" name="up" value="{{ row.at }}"><span aria-hidden="true">↑</span><span class="visually-hidden">{{ t("sets.up", name=name) }}</span></button>{% endif %}
+      {% if not row.last %}<button type="submit" form="{{ form }}" class="arrow arrow-down" id="{{ id }}-down" name="down" value="{{ row.at }}"><span aria-hidden="true">↓</span><span class="visually-hidden">{{ t("sets.down", name=name) }}</span></button>{% endif %}
+    </div>
+    {% endif %}
+  </li>
+  {% endfor %}
+</ul>
+{% if folded %}</details>{% endif %}
+{% endfor %}
+{% endmacro %}
+
+{#- A name and a kind of value are enough for a new field at ``parent``. The other values are what
+    a field usually has. -#}
+{% macro new_field(t, lang, set_id, spot, at, parent, types, vocabularies, origins, adding, title) %}
+{% set id = "add-" ~ parent | replace("/", "-") %}
+{% set mine = adding is not none and adding.parent == parent %}
+{% set label = "label_" ~ lang %}
+{% set action = "/metadata/sets/" ~ set_id ~ "/field?" ~ ({"in": parent} | urlencode) %}
+{% set wrong_list = mine and adding.problem.field == "vocabulary" %}
+{% set wrong_name = mine and not wrong_list %}
+<form class="new-field" id="{{ id }}" method="post" action="{{ action }}" hx-post="{{ action }}" hx-target="#set-editor" data-step data-clears data-reveal="field-pane" data-guard{% if mine %} data-unsaved{% endif %}>
+  <h3 class="new-field-title">{{ title }}</h3>
+  {{ where(spot, at) }}
+  {% for one in origins %}<input type="hidden" name="origin" value="{{ one }}">{% endfor %}
+  <div class="field new-field-name">
+    <label for="{{ id }}-label">{{ t("field.name") }}</label>
+    <input id="{{ id }}-label" name="{{ label }}" type="text" value="{{ adding.form[label] if mine }}" autocomplete="off" data-keep{% if wrong_name %} aria-invalid="true" aria-describedby="{{ id }}-label-problem"{% endif %}>
+    {% if wrong_name %}<p class="field-problem" id="{{ id }}-label-problem">{{ adding.problem.text }}</p>{% endif %}
+  </div>
+  <div class="field new-field-type">
+    <label for="{{ id }}-type">{{ t("sets.add_type") }}</label>
+    <select id="{{ id }}-type" name="type" data-keep>
+      {% for one in types %}<option value="{{ one }}"{% if mine and adding.form["type"] == one %} selected{% endif %}>{{ t("field_type." ~ one) }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="field new-field-list">
+    <label for="{{ id }}-vocabulary">{{ t("field_form.vocabulary") }}</label>
+    <select id="{{ id }}-vocabulary" name="vocabulary" data-keep{% if wrong_list %} aria-invalid="true" aria-describedby="{{ id }}-vocabulary-problem"{% endif %}>
+      <option value="">{{ t("source_columns.choose") }}</option>
+      {% for key, text in vocabularies %}<option value="{{ key }}"{% if mine and adding.form["vocabulary"] == key %} selected{% endif %}>{{ text }}</option>{% endfor %}
+    </select>
+    {% if wrong_list %}<p class="field-problem" id="{{ id }}-vocabulary-problem">{{ adding.problem.text }}</p>{% endif %}
+  </div>
+  <button class="secondary" id="{{ id }}-submit">{{ t("sets.add") }}</button>
+</form>
+{% endmacro %}
