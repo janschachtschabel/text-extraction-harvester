@@ -56,11 +56,12 @@ def test_a_label_ticks_its_own_box(chromium: Browser, school: tuple[FastAPI, str
     with browsing(chromium, "de") as page:
         enter(page, app, origin)
         page.goto(f"{origin}/sources/{source_id}/results")
-        page.locator("#file-options summary").click()
-        box = page.locator("input[name=content]")
-        expect(box).to_be_checked()
-        page.locator("label", has_text="Mit dem Text der Seiten").click()
-        expect(box).not_to_be_checked()
+        for kind, name in (("csv", "table_content"), ("json", "content")):  # each has its own box
+            page.select_option("#format", kind)
+            box = page.locator(f"input[name={name}]")
+            was = box.is_checked()
+            page.locator(f"label[for={name}]").click()
+            expect(box).to_be_checked(checked=not was)
 
 
 def test_a_step_that_is_not_possible_yet_looks_so(
