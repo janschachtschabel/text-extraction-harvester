@@ -3,6 +3,7 @@
 import html
 import re
 from collections.abc import Callable
+from functools import partial
 from html.parser import HTMLParser
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,7 @@ from harvester.app import create_public_app
 from harvester.db import Database
 from harvester.secrets import SecretBox
 from harvester.settings import Settings
+from speed import WAIT
 
 PASSWORD = "correct horse"  # noqa: S105
 NEW = "another horse"
@@ -32,7 +34,10 @@ def make_app(
 ) -> MakeApp:
     def make(**settings: Any) -> FastAPI:
         values = {"data_dir": tmp_path} | settings
-        return create_public_app(Settings.model_validate(values), database, secrets, now=clock)
+        app = create_public_app(Settings.model_validate(values), database, secrets, now=clock)
+        # On a slow computer the page would say that it is still counting.
+        app.state.statistics.figures = partial(app.state.statistics.figures, patience=WAIT)
+        return app
 
     return make
 
