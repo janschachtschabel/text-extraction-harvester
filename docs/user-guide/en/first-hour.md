@@ -63,8 +63,9 @@ possible with this key is fine: you do not need it.
 ## 5. Enter a website (3 minutes)
 
 1. Open "Sources" and press "New source".
-2. Enter the address of your small website, for example `www.example.org`, and press "Find pages".
-3. Wait until the search is over.
+2. Choose "A whole website".
+3. Enter the address of your small website, for example `www.example.org`, and press "Find pages".
+4. Wait until the search is over.
 
 **You should see:** "Last search" with the number of pages found, and below it the parts of the website.
 
@@ -73,7 +74,7 @@ possible with this key is fine: you do not need it.
 
 ## 6. Choose pages (3 minutes)
 
-1. Set a tick at the parts that you want on the left. For all pages tick the topmost line.
+1. Set a tick at the parts that you want on the left. For all pages press "Choose all" above them.
 2. Press "Continue with … pages".
 
 ![The pages of a made-up website: on the left its parts, two of them ticked, on the right the single pages, at the top the button Continue with 7 pages](../images/en/tree.webp)
@@ -125,5 +126,5 @@ little about their pages.
 
 > **The way by chat.** If an [AI is connected](llm.md#connect-an-ai), you can replace steps 5 to 8 by one
 > sentence. Write on the start page, for example, "Get all articles of www.example.org". Then you only
-> press the buttons on the cards. How that works is in [the guide to the chat](chat.md). A chat stops
+> press the buttons on the cards, and the chat stays beside the pages. How that works is in [the guide to the chat](chat.md). A chat stops
 > at 0.50 USD and asks before it costs more.

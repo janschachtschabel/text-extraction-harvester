@@ -165,6 +165,9 @@ translated into a sentence and a next step.
 
 ## 7. Finding and selecting pages
 
+> **Changed on 2026-12-25:** the [design of the user interface rework](2026-12-25-ui-rework-design.md) changes this
+> section (its parts 3 and 4). Where the two differ, the new one counts.
+
 **Three kinds of source (Jan):**
 
 | Kind | Holds | Pages come from |
@@ -303,6 +306,9 @@ harvest can begin at once. Only a failure of the page costs an attempt.
 
 ## 10. Chat
 
+> **Changed on 2026-12-25:** the [design of the user interface rework](2026-12-25-ui-rework-design.md) changes this
+> section (its parts 2 and 3). Where the two differ, the new one counts.
+
 On every source and as a start page entry. The model gets tools: list the groups of a source, read
 sample pages, propose a selection, find misfits
 in it, choose or draft a metadata set, set format and settings, show
@@ -373,6 +379,9 @@ worker), errors by kind, fill rate per field, share per origin, distribution by 
 tokens and cost per run.
 
 ## 13. Screens
+
+> **Changed on 2026-12-25:** the [design of the user interface rework](2026-12-25-ui-rework-design.md) changes this
+> section (all of its parts). Where the two differ, the new one counts.
 
 Start (running, needs attention, last results, "Neue Quelle") · Sources (list; a source with tabs
 Pages, Settings, Results, Runs, Chat) · Queue · Metadata sets and vocabularies ·

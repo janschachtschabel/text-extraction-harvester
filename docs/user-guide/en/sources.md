@@ -21,21 +21,46 @@ those shown that need you, that are running or that are done. On a phone you fin
 
 ## Read a website
 
-### 1. Enter the address
+### 1. Say what you want
 
 1. Open "Sources" and press "New source".
-2. Enter the address of the website, for example `www.example.org`, and press "Find pages".
+2. Under "What do you want to have?" choose one of the four answers.
+3. Enter the address of the website, for example `www.example.org`, and press "Find pages".
 
-The Harvester now looks for all pages of the website. Depending on its size this takes seconds or
-minutes. You need not wait: the search goes on when you leave the page.
+![The page New source: four choices from a whole website to a list of addresses; single pages on a topic is chosen, with fields for the address, the topic and what you need](../images/en/new-source.webp)
+
+| Choice | What happens |
+|---|---|
+| A whole website | The Harvester looks for all pages, and then you choose |
+| One area | It takes only what lies below the address, for example `www.example.org/blog/` |
+| Single pages on a topic | It searches this website for your keywords, and does not go through everything |
+| I have the addresses | You paste them or upload a file: [Read a list](#read-a-list) |
+
+If an AI is connected, there is also the field "What do you need?". You can leave it empty. The AI uses it when it
+helps you choose.
+
+Depending on the size of the website the search takes seconds or minutes. You need not wait: it goes on when you
+leave the page. You can also begin to choose while it is running, or press "Stop". What has been found stays.
+
+#### Single pages on a topic
+
+This is good if you need only a few pages of a large website. Under "On which topic?" write one or more keywords, with
+commas between them. At least one worker needs a search engine for it. If none has one, it says so there.
+
+Did it find too little? Above the pages you see the keywords. Change them and press "Search", or press "The whole
+website after all". That makes a new source with all pages, and the one with the topic stays. A search engine does not know
+every page. If you need all of them, take the whole website or one area.
 
 ### 2. Choose the pages
 
 On the left you see the parts of the website, on the right the pages in them.
 
 - Tick everything that you want to read. A tick also counts for everything below it.
+- "Choose all" and "Choose none" are above the parts. Beside them you see how many pages are chosen.
+- "Only this" at a part chooses this part and leaves out everything else.
 - Open a part with the small arrow and take out again what does not fit.
-- If the website has many parts, look for one by its name. "Show … more" brings the others.
+- If the website has many parts, look for one by its name. "Choose those shown" then counts only for what you
+  see. "Show … more" brings the others.
 - Press the number behind a part to see its pages on the right. There you can also choose single
   pages or filter by a word.
 - Below every long list you can go to the next page. Or you enter the number of a page and press the
@@ -53,9 +78,12 @@ If an AI is connected, it can choose for you. It judges by the titles and the ad
 pages if these are not enough.
 
 1. Under "Suggestion by the AI" write what you want, for example "All articles", and press "Suggest pages".
-2. The card shows what is taken, what is not, and where you have to decide. Press the number behind a part
-   to see its pages.
-3. Press "Take over". Before that nothing changes, and what you have ticked by hand stays.
+2. You see the parts of the website with ticks, and at each one the reason. What the AI is not sure about
+   stands at the top. Press the number behind a part to see its pages.
+3. Change the ticks as you like. "Choose all", "Choose none" and "Only this" are here, too.
+4. Press "Use this selection". Before that nothing changes, and what you have ticked by hand stays.
+
+As long as the suggestion is open, the other pages are below it, under "Look through all pages yourself".
 
 If you have chosen pages already, "Find misfits" looks for those among them that do not belong there. The page
 says what this costs at most and to which address the titles go.
@@ -74,9 +102,8 @@ The guide [Metadata](metadata.md) says more.
 1. Choose what the text should look like. If in doubt, leave everything as it is.
 2. Below that you see how long it takes at least. Press "Start reading".
 
-The Harvester reads slowly, so that the website is not overloaded. On the tab "Runs" of the
-source you see how far it is. There you can also pause, resume and cancel. The runs of all sources are in
-the menu under "Queue".
+The Harvester reads slowly, so that the website is not overloaded. At the top of the source you see how far it is, with
+the buttons "Pause" and "Stop". More is in [See, pause and stop jobs](#see-pause-and-stop-jobs).
 
 ### 5. Download the file
 
@@ -158,6 +185,29 @@ For those who write the program:
 - Send `If-None-Match` or `If-Modified-Since`, and unchanged data are not sent again (304). 60 requests
   a minute are allowed for each link.
 
+## See, pause and stop jobs
+
+All that the Harvester does for you is a job: finding pages, reading, updating, choosing pages with AI, and
+filling metadata with AI. In the menu under "Jobs" you see those of all sources, first those that are running or waiting,
+then the ones that are over. The start page shows what is running, and the tab "Jobs" of a source shows only its own.
+
+![The page Jobs: a table with the source, the kind of job, its state and progress, the worker, and the buttons Pause and Stop](../images/en/jobs.webp)
+
+- **Pause:** reading and filling metadata wait until somebody presses "Go on".
+- **Stop:** the job ends. What has been found and read already stays. You can read the rest later.
+- **Stop all:** this is above the table when more than one job is running or waiting. It also ends jobs that
+  others have begun, so it asks you first.
+- **Details:** you see how many pages were read and why some were not, and you can try these again.
+
+If a job is waiting, the reason is beside it. If you look for one page, press "Look for single pages" at the end of the
+list.
+
+### Choose the workers
+
+If several workers are connected, all of them work for every source. An admin can choose some of them for a
+source: at the job in the column "Worker", or in the settings of the source under "Workers for this source". This counts at
+once, also for jobs that are running. If none of the chosen workers can do it, the job waits and says so.
+
 ## Numbers of a source
 
 The tab "Statistics" of a source shows how many pages were read and why some were not, how often every
@@ -165,7 +215,7 @@ field is filled and by whom, and what the AI has cost. "What the fields say" has
 of every field with a list, such as the subjects. A click on a field opens them. You find the same for everything under "Sources",
 "Statistics of all sources". With very many pages counting takes a moment. Such numbers are kept for 10
 minutes, and below them you see when they were counted. The pages per day and per worker are those of the
-last 30 days. If your harvester removes the lists of old runs sooner (`KEEP_TASKS_DAYS`), it says from
+last 30 days. If your harvester removes the lists of old jobs sooner (`KEEP_TASKS_DAYS`), it says from
 which day on it counts.
 
 ## Preview images
@@ -198,9 +248,9 @@ the screenshots themselves.
 
 If you already have the addresses, you need no search.
 
-1. Open "Sources", "New source" and then "A list".
+1. Open "Sources", press "New source" and choose "I have the addresses".
 2. Paste the addresses, one per line, or rows that you have copied from Excel. Or choose a file:
-   Excel (xlsx), CSV, TXT or JSON.
+   Excel (xlsx), CSV, TXT or JSON. Press "Continue".
 3. On the next page check which column holds the addresses, and press "Take these pages".
 4. Go on as above with "Choose the metadata". There you also say which column goes into which field.
    If a column is called like a field, that is done already.
@@ -214,11 +264,12 @@ the top or one level below, such as in `{"pages": [ … ]}`.
 
 ## Search the whole web
 
-To collect pages on a topic from many websites, make a search. At least one worker needs a search
+To collect pages on a topic from many websites, make a search. For the pages of a single website take
+[Single pages on a topic](#single-pages-on-a-topic). At least one worker needs a search
 engine for it. If none has one, it says so where you would make the search. An admin then finds help in
 [Search the web](workers.md#search-the-web).
 
-1. Open "Sources", "New source" and then "A search of the web".
+1. Open "Sources", press "New source" and open "A search of the web" at the end of the page.
 2. Write what you are looking for, one search per line, and press "Search".
 3. Look at the hits and tick those you want to read. Go on as above with "Choose the metadata".
 

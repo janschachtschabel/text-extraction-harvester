@@ -50,19 +50,19 @@ Mach das für jede der drei Websites, jedes Mal neu von der Startseite aus:
 
 1. Öffne oben „Start“, schreib „Erschließe alle Artikel von …“ mit der Adresse der Website und drücke „Senden“.
    Bei der Schule nennst du statt der Artikel, was du dort willst, zum Beispiel „alle Arbeitsblätter“.
-2. Prüfe die Adresse auf der Karte und drücke „Quelle anlegen“. Jetzt sucht der Harvester die Seiten. Das kann
+2. Prüfe die Adresse auf der Karte. Dort muss „Ganze Website“ gewählt sein. Drücke dann „Quelle anlegen“. Jetzt sucht der Harvester die Seiten. Das kann
    einige Minuten dauern. Du kannst inzwischen die nächste Website beginnen; alle Chats stehen oben unter „Chat“.
-3. Es kommt eine Karte, über der zum Beispiel „80 von 120 Seiten in 3 Bereichen“ steht. Rolle im Kasten des Chats
-   nach oben, bis du ihren Anfang siehst.
-4. Sieh dir 20 der Seiten an, die genommen werden, quer durch die Bereiche. Sie stehen unter „Nehmen“ und, wenn
-   es das gibt, unter „Bitte entscheiden“. Drücke dazu rechts auf die Zahl der Seiten; meist genügen dir die
-   Titel. Schreib auf, wie viele nicht passen. Geh danach mit dem Zurück-Pfeil des Browsers wieder zum Chat.
-5. Öffne „Weglassen“. Fehlt ein Bereich, den du haben wolltest? Schreib auf, wie viele es sind.
-6. Ändere die Haken auf der Karte, wenn etwas nicht stimmt. Stehen bei einem Bereich die Knöpfe „nehmen“ und
-   „weglassen“, wähle einen davon. Drücke dann „Übernehmen“.
+3. Es kommt eine Karte, auf der zum Beispiel „80 von 120 Seiten in 3 Bereichen“ steht. Neben dem Chat siehst du die
+   Bereiche als Baum. Ist er nicht da, drücke „Im Baum ansehen und ändern“.
+4. Sieh dir 20 der Seiten an, die in Bereichen mit einem Haken oder mit der Marke „Unsicher“ liegen, quer durch die
+   Bereiche. Drücke dazu rechts auf die Zahl der Seiten; meist genügen dir die Titel. Schreib auf, wie viele nicht
+   passen. Geh danach mit dem Zurück-Pfeil des Browsers wieder zum Baum.
+5. Sieh dir die Bereiche ohne Haken an. Fehlt einer, den du haben wolltest? Schreib auf, wie viele es sind.
+6. Ändere die Haken im Baum, wenn etwas nicht stimmt, auch bei den Bereichen mit „Unsicher“. Drücke dann „Auswahl
+   übernehmen“.
 
-Die Zahl kann auf die Seite der Quelle führen. Dort ist noch nichts ausgewählt, denn die Karte gilt erst nach
-„Übernehmen“. Setze dort keine Haken. Fragt dich der Chat am Ende, ob er lesen soll, antworte nicht: Das machst du
+Die Zahl kann zur Liste unter „Alle Seiten selbst durchsehen“ führen. Dort ist noch nichts ausgewählt, denn der
+Vorschlag gilt erst nach „Auswahl übernehmen“. Setze dort keine Haken. Fragt dich der Chat am Ende, ob er lesen soll, antworte nicht: Das machst du
 in Schritt 4 selbst.
 
 **Das solltest du sehen:** drei Quellen unter „Quellen“, jede mit „Bereit zum Lesen“ und ausgewählten Seiten.
@@ -87,7 +87,7 @@ das Wort „Fertig“. Erst dann mach mit Schritt 5 weiter. Auf die Vorschaubild
 
 > **Alle Seiten liegen in einem einzigen Bereich?** Das ist bei WordPress oft so. Nimm links seinen Haken weg und
 > drücke auf die Zahl daneben. Rechts stehen jetzt nur seine Seiten. Gib dort bei „Titel oder Adresse“ ein Wort ein,
-> das in manchen Titeln steht, drücke „Filtern“ und dann „Alle auswählen“. Nimm weitere Wörter, bis es etwa 35 sind.
+> das in manchen Titeln steht, drücke „Filtern“ und dann „Alle … gezeigten auswählen“. Nimm weitere Wörter, bis es etwa 35 sind.
 > Auf dem Handy öffnest du vorher „Filtern“ über der Liste.
 
 ## 5. Zehn Ergebnisse ansehen (6 Minuten)
@@ -121,8 +121,8 @@ Excel hilft [Ergebnisse und Dateien](help.md#ergebnisse-und-dateien).
 
 Das hier kannst du auslassen. Dann steht in der Version 1.0, dass es nicht geprüft ist.
 
-- **Eine Suche im Netz**, wenn dein Worker suchen kann: Öffne „Quellen“, „Neue Quelle“ und dann
-  „Eine Suche im Netz“. Gib ein Thema ein. Unter „Weitere Einstellungen“ schreibst du bei „Neue Treffer pro Suche,
+- **Eine Suche im Netz**, wenn dein Worker suchen kann: Öffne „Quellen“, drücke „Neue Quelle“ und öffne
+  unten auf der Seite „Eine Suche im Netz“. Gib ein Thema ein. Unter „Weitere Einstellungen“ schreibst du bei „Neue Treffer pro Suche,
   höchstens“ `10`. Drücke „Suchen“. Du solltest nach kurzer Zeit Treffer sehen; lesen musst du sie nicht.
 - **Eine Seite mit voller Erschließung**, wenn du eine
   [Vereinbarung mit einer Website](workers.md#vereinbarungen-mit-einer-website) hast.

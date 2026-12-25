@@ -50,8 +50,8 @@ Before the start you see the cost and the limit once more. If the pages have bee
   so. Press "Show in the text" at the page to read it.
 
 While it reads for the fields, it can also check whether a page fits what you want. For that, tick
-"Check while reading whether each page fits" on the card with the suggested pages before you press "Take over".
-What may not fit is shown to you and stays out of the results until you decide. It checks pages that are
+"Check while reading whether each page fits" on the card with the suggested pages before you press "Use
+this selection". What may not fit is shown to you and stays out of the results until you decide. It checks pages that are
 new or have changed, but not those that you have taken one by one. If you change what you want, its
 doubts go away.
 
@@ -60,7 +60,7 @@ filters". Look at some of them and correct what is not right.
 
 ## Cost and limit
 
-On the tab "Runs" of the source you see how far AI has come, what it has cost so far and how many
+On the tab "Jobs" of the source you see how far AI has come, what it has cost so far and how many
 fields it fills on average. "Exact figures" also has the cost of 1,000 pages. Read some 100 pages first: then you know
 what the rest costs and whether you like the result.
 
@@ -83,7 +83,7 @@ those that need you. What the AI has filled already stays.
 
 | Reason | What helps |
 |---|---|
-| Your limit is reached | Enter a higher one and press "Go on", or press "Stop for good" |
+| Your limit is reached | On the tab "Jobs" of the source enter a higher one and press "Go on". Or press "Stop" |
 | The credit is used up | An admin adds credit at the provider. Then press "Go on" |
 | The key is not accepted | An admin enters it again under "AI" |
 | The provider has an error or cannot be reached | Wait a few minutes and press "Go on" |

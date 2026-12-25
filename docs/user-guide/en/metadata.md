@@ -91,15 +91,31 @@ into the list.
 
 ## A set of your own
 
-1. Open "Metadata" at the top and press "Copy and adapt" at a template.
-2. Switch fields on or off with the tick. Click on a name to change a field.
-3. Then choose the set at your source under "Metadata".
+Under "Metadata" in the menu you see all sets in one table: your own ones first, then the templates. You see how many
+fields each one has and which sources use it.
 
-Sets belong to everybody: whoever is logged in can use and change them.
+1. Press "Edit" at a set. At a template you get your own copy, and the template stays as it is.
+2. On the left are the fields. Switch them on or off with the tick, and change the order with the arrows.
+3. Click on a name. On the right you see the settings of this field. Change them and press "Save".
+4. For a new field enter its name and the kind of value under "Add field" at the end of the list, and press "Add".
+5. Then choose the set at your source under "Metadata". If you are still setting up a source, there is a button for
+   it at the top, at "Use it now for".
+
+![The editor: at the top the name of the set, on the left the list of the fields with ticks, on the right the settings of the field Subject with its name, kind of value and list](../images/en/set.webp)
+
+If you have changed a field and not saved it, the Harvester asks before you go on to another one. What you need less
+often is folded, for example under "Where does the value come from?".
+
+"New set" at the top offers more ways: from a template, empty, or from a file. If an AI is connected, you can also
+describe in words what you need. It then suggests the fields [in the chat](chat.md), where you can also have a set
+changed.
+
+Sets belong to everybody: whoever is logged in can use and change them. "Delete" removes a set of your own. If
+sources still use it, the page names them, and you choose another set there first.
 
 ### What admins decide
 
-On the page "Metadata" admins have two more buttons:
+On the page "Metadata" admins have two more buttons, under "More" at a set:
 
 - **Use as the default for new sources:** every new source gets this set. Sources that are already there keep
   theirs. The AI stays switched off, so this costs nothing. Only admins can delete the default

@@ -49,7 +49,7 @@ den schon gelesenen“ oder später „Neu berechnen“.
 
 Wenn sie für die Felder liest, kann sie auch prüfen, ob eine Seite zu dem passt, was du willst. Setze dafür auf
 der Karte mit den vorgeschlagenen Seiten den Haken bei „Beim Lesen prüfen, ob jede Seite passt“, bevor du
-„Übernehmen“ drückst. Was vielleicht nicht passt, zeigt sie dir, und es fehlt in den Ergebnissen, bis du
+„Auswahl übernehmen“ drückst. Was vielleicht nicht passt, zeigt sie dir, und es fehlt in den Ergebnissen, bis du
 entscheidest. Sie prüft Seiten, die neu sind oder sich geändert haben, aber nicht die, die du einzeln
 genommen hast. Änderst du, was du haben willst, verschwinden ihre Zweifel.
 
@@ -82,10 +82,10 @@ denen, die dich brauchen. Was die KI schon gefüllt hat, bleibt.
 
 | Grund | Was hilft |
 |---|---|
-| Deine Grenze ist erreicht | Trage eine höhere ein und drücke „Fortsetzen“, oder drücke „Beenden“ |
-| Das Guthaben ist aufgebraucht | Ein Admin lädt es beim Anbieter auf. Drücke dann „Fortsetzen“ |
+| Deine Grenze ist erreicht | Trage auf dem Reiter „Vorgänge“ der Quelle eine höhere ein und drücke „Weiter“. Oder drücke „Stoppen“ |
+| Das Guthaben ist aufgebraucht | Ein Admin lädt es beim Anbieter auf. Drücke dann „Weiter“ |
 | Der Schlüssel wird nicht angenommen | Ein Admin trägt ihn unter „KI“ neu ein |
-| Der Anbieter hat einen Fehler oder ist nicht zu erreichen | Warte ein paar Minuten und drücke „Fortsetzen“ |
+| Der Anbieter hat einen Fehler oder ist nicht zu erreichen | Warte ein paar Minuten und drücke „Weiter“ |
 | Viele Antworten waren unbrauchbar | Ein Admin wählt unter „KI“ ein anderes Modell |
 
 ## Neu berechnen

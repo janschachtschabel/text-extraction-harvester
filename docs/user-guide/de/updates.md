@@ -17,8 +17,8 @@ macht dann das alles nacheinander:
 3. Er füllt leere Felder mit KI, wenn das für die Quelle eingeschaltet ist. Für unveränderte Seiten
    kostet das nichts.
 
-Du musst nicht warten. Es kann immer nur eine Aktualisierung einer Quelle laufen, und du kannst sie
-abbrechen. Was bis dahin gelesen ist, bleibt.
+Du musst nicht warten. Es kann immer nur eine Aktualisierung einer Quelle laufen, und mit „Stoppen“ beendest du
+sie. Was bis dahin gelesen ist, bleibt.
 
 ## Von selbst aktualisieren
 
@@ -61,7 +61,8 @@ zu keinem deiner Haken, fragt er dich: „Neu, bitte entscheiden“. Das steht b
 Startseite.
 
 1. Drücke auf „Ansehen“.
-2. Setze Haken bei dem, was du willst. „Alle auswählen“ und „Keine auswählen“ gelten für die ganze Liste.
+2. Setze Haken bei dem, was du willst. „Alle … gezeigten auswählen“ und „Alle … gezeigten abwählen“ gelten für die
+   ganze Liste.
 3. Drücke „Lesen starten“, oder warte auf die nächste Aktualisierung.
 
 Ist eine KI verbunden, geht „Seiten vorschlagen lassen“ auch bei diesen Seiten. Bei einer Suche im Netz kann die KI
@@ -72,9 +73,12 @@ keinen Haken bekommen haben, gelten nicht als neu.
 
 ## Die Startseite
 
-Die Startseite antwortet auf vier Fragen: Was braucht dich? Was läuft gerade? Was hat sich geändert? Was
-kommt als Nächstes? Jeder Teil zeigt höchstens fünf Zeilen, auch bei sehr vielen Quellen. Ist eine KI verbunden,
-steht darüber noch ein Feld: Schreib hinein, was du willst, und im [Chat](chat.md) geht es weiter.
+Oben steht ein Feld. Ist eine KI verbunden, schreib hinein, was du willst, und im [Chat](chat.md) geht es weiter. Ohne
+KI gibst du dort die Adresse einer Website ein.
+
+Darunter antwortet die Startseite auf vier Fragen: Was läuft gerade? Was braucht dich? Was hat sich geändert? Was
+kommt als Nächstes? Jeder Teil zeigt höchstens fünf Zeilen, auch bei sehr vielen Quellen. Was läuft, kannst du gleich
+dort anhalten oder stoppen.
 
 ## Seltener gebraucht
 
@@ -90,5 +94,5 @@ Unter „Weitere Möglichkeiten“ bei der Quelle:
 |---|---|
 | Die letzte Aktualisierung hat nicht geklappt | Der Satz daneben sagt, warum. Deine Ergebnisse sind noch da. Drücke „Aktualisieren“, oder warte auf das nächste Mal |
 | Die Aktualisierung wartet | Es laufen schon andere, oder die Quelle wird gerade gelesen. Sie beginnt von selbst |
-| Die KI ist angehalten | Der Link daneben führt zum Grund, meist ist es die Kostengrenze |
+| Die KI ist angehalten | Der Grund steht auf dem Reiter „Vorgänge“, meist ist es die Kostengrenze |
 | Eine Seite gilt als geändert, sieht aber gleich aus | Sieh unter „Verlauf“ nach. Oft ist es ein Datum oder eine Zahl im Text |

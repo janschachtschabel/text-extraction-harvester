@@ -91,15 +91,33 @@ vier Felder in die Liste auf.
 
 ## Ein eigenes Set
 
-1. Öffne oben „Metadaten“ und drücke bei einer Vorlage „Kopieren und anpassen“.
-2. Schalte Felder mit dem Haken an oder aus. Klick auf einen Namen, um ein Feld zu ändern.
-3. Wähle das Set dann bei deiner Quelle unter „Metadaten“.
+Im Menü unter „Metadaten“ stehen alle Sets in einer Tabelle: zuerst die eigenen, dann die Vorlagen. Du siehst, wie
+viele Felder jedes hat und welche Quellen es benutzen.
 
-Sets gehören allen: Wer angemeldet ist, kann sie benutzen und ändern.
+1. Drücke bei einem Set „Bearbeiten“. Bei einer Vorlage bekommst du eine eigene Kopie, und die Vorlage bleibt, wie sie
+   ist.
+2. Links stehen die Felder. Schalte sie mit dem Haken an oder aus, und ändere die Reihenfolge mit den Pfeilen.
+3. Klick auf einen Namen. Rechts siehst du die Einstellungen dieses Felds. Ändere sie und drücke „Speichern“.
+4. Für ein neues Feld trägst du am Ende der Liste bei „Feld hinzufügen“ den Namen und die Art des Werts ein und drückst
+   „Hinzufügen“.
+5. Wähle das Set dann bei deiner Quelle unter „Metadaten“. Richtest du gerade eine Quelle ein, steht oben bei „Gleich
+   benutzen für“ ein Knopf dafür.
+
+![Der Editor: oben der Name des Sets, links die Liste der Felder mit Haken, rechts die Einstellungen des Felds Fach mit Name, Art des Werts und Liste](../images/de/set.webp)
+
+Hast du ein Feld geändert und nicht gespeichert, fragt der Harvester nach, bevor du zu einem anderen gehst. Was du
+seltener brauchst, ist zugeklappt, zum Beispiel unter „Woher kommt der Wert?“.
+
+„Neues Set“ oben bietet noch mehr Wege: aus einer Vorlage, leer oder aus einer Datei. Ist eine KI verbunden, kannst du
+auch mit Worten beschreiben, was du brauchst. Sie schlägt dir die Felder dann [im Chat](chat.md) vor. Dort kannst du ein
+Set auch ändern lassen.
+
+Sets gehören allen: Wer angemeldet ist, kann sie benutzen und ändern. „Löschen“ entfernt ein eigenes Set. Benutzen es
+noch Quellen, nennt die Seite sie dir, und du wählst dort zuerst ein anderes Set.
 
 ### Was Admins entscheiden
 
-Auf der Seite „Metadaten“ haben Admins zwei Knöpfe mehr:
+Auf der Seite „Metadaten“ haben Admins zwei Knöpfe mehr, bei einem Set unter „Mehr“:
 
 - **Als Standard für neue Quellen:** Jede neue Quelle bekommt dieses Set. Quellen, die es schon gibt, behalten
   ihres. Die KI bleibt ausgeschaltet, das kostet also nichts. Nur Admins können das Standard-Set löschen;

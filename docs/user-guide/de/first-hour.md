@@ -66,8 +66,9 @@ Schlüssel keine volle Erschließung geht, ist in Ordnung: Du brauchst sie nicht
 ## 5. Eine Website eingeben (3 Minuten)
 
 1. Öffne „Quellen“ und drücke „Neue Quelle“.
-2. Gib die Adresse deiner kleinen Website ein, zum Beispiel `www.example.org`, und drücke „Seiten suchen“.
-3. Warte, bis die Suche fertig ist.
+2. Wähle „Ganze Website“.
+3. Gib die Adresse deiner kleinen Website ein, zum Beispiel `www.example.org`, und drücke „Seiten suchen“.
+4. Warte, bis die Suche fertig ist.
 
 **Das solltest du sehen:** „Letzte Suche“ mit der Zahl der gefundenen Seiten und darunter die Bereiche der
 Website.
@@ -77,7 +78,7 @@ Website.
 
 ## 6. Seiten auswählen (3 Minuten)
 
-1. Setze links Haken bei den Bereichen, die du willst. Für alle Seiten nimmst du die oberste Zeile.
+1. Setze links Haken bei den Bereichen, die du willst. Für alle Seiten drückst du darüber „Alle auswählen“.
 2. Drücke „Weiter mit … Seiten“.
 
 ![Die Seiten einer erfundenen Website: links ihre Bereiche, zwei davon mit Haken, rechts die einzelnen Seiten, oben der Knopf Weiter mit 7 Seiten](../images/de/tree.webp)
@@ -129,6 +130,6 @@ meisten Websites sagen wenig über ihre Seiten.
 
 > **Der Weg über den Chat.** Ist eine [KI verbunden](llm.md#eine-ki-verbinden), ersetzt ein Satz die
 > Schritte 5 bis 8. Schreib auf der Startseite zum Beispiel „Erschließe alle Artikel von www.example.org“.
-> Danach drückst du nur noch die Knöpfe auf den Karten. Wie das geht, steht in der
+> Danach drückst du nur noch die Knöpfe auf den Karten, und der Chat bleibt neben den Seiten stehen. Wie das geht, steht in der
 > [Anleitung zum Chat](chat.md). Ein Chat hält bei
 > 0,50 USD an und fragt, bevor er mehr kostet.
