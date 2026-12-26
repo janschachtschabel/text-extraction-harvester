@@ -94,6 +94,17 @@ def test_pasted_addresses_as_plain_text(app: FastAPI, ben: TestClient) -> None:
     assert "2 pages" in text_of(ben.get(answer.headers["location"]).text)
 
 
+@pytest.mark.parametrize("is_file", [True, False])
+def test_a_list_with_thousands_of_addresses(app: FastAPI, ben: TestClient, is_file: bool) -> None:
+    text = "".join(f"https://a.example/a/long/way/to/{number}\n" for number in range(3000))
+    assert len(text) > 100_000
+    files = {"file": ("a.txt", text.encode())} if is_file else {"file": ("", b"")}
+    answer = ben.post("/orders", data={"text": "" if is_file else text}, files=files)
+    assert answer.status_code == 303
+    (run,) = queue_of(app).runs()
+    assert run.total == 3000
+
+
 def test_with_metadata_the_known_page_follows(app: FastAPI, ben: TestClient) -> None:
     answer = ben.post("/orders", data={"metadata": "yes"}, files=FILE)
     assert answer.headers["location"] == "/sources/1/metadata"

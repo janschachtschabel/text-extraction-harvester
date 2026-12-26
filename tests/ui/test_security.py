@@ -27,7 +27,7 @@ from harvester.db import Database
 from harvester.logging import configure_logging
 from harvester.secrets import SecretBox
 from harvester.settings import Settings
-from harvester.ui import security
+from harvester.ui import forms, security
 from harvester.ui.security import is_local_path
 from harvester.ui.session import admin_user, current_user
 from speed import WAIT
@@ -241,6 +241,26 @@ def test_a_large_body_is_refused(anna: TestClient, path: str) -> None:
         )
         assert answer.status_code == 413
         assert "too large" in text_of(answer.text)
+
+
+def test_every_route_with_files_takes_large_ones(app: FastAPI) -> None:
+    """A new one that is missing in `_limits_of` fails here."""
+    paths = {
+        one.path
+        for one in iter_route_contexts(app.routes)
+        if isinstance(one.original_route, APIRoute)
+        and one.path
+        and {forms._sent_upload, forms._sent_uploads} & set(_calls(one.dependant))
+    }
+    assert {"/orders", "/sources/upload", "/sources/{source_id}/rules/upload"} <= paths
+    for path in paths:
+        assert security._limits_of(re.sub(r"\{\w+\}", "1", path))[0] > 1_000_000, path
+
+
+@pytest.mark.parametrize("part", ["words", "places"])
+def test_the_forms_of_the_rules_may_be_long(part: str) -> None:
+    """A hundred words of 200 letters, each with the address of its entry."""
+    assert security._limits_of(f"/sources/1/rules/{part}")[0] == security.MAX_TYPED_BYTES
 
 
 def test_reading_stops_at_the_limit(app: FastAPI, anna: TestClient) -> None:
