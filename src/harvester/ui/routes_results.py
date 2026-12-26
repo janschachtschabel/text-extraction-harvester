@@ -1,5 +1,6 @@
 """What was read of a source: the list, a page with its text, and the files to download."""
 
+import threading
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
@@ -89,6 +90,8 @@ _SEPARATORS: Final = (";", ",")
 FORMATS: Final[tuple[ExportFormat, ...]] = ("csv", "json", "jsonl", "zip", "text")
 _QUICK: Final[tuple[ExportFormat, ...]] = ("zip", "text", "csv", "json")  # with one click
 _AT_ONCE: Final = 10.0  # seconds: so long a click on "download" waits for its file
+# So many of them at once: each holds one of the few threads that make all pages.
+_waiting: Final = threading.Semaphore(4)
 _NOTES: Final = frozenset({"kept", "once"})  # texts `results.<note>`
 STATUSES: Final[tuple[RecordStatus, ...]] = get_args(RecordStatus.__value__)
 STATES: Final[tuple[RecordState, ...]] = get_args(RecordState.__value__)
@@ -631,7 +634,7 @@ def options_of(
     is_table = for_people and format == "csv" and form["headings"] != "keys"
     table = "table_" if is_table else ""
     return ExportOptions(
-        content=form[f"{table}content"] == "on",
+        content=format == "text" or form[f"{table}content"] == "on",  # that is nothing without
         separator="," if separator == "," and format == "csv" else ";",
         only="all" if form["only"] == "all" else "selected",
         gone=form["gone"] == "on",
@@ -702,8 +705,12 @@ def download_now(request: Request, user: CurrentUser, source_id: RowId, form: Se
     options = replace(options, plain=form["plain"] == "on")
     service = exports_of(request)
     export_id = service.begin(source_id, format_, options, user.id)
-    if service.wait_for(export_id, _AT_ONCE):
-        return see_other(f"/exports/{export_id}/file")
+    if _waiting.acquire(blocking=False):
+        try:
+            if service.wait_for(export_id, _AT_ONCE):
+                return see_other(f"/exports/{export_id}/file")
+        finally:
+            _waiting.release()
     return see_other(f"/sources/{source_id}/results#files")
 
 
