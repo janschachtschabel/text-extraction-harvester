@@ -268,6 +268,49 @@ def test_the_metadata(
     assert named == ["Feld", "Feld 2", "Feld 3", "Feld 4"]  # also the one that is gone
 
 
+def test_all_texts_in_one_file(source_id: int, exports: ExportService) -> None:
+    for plain, ending, rule in ((False, "md", "---"), (True, "txt", "=" * 72)):
+        export_id = exports.begin(source_id, "text", ExportOptions(plain=plain), 1)
+        assert finished(exports, export_id).rows == 4
+        path, name = exports.file(export_id)
+        assert name == f"schoene-liste-2026-12-24.{ending}"
+        parts = path.read_text("utf-8").split(f"\n\n{rule}\n\n")
+        assert parts[0] == f"{SITE}1\n\nText 1"
+        assert len(parts) == 4
+
+
+def test_plain_texts(database: Database, source_id: int, exports: ExportService) -> None:
+    with database.write() as session:
+        session.execute(update(RecordText).values(content="# Titel\n\n**fett**"))
+    with zipfile.ZipFile(built(exports, source_id, "zip", plain=True)) as archive:
+        assert archive.read("texte/0001-title-1.txt").endswith(b"\n\nTitel\n\nfett")
+    first = json.loads(built(exports, source_id, plain=True).read_bytes())["records"][0]
+    assert (first["content_format"], first["content"]) == ("text", "Titel\n\nfett")
+
+
+def test_only_the_texts(
+    database: Database, clock: Clock, sources: SourceService, source_id: int, exports: ExportService
+) -> None:
+    """Nobody wants metadata, so no file has an empty place for them."""
+    MetadataRunner(database, MetadataService(database, clock), clock)._compute_some()
+    sources.want_only_texts(source_id, 1)
+    document = json.loads(built(exports, source_id, evidence=True, uris=True).read_bytes())
+    assert "set" not in document
+    first = document["records"][0]
+    assert not {"metadata", "metadata_set", "origins", "evidence", "labels", "uris"} & first.keys()
+    assert first["import"] == {"Fach": "F1"}
+    for words in ({}, {"column.url": "Adresse", "import": "Liste"}):
+        with built(exports, source_id, "csv", words=words).open(
+            newline="", encoding="utf-8-sig"
+        ) as f:
+            header = next(csv.reader(f, delimiter=";"))
+        assert not [one for one in header if "metadata" in one or one.startswith("page.")]
+        assert "content" in header
+    with zipfile.ZipFile(built(exports, source_id, "zip")) as archive:
+        assert "index.json" in archive.namelist()
+        assert "metadata.json" not in archive.namelist()
+
+
 def test_a_name_without_letters(
     sources: SourceService, source_id: int, exports: ExportService
 ) -> None:

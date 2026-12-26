@@ -57,7 +57,7 @@ from harvester.exports.writers import (
 from harvester.feeds.models import Feed
 from harvester.metadata.models import MetadataSet, RecordMetadata, is_set_of
 from harvester.records.models import Record
-from harvester.sources.errors import AdminNeededError, SourceNotFoundError
+from harvester.sources.errors import AdminNeededError, OneTimeError, SourceNotFoundError
 from harvester.sources.models import Page, Source
 from harvester.sources.service import is_given_out
 
@@ -176,10 +176,14 @@ class FeedService:
         self, source_id: int, name: str, format: FeedFormat, options: ExportOptions, by: int
     ) -> tuple[FeedView, str]:
         """A new link and its token, which nobody can read again. For a source with contract mode
-        only an admin may make one, since everybody who has the address gets the texts."""
+        only an admin may make one, since everybody who has the address gets the texts.
+        `OneTimeError` for an order: its data stay as they are. Links that it has from before it
+        became one give nothing until it is kept up to date again."""
         token = secrets.token_urlsafe(32)
         with self._database.write() as session:
             _changeable(session, source_id, by)
+            if session.scalar(select(Source.purpose).where(Source.id == source_id)) == "once":
+                raise OneTimeError
             mine = (Feed.source_id == source_id, Feed.revoked_at.is_(None))
             count = session.scalar(select(func.count()).select_from(Feed).where(*mine)) or 0
             if count >= MAX_FEEDS:
@@ -248,7 +252,7 @@ class FeedService:
             select(Feed, Source.name)
             .join(Source, Source.id == Feed.source_id)
             .where(Feed.token_hash == _hash(token))
-            .where(*_WORKS, Source.removing_at.is_(None))
+            .where(*_WORKS, *_IS_KEPT)
         )
         with self._database.read() as session:
             found = session.execute(query).one_or_none()
@@ -343,7 +347,7 @@ class FeedService:
         query = (
             select(Feed.id, Feed.as_of, Feed.error_code)
             .join(Source, Source.id == Feed.source_id)
-            .where(*_WORKS, Source.removing_at.is_(None))
+            .where(*_WORKS, *_IS_KEPT)
             .order_by(Feed.id)
         )
         with self._database.read() as session:
@@ -443,6 +447,7 @@ class FeedService:
 
 
 _WORKS: Final = (Feed.revoked_at.is_(None), Feed.stopped_at.is_(None))
+_IS_KEPT: Final = (Source.removing_at.is_(None), Source.purpose == "keep")
 
 
 def _changeable(session: Session, source_id: int, by: int) -> None:
@@ -487,6 +492,8 @@ def _fingerprint(session: Session, source_id: int, domain: str) -> str | None:
     ).one()
     chosen = session.scalars(select(MetadataSet).where(is_set_of(source))).one()
     parts = [_SHAPE, source.name, source.extension, chosen.id, chosen.edits, domain, *found]
+    if not source.with_metadata:
+        parts.append("only texts")
     return hashlib.sha256(json.dumps(parts, default=str).encode()).hexdigest()
 
 

@@ -1099,6 +1099,30 @@ def test_the_language_model_of_a_source(
     assert sources.get(site).llm_cap is None
 
 
+def test_an_order_wants_only_the_texts(sources: SourceService, site: int) -> None:
+    assert (sources.get(site).purpose, sources.get(site).with_metadata) == ("keep", True)
+    order = sources.create(SourceDraft("list", name="A", purpose="once"), 2)
+    assert (sources.get(order).purpose, sources.get(order).with_metadata) == ("once", False)
+    rich = SourceDraft("list", name="B", purpose="once", with_metadata=True)
+    assert sources.get(sources.create(rich, 2)).with_metadata
+
+
+def test_a_source_goes_without_metadata_and_takes_them_up_again(
+    sources: SourceService, database: Database, site: int
+) -> None:
+    with database.write() as session:
+        session.execute(update(Source).values(llm_enabled=True, fixed_values={"a": "b"}))
+    seen = sources.metadata_mark(site)
+    sources.want_only_texts(site, 2, seen=seen)
+    source = sources.get(site)
+    assert (source.with_metadata, source.llm_enabled) == (False, False)
+    assert source.fixed_values == {"a": "b"}
+    with pytest.raises(SourceChangedError):
+        sources.change_metadata(site, SourceMetadata(None), 2, seen=seen)
+    sources.change_metadata(site, SourceMetadata(None), 2)
+    assert sources.get(site).with_metadata
+
+
 def test_some_settings_alone(sources: SourceService, database: Database, site: int) -> None:
     def mark() -> str:
         with database.read() as session:

@@ -24,6 +24,7 @@ from sqlalchemy.orm import Session, aliased
 from harvester import disk
 from harvester.db import Database
 from harvester.exports.models import Export
+from harvester.exports.plain import to_plain
 from harvester.exports.writers import (
     ExportHead,
     ExportOptions,
@@ -32,6 +33,7 @@ from harvester.exports.writers import (
     write_csv,
     write_json,
     write_jsonl,
+    write_text,
     write_zip,
 )
 from harvester.metadata.definition import FieldDef, SetDefinition
@@ -53,7 +55,7 @@ from harvester.sources.errors import SourceNotFoundError
 from harvester.sources.models import Page, Source
 from harvester.sources.service import is_given_out
 
-type ExportFormat = Literal["json", "jsonl", "csv", "zip"]
+type ExportFormat = Literal["json", "jsonl", "csv", "zip", "text"]
 type ExportState = Literal["waiting", "running", "ready", "failed"]
 type ExportProblem = Literal["disk_full", "internal_error"]
 
@@ -70,6 +72,7 @@ _WRITERS: Final = {
     "jsonl": write_jsonl,
     "csv": write_csv,
     "zip": write_zip,
+    "text": write_text,
 }
 
 _log = structlog.get_logger(__name__)
@@ -366,17 +369,21 @@ class RecordFiles:
             due = select(func.count()).select_from(RecordMetadata).join(Record).join(Page)
             outdated = session.scalar(due.where(*wanted, RecordMetadata.state == "due")) or 0
             chosen = session.scalars(select(MetadataSet).where(is_set_of(source))).one()
-            fields = _every_field(session, chosen)
+            fields = _every_field(session, chosen) if source.with_metadata else {}
+            if not source.with_metadata:
+                options = replace(
+                    options, metadata=False, origins=False, evidence=False, uris=False
+                )
             head = ExportHead(
                 source=source.name,
                 run=session.scalar(select(func.max(Run.id)).where(Run.source_id == source.id)),
                 exported_at=now,
-                set=f"{chosen.name} v{chosen.version}",
+                set=f"{chosen.name} v{chosen.version}" if options.metadata else None,
                 count=len(page_ids),
-                fields=_fields(session, wanted, chosen, source.extension),
+                fields=_fields(session, wanted, chosen, source.extension) if fields else (),
                 columns=_columns(session, wanted),
                 names={key: one.label for key, one in fields.items()},
-                has_title=_has_title(chosen, source.extension),
+                has_title=options.metadata and _has_title(chosen, source.extension),
                 quoted=_quoted(session, wanted) if options.evidence else (),
                 since=since,
                 with_uris=_with_uris(session, fields.values(), options) if options.uris else (),
@@ -390,10 +397,17 @@ class RecordFiles:
                 other_ids = session.scalars(others.order_by(Page.id)).all()
                 records = _told(self._records(session, other_ids, options, since, ()), removed[1])
                 _WRITERS[format](records, head, removed[0], options)
+            is_markdown = Record.format == "markdown"
+            has_markdown = not options.plain and session.scalar(
+                select(exists().where(Page.id == Record.page_id, *wanted, is_markdown))
+            )
+        ending = format
+        if format == "text":
+            ending = "md" if has_markdown else "txt"
         days = f"{now:%Y-%m-%d}"
         if since:  # as the day that the user has named
             days = f"since-{since:%Y-%m-%d}-to-{now.astimezone(since.tzinfo):%Y-%m-%d}"
-        name = f"{slug(source.name) or 'export'}-{days}.{format}"
+        name = f"{slug(source.name) or 'export'}-{days}.{ending}"
         return Written(len(page_ids), outdated, name)
 
     def _records(
@@ -463,6 +477,8 @@ class RecordFiles:
                     key: _with_address(Value.load(one), options.base_url)
                     for key, one in values.items()
                 }
+                is_plain = options.plain and record.format == "markdown"
+                has_preview = token is not None and options.metadata
                 yield ExportRecord(
                     url=url,
                     final_url=record.final_url,
@@ -472,15 +488,15 @@ class RecordFiles:
                     first_seen=_day(first_seen_at),
                     last_checked=_day(record.last_checked_at),
                     last_changed=_day(record.last_changed_at),
-                    content_format=record.format,
-                    content=text,
+                    content_format="text" if is_plain else record.format,
+                    content=to_plain(text) if is_plain else text,
                     language=record.language,
                     word_count=record.word_count,
                     metadata_set=f"{sets[set_id]} v{version}" if set_id in sets else None,
                     metadata=metadata,
                     page=page_fields(record.page_data),
                     imported=extra or {},
-                    preview=file_of(self._folder / "previews", token) if token else None,
+                    preview=file_of(self._folder / "previews", token) if has_preview else None,
                     first_read_at=record.first_read_at,
                     changed_at=changed_at,
                     uris=uris_of(fields, metadata, notes) if options.uris else {},

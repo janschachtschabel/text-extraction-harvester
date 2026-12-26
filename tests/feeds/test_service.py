@@ -41,7 +41,7 @@ from harvester.metadata.runner import MetadataRunner
 from harvester.metadata.service import MetadataService
 from harvester.records.models import Record, RecordText
 from harvester.records.service import RecordService
-from harvester.sources.errors import AdminNeededError, SourceNotFoundError
+from harvester.sources.errors import AdminNeededError, OneTimeError, SourceNotFoundError
 from harvester.sources.models import Page, Source
 from harvester.sources.service import (
     FoundPage,
@@ -812,3 +812,20 @@ def test_an_older_link_goes_on(
     at = next(n for n, one in enumerate(before) if f"{SITE}2".encode() in one)
     first = 1 if format == "json" else 0  # its start says when the file was made
     assert after[first:at] + after[at + 1 :] == before[first:at] + before[at + 1 :]
+
+
+def test_an_order_has_no_links(
+    database: Database, sources: SourceService, source_id: int, feeds: FeedService
+) -> None:
+    """Those that it has from before rest, and go on when it is kept up to date again."""
+    _, token = feeds.create(source_id, "A", "json", ExportOptions(), ANNA)
+    assert served(feeds, token)
+    with database.write() as session:
+        session.execute(update(Source).values(purpose="once"))
+    with pytest.raises(OneTimeError):
+        feeds.create(source_id, "A", "json", ExportOptions(), ANNA)
+    with pytest.raises(FeedNotFoundError):
+        feeds.open(token)
+    with database.write() as session:
+        session.execute(update(Source).values(purpose="keep"))
+    assert served(feeds, token)
