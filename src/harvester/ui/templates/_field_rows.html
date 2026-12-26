@@ -1,11 +1,14 @@
 {#- What the list of a set and the parts of a field have in common: their rows, the buttons in
     these, and the row for a new field. -#}
+{% from "_icons.html" import icon %}
 
 {#- The buttons of the rows belong to this form. ``shown``: the place whose fields these are. -#}
 {% macro change_form(id, set_id, shown, spot, at) %}
 <form id="{{ id }}" method="post" action="/metadata/sets/{{ set_id }}/fields" hx-post="/metadata/sets/{{ set_id }}/fields">
   <input type="hidden" name="shown" value="{{ shown }}">
   {{ where(spot, at) }}
+  {# What a row says that is dropped somewhere else (ui.js). #}
+  <input type="hidden" name="take" value=""><input type="hidden" name="before" value=""><input type="hidden" name="group" value="">
 </form>
 {% endmacro %}
 
@@ -14,7 +17,7 @@
 <input type="hidden" name="at" value="{{ at }}"><input type="hidden" name="chosen" value="{{ 'yes' if spot.chosen }}"><input type="hidden" name="open" value="{{ spot.open }}">
 {% endmacro %}
 
-{#- Name, place and end of a group. Its first button is the one for the Enter key. -#}
+{#- The two names of a group. -#}
 {% macro group_form(t, lang, set_id, shown, spot, at, group) %}
 {% set other = "en" if lang == "de" else "de" %}
 {% set address = "/metadata/sets/" ~ set_id ~ "/groups" %}
@@ -23,56 +26,55 @@
   {{ where(spot, at) }}
   <input type="hidden" name="seen" value="{{ group.seen }}">
   {% set label = group.group.label %}
-  <div class="field"><label for="{{ group.id }}-{{ lang }}">{{ t("field.name") }}</label>
-    <input id="{{ group.id }}-{{ lang }}" name="group_{{ lang }}" type="text" value="{{ group.typed["group_" ~ lang] if group.typed else group.title }}" autocomplete="off" data-keep></div>
-  <div class="row">
-    <button class="secondary small" id="{{ group.id }}-rename" name="rename" value="{{ group.group.id }}">{{ t("worker_form.save") }}</button>
-    {% if not group.first %}<button class="secondary small" id="{{ group.id }}-up" name="up" value="{{ group.group.id }}">↑&nbsp;{{ t("groups.up") }}</button>{% endif %}
-    {% if not group.last %}<button class="secondary small" id="{{ group.id }}-down" name="down" value="{{ group.group.id }}">↓&nbsp;{{ t("groups.down") }}</button>{% endif %}
-    <button class="link remove-link" id="{{ group.id }}-remove" name="remove" value="{{ group.group.id }}" title="{{ t('groups.remove_hint') }}">{{ t("groups.remove") }}</button>
+  <div class="pair">
+    <div class="field"><label for="{{ group.id }}-{{ lang }}">{{ t("groups.name") }}</label>
+      <input id="{{ group.id }}-{{ lang }}" name="group_{{ lang }}" type="text" value="{{ group.typed["group_" ~ lang] if group.typed else group.title }}" autocomplete="off" data-keep></div>
+    <div class="field"><label for="{{ group.id }}-{{ other }}">{{ t("field_form.label_" ~ other) }}</label>
+      <input id="{{ group.id }}-{{ other }}" name="group_{{ other }}" type="text" value="{{ group.typed["group_" ~ other] if group.typed else label.de if other == "de" else label.en }}" autocomplete="off" data-keep></div>
   </div>
-  <details class="more" id="{{ group.id }}-language">
-    <summary>{{ t("field_form.label_" ~ other) }}</summary>
-    <input id="{{ group.id }}-{{ other }}" name="group_{{ other }}" type="text" aria-label="{{ t("field_form.label_" ~ other) }}" value="{{ group.typed["group_" ~ other] if group.typed else label.de if other == "de" else label.en }}" autocomplete="off" data-keep>
-  </details>
+  <button class="small" id="{{ group.id }}-rename" name="rename" value="{{ group.group.id }}">{{ t("worker_form.save") }}</button>
 </form>
 {% endmacro %}
 
-{#- Another group for the chosen field. -#}
-{% macro put_in_form(t, set_id, shown, spot, at, put_in) %}
+{#- The heading of a group with all that can be done to it. -#}
+{% macro group_head(t, tn, lang, set_id, shown, spot, at, group, title) %}
 {% set address = "/metadata/sets/" ~ set_id ~ "/groups" %}
-<form class="put-in" id="put-in" method="post" action="{{ address }}" hx-post="{{ address }}" data-clears>
-  <input type="hidden" name="shown" value="{{ shown }}"><input type="hidden" name="put" value="{{ put_in.at }}">
-  {{ where(spot, at) }}
-  <label for="put-in-{{ put_in.at | replace("/", "-") }}">{{ t("field_form.group") }}</label>
-  <select id="put-in-{{ put_in.at | replace("/", "-") }}" name="group" data-keep>
-    <option value="">{{ t("sets.no_group") }}</option>
-    {% for id, name in put_in.choices %}<option value="{{ id }}"{% if id == put_in.group %} selected{% endif %}>{{ name }}</option>{% endfor %}
-    <option value="+new">{{ t("groups.new") }}</option>
-  </select>
-  <input id="put-in-new" name="new_group" type="text" aria-label="{{ t('groups.name') }}" placeholder="{{ t('groups.name') }}" autocomplete="off" data-keep>
-  <button class="secondary small" id="put-in-submit">{{ t("groups.put") }}</button>
-</form>
+<div class="group-head">
+  <details class="group-edit" id="{{ group.id }}-edit"{% if group.typed %} open{% endif %}>
+    <summary title="{{ t('groups.change') }}"><h3 class="group-title">{{ title }}</h3> {{ icon("rename") }}<span class="visually-hidden">{{ t("groups.change") }}</span></summary>
+    {{ group_form(t, lang, set_id, shown, spot, at, group) }}
+  </details>
+  <form class="row-tools" method="post" action="{{ address }}" hx-post="{{ address }}">
+    <input type="hidden" name="shown" value="{{ shown }}">
+    {{ where(spot, at) }}
+    {% for name, is_there in (("up", not group.first), ("down", not group.last)) %}
+    {% if is_there %}<button class="arrow arrow-{{ name }}" id="{{ group.id }}-{{ name }}" name="{{ name }}" value="{{ group.group.id }}" title="{{ t('groups.' ~ name) }}">{{ icon(name) }}<span class="visually-hidden">{{ t("sets." ~ name, name=title) }}</span></button>{% else %}<span class="arrow"></span>{% endif %}
+    {% endfor %}
+  </form>
+  <form class="row-tools" method="post" action="{{ address }}" hx-post="{{ address }}"{% if group.rows %} hx-trigger="confirmed" data-confirm-title="{{ t('groups.remove_title', name=title) }}" data-confirm-text="{{ t('groups.remove_hint') }}" data-confirm-yes="{{ t('groups.remove') }}"{% endif %}>
+    <input type="hidden" name="shown" value="{{ shown }}">
+    {{ where(spot, at) }}
+    <input type="hidden" name="remove" value="{{ group.group.id }}">
+    <button class="arrow arrow-remove" id="{{ group.id }}-remove" title="{{ t('groups.remove') }}">{{ icon("remove") }}<span class="visually-hidden">{{ t("groups.remove") }}: {{ title }}</span></button>
+  </form>
+</div>
 {% endmacro %}
 
-{#- ``shown``: with it the groups can be changed, and the chosen field can go into another one. -#}
-{% macro field_list(t, tn, lang, groups, form, editable, current, touched, anchor, address_of, set_id=none, shown="", spot=none, at="", put_in=none) %}
+{#- ``shown``: with it the groups can be changed, and each one ends with a line for a new field,
+    which ``add_here`` makes for the id of a group. -#}
+{% macro field_list(t, tn, lang, groups, form, editable, current, touched, anchor, address_of, set_id, parent, spot, at, shown="", add_here=none) %}
 {% for group in groups %}
 {% set title = group.title or (t("sets.no_group") if groups | length > 1 else "") %}
 {# What nobody uses takes one line, unless it is what one has come for. #}
 {% set folded = group.is_off and groups | length > 1 %}
 {% set changes = editable and shown and group.group %}
+<div class="field-group" data-group="{{ group.group.id if group.group }}" data-parent="{{ parent }}">
 {% if folded %}
 <details class="fold" id="{{ group.id }}"{% if group.rows | selectattr("at", "in", (touched, current)) | list %} open{% endif %}>
 <summary><span><strong>{{ title }}</strong> <span class="aside-line">{{ tn("sets.group_off", group.rows | length) }}</span></span></summary>
-{% if changes %}<details class="group-edit" id="{{ group.id }}-edit"{% if group.typed %} open{% endif %}><summary><span class="group-change">{{ t("groups.change") }}</span></summary>
-{{ group_form(t, lang, set_id, shown, spot, at, group) }}</details>{% endif %}
-{% elif changes %}
-<details class="group-edit" id="{{ group.id }}-edit"{% if group.typed %} open{% endif %}>
-  <summary><h3 class="group-title">{{ title }}</h3> <span class="group-change">{{ t("groups.change") }}</span></summary>
-  {{ group_form(t, lang, set_id, shown, spot, at, group) }}
-</details>
-{% elif title %}<h3 class="group-title">{{ title }}</h3>{% endif %}
+{% endif %}
+{% if changes %}{{ group_head(t, tn, lang, set_id, shown, spot, at, group, title) }}
+{% elif title and not folded %}<h3 class="group-title">{{ title }}</h3>{% endif %}
 {% if not group.rows %}<p class="muted group-empty">{{ t("groups.empty") }}</p>{% endif %}
 <ul class="field-list">
   {% for row in group.rows %}
@@ -80,39 +82,51 @@
   {% set name = one.label.get(lang) %}
   {% set id = anchor(row.at) %}
   {% set is_current = row.at == current %}
-  <li id="{{ id }}" class="field-row{{ ' field-off' if not one.active }}{{ ' is-current' if is_current }}">
-    {% if editable %}<button type="submit" form="{{ form }}" class="tick" role="checkbox" aria-checked="{{ 'true' if one.active else 'false' }}" id="{{ id }}-tick" name="{{ 'off' if one.active else 'on' }}" value="{{ row.at }}"><span class="visually-hidden">{{ t("sets.switch", name=name) }}</span></button>{% endif %}
+  <li id="{{ id }}" class="field-row{{ ' field-off' if not one.active }}{{ ' is-current' if is_current }}" data-at="{{ row.at }}">
+    {% if editable %}<span class="grip" draggable="true" title="{{ t('sets.drag') }}">{{ icon("grip") }}</span>
+    <button type="submit" form="{{ form }}" class="tick" role="checkbox" aria-checked="{{ 'true' if one.active else 'false' }}" id="{{ id }}-tick" name="{{ 'off' if one.active else 'on' }}" value="{{ row.at }}" title="{{ t('sets.switch_hint') }}"><span class="visually-hidden">{{ t("sets.switch", name=name) }}</span></button>{% endif %}
     <a class="field-text" id="{{ id }}-link" href="{{ address_of(row.at) }}"{% if is_current %} aria-current="true"{% endif %} hx-get="{{ address_of(row.at) }}" hx-target="#set-editor" data-step data-reveal="field-pane"><span class="field-name">{{ name }}</span>{% if one.required %} <span class="pill">{{ t("sets.required") }}</span>{% endif %} <span class="aside-line">{{ t("field_type." ~ one.type) }}{% if one.multiple %} · {{ t("sets.several") }}{% endif %}</span></a>
     {% if editable %}
-    <div class="moves">
-      {% if not row.first %}<button type="submit" form="{{ form }}" class="arrow" id="{{ id }}-up" name="up" value="{{ row.at }}"><span aria-hidden="true">↑</span><span class="visually-hidden">{{ t("sets.up", name=name) }}</span></button>{% endif %}
-      {% if not row.last %}<button type="submit" form="{{ form }}" class="arrow arrow-down" id="{{ id }}-down" name="down" value="{{ row.at }}"><span aria-hidden="true">↓</span><span class="visually-hidden">{{ t("sets.down", name=name) }}</span></button>{% endif %}
+    <div class="row-tools">
+      {% for step, is_there in (("up", not row.first), ("down", not row.last)) %}
+      {% if is_there %}<button type="submit" form="{{ form }}" class="arrow arrow-{{ step }}" id="{{ id }}-{{ step }}" name="{{ step }}" value="{{ row.at }}" title="{{ t('groups.' ~ step) }}">{{ icon(step) }}<span class="visually-hidden">{{ t("sets." ~ step, name=name) }}</span></button>{% else %}<span class="arrow"></span>{% endif %}
+      {% endfor %}
+      <button type="submit" form="{{ form }}" class="arrow" id="{{ id }}-copy" name="copy" value="{{ row.at }}" title="{{ t('sets.field_copy') }}">{{ icon("copy") }}<span class="visually-hidden">{{ t("sets.field_copy") }}: {{ name }}</span></button>
+      {% if row.remove_text %}
+      {% set remove = "/metadata/sets/" ~ set_id ~ "/field/remove?" ~ ({"at": row.at} | urlencode) %}
+      <form method="post" action="{{ remove }}" hx-post="{{ remove }}" hx-trigger="confirmed"{% if is_current %} hx-target="#set-editor" data-step data-drops-unsaved{% endif %} data-confirm-title="{{ t('source.remove_title', name=name) }}" data-confirm-text="{{ row.remove_text }}" data-confirm-yes="{{ t('field_form.remove') }}">
+        {{ where(spot, at) }}<input type="hidden" name="sure" value=""><input type="hidden" name="seen" value="{{ row.seen }}">
+        <button class="arrow arrow-remove" id="{{ id }}-remove" title="{{ t('field_form.remove') }}">{{ icon("remove") }}<span class="visually-hidden">{{ t("field_form.remove") }}: {{ name }}</span></button>
+      </form>
+      {% else %}<span class="arrow"></span>{% endif %}
     </div>
-    {% if is_current and put_in and put_in.at == row.at %}{{ put_in_form(t, set_id, shown, spot, at, put_in) }}{% endif %}
     {% endif %}
   </li>
   {% endfor %}
 </ul>
+{% if changes and add_here %}{{ add_here(group.group.id, title) }}{% endif %}
 {% if folded %}</details>{% endif %}
+</div>
 {% endfor %}
 {% endmacro %}
 
 {#- A name and a kind of value are enough for a new field at ``parent``. The other values are what
     a field usually has. -#}
-{% macro new_field(t, lang, set_id, spot, at, parent, types, vocabularies, origins, adding, title) %}
-{% set id = "add-" ~ parent | replace("/", "-") %}
-{% set mine = adding is not none and adding.parent == parent %}
+{% macro new_field(t, lang, set_id, spot, at, parent, types, vocabularies, origins, adding, title, group="", is_first=false) %}
+{% set id = "add-" ~ parent | replace("/", "-") ~ ("-" ~ group if group else "") %}
+{% set mine = adding is not none and adding.parent == parent and adding.form["group"] == group %}
 {% set label = "label_" ~ lang %}
 {% set action = "/metadata/sets/" ~ set_id ~ "/field?" ~ ({"in": parent} | urlencode) %}
 {% set wrong_list = mine and adding.problem.field == "vocabulary" %}
 {% set wrong_name = mine and not wrong_list and adding.problem.field != "new_values" %}
 <form class="new-field" id="{{ id }}" method="post" action="{{ action }}" hx-post="{{ action }}" hx-target="#set-editor" data-step data-clears data-reveal="field-pane" data-guard{% if mine %} data-unsaved{% endif %}>
-  <h3 class="new-field-title">{{ title }}</h3>
+  {% if title %}<h3 class="new-field-title">{{ title }}</h3>{% endif %}
   {{ where(spot, at) }}
+  <input type="hidden" name="group" value="{{ group }}">
   {% for one in origins %}<input type="hidden" name="origin" value="{{ one }}">{% endfor %}
   <div class="field new-field-name">
     <label for="{{ id }}-label">{{ t("field.name") }}</label>
-    <input id="{{ id }}-label" name="{{ label }}" type="text" value="{{ adding.form[label] if mine }}" autocomplete="off" data-keep{% if wrong_name %} aria-invalid="true" aria-describedby="{{ id }}-label-problem"{% endif %}>
+    <input id="{{ id }}-label" name="{{ label }}" type="text" value="{{ adding.form[label] if mine }}" autocomplete="off" data-keep{% if is_first %} autofocus{% endif %}{% if wrong_name %} aria-invalid="true" aria-describedby="{{ id }}-label-problem"{% endif %}>
     {% if wrong_name %}<p class="field-problem" id="{{ id }}-label-problem">{{ adding.problem.text }}</p>{% endif %}
   </div>
   <div class="field new-field-type">
@@ -137,4 +151,13 @@
   </div>
   <button class="secondary" id="{{ id }}-submit">{{ t("sets.add") }}</button>
 </form>
+{% endmacro %}
+
+{#- The same, folded behind a line that says so. -#}
+{% macro fold_new_field(t, lang, set_id, spot, at, parent, types, vocabularies, origins, adding, title, group="", is_first=false) %}
+{% set mine = adding is not none and adding.parent == parent and adding.form["group"] == group %}
+<details class="field-new" name="add" id="new-{{ parent | replace("/", "-") }}{{ "-" ~ group if group }}"{% if mine or is_first %} open{% endif %}>
+  <summary>{{ icon("add") }}{{ title }}</summary>
+  {{ new_field(t, lang, set_id, spot, at, parent, types, vocabularies, origins, adding, "", group, is_first) }}
+</details>
 {% endmacro %}

@@ -566,16 +566,20 @@ def test_groups(app: FastAPI, ben: TestClient) -> None:
         return str(ben.post(path, data=SHOWN | {"at": "-/a"} | form, headers=HTMX).text)
 
     page = click(add="yes", new_group="Time & place")
-    assert "Time & place change" in text_of(page)
+    assert "Time & place Rename" in text_of(page)
     assert "No field in this group yet." in text_of(page)
     [group] = definition(app, set_id).groups
     # The form beside the list can choose the new group.
     assert f'<option value="{group.id}"' in page[page.index('id="field-group"') :]
-    click(put="-/a", group=group.id)
-    click(put="-/b", group="+new", new_group="People")
+    fields = f"/metadata/sets/{set_id}/fields"
+    take = SHOWN | {"take": "-/a", "group": group.id}
+    page = ben.post(fields, data=take | {"at": "-/a"}, headers=HTMX).text
+    assert f'<option value="{group.id}" selected' in page[page.index('id="field-group"') :]
+    click(add="yes", new_group="People")
+    people = definition(app, set_id).groups[1].id
+    ben.post(fields, data=SHOWN | {"take": "-/b", "group": people}, headers=HTMX)
     assert definition(app, set_id).fields[0].group == group.id
     assert group_names(app, set_id) == ["Time & place", "People"]
-    people = definition(app, set_id).groups[1].id
     click(up=people)
     assert group_names(app, set_id) == ["People", "Time & place"]
     people_seen = mark(definition(app, set_id).groups[0].label.model_dump())
@@ -589,8 +593,13 @@ def test_groups(app: FastAPI, ben: TestClient) -> None:
     assert "at most 300 characters" in text_of(
         click(rename=group.id, group_en="x" * 301, seen=seen)
     )
-    assert "no longer" in text_of(click(put="-/b", group="gone"))
-    assert "no longer" in text_of(click(put="-/gone", group=""))
+    for gone in (
+        {"take": "-/b", "group": "gone"},
+        {"take": "-/gone"},
+        {"take": "-/b", "before": "-/gone"},
+        {"take": "-/b", "before": "event/a"},
+    ):
+        assert "no longer" in text_of(ben.post(fields, data=SHOWN | gone, headers=HTMX).text)
 
 
 def test_a_group_that_somebody_else_has_renamed(
@@ -627,12 +636,10 @@ def test_too_many_groups(app: FastAPI, ben: TestClient) -> None:
 def test_groups_without_a_script(app: FastAPI, ben: TestClient) -> None:
     set_id = add_set(app, text("a"))
     path = f"/metadata/sets/{set_id}/groups"
-    form = {"at": "-/a", "chosen": "yes", "put": "-/a", "group": "+new"}
-    answer = ben.post(path, data=SHOWN | form | {"new_group": "Ort"})
-    assert answer.headers["location"].endswith("#field---a")
-    page = go(ben, answer)
+    form = {"at": "-/a", "chosen": "yes", "add": "yes"}
+    page = go(ben, ben.post(path, data=SHOWN | form | {"new_group": "Ort"}))
     assert page.count('id="field-group"') == 1
-    assert "Ort change" in text_of(page)
+    assert "Ort Rename" in text_of(page)
     answer = ben.post(path, data=SHOWN | form | {"new_group": ""})
     assert answer.status_code == 422
 
@@ -642,8 +649,10 @@ def test_a_group_and_the_form_of_its_field(app: FastAPI, ben: TestClient) -> Non
     form undo it."""
     set_id = add_set(app, text("a"))
     address, form = edit(ben, set_id, "-/a")
-    put = {"put": "-/a", "group": "+new", "new_group": "Ort"}
-    ben.post(f"/metadata/sets/{set_id}/groups", data=SHOWN | put, headers=HTMX)
+    new = {"add": "yes", "new_group": "Ort"}
+    ben.post(f"/metadata/sets/{set_id}/groups", data=SHOWN | new, headers=HTMX)
+    take = {"take": "-/a", "group": definition(app, set_id).groups[0].id}
+    ben.post(f"/metadata/sets/{set_id}/fields", data=SHOWN | take, headers=HTMX)
     ben.post(address, data=form | {"label_en": "Place"})
     field = definition(app, set_id).fields[0]
     assert (field.label.en, field.group) == ("Place", definition(app, set_id).groups[0].id)

@@ -2,14 +2,13 @@
 {% extends "frame.html" %}
 {% set user_title = true %}
 {% block title %}{{ card.name }}{% endblock %}
-{% block heading %}{{ card.name if card.builtin else t("sets.edit_title") }}{% endblock %}
+{% block heading %}{{ card.name }}{% endblock %}
 {% block actions %}
 <div class="row page-actions">
-  {% if card.builtin %}
-  <form method="post" action="/metadata/sets/{{ view.id }}/edit"><button id="edit">{{ t("sets.edit") }}</button></form>
-  {% endif %}
   <a class="button secondary" id="export" href="/metadata/sets/{{ view.id }}/file" download>{{ t("sets.export") }}</a>
+  {% if not card.builtin %}
   <form method="post" action="/metadata/sets/{{ view.id }}/copy"><button class="secondary" id="copy">{{ t("sets.copy") }}</button></form>
+  {% endif %}
   {% if not card.builtin and not card.is_locked %}
   <form method="post" action="/metadata/sets/{{ view.id }}/remove" data-drops-unsaved{% if card.remove_text %} data-confirm-title="{{ t('source.remove_title', name=card.name) }}" data-confirm-text="{{ card.remove_text }}" data-confirm-yes="{{ t('source.remove_yes') }}"{% endif %}>
     {% if card.remove_text %}<input type="hidden" name="sure" value="">{% endif %}
@@ -20,7 +19,15 @@
 </div>
 {% endblock %}
 {% block content %}
-<p class="lead"><a href="/metadata">{{ t("sets.back") }}</a></p>
+<div class="lead set-ways-out"><a href="/metadata">{{ t("sets.back") }}</a>
+  <details class="drop-menu other-sets" id="other-sets">
+    <summary>{{ t("sets.others") }}</summary>
+    <ul class="drop-items">
+      {% for id, name, is_template in other_sets %}<li><a href="/metadata/sets/{{ id }}">{{ name }}</a>{% if is_template %} <span class="pill">{{ t("sets.template") }}</span>{% endif %}</li>{% endfor %}
+      <li><a href="/metadata/new">{{ t("sets.new") }}</a></li>
+    </ul>
+  </details>
+</div>
 {% if page_note %}<div class="notice notice-good" role="status"><p>{{ t("sets.note." ~ page_note) }}</p>{% if template %}
   <form method="post" action="/metadata/sets/{{ template }}/copy"><button class="link" id="another-copy">{{ t("sets.another_copy") }}</button></form>{% endif %}</div>{% endif %}
 {% if left_out %}<p class="notice" id="left-out">{{ left_out }}</p>{% endif %}

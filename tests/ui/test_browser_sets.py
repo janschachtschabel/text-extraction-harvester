@@ -36,6 +36,11 @@ def link(key: str) -> str:
     return f'[id="field---{key}-link"]'
 
 
+def part(page: Page, name: str) -> None:
+    """Open this part of the settings of the field."""
+    page.locator(f"label[for=part-{name}]").click()
+
+
 @pytest.fixture
 def filled(sets: tuple[FastAPI, str], database: Database, clock: Clock) -> tuple[FastAPI, str, int]:
     """Own sets beside the templates, sources that use them, one on its way, and a model."""
@@ -92,20 +97,25 @@ def test_the_way_through_the_editor(
         expect(page.locator("#field-form")).to_be_visible()
         assert page.locator(".set-list").is_visible() != is_phone
         look(page, "set-field")
-        for fold in ("#more-origins", "#more-language", "#more"):
-            page.locator(f"{fold} > summary").click()
-        look(page, "set-field-open")
+        for name in ("more", "origins"):
+            part(page, name)
+            look(page, f"set-field-{name}")
 
+        part(page, "basis")
         page.fill(f"#label_{language}", "Stichwörter")
+        expect(page.locator("#not-saved")).to_be_visible()
+        part(page, "origins")
         page.locator("#save").click()
         expect(page.locator("#saved")).to_be_visible()
+        expect(page.locator("#not-saved")).to_be_hidden()
         expect(page.locator("#editor-status")).to_have_text(text("sets.note.saved"))
         expect(page.locator("#field-title")).to_have_text("Stichwörter")
         expect(page.locator(link("cclom:general_keyword"))).to_contain_text("Stichwörter")
-        expect(page.locator("#more-origins")).to_have_attribute("open", "")
+        expect(page.locator("#part-origins")).to_be_checked()
         if is_phone:
             page.locator("#to-list").click()
             expect(page.locator(".set-list")).to_be_visible()
+        page.locator("#new-- > summary").click()
         page.fill("#add---label", "Zubereitungszeit")
         page.select_option("#add---type", "vocabulary")
         expect(page.locator("#add---vocabulary")).to_be_visible()
@@ -142,10 +152,12 @@ def test_the_list_keeps_its_place(chromium: Browser, filled: tuple[FastAPI, str,
         page.locator("#open-event").click()
         row = page.locator('[id="field-event-schema:location-link"]')
         row.click()
+        part(page, "parts")
         expect(page.locator("#parts")).to_be_visible()
         look(page, "set-extension")
         before = scrolls(page)
         assert before[1] > 100
+        part(page, "basis")
         page.fill("#label_de", "Wo?")
         # A tick in the list leaves alone what is typed at the right.
         tick = page.locator('[id="field-event-schema:location-tick"]')
@@ -162,6 +174,7 @@ def test_the_list_keeps_its_place(chromium: Browser, filled: tuple[FastAPI, str,
         expect(page.locator("#saved")).to_be_visible()
         expect(row).to_contain_text("Wo?")
         # A part, and the way back up.
+        part(page, "parts")
         page.locator('[id="field-event-schema:location-address-link"]').click()
         expect(page.locator("#field-title")).to_contain_text("Wo?")
         look(page, "set-part")
@@ -193,8 +206,8 @@ def test_nothing_typed_is_lost_without_a_question(
         # A mistake keeps the page where it is, and what was typed still counts as such.
         page.locator(link("cclom:title")).click()
         expect(title).to_have_text("Überschrift")
-        page.locator("#more-language > summary").click()
         name.fill("")
+        part(page, "more")
         page.fill("#label_en", "")
         page.locator(link("ccm:taxonid")).click()
         page.locator("#unsaved-save").click()
@@ -209,6 +222,7 @@ def test_nothing_typed_is_lost_without_a_question(
         expect(dialog).to_be_visible()
         page.locator("#unsaved-drop").click()
         expect(title).to_have_text("Überschrift")
+        page.locator("#name-edit > summary").click()
         page.fill("#name", "Neu")
         asked: list[str] = []
 
@@ -223,8 +237,9 @@ def test_nothing_typed_is_lost_without_a_question(
         page.wait_for_timeout(300)
         assert asked == ["beforeunload"]
         page.locator("#name-save").click()
-        expect(page.locator("#name-form .saved")).to_be_visible()
-        page.locator(".lead a").click()
+        expect(page.locator("#name-saved")).to_be_visible()
+        expect(page.locator("h1")).to_have_text("Neu")
+        page.locator(".lead > a").click()
         expect(page.locator(f"#set-{recipes}-link")).to_have_text("Neu")
         assert app.state.metadata.get_set(recipes).name == "Neu"
 
@@ -242,12 +257,14 @@ def test_the_editor_without_a_script(chromium: Browser, filled: tuple[FastAPI, s
         expect(page.locator(link("ccm:taxonid"))).to_contain_text("Schulfach")
         page.locator('[id="field---cclom:title-tick"]').click()
         expect(page.locator("#field-title")).to_have_text("Schulfach")
+        page.locator("#new-- > summary").click()
         page.fill("#add---label", "Dauer")
         page.locator("#add---submit").click()
         expect(page.locator("#field-title")).to_have_text("Dauer")
+        page.locator("#name-edit > summary").click()
         page.fill("#name", "Kochen")
         page.locator("#name-save").click()
-        expect(page.locator("#name")).to_have_value("Kochen")
+        expect(page.locator("h1")).to_have_text("Kochen")
 
 
 @pytest.mark.parametrize(("size", "language"), SIZES)
@@ -270,6 +287,7 @@ def test_the_list_and_the_groups_beside_the_field(
         page.set_viewport_size({"width": size[0], "height": size[1]})
         enter(page, app, origin)
         page.goto(f"{origin}/metadata/sets/{recipes}")
+        page.locator("#new-- > summary").click()
         page.fill("#add---label", "Schwierigkeit")
         page.select_option("#add---type", "vocabulary")
         expect(page.locator("#add---values")).to_be_hidden()
@@ -280,7 +298,9 @@ def test_the_list_and_the_groups_beside_the_field(
         expect(page.locator("#list-title")).to_contain_text("(3)")
         look(page, "set-list")
 
+        part(page, "basis")
         page.fill(f"#label_{language}", "Wie schwer?")
+        part(page, "list")
         words = page.locator(".entry-word")
         words.nth(1).fill("geht so")
         words.nth(1).press("Enter")
@@ -306,31 +326,27 @@ def test_the_list_and_the_groups_beside_the_field(
 
         if is_phone:
             page.evaluate("document.querySelector('.panes').classList.remove('is-chosen')")
-        page.select_option(".put-in select", "+new")
-        page.fill("#put-in-new", "Für die Küche")
-        page.locator("#put-in-submit").click()
-        chosen = page.locator(".put-in option:checked")
-        expect(chosen).to_have_text("Für die Küche")
+        page.locator("#group-new > summary").click()
+        page.fill("#group-new-name", "Für die Küche")
+        page.locator("#group-new-submit").click()
+        expect(page.locator(".group-empty")).to_be_visible()
         [group] = service.get_set(recipes).definition.groups[-1:]
         change = page.locator(f'[id="group-field---{group.id}-edit"]')
         change.locator("> summary").click()
-        expect(change.locator("[name=remove]")).to_be_in_viewport()
+        expect(change.locator("[name=rename]")).to_be_in_viewport()
         look(page, "set-group")
-        change.locator("[name=up]").click()
-        expect(change.locator("[name=down]")).to_be_visible()
+        page.locator(f'[id="group-field---{group.id}-up"]').click()
+        expect(page.locator(f'[id="group-field---{group.id}-down"]')).to_be_visible()
         change.locator(f"[name=group_{language}]").fill("Kochen")
         change.locator("[name=rename]").click()
         expect(change.locator("h3")).to_have_text("Kochen")
-        page.locator("#group-new > summary").click()
-        page.fill("#group-new-name", "Leer")
-        page.locator("#group-new-submit").click()
-        expect(page.locator(".group-empty")).to_be_visible()
         if is_phone:
             page.evaluate("document.querySelector('.panes').classList.add('is-chosen')")
 
         # The form beside it knows the new groups, and still has what was typed.
         expect(page.locator(f"#label_{language}")).to_have_value("Wie schwer?")
-        expect(page.locator("#group")).to_have_value(group.id)
+        part(page, "basis")
+        page.select_option("#group", group.id)
         page.locator("#save").click()
         expect(page.locator("#field-title")).to_have_text("Wie schwer?")
         field = service.get_set(recipes).definition.fields[-1]
@@ -338,8 +354,9 @@ def test_the_list_and_the_groups_beside_the_field(
 
         # A list of a template first becomes an own one.
         page.goto(f"{origin}/metadata/sets/{recipes}?at=-/ccm:taxonid")
-        look(page, "set-list-template")
         page.fill(f"#label_{language}", "Schulfach")
+        part(page, "list")
+        look(page, "set-list-template")
         page.locator("#list-copy").click()
         expect(page.locator("#list-saved")).to_have_text(text("field_list.copied"))
         page.locator(".entry-word").first.fill("Alles")
@@ -356,7 +373,7 @@ def test_an_own_copy_keeps_what_was_refused(
     app, origin, recipes = filled
     with browsing(chromium, "de") as page:
         enter(page, app, origin)
-        page.goto(f"{origin}/metadata/sets/{recipes}?at=-/ccm:taxonid")
+        page.goto(f"{origin}/metadata/sets/{recipes}?at=-/ccm:taxonid&part=list")
         page.locator("#list-copy").click()
         words = page.locator(".entry-word")
         expect(words.first).to_be_visible()
@@ -378,11 +395,12 @@ def test_typed_values_are_not_lost_without_a_question(
     app, origin, recipes = filled
     with browsing(chromium, "de") as page:
         enter(page, app, origin)
-        page.goto(f"{origin}/metadata/sets/{recipes}?at=-/ccm:taxonid")
+        page.goto(f"{origin}/metadata/sets/{recipes}?at=-/ccm:taxonid&part=list")
         page.locator("#list-copy").click()
         words, title = page.locator(".entry-word"), page.locator("#field-title")
         words.first.fill("Alles")
         page.fill("#list-new", "Kochen")
+        part(page, "basis")
         page.fill("#label_de", "Schulfach")
         page.locator(link("cclom:title")).click()
         page.locator("#unsaved-save").click()
@@ -393,10 +411,12 @@ def test_typed_values_are_not_lost_without_a_question(
         found = app.state.metadata.list_vocabularies()
         new = next(one.vocabulary for one in found if one.vocabulary.name.de == "Fach (Kopie)")
         assert new.entries[-1].label.de == "Kochen"
-        # A mistake in the list stops the way, too.
+        # A mistake in the list stops the way, too, and is seen from another part.
+        part(page, "list")
         page.locator(".entry-more > summary").first.click()
         page.locator(".entry-more [name=other]").first.fill("")
         words.first.fill("")
+        part(page, "basis")
         page.locator(link("cclom:title")).click()
         page.locator("#unsaved-save").click()
         expect(page.locator("#live-list .notice-error")).to_be_visible()
@@ -440,7 +460,7 @@ def test_lists_and_groups_without_a_script(
     app, origin, recipes = filled
     with browsing(chromium, "de", java_script_enabled=False) as page:
         enter(page, app, origin)
-        page.goto(f"{origin}/metadata/sets/{recipes}?at=-/ccm:taxonid")
+        page.goto(f"{origin}/metadata/sets/{recipes}?at=-/ccm:taxonid&part=list")
         page.locator("#list-copy").click()
         words = page.locator(".entry-word")
         words.first.fill("Alles")
@@ -453,8 +473,9 @@ def test_lists_and_groups_without_a_script(
         page.locator("#group-new > summary").click()
         page.fill("#group-new-name", "Küche")
         page.locator("#group-new-submit").click()
-        page.select_option(".put-in select", label="Küche")
-        page.locator("#put-in-submit").click()
+        part(page, "basis")
+        page.select_option("#group", label="Küche")
+        page.locator("#save").click()
         expect(page.locator("#field-title")).to_have_text("Fach")
         [group] = app.state.metadata.get_set(recipes).definition.groups[-1:]
         assert group.label.de == "Küche"
@@ -505,7 +526,7 @@ def test_the_uris_at_a_page_and_at_a_list(
         page.select_option("#format", "json")  # which has them always
         expect(page.locator("#uris")).to_be_hidden()
 
-        page.goto(f"{origin}/metadata/sets/{recipes}?at=-/ccm:taxonid")
+        page.goto(f"{origin}/metadata/sets/{recipes}?at=-/ccm:taxonid&part=list")
         page.locator("#list-copy").click()
         first = page.locator(".entry-rows > li").first
         expect(first.locator(".uri")).to_be_visible()
@@ -543,3 +564,106 @@ def test_the_uris_at_a_page_and_at_a_list(
         page.locator("#more > summary").click()
         expect(page.locator("#value")).to_have_value("")
         look(page, "uri-entry")
+
+
+def names(page: Page) -> list[str]:
+    return page.locator("#live-fields .field-name").all_text_contents()
+
+
+@pytest.mark.parametrize(("size", "language"), SIZES[:1] + SIZES[2:])
+def test_a_set_from_nothing(
+    chromium: Browser,
+    filled: tuple[FastAPI, str, int],
+    size: tuple[int, int],
+    language: Language,
+) -> None:
+    """Fields one after the other from the keyboard, then everything in the rows themselves."""
+    app, origin, _ = filled
+    app.state.accounts.set_language(1, language)
+    is_phone = size[0] < 720
+    with browsing(chromium, language, size[0]) as page:
+        page.set_viewport_size({"width": size[0], "height": size[1]})
+        enter(page, app, origin)
+        page.goto(f"{origin}/metadata/new")
+        page.fill("#name", "Kurse")
+        page.locator("form[action='/metadata/new'] button").click()
+        look(page, "set-empty")
+        set_id = int(page.url.partition("/sets/")[2].partition("?")[0])
+        expect(page.locator("#add---label")).to_be_focused()
+        wanted = ["Titel", "Ort", "Beginn", "Preis"]
+        for name in wanted:
+            page.fill("#add---label", name)
+            page.locator("#add---label").press("Enter")
+            expect(page.locator("#field-title")).to_have_text(name)
+            if is_phone:
+                page.locator("#to-list").click()
+            else:
+                expect(page.locator("#add---label")).to_be_focused()
+        assert names(page) == wanted
+        page.locator("#group-new > summary").click()
+        expect(page.locator("#group-new-name")).to_be_focused()
+        page.keyboard.type("Wann und wo")
+        page.keyboard.press("Enter")
+        expect(page.locator("#add---wann_und_wo-label")).to_be_focused()
+        page.keyboard.type("Ende")
+        page.keyboard.press("Enter")
+        expect(page.locator("#field-title")).to_have_text("Ende")
+        expect(page.locator("#group")).to_have_value("wann_und_wo")
+        look(page, "set-filled")
+        if is_phone:
+            return  # nothing is dragged there
+
+        page.fill("#label_de", "Schluss")  # which stays all the time
+        group = page.locator('.field-group[data-group="wann_und_wo"]')
+        page.locator(f"{at('ort')} .grip").drag_to(
+            group.locator(".field-row"), target_position={"x": 200, "y": 40}
+        )
+        expect(group.locator(".field-name")).to_have_text(["Ende", "Ort"])
+        page.locator(f"{at('beginn')} .grip").drag_to(
+            page.locator(at("ort")), target_position={"x": 200, "y": 4}
+        )
+        expect(group.locator(".field-name")).to_have_text(["Ende", "Beginn", "Ort"])
+        page.locator('[id="field---ort-copy"]').click()
+        expect(group.locator(".field-name")).to_have_text(["Ende", "Beginn", "Ort", "Ort (Kopie)"])
+        expect(page.locator("#rows-said")).to_be_visible()
+        expect(page.locator("#editor-status")).not_to_have_text("")
+        page.locator('[id="field---ort-remove"]').click()
+        look(page, "set-remove-field")
+        page.locator("#confirm-yes").click()
+        expect(group.locator(".field-name")).to_have_text(["Ende", "Beginn", "Ort (Kopie)"])
+        expect(page.locator("#label_de")).to_have_value("Schluss")
+        # The open one goes with what is typed for it, without a second question.
+        page.locator('[id="field---ende-remove"]').click()
+        page.locator("#confirm-yes").click()
+        expect(page.locator("#field-title")).to_have_text("Titel")
+        page.locator('[id="group-field---wann_und_wo-remove"]').click()
+        page.locator("#confirm-yes").click()
+        expect(page.locator(".group-head")).to_have_count(0)
+        assert len(app.state.metadata.get_set(set_id).definition.fields) == 4
+
+
+def test_from_one_set_to_another_and_from_a_template(
+    chromium: Browser, filled: tuple[FastAPI, str, int]
+) -> None:
+    app, origin, recipes = filled
+    with browsing(chromium, "de") as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/metadata/sets/{recipes}")
+        page.locator("#other-sets > summary").click()
+        look(page, "set-others")
+        page.locator("#other-sets a", has_text=re.compile("^WLO Basis$")).click()
+        page.locator(link("ccm:taxonid")).click()
+        expect(page.locator("#field-title")).to_have_text("Fach")
+        page.locator("#edit").click()
+        expect(page.locator("#field-title")).to_have_text("Fach")
+        expect(page.locator("#save")).to_be_in_viewport()
+        # A new group right in the form of the field.
+        page.select_option("#group", "+new")
+        page.fill("#new_group", "Schule")
+        page.locator("#save").click()
+        expect(page.locator("#group option:checked")).to_have_text("Schule")
+        # The same part of the settings, also of another field.
+        part(page, "more")
+        page.locator(link("cclom:title")).click()
+        expect(page.locator("#field-title")).to_have_text("Titel")
+        expect(page.locator("#part-more")).to_be_checked()

@@ -31,6 +31,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - An editor for metadata sets with the fields on the left and the chosen one on the right. "Edit" at a template
   makes a copy of your own. It asks before unsaved input is lost. A new set begins from a template, empty, from a
   file or with a description in words.
+- The set editor works at the place itself: every row of a field has copy and delete beside its arrows, every group its
+  name, arrows and "Add field", and a field can be dragged, also into another group. New fields go in one after the other
+  from the keyboard. The settings of a field are in parts, with "Save" always in sight and a word when something is not
+  saved yet. The name of the set is the title, and "Open another set" leads from one to the next.
+- A template says that it stays as it is, and one click opens a copy of your own with the same field.
 - The set editor shows the values of a list right at its field: change, move, add and remove them there, start a new
   list with one value per line, or take a copy of a list that belongs to others. Groups can be added, renamed, moved
   and removed, and a field can have good examples, which the AI follows.

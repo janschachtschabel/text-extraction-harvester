@@ -1,21 +1,18 @@
 {#- The fields of a set and of its open extension, as a live part. -#}
-{% from "_field_rows.html" import change_form, field_list, new_field, where %}
+{% from "_field_rows.html" import change_form, field_list, fold_new_field %}
 {% if message %}<p class="notice notice-error" role="alert">{{ message }}</p>{% endif %}
-{% if editable %}{{ change_form("change", set_id, spot.open or "-", spot, at) }}{% endif %}
-{% if groups %}{{ field_list(t, tn, lang, groups, "change", editable, current, touched, anchor, address_of, set_id, "-", spot, at, put_in) }}
+<p class="saved" id="rows-said">{{ said }}</p>
+{% macro add_here(group, name) %}
+{{ fold_new_field(t, lang, set_id, spot, at, "-", types_in("-"), vocabularies, origins, adding, t("sets.add_to", name=name), group) }}
+{% endmacro %}
+{% macro add_there(group, name) %}
+{{ fold_new_field(t, lang, set_id, spot, at, spot.open, types_in(spot.open), vocabularies, origins, adding, t("sets.add_to", name=name), group) }}
+{% endmacro %}
+{% if editable %}{{ change_form("change", set_id, spot.open or "-", spot, at) }}
+{% else %}{# What the copy of a template shows then, too. #}
+<input type="hidden" form="edit-form" name="at" value="{{ at if spot.chosen }}"><input type="hidden" form="edit-form" name="open" value="{{ spot.open }}">{% endif %}
+{% if groups %}{{ field_list(t, tn, lang, groups, "change", editable, current, touched, anchor, address_of, set_id, "-", spot, at, "-", add_here) }}
 {% else %}<p>{{ t("sets.no_fields") }}</p>{% endif %}
-{% if editable %}
-<details class="group-new" id="group-new">
-  <summary>{{ t("groups.add") }}</summary>
-  <form method="post" action="/metadata/sets/{{ set_id }}/groups" hx-post="/metadata/sets/{{ set_id }}/groups" data-clears>
-    <input type="hidden" name="shown" value="-">
-    {{ where(spot, at) }}
-    <div class="field"><label for="group-new-name">{{ t("groups.name") }}</label>
-      <input id="group-new-name" name="new_group" type="text" autocomplete="off" data-keep></div>
-    <button class="secondary" id="group-new-submit" name="add" value="yes">{{ t("sets.add") }}</button>
-  </form>
-</details>
-{% endif %}
 {% if extensions %}
 <section class="set-extensions" id="extensions" aria-labelledby="extensions-title">
   <h2 id="extensions-title">{{ t("sets.extensions_title") }}</h2>
@@ -30,9 +27,9 @@
       <span class="muted">{{ tn("sets.fields", one.fields | length) }}{% if chooser and one.type_value is none %} · {{ t("sets.by_hand") }}{% endif %}</span>
       {% if is_open %}
       <div class="extension-open">
-        {{ field_list(t, tn, lang, open_groups, "change", editable, current, touched, anchor, address_of, set_id, one.key, spot, at, put_in) }}
+        {{ field_list(t, tn, lang, open_groups, "change", editable, current, touched, anchor, address_of, set_id, one.key, spot, at, one.key, add_there) }}
         {% if editable %}
-        {{ new_field(t, lang, set_id, spot, at, one.key, types_in(one.key), vocabularies, origins, adding, t("sets.add_field")) }}
+        {{ fold_new_field(t, lang, set_id, spot, at, one.key, types_in(one.key), vocabularies, origins, adding, t("sets.add_field")) }}
         <form method="post" action="/metadata/sets/{{ set_id }}/extension/remove" data-confirm-title="{{ t('sets.extension_remove_title', name=name) }}" data-confirm-text="{{ open_remove_text }}" data-confirm-yes="{{ t('workers.remove_yes') }}">
           <input type="hidden" name="key" value="{{ one.key }}">
           <input type="hidden" name="sure" value="">
@@ -48,7 +45,7 @@
 </section>
 {% endif %}
 {% if groups_changed %}
-<div class="pair" id="field-group" hx-swap-oob="true">
+<div class="field-group-choice" id="field-group" hx-swap-oob="true">
 {% set wrong = none %}
 {% include "_field_group.html" %}
 </div>

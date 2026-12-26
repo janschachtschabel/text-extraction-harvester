@@ -4,6 +4,7 @@ import re
 from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Final
+from urllib.parse import urlencode
 
 from fastapi import APIRouter
 from starlette.requests import Request
@@ -11,6 +12,7 @@ from starlette.responses import Response
 
 from harvester.accounts.service import Language, UserView
 from harvester.metadata.definition import SetDefinition
+from harvester.metadata.editing import PlaceGoneError, field_at
 from harvester.metadata.errors import (
     BuiltinError,
     InUseError,
@@ -231,14 +233,26 @@ def _copy_there_is(request: Request, user: UserView, template: SetView) -> SetVi
 
 
 @router.post("/metadata/sets/{set_id}/edit")
-def edit_set(request: Request, user: CurrentUser, set_id: RowId) -> Response:
-    """A template cannot be changed, so the user gets a copy of it, but no second one."""
+def edit_set(request: Request, user: CurrentUser, set_id: RowId, form: SentForm) -> Response:
+    """A template cannot be changed, so the user gets a copy of it, but no second one. ``at`` and
+    ``open``: what the page shows, which the copy shows then, too."""
     view = metadata_of(request).get_set(set_id)
     if view.builtin_key is None:
         return see_other(f"/metadata/sets/{set_id}")
     if known := _copy_there_is(request, user, view):
-        return see_other(f"/metadata/sets/{known.id}?note=own_again&of={set_id}")
-    return see_other(f"/metadata/sets/{_copy(request, user, set_id)}?note=own")
+        query = {"note": "own_again", "of": str(set_id)}
+    else:
+        known = metadata_of(request).get_set(_copy(request, user, set_id))
+        query = {"note": "own"}
+    if any(one.key == form["open"] for one in known.definition.extensions):
+        query["open"] = form["open"]
+    place = tuple(form["at"].split("/"))
+    try:
+        if len(place) > 1 and field_at(known.definition, place):
+            query["at"] = form["at"]
+    except PlaceGoneError:
+        pass  # the copy has lost it
+    return see_other(f"/metadata/sets/{known.id}?{urlencode(query)}")
 
 
 @router.get("/metadata/sets/{set_id}/file")

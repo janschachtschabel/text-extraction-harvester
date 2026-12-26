@@ -246,7 +246,11 @@ document.addEventListener("htmx:beforeSwap", (event) => {
     scrolled: [part, ...part.querySelectorAll("[data-keep-scroll]")]
       .filter((one) => one.matches("[data-keep-scroll]"))
       .map((one) => [one.id, one.scrollTop, one.dataset.shows]),
-    focused: part.contains(document.activeElement) ? document.activeElement.id : null,
+    // Whoever adds one field may go on with the next one.
+    focused: part.contains(document.activeElement)
+      ? (asking.matches(".new-field") ? `${asking.id}-label` : document.activeElement.id)
+      : null,
+    tab: part.querySelector("[name=field_tab]:checked")?.id,
     next: [asking.dataset.focus, ...sameInOtherRows(part)], // for the focus when what had it is gone
     scroll: scrollY,
     above: bottom <= 0 ? height : null,
@@ -261,12 +265,17 @@ document.addEventListener("htmx:afterSwap", (event) => {
   if (event.detail.xhr.status === 286) {
     part.removeAttribute("data-live"); // the first run: from now on its new content is live
   }
-  const { open, typed, reveal, scrolled, focused, next, scroll, above } = seen.get(part);
+  const { open, tab, typed, reveal, scrolled, focused, next, scroll, above } = seen.get(part);
   for (const id of open) {
     const details = document.getElementById(id);
     if (details) {
       details.open = true;
     }
+  }
+  // The same part of the settings, also of another field, unless the answer is about one of them.
+  const samePart = document.getElementById(tab);
+  if (samePart && !samePart.closest("[data-tab]")) {
+    samePart.checked = true;
   }
   for (const { id, value, checked, mark } of typed) {
     const field = document.getElementById(id);
@@ -397,7 +406,7 @@ document.addEventListener("htmx:confirm", (event) => {
     }
     return;
   }
-  if (target?.id !== "set-editor") {
+  if (target?.id !== "set-editor" || elt.dataset.dropsUnsaved !== undefined) {
     return;
   }
   const again = () => {
@@ -440,16 +449,88 @@ addEventListener("beforeunload", (event) => {
   }
 });
 
-document.addEventListener("input", (event) => {
-  event.target.closest("form[data-guard]")?.querySelector(".saved")?.remove();
-});
+// Beside the button that saves a field stands whether there is something to save.
+function sayUnsaved() {
+  const [form, note] = ["field-form", "not-saved"].map((id) => document.getElementById(id));
+  if (form && note) {
+    note.hidden = !isUnsaved(form);
+    if (!note.hidden) {
+      document.getElementById("saved")?.remove();
+    }
+  }
+}
+document.addEventListener("input", sayUnsaved);
+document.addEventListener("htmx:afterSettle", sayUnsaved);
+sayUnsaved();
 
-// What opens in the list of fields is in sight, also at its end.
+// What somebody opens in the list of fields is in sight, also at its end, and ready to type in.
 document.addEventListener("toggle", (event) => {
-  if (event.target.open && event.target.matches(".group-edit, .group-new")) {
-    event.target.scrollIntoView({ block: "nearest" });
+  const { target } = event;
+  const isOpened = target.open && target.contains(document.activeElement); // not by a new answer
+  if (isOpened && target.matches(".group-edit, .group-new, .field-new")) {
+    target.scrollIntoView({ block: "nearest" });
+    target.querySelector("input:not([type=hidden])").focus({ preventScroll: true });
   }
 }, true); // this event does not bubble
+
+// A field is dragged by its grip to another place among its own kind. The form of the buttons in
+// the rows says where it was dropped.
+let dragged = null;
+const DROPS = ["drop-before", "drop-after"];
+function clearDrops() {
+  for (const one of document.querySelectorAll(".drop-before, .drop-after")) {
+    one.classList.remove(...DROPS);
+  }
+}
+// The group below the mouse, the row there, and whether the lower half of it.
+function dropAt(event) {
+  const group = event.target.closest?.(".field-group");
+  if (!dragged || group?.dataset.parent !== dragged.closest(".field-group").dataset.parent) {
+    return null;
+  }
+  const row = event.target.closest(".field-row") ?? [...group.querySelectorAll(".field-row")].at(-1);
+  const place = row?.getBoundingClientRect();
+  return { group, row, isAfter: !row?.contains(event.target) || event.clientY > place.top + place.height / 2 };
+}
+document.addEventListener("dragstart", (event) => {
+  const row = event.target.closest?.(".grip")?.closest(".field-row");
+  if (row) {
+    dragged = row;
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("text/plain", row.querySelector(".field-name").textContent);
+    event.dataTransfer.setDragImage(row, 10, 20);
+    row.classList.add("is-dragged");
+  }
+});
+document.addEventListener("dragover", (event) => {
+  const place = dropAt(event);
+  clearDrops();
+  if (place) {
+    event.preventDefault();
+    (place.row ?? place.group).classList.add(DROPS[Number(place.isAfter)]);
+  }
+});
+document.addEventListener("drop", (event) => {
+  const place = dropAt(event);
+  if (!place) {
+    return;
+  }
+  event.preventDefault();
+  const { group, row, isAfter } = place;
+  const before = isAfter ? row?.nextElementSibling : row;
+  const form = document.getElementById(dragged.querySelector(".tick").getAttribute("form"));
+  const { take, before: next, group: into } = form.elements;
+  if (before !== dragged && !(isAfter && row === dragged)) {
+    [take.value, next.value, into.value] = [dragged.dataset.at, before?.dataset.at ?? "", group.dataset.group];
+    form.requestSubmit();
+    [take.value, next.value, into.value] = ["", "", ""];
+  }
+});
+document.addEventListener("dragend", () => {
+  dragged?.classList.remove("is-dragged");
+  dragged = null;
+  clearDrops();
+});
 
 // The chosen field is in sight in its list, which scrolls by itself.
 function showCurrentField() {
@@ -493,17 +574,37 @@ function openFiles() {
 openFiles();
 addEventListener("hashchange", openFiles);
 
+const rowsSaid = () => document.getElementById("rows-said")?.textContent ?? "";
 document.addEventListener("htmx:afterSettle", (event) => {
   const { id } = event.detail.target;
+  if (document.getElementById("rows-said") && (id === "live-fields" || id === "live-parts")) {
+    const said = id === "live-fields" ? rowsSaid() : document.getElementById("parts-said").textContent;
+    document.getElementById("editor-status").textContent = said;
+    const { elt } = event.detail.requestConfig;
+    if (elt.matches(".group-new form") && !document.querySelector("#live-fields > .notice-error")) {
+      elt.reset();
+      elt.parentElement.open = false;
+      // A new group is there for new fields.
+      const line = [...document.querySelectorAll(".field-group:has(> .group-empty) > .field-new")].at(-1);
+      if (line) {
+        line.open = true; // this event may come twice
+        line.scrollIntoView({ block: "nearest" });
+        line.querySelector("input:not([type=hidden])").focus({ preventScroll: true });
+      }
+    }
+  }
   if (id !== "set-editor" && id !== "live-list") {
     return;
   }
   if (event.detail.requestConfig.elt.matches("[data-step]")) {
     showCurrentField();
   }
+  if (id === "live-list" && document.querySelector("#live-list :is(.notice-error, [data-unsaved])")) {
+    document.getElementById("part-list").checked = true; // also when another part has saved it
+  }
   const note = document.getElementById(id === "live-list" ? "list-saved" : "saved");
   const said = note?.textContent ?? "";
-  document.getElementById("editor-status").textContent = said;
+  document.getElementById("editor-status").textContent = said || rowsSaid();
   if (isSaving) {
     isSaving = false;
     if (said) { // else there was a mistake, which is on the page now
