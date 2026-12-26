@@ -35,7 +35,7 @@ from ui.source_data import (
     compute,
     sources_of,
 )
-from ui.test_browser import browsing, chromium, clock, enter, look, served
+from ui.test_browser import AXE, browsing, chromium, clock, enter, look, served
 
 __all__ = ["chromium", "clock"]
 pytestmark = pytest.mark.browser
@@ -328,3 +328,88 @@ def test_the_pages_have_room_for_a_column_beside_them(
             if out:
                 wrong.append((name, out))
     assert wrong == []
+
+
+# What a finger presses: at least 44 px high. The small ones in the rows of a tree and of the editor
+# have 32 px, and a link in a text has the height of its line.
+_SMALL_FOR_A_FINGER: Final = """() => [...document.querySelectorAll(
+    "main :is(button, .button, select, input:not([type=checkbox], [type=radio], [type=hidden]))")]
+  .filter(one => one.checkVisibility() && !one.closest(".visually-hidden"))
+  .filter(one => one.getBoundingClientRect().height
+    < (one.matches(".link, .tick, .arrow, .node-only") ? 24 : 44))
+  .map(one => one.outerHTML.slice(0, 90))"""
+
+
+# For a mouse 24 px, or as much space around it. It is not in ``look``, since a head that stays in
+# sight covers a part of what is below it.
+_SMALL_FOR_A_MOUSE: Final = """async () => {
+  const result = await axe.run(document, {runOnly: {type: "rule", values: ["target-size"]}});
+  return result.violations.flatMap(one => one.nodes.map(node => node.html.slice(0, 90)));
+}"""
+
+
+@pytest.mark.parametrize("width", [1440, 390])
+def test_a_mouse_has_room(chromium: Browser, full: tuple[FastAPI, str, Paths], width: int) -> None:
+    app, origin, paths = full
+    small = {}
+    with browsing(chromium, "de", width) as page:
+        enter(page, app, origin)
+        for name, path in paths.items():
+            page.context.clear_cookies(name=CHAT_COOKIE)
+            page.goto(origin + path)
+            page.evaluate(AXE.read_text("utf-8"))
+            if found := page.evaluate(_SMALL_FOR_A_MOUSE):
+                small[name] = found
+    assert small == {}
+
+
+def test_a_finger_has_room(chromium: Browser, full: tuple[FastAPI, str, Paths]) -> None:
+    app, origin, paths = full
+    small = {}
+    with browsing(chromium, "de", 390, has_touch=True, is_mobile=True) as page:
+        enter(page, app, origin)
+        for name, path in paths.items():
+            page.context.clear_cookies(name=CHAT_COOKIE)
+            page.goto(origin + path)
+            if found := page.evaluate(_SMALL_FOR_A_FINGER):
+                small[name] = found
+            look(page, f"touch-{name}")
+        page.goto(origin + paths["source-new"])
+        page.check("#goal-topic")
+        size = page.locator("#topic").evaluate("one => parseFloat(getComputedStyle(one).fontSize)")
+        assert size >= 16  # phones zoom into a field with smaller letters
+    assert small == {}
+
+
+@pytest.mark.parametrize("size", [(720, 450), (320, 568)])
+def test_a_page_that_is_zoomed(
+    chromium: Browser, full: tuple[FastAPI, str, Paths], size: tuple[int, int]
+) -> None:
+    """A window of 1440 x 900 at 200 %, and the narrowest one that has to work: nothing scrolls to
+    the side (in ``look``)."""
+    app, origin, paths = full
+    with browsing(chromium, "de", size[0]) as page:
+        resize(page, *size)
+        enter(page, app, origin)
+        for name, path in paths.items():
+            page.context.clear_cookies(name=CHAT_COOKIE)
+            page.goto(origin + path)
+            look(page, f"zoom-{name}")
+
+
+def test_letters_follow_the_setting_of_the_browser(
+    chromium: Browser, full: tuple[FastAPI, str, Paths]
+) -> None:
+    """Whoever has chosen larger letters in the browser gets them, and nothing is cut off."""
+    app, origin, paths = full
+    with browsing(chromium, "de") as page:
+        enter(page, app, origin)
+        page.goto(origin)
+        letters = "getComputedStyle(document.body).fontSize"
+        assert page.evaluate(letters) == "14px"
+        for name in ("start", "sources", "source", "source-results", "jobs", "field", "record"):
+            page.context.clear_cookies(name=CHAT_COOKIE)
+            page.goto(origin + paths[name])
+            page.evaluate("document.documentElement.style.fontSize = '24px'")
+            assert page.evaluate(letters) == "21px"
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), name

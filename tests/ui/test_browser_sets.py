@@ -618,7 +618,7 @@ def test_a_set_from_nothing(
         page.fill("#label_de", "Schluss")  # which stays all the time
         group = page.locator('.field-group[data-group="wann_und_wo"]')
         page.locator(f"{at('ort')} .grip").drag_to(
-            group.locator(".field-row"), target_position={"x": 200, "y": 40}
+            group.locator(".field-row"), target_position={"x": 200, "y": 28}
         )
         expect(group.locator(".field-name")).to_have_text(["Ende", "Ort"])
         page.locator(f"{at('beginn')} .grip").drag_to(

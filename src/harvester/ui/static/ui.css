@@ -1,10 +1,11 @@
 /* The styles of the web interface. No inline styles anywhere (CSP style-src 'self').
-   The tokens are those of text-extraction. */
+   The colours are those of text-extraction, the sizes follow the compact scale of Astryx: a size
+   of a text, a control or a space is one of these tokens, but for a pixel or two. */
 :root {
   --page: #f3f4f6;
   --paper: #ffffff;
   --line: #dde1e6; /* card borders: decorative */
-  --field-line: #808993; /* fields and outlined buttons: 3:1 on --page and --paper */
+  --field-line: #808993; /* fields: 3:1 on --page and --paper */
   --ink: #1f2328;
   --muted: #59636e;
   --accent: #1d6f6a;
@@ -18,14 +19,52 @@
   --error-wash: #fde8ea;
   --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-code: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --radius-card: 12px;
-  --radius-field: 8px;
-  --control: 44px;
+  --button-line: #c0c7cf; /* its words say what a button is, so its border may be calm */
+
+  /* The size of the text of the browser counts, so in rem: 14, 13, 12, and 20, 16, 14 px. */
+  --text: 0.875rem;
+  --text-small: 0.8125rem;
+  --text-tiny: 0.75rem;
+  --h1: 1.25rem;
+  --h2: 1rem;
+  --h3: 0.875rem;
+  --field-text: var(--text);
+
+  /* What can be pressed: a field or button, one in a row of a list, a word that folds or acts.
+     A finger needs more, see below. */
+  --control: 32px;
+  --control-small: 28px;
+  --control-tiny: 24px;
+  --box: 16px; /* a tick in a form */
+  --tick: 18px; /* a tick in a list */
+  --row: 32px; /* the row that it is in */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --radius-card: 8px;
+  --radius-field: 6px;
+  --radius-small: 4px;
+  --header: 48px;
   --gutter: 24px;
   --frame: 2560px; /* the header, the content and the footer grow with the window up to here */
-  --measure: 70ch; /* the longest line of text */
+  --measure: 80ch; /* the longest line of text */
   --field: 560px; /* the longest field */
   color-scheme: light;
+}
+
+@media (pointer: coarse) {
+  :root {
+    --field-text: 1rem; /* phones zoom into a field with smaller letters */
+    --control: 44px;
+    --control-small: 44px;
+    --control-tiny: 32px;
+    --box: 20px;
+    --tick: 22px;
+    --row: 40px;
+  }
 }
 
 * {
@@ -34,7 +73,7 @@
 
 body {
   margin: 0;
-  font: 16px/1.5 var(--font-ui);
+  font: var(--text) / 1.45 var(--font-ui);
   color: var(--ink);
   background: var(--page);
 }
@@ -95,12 +134,12 @@ main:focus {
 .masthead-inner {
   display: flex;
   align-items: center;
-  gap: 4px 12px;
+  gap: var(--space-1) var(--space-2);
   max-width: var(--frame);
-  min-height: 64px;
+  min-height: var(--header);
   margin: 0 auto;
   padding: 0 var(--gutter);
-  font-size: 15px;
+  font-size: var(--text);
 }
 
 .masthead form {
@@ -111,18 +150,18 @@ main:focus {
 .brand {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   min-height: var(--control);
-  font-size: 18px;
-  font-weight: 700;
+  font-size: var(--h2);
+  font-weight: 600;
   color: var(--ink);
   text-decoration: none;
 }
 
 .logo {
   flex: none;
-  width: 26px;
-  height: 26px;
+  width: 20px;
+  height: 20px;
   fill: none;
   stroke: var(--accent);
   stroke-width: 2;
@@ -154,7 +193,7 @@ button.plain {
   display: inline-flex;
   align-items: center;
   min-height: var(--control);
-  padding: 0 6px;
+  padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-field);
   background: none;
@@ -177,10 +216,10 @@ button.plain:hover {
 .user-menu a[aria-current],
 button.plain[aria-current] {
   color: var(--accent-strong);
-  font-weight: 700;
+  font-weight: 600;
   text-decoration: underline;
   text-decoration-thickness: 2px;
-  text-underline-offset: 6px;
+  text-underline-offset: 5px;
 }
 
 /* What only admins see. */
@@ -192,14 +231,14 @@ button.plain[aria-current] {
 .navigation .apart::before {
   content: "";
   position: absolute;
-  top: 10px;
-  bottom: 10px;
+  top: 8px;
+  bottom: 8px;
   left: -9px;
   border-left: 1px solid var(--line);
 }
 
 .user-menu {
-  padding-left: 12px;
+  padding-left: var(--space-2);
   border-left: 1px solid var(--line);
 }
 
@@ -223,7 +262,7 @@ button.plain[aria-current] {
 .workspace {
   max-width: var(--frame);
   margin: 0 auto;
-  padding: 16px var(--gutter) 24px;
+  padding: var(--space-3) var(--gutter) var(--space-4);
 }
 
 .column {
@@ -239,7 +278,7 @@ button.plain[aria-current] {
 }
 
 .chat-way {
-  margin: 0 0 16px;
+  margin: 0 0 var(--space-3);
 }
 
 .only-beside {
@@ -270,9 +309,9 @@ button.plain[aria-current] {
   .workspace.with-chat {
     display: grid;
     grid-template: 1fr auto / clamp(400px, 30%, 560px) minmax(0, 1fr);
-    gap: 0 24px;
+    gap: 0 var(--space-4);
     align-items: start;
-    padding-bottom: 16px;
+    padding-bottom: var(--space-3);
   }
 
   .with-chat > .chat-column {
@@ -290,8 +329,8 @@ button.plain[aria-current] {
 
   .chat-column {
     position: sticky;
-    top: 16px;
-    height: max(400px, 100vh - 97px); /* at first the header is above it, so nothing scrolls */
+    top: var(--space-3);
+    height: max(400px, 100vh - var(--header) - 25px); /* at first the header is above it, so nothing scrolls */
   }
 }
 
@@ -314,7 +353,7 @@ button.plain[aria-current] {
   }
 
   .chat-begins > .chat-column {
-    margin-bottom: 24px;
+    margin-bottom: var(--space-4);
   }
 }
 
@@ -324,8 +363,8 @@ button.plain[aria-current] {
 }
 
 .footer {
-  margin-top: 16px;
-  font-size: 14px;
+  margin-top: var(--space-3);
+  font-size: var(--text-tiny);
   text-align: right;
   color: var(--muted);
 }
@@ -336,8 +375,8 @@ button.plain[aria-current] {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 24px;
-  margin-bottom: 16px;
+  gap: var(--space-2) var(--space-4);
+  margin-bottom: var(--space-3);
 }
 
 .page-head h1 {
@@ -360,8 +399,8 @@ button.plain[aria-current] {
 /* Cards beside each other, up to three. */
 .form-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(max(min(460px, 100%), (100% - 48px) / 3), 1fr));
-  gap: 24px;
+  grid-template-columns: repeat(auto-fit, minmax(max(min(400px, 100%), (100% - 2 * var(--space-4)) / 3), 1fr));
+  gap: var(--space-4);
   align-items: start;
 }
 
@@ -381,63 +420,66 @@ button.plain[aria-current] {
 
 .form-grid + *,
 .split + .notice {
-  margin-top: 24px;
+  margin-top: var(--space-4);
 }
 
 /* Two halves, in a page or in a card. */
 .split {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(max(min(380px, 100%), (100% - 32px) / 2), 1fr));
-  gap: 0 32px;
+  grid-template-columns: repeat(auto-fit, minmax(max(min(380px, 100%), (100% - var(--space-6)) / 2), 1fr));
+  gap: 0 var(--space-6);
   align-items: start;
 }
 
 /* The fields of a form that does not have many. */
 .form-columns {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(max(min(340px, 100%), (100% - 96px) / 4), 1fr));
-  gap: 0 32px;
+  grid-template-columns: repeat(auto-fit, minmax(max(min(300px, 100%), (100% - 3 * var(--space-6)) / 4), 1fr));
+  gap: 0 var(--space-6);
   align-items: start;
 }
 
 h1 {
-  margin: 0 0 16px;
-  font-size: 24px;
-  line-height: 1.25;
+  margin: 0 0 var(--space-3);
+  font-size: var(--h1);
+  line-height: 1.3;
   overflow-wrap: anywhere;
+  font-weight: 600;
 }
 
 h2 {
-  margin: 0 0 8px;
-  font-size: 19px;
-  line-height: 1.3;
+  margin: 0 0 var(--space-2);
+  font-size: var(--h2);
+  line-height: 1.35;
   overflow-wrap: anywhere;
+  font-weight: 600;
 }
 
 p {
   max-width: var(--measure);
-  margin: 0 0 16px;
+  margin: 0 0 var(--space-3);
   overflow-wrap: anywhere;
 }
 
 .lead {
-  margin: -8px 0 20px;
+  margin: calc(-1 * var(--space-2)) 0 var(--space-3);
   color: var(--muted);
+  max-width: 760px;
 }
 
 h2 + form {
-  margin-top: 16px;
+  margin-top: var(--space-3);
 }
 
 .aside {
-  margin: 16px 0 0;
-  font-size: 15px;
+  margin: var(--space-3) 0 0;
+  font-size: var(--text);
   color: var(--muted);
 }
 
 .card {
-  margin: 0 0 24px;
-  padding: 24px;
+  margin: 0 0 var(--space-4);
+  padding: var(--space-4);
   background: var(--paper);
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
@@ -449,7 +491,7 @@ h2 + form {
 
 .card-action {
   align-items: center;
-  margin-top: 20px;
+  margin-top: var(--space-4);
 }
 
 /* What removes something stands apart, and does not look like the other buttons. */
@@ -458,15 +500,15 @@ h2 + form {
 }
 
 .card-action .remove .link {
-  padding: 6px 0;
+  padding: var(--space-1) 0;
   color: var(--error);
-  font-size: 14px;
+  font-size: var(--text-small);
 }
 
 .tiles {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
-  gap: 24px;
+  gap: var(--space-4);
 }
 
 .tiles .card {
@@ -481,8 +523,8 @@ h2 + form {
 
 .notice {
   max-width: none;
-  padding: 12px max(16px, 100% - var(--measure)) 12px 16px; /* the box is wide, its lines are not */
-  border-left: 4px solid;
+  padding: var(--space-2) max(var(--space-3), 100% - var(--measure)) var(--space-2) var(--space-3); /* the box is wide, its lines are not */
+  border-left: 3px solid;
   border-radius: var(--radius-field);
 }
 
@@ -503,14 +545,14 @@ h2 + form {
 
 /* Forms */
 .field {
-  margin: 0 0 20px;
+  margin: 0 0 var(--space-3);
 }
 
 label,
 .label {
   display: block;
-  margin: 0 0 6px;
-  font-size: 15px;
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-small);
   font-weight: 600;
 }
 
@@ -519,16 +561,17 @@ select {
   width: 100%;
   max-width: var(--field);
   min-height: var(--control);
-  padding: 8px 12px;
+  padding: var(--space-1) var(--space-2);
   border: 1px solid var(--field-line);
   border-radius: var(--radius-field);
   background: var(--paper);
   color: var(--ink);
-  font: inherit; /* 16 px: phones zoom into a smaller field */
+  font: inherit;
+  font-size: var(--field-text);
 }
 
 [aria-invalid="true"] {
-  padding: 7px 11px;
+  padding: 3px 7px;
   border: 2px solid var(--error);
 }
 
@@ -539,13 +582,13 @@ select {
 
 .hint,
 .field-problem {
-  margin: 6px 0 0;
-  font-size: 14px;
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-small);
   color: var(--muted);
 }
 
 form > .hint {
-  margin: 0 0 16px;
+  margin: 0 0 var(--space-3);
 }
 
 .field-problem {
@@ -559,13 +602,13 @@ button,
   align-items: center;
   justify-content: center;
   min-height: var(--control);
-  padding: 8px 18px;
+  padding: var(--space-1) var(--space-3);
   border: 1px solid var(--accent);
   border-radius: var(--radius-field);
   background: var(--accent);
   color: var(--accent-ink);
   font: inherit;
-  font-weight: 600;
+  font-weight: 500;
   text-align: center;
   text-decoration: none;
   cursor: pointer;
@@ -584,14 +627,14 @@ button.wide {
 
 button.secondary,
 .button.secondary {
-  border-color: var(--field-line);
+  border-color: var(--button-line);
   background: var(--paper);
   color: var(--ink);
 }
 
 button.secondary:hover,
 .button.secondary:hover {
-  border-color: var(--ink);
+  border-color: var(--field-line);
   background: var(--neutral-wash);
 }
 
@@ -599,6 +642,25 @@ button.secondary[aria-current] {
   border: 2px solid var(--accent);
   background: var(--accent-wash);
   color: var(--accent-strong);
+}
+
+/* In a row of a list there are many: they are light, and lead nobody away from the words. */
+:is(.users, .jobs, .files, .chat-list, .set-templates) :is(button, .button):not(.link, .danger) {
+  min-height: var(--control-small);
+  padding: 0 var(--space-2);
+  border-color: transparent;
+  background: var(--accent-wash);
+  color: var(--accent-strong);
+  font-size: var(--text-small);
+}
+
+:is(.users, .jobs, .files, .chat-list, .set-templates) :is(button, .button).secondary {
+  background: var(--neutral-wash);
+  color: var(--ink);
+}
+
+:is(.users, .jobs, .files, .chat-list, .set-templates) :is(button, .button):not(.link, .danger):hover {
+  border-color: currentcolor;
 }
 
 button.danger {
@@ -623,12 +685,12 @@ button:disabled:hover {
   display: flex;
   flex-wrap: wrap;
   max-width: none;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .row > a:not(.button) {
   align-self: center;
-  padding: 8px;
+  padding: var(--space-1) var(--space-2);
 }
 
 /* The start password */
@@ -636,21 +698,21 @@ button:disabled:hover {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  margin: 0 0 20px;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-4);
 }
 
 .secret code {
-  padding: 8px 14px;
+  padding: var(--space-2) var(--space-3);
   border: 1px dashed var(--field-line);
   border-radius: var(--radius-field);
   background: var(--neutral-wash);
-  font: 600 20px/1.4 var(--font-code);
+  font: 600 var(--h1) / 1.4 var(--font-code);
   user-select: all;
 }
 
 .long-secret code {
-  font-size: 16px;
+  font-size: var(--text);
   overflow-wrap: anywhere;
 }
 
@@ -658,12 +720,12 @@ button:disabled:hover {
 .users {
   width: 100%;
   border-collapse: collapse;
-  font-size: 15px;
+  font-size: var(--text);
 }
 
 .users th,
 .users td {
-  padding: 12px 16px 12px 0;
+  padding: var(--space-1) var(--space-3) var(--space-1) 0;
   border-top: 1px solid var(--line);
   text-align: left;
   vertical-align: middle;
@@ -671,7 +733,7 @@ button:disabled:hover {
 
 .users thead th {
   border-top: 0;
-  font-size: 14px;
+  font-size: var(--text-tiny);
   font-weight: 600;
   color: var(--muted);
 }
@@ -685,19 +747,13 @@ button:disabled:hover {
   padding-right: 0;
 }
 
-.users button {
-  padding: 6px 12px;
-  font-size: 14px;
-  font-weight: 400;
-}
-
 .pill {
   display: inline-block;
-  padding: 2px 10px;
-  border-radius: 999px;
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-small);
   background: var(--neutral-wash);
-  font-size: 13px;
-  font-weight: 700;
+  font-size: var(--text-tiny);
+  font-weight: 600;
   white-space: nowrap;
 }
 
@@ -713,17 +769,22 @@ button:disabled:hover {
 
 .pending {
   display: block;
-  margin-top: 4px;
-  font-size: 13px;
+  margin-top: var(--space-1);
+  font-size: var(--text-tiny);
   color: var(--muted);
 }
 
 .user-actions > .row {
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 
 .users .user-actions > summary {
-  min-height: 32px;
+  min-height: var(--control-tiny);
+}
+
+details.card:not([open]),
+.card:has(> #new-user:not([open])) {
+  padding-block: var(--space-1);
 }
 
 #new-user > summary h2 {
@@ -731,13 +792,13 @@ button:disabled:hover {
 }
 
 #new-user > summary + p {
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 
 .new-user {
   display: grid;
   grid-template-columns: 2fr 1fr;
-  gap: 0 24px;
+  gap: 0 var(--space-4);
 }
 
 .new-user button {
@@ -745,8 +806,8 @@ button:disabled:hover {
 }
 
 dialog {
-  width: min(460px, calc(100% - 2 * var(--gutter)));
-  padding: 24px;
+  width: min(420px, calc(100% - 2 * var(--gutter)));
+  padding: var(--space-5);
   border: 0;
   border-radius: var(--radius-card);
   color: var(--ink);
@@ -760,9 +821,10 @@ dialog::backdrop {
 /* Workers and the queue */
 h3 {
   margin: 0;
-  font-size: 18px;
-  line-height: 1.3;
+  font-size: var(--h3);
+  line-height: 1.4;
   overflow-wrap: anywhere;
+  font-weight: 600;
 }
 
 .muted {
@@ -788,7 +850,12 @@ h3 {
 }
 
 .plain-list {
-  margin-bottom: 16px;
+  margin-bottom: var(--space-3);
+}
+
+.plain-list > li > a:only-child {
+  display: inline-block;
+  padding-block: 2px; /* a list of links: each is 24 px high */
 }
 
 .live {
@@ -805,7 +872,7 @@ h3 {
 
 .live + .card,
 section + .card {
-  margin-top: 24px;
+  margin-top: var(--space-4);
 }
 
 .card-head {
@@ -813,8 +880,8 @@ section + .card {
   flex-wrap: wrap;
   align-items: baseline;
   justify-content: space-between;
-  gap: 4px 16px;
-  margin-bottom: 8px;
+  gap: var(--space-1) var(--space-3);
+  margin-bottom: var(--space-2);
 }
 
 .card-head h2,
@@ -824,7 +891,7 @@ section + .card {
 
 .state,
 .aside-line {
-  font-size: 14px;
+  font-size: var(--text-small);
   color: var(--muted);
 }
 
@@ -846,41 +913,41 @@ section + .card {
 
 .aside-line {
   display: block;
-  margin-top: 4px;
+  margin-top: 0;
   font-weight: 400;
 }
 
 .figures {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 12px 24px;
-  margin: 16px 0;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: var(--space-2) var(--space-4);
+  margin: var(--space-2) 0 var(--space-3);
 }
 
 .figures dt,
 .facts dt {
-  font-size: 14px;
+  font-size: var(--text-small);
   color: var(--muted);
 }
 
 .figures dd {
   margin: 0;
-  font-size: 20px;
+  font-size: var(--h2);
   font-weight: 600;
 }
 
 .facts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(440px, 100%), 1fr));
-  gap: 0 32px;
+  gap: 0 var(--space-6);
   margin: 0;
 }
 
 .facts > div {
   display: grid;
-  grid-template-columns: 12rem 1fr;
-  gap: 0 16px;
-  padding: 8px 0;
+  grid-template-columns: 9rem 1fr;
+  gap: 0 var(--space-3);
+  padding: var(--space-1) 0;
   border-top: 1px solid var(--line);
 }
 
@@ -892,25 +959,25 @@ section + .card {
 .tags {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 6px;
+  gap: var(--space-1);
 }
 
 .tags li {
-  padding: 1px 10px;
+  padding: 0 var(--space-2);
   border-radius: 999px;
   background: var(--neutral-wash);
-  font-size: 14px;
+  font-size: var(--text-small);
 }
 
 .run {
-  margin-bottom: 16px;
+  margin-bottom: var(--space-3);
 }
 
 progress {
   display: block;
   width: 100%;
-  height: 10px;
-  margin: 12px 0 8px;
+  height: 6px;
+  margin: var(--space-2) 0 var(--space-1);
   border: 0;
   border-radius: 999px;
   overflow: hidden;
@@ -937,9 +1004,9 @@ progress::-moz-progress-bar {
 .counts {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 18px;
-  margin-bottom: 12px;
-  font-size: 15px;
+  gap: 0 var(--space-3);
+  margin-bottom: var(--space-2);
+  font-size: var(--text);
   color: var(--muted);
 }
 
@@ -960,9 +1027,9 @@ summary {
 summary::before {
   content: "";
   flex: none;
-  width: 7px;
-  height: 7px;
-  margin: 0 10px 0 3px;
+  width: 6px;
+  height: 6px;
+  margin: 0 var(--space-2) 0 2px;
   border: solid currentcolor;
   border-width: 0 2px 2px 0;
   transform: rotate(-45deg);
@@ -977,37 +1044,40 @@ summary::-webkit-details-marker {
 }
 
 .errors li {
-  padding: 12px 0;
+  padding: var(--space-2) 0;
   border-top: 1px solid var(--line);
 }
 
 .errors p {
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
 }
 
-.small {
-  padding: 6px 12px;
-  font-size: 14px;
-  font-weight: 400;
+button.small,
+.button.small,
+a.small {
+  padding: 0 var(--space-2);
+  font-size: var(--text-small);
+  font-weight: 500;
+  min-height: var(--control-small);
 }
 
 .older > summary {
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
 }
 
 .more {
-  margin-bottom: 20px;
+  margin-bottom: var(--space-4);
 }
 
 .more > summary {
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
 }
 
 .filters {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 12px 16px;
-  margin: 16px 0 20px;
+  gap: var(--space-2) var(--space-3);
+  margin: var(--space-3) 0 var(--space-4);
 }
 
 .filters .field {
@@ -1051,13 +1121,13 @@ summary::-webkit-details-marker {
 }
 
 .tasks .plain-list {
-  margin: 0 0 8px;
-  font-size: 14px;
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-small);
   color: var(--muted);
 }
 
 .task-extras {
-  gap: 0 20px;
+  gap: 0 var(--space-4);
   align-items: flex-start;
 }
 
@@ -1074,7 +1144,7 @@ button.link {
 
 .task-extras summary,
 .users button.link {
-  font-size: 15px;
+  font-size: var(--text);
 }
 
 /* Jobs: _jobs.html. Each one is a card, as in the column of a chat; where there is room they are the
@@ -1090,7 +1160,7 @@ button.link {
   display: block;
   width: 100%;
   padding: 0;
-  font-size: 15px;
+  font-size: var(--text);
   text-align: left;
 }
 
@@ -1105,9 +1175,9 @@ button.link {
 .job {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
-  gap: 2px 12px;
+  gap: 2px var(--space-2);
   align-items: baseline;
-  padding: 14px 0;
+  padding: var(--space-3) 0;
   border-top: 1px solid var(--line);
 }
 
@@ -1124,7 +1194,7 @@ button.link {
 
 .jobs .job > .job-source,
 .jobs .of-source .job-kind {
-  font-size: 16px;
+  font-size: var(--text);
   font-weight: 600;
 }
 
@@ -1136,7 +1206,7 @@ button.link {
 
 .jobs .job-time {
   grid-column: 2;
-  font-size: 14px;
+  font-size: var(--text-small);
 }
 
 .jobs .job-time,
@@ -1149,14 +1219,14 @@ button.link {
 }
 
 .jobs .job-state {
-  margin-top: 4px;
+  margin-top: var(--space-1);
 }
 
 .job-progress {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 2px 10px;
+  gap: 2px var(--space-2);
 }
 
 .job-words {
@@ -1165,13 +1235,12 @@ button.link {
 }
 
 .jobs progress {
-  height: 8px;
-  margin: 6px 0 2px;
+    margin: var(--space-1) 0 2px;
 }
 
 .job-note {
-  margin: 4px 0 0;
-  font-size: 14px;
+  margin: var(--space-1) 0 0;
+  font-size: var(--text-small);
   color: var(--muted);
 }
 
@@ -1186,8 +1255,8 @@ button.link {
 
 .job-actions .row {
   align-items: center;
-  gap: 8px;
-  margin-top: 8px;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
 }
 
 .job-actions form,
@@ -1196,25 +1265,25 @@ button.link {
 }
 
 .job-details {
-  padding: 6px 4px;
-  font-size: 14px;
+  padding: var(--space-1);
+  font-size: var(--text-small);
 }
 
 .job-worker summary {
-  min-height: 32px;
+  min-height: var(--control-tiny);
 }
 
 .job-worker form {
-  padding: 4px 0 8px;
+  padding: var(--space-1) 0 var(--space-2);
 }
 
 .worker-names {
-  margin: 0 0 12px 32px;
+  margin: 0 0 var(--space-2) var(--space-6);
 }
 
 .card > form > .worker-names + button,
 .job-worker .worker-names + button {
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 
 /* A browser that does not know :has() shows them all the time. */
@@ -1232,13 +1301,13 @@ form:has([name="which"][value="all"]:checked) .worker-names {
 
 /* What "Delete" at the rows means. */
 .jobs-hint {
-  margin: 0 0 8px;
+  margin: 0 0 var(--space-2);
 }
 
 /* What runs, and below it what is over: each scrolls in its own box, and both are in sight. */
 .jobs-part + .jobs-part {
-  margin-top: 20px;
-  padding-top: 16px;
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
   border-top: 1px solid var(--line);
 }
 
@@ -1246,7 +1315,7 @@ form:has([name="which"][value="all"]:checked) .worker-names {
   .jobs-parts {
     display: flex;
     flex-direction: column;
-    max-height: max(480px, 100vh - 316px);
+    max-height: max(420px, 100vh - 274px);
   }
 
   .jobs-part {
@@ -1259,7 +1328,7 @@ form:has([name="which"][value="all"]:checked) .worker-names {
   /* What is over gives way last, but leaves some rows of what runs. */
   .jobs-part:not(:last-child):has(tbody tr:nth-child(4)) {
     flex: 0 1000 auto;
-    min-height: max(210px, 45vh - 160px);
+    min-height: max(200px, 45vh - 200px);
   }
 
   .jobs-part:last-child {
@@ -1273,12 +1342,12 @@ form:has([name="which"][value="all"]:checked) .worker-names {
 }
 
 .source-jobs {
-  margin-top: 12px;
+  margin-top: var(--space-2);
   border-top: 1px solid var(--line);
 }
 
 .source-jobs .job {
-  padding-bottom: 8px;
+  padding-bottom: var(--space-2);
 }
 
 .jobs .count-failed {
@@ -1286,22 +1355,22 @@ form:has([name="which"][value="all"]:checked) .worker-names {
 }
 
 #running {
-  margin-bottom: 24px;
+  margin-bottom: var(--space-4);
 }
 
 .run-errors {
   align-items: center;
-  margin-top: 20px;
+  margin-top: var(--space-4);
 }
 
 .jobs + .counts {
-  margin: 12px 0 0;
+  margin: var(--space-2) 0 0;
 }
 
 @container jobs (min-width: 560px) {
   .jobs .job {
     grid-template-columns: minmax(0, 1fr) auto;
-    column-gap: 24px;
+    column-gap: var(--space-4);
   }
 
   .jobs .job > .job-source,
@@ -1320,7 +1389,67 @@ form:has([name="which"][value="all"]:checked) .worker-names {
   }
 }
 
-@container jobs (min-width: 1080px) {
+/* What it is, how far it is, who does it since when, and the buttons: two lines each. */
+@container jobs (min-width: 820px) {
+  .jobs .job {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) 10rem 16.5rem;
+    column-gap: var(--space-4);
+    padding: 6px 0;
+  }
+
+  .jobs .job > .job-kind,
+  .jobs .job > .job-time {
+    grid-row: 2;
+  }
+
+  .jobs .of-source .job > .job-kind,
+  .jobs .job > .job-state {
+    grid-row: 1 / span 2;
+    margin: 0;
+  }
+
+  .jobs .job > .job-state {
+    grid-column: 2;
+  }
+
+  .jobs .job > .job-worker,
+  .jobs .job > .job-time {
+    grid-column: 3;
+  }
+
+  .jobs .job > .job-worker {
+    grid-row: 1;
+  }
+
+  .jobs .job > .job-actions {
+    grid-column: 4;
+    grid-row: 1 / span 2;
+  }
+
+  .jobs .is-empty + .job-time {
+    grid-row: 1 / span 2;
+    align-self: center;
+  }
+
+  /* The same button stands below the same one. */
+  .job-actions .row {
+    display: grid;
+    grid-template-columns: 5.25rem 4.75rem 6rem;
+    gap: var(--space-1);
+    margin: 0;
+  }
+
+  .job-actions .job-stop,
+  .job-actions .job-remove {
+    grid-column: 2;
+  }
+
+  .job-actions .job-details {
+    grid-column: 3;
+  }
+}
+
+@container jobs (min-width: 1000px) {
   .jobs table {
     display: table;
     table-layout: fixed;
@@ -1339,6 +1468,7 @@ form:has([name="which"][value="all"]:checked) .worker-names {
 
   .job {
     display: table-row;
+    height: 36px;
   }
 
   .jobs .job-worker.is-empty {
@@ -1350,7 +1480,7 @@ form:has([name="which"][value="all"]:checked) .worker-names {
     display: table-cell;
     width: auto;
     margin: 0;
-    padding: 10px 16px 10px 0;
+    padding: var(--space-1) var(--space-3) var(--space-1) 0;
     border-top: 1px solid var(--line);
     vertical-align: middle;
   }
@@ -1358,7 +1488,7 @@ form:has([name="which"][value="all"]:checked) .worker-names {
   .jobs thead th {
     padding-top: 0;
     border-top: 0;
-    font-size: 14px;
+    font-size: var(--text-small);
     font-weight: 600;
     color: var(--muted);
   }
@@ -1368,7 +1498,7 @@ form:has([name="which"][value="all"]:checked) .worker-names {
   }
 
   .jobs .job > .job-source {
-    font-size: 15px;
+    font-size: var(--text);
   }
 
   /* There is one row, or few, and each says what it is. */
@@ -1380,11 +1510,11 @@ form:has([name="which"][value="all"]:checked) .worker-names {
   }
 
   .jobs th:first-child {
-    width: 16%;
+    width: 17%;
   }
 
   .jobs table:not(.of-source) th:nth-child(2) {
-    width: 13%;
+    width: 11%;
   }
 
   .jobs thead th:nth-last-child(2) {
@@ -1392,7 +1522,7 @@ form:has([name="which"][value="all"]:checked) .worker-names {
   }
 
   .jobs thead th:last-child {
-    width: 18.5rem;
+    width: 16.5rem;
   }
 
   .jobs thead th:nth-last-child(3):nth-child(n + 3) {
@@ -1416,22 +1546,6 @@ form:has([name="which"][value="all"]:checked) .worker-names {
     clip-path: inset(50%);
   }
 
-  /* The same button stands below the same one. */
-  .job-actions .row {
-    display: grid;
-    grid-template-columns: 6rem 5.75rem 6rem;
-    gap: 4px;
-    margin: 0;
-  }
-
-  .job-actions .job-stop,
-  .job-actions .job-remove {
-    grid-column: 2;
-  }
-
-  .job-actions .job-details {
-    grid-column: 3;
-  }
 }
 
 /* The start: an address in one line */
@@ -1444,7 +1558,7 @@ form:has([name="which"][value="all"]:checked) .worker-names {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
-  gap: 8px 12px;
+  gap: var(--space-2);
 }
 
 .begin .field {
@@ -1454,7 +1568,7 @@ form:has([name="which"][value="all"]:checked) .worker-names {
 
 .confirm-choice,
 #confirm-choice {
-  margin-bottom: 16px;
+  margin-bottom: var(--space-3);
 }
 
 /* Long lists: _list.html and _pager.html */
@@ -1463,9 +1577,9 @@ form:has([name="which"][value="all"]:checked) .worker-names {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 16px;
-  margin-top: 16px;
-  font-size: 15px;
+  gap: var(--space-2) var(--space-3);
+  margin-top: var(--space-2);
+  font-size: var(--text-small);
 }
 
 .pager-above {
@@ -1477,11 +1591,11 @@ form:has([name="which"][value="all"]:checked) .worker-names {
 .jump {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .pager-pages {
-  gap: 12px;
+  gap: var(--space-2);
 }
 
 .jump {
@@ -1494,8 +1608,9 @@ form:has([name="which"][value="all"]:checked) .worker-names {
 }
 
 .jump input {
-  width: 4.2rem;
-  padding: 8px;
+  width: 3.5rem;
+  min-height: var(--control-small);
+  padding: var(--space-1);
   text-align: center;
 }
 
@@ -1510,15 +1625,15 @@ form:has([name="which"][value="all"]:checked) .worker-names {
 }
 
 .pager-rows span {
-  margin-right: 6px;
+  margin-right: var(--space-1);
 }
 
 .pager-rows a {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  min-width: 36px;
-  min-height: var(--control);
+  min-width: 32px;
+  min-height: var(--control-small);
   border-radius: var(--radius-field);
 }
 
@@ -1528,12 +1643,12 @@ form:has([name="which"][value="all"]:checked) .worker-names {
 
 .pager-rows [aria-current] {
   color: var(--accent-strong);
-  font-weight: 700;
+  font-weight: 600;
   text-decoration: none;
 }
 
 .found-count {
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
 }
 
 .list-rows {
@@ -1595,22 +1710,22 @@ form:has([name="which"][value="all"]:checked) .worker-names {
 @media (min-width: 720px) and (min-height: 600px) {
   .list-rows,
   .tree-rows {
-    max-height: max(240px, 100vh - 410px);
+    max-height: max(240px, 100vh - 370px);
     overflow-y: auto;
   }
 
   .selection .list-rows {
-    max-height: max(240px, 100vh - 540px); /* the page itself has no need to scroll */
+    max-height: max(240px, 100vh - 456px); /* the page itself has no need to scroll */
   }
 
   #live-updates .list-rows,
   #live-tasks .list-rows {
-    max-height: max(240px, 100vh - 500px); /* the runs stand above it */
+    max-height: max(240px, 100vh - 440px); /* the runs stand above it */
   }
 
   .list-rows {
-    margin: 0 -8px;
-    padding: 0 8px; /* room for the outline of what has the focus */
+    margin: 0 calc(-1 * var(--space-2));
+    padding: 0 var(--space-2); /* room for the outline of what has the focus */
   }
 
   .list-rows thead:not(.visually-hidden) th {
@@ -1631,17 +1746,13 @@ form:has([name="which"][value="all"]:checked) .worker-names {
     display: none !important;
   }
 
-  .list-rows .users th,
-  .list-rows .users td {
-    padding-block: 8px;
+  .users tbody tr {
+    height: 36px; /* the least, for one line */
   }
 
-  .task-extras summary {
-    min-height: 32px;
-  }
-
+  .task-extras summary,
   .task-extras button.link {
-    min-height: 32px;
+    min-height: var(--control-tiny);
   }
 }
 
@@ -1655,19 +1766,43 @@ form:has([name="which"][value="all"]:checked) .worker-names {
 }
 
 .sources thead th:nth-child(2) {
-  width: 21%;
-}
-
-.sources thead th:nth-child(3) {
-  width: 32%;
-}
-
-.sources thead th:nth-child(4) {
   width: 14%;
 }
 
+.sources thead th:nth-child(3) {
+  width: 40%;
+}
+
+.sources thead th:nth-child(4) {
+  width: 11%;
+}
+
+/* A source in one line: its name and address, its numbers and what they ask for. */
+@media (min-width: 720px) {
+  @container page (min-width: 1000px) {
+    .sources tbody th > .one-line {
+      display: inline-block;
+      max-width: 60%;
+      vertical-align: middle;
+    }
+
+    .sources tbody th > .aside-line {
+      max-width: calc(40% - var(--space-4));
+      margin: 0 0 0 var(--space-2);
+    }
+
+    .source-counts {
+      margin-right: var(--space-2);
+    }
+
+    .source-pages .aside-line {
+      display: inline-block;
+    }
+  }
+}
+
 .source-pages p {
-  margin: 0 0 8px;
+  margin: 0 0 var(--space-2);
 }
 
 /* More fields */
@@ -1675,7 +1810,7 @@ textarea {
   display: block;
   width: 100%;
   max-width: 760px;
-  padding: 8px 12px;
+  padding: var(--space-2);
   border: 1px solid var(--field-line);
   border-radius: var(--radius-field);
   background: var(--paper);
@@ -1685,7 +1820,20 @@ textarea {
 }
 
 input[type="file"] {
-  padding: 7px;
+  padding: 3px;
+  color: var(--muted);
+}
+
+input[type="file"]::file-selector-button {
+  min-height: calc(var(--control) - 8px);
+  margin-right: var(--space-2);
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-small);
+  background: var(--neutral-wash);
+  color: var(--ink);
+  font: inherit;
+  cursor: pointer;
 }
 
 fieldset {
@@ -1700,14 +1848,14 @@ legend {
 
 .choice {
   display: grid;
-  grid-template-columns: 22px 1fr;
-  gap: 0 10px;
-  padding: 6px 0;
+  grid-template-columns: calc(var(--box) + 2px) 1fr;
+  gap: 0 var(--space-2);
+  padding: var(--space-1) 0;
 }
 
 .choice input {
-  width: 20px;
-  height: 20px;
+  width: var(--box);
+  height: var(--box);
   min-height: 0;
   margin: 2px 0 0;
   accent-color: var(--accent);
@@ -1715,7 +1863,7 @@ legend {
 
 .choice label {
   margin: 0;
-  font-size: 16px;
+  font-size: var(--text);
   font-weight: 400;
 }
 
@@ -1735,32 +1883,32 @@ summary h2 {
 /* What somebody wants to have: source_new.html. A browser that does not know :has() shows the
    fields of every choice. */
 .goal-choices {
-  margin: 0 0 24px;
+  margin: 0 0 var(--space-4);
 }
 
 .goal-choices legend {
-  margin-bottom: 12px;
-  font-size: 20px;
-  font-weight: 700;
+  margin-bottom: var(--space-2);
+  font-size: var(--h2);
+  font-weight: 600;
 }
 
 .goal-row {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
-  gap: 12px;
+  gap: var(--space-2);
 }
 
 .goal {
   display: grid;
-  grid-template-columns: 22px 1fr;
+  grid-template-columns: calc(var(--box) + 2px) 1fr;
   align-content: start;
-  gap: 2px 10px;
+  gap: 2px var(--space-2);
   margin: 0;
-  padding: 16px;
+  padding: var(--space-3);
   border: 1px solid var(--field-line);
   border-radius: var(--radius-card);
   background: var(--paper);
-  font-size: 16px;
+  font-size: var(--text);
   font-weight: 400;
   cursor: pointer;
 }
@@ -1776,8 +1924,8 @@ summary h2 {
 }
 
 .goal input {
-  width: 20px;
-  height: 20px;
+  width: var(--box);
+  height: var(--box);
   min-height: 0;
   margin: 2px 0 0;
   accent-color: var(--accent);
@@ -1795,7 +1943,7 @@ summary h2 {
 .goal-fields {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), var(--field)));
-  gap: 0 32px;
+  gap: 0 var(--space-6);
   align-items: start;
 }
 
@@ -1815,11 +1963,11 @@ summary h2 {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 8px 12px;
+  gap: var(--space-2);
 }
 
 .topic-ways {
-  margin-bottom: 24px;
+  margin-bottom: var(--space-4);
 }
 
 .topic-words {
@@ -1840,8 +1988,8 @@ summary h2 {
 .steps {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 28px;
-  margin: 0 0 24px;
+  gap: var(--space-2) var(--space-5);
+  margin: 0 0 var(--space-4);
   padding: 0;
   list-style: none;
   color: var(--muted);
@@ -1851,23 +1999,23 @@ summary h2 {
 .steps a {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .steps [aria-current] {
   color: var(--ink);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .step-number {
   display: inline-grid;
   place-items: center;
-  width: 28px;
-  height: 28px;
+  width: 22px;
+  height: 22px;
   border: 1px solid var(--field-line);
   border-radius: 50%;
   background: var(--paper);
-  font-size: 14px;
+  font-size: var(--text-tiny);
 }
 
 .steps [aria-current] .step-number {
@@ -1884,7 +2032,7 @@ summary h2 {
 /* On a phone the way has one line: only the step of the reader has its words in sight. */
 @media (max-width: 719.98px) {
   .source-bar > .steps {
-    gap: 0 14px;
+    gap: 0 var(--space-3);
   }
 
   .source-bar li:not([aria-current]) .step-words {
@@ -1902,13 +2050,13 @@ summary h2 {
 
 .preview {
   border-collapse: collapse;
-  font-size: 14px;
+  font-size: var(--text-small);
 }
 
 .preview th,
 .preview td {
   max-width: 260px;
-  padding: 6px 12px;
+  padding: var(--space-1) var(--space-2);
   border: 1px solid var(--line);
   overflow: hidden;
   text-align: left;
@@ -1935,13 +2083,13 @@ summary h2 {
 }
 
 .source-head {
-  gap: 4px 24px;
-  margin-bottom: 4px;
+  gap: var(--space-1) var(--space-4);
+  margin-bottom: var(--space-1);
 }
 
 .source-title {
   flex: 1 1 320px;
-  gap: 0 16px;
+  gap: 0 var(--space-3);
   min-width: 0;
 }
 
@@ -1952,12 +2100,12 @@ summary h2 {
 
 .source-address {
   flex: 0 1 auto;
-  font-size: 15px;
+  font-size: var(--text);
   color: var(--muted);
 }
 
 .source-actions {
-  gap: 8px;
+  gap: var(--space-2);
   max-width: 100%;
 }
 
@@ -1967,8 +2115,8 @@ summary h2 {
 }
 
 .source-bar {
-  gap: 0 28px;
-  margin-bottom: 12px;
+  gap: 0 var(--space-5);
+  margin-bottom: var(--space-2);
   border-bottom: 1px solid var(--line);
 }
 
@@ -1979,7 +2127,7 @@ summary h2 {
 }
 
 .source-bar > .steps {
-  gap: 0 24px;
+  gap: 0 var(--space-4);
 }
 
 .source-bar > .steps li {
@@ -1991,15 +2139,15 @@ summary h2 {
 }
 
 .source-bar > .steps ~ .tabs a {
-  padding: 0 10px;
-  font-size: 15px;
+  padding: 0 var(--space-2);
+  font-size: var(--text);
   color: var(--muted);
 }
 
 .source-figures {
-  gap: 4px 16px;
+  gap: var(--space-1) var(--space-3);
   margin-left: auto;
-  padding: 4px 0;
+  padding: var(--space-1) 0;
 }
 
 .source-figures .state,
@@ -2008,22 +2156,22 @@ summary h2 {
 }
 
 .source-figures .figures {
-  gap: 4px 16px;
+  gap: var(--space-1) var(--space-3);
 }
 
 .source-figures .figures > div {
   display: flex;
   align-items: baseline;
-  gap: 5px;
+  gap: var(--space-1);
 }
 
 .source-figures dd {
-  font-size: 16px;
+  font-size: var(--text);
 }
 
 .source-jobs {
-  margin-bottom: 12px;
-  padding: 0 16px;
+  margin-bottom: var(--space-2);
+  padding: 0 var(--space-3);
 }
 
 /* What is needed seldom, below its button. */
@@ -2042,19 +2190,23 @@ summary h2 {
   z-index: 3;
   width: max-content;
   max-width: min(440px, 100vw - 2 * var(--gutter));
-  padding: 12px 16px;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--field-line);
   border-radius: var(--radius-field);
   background: var(--paper);
   box-shadow: 0 4px 16px rgb(31 35 40 / 16%);
 }
 
-/* The files of the results: a whole form. */
+/* The files of the results: a whole form, its button below what it is about. */
+.files-menu .order > :is(.choice, .field) {
+  flex: 1 0 100%;
+}
+
 .files-menu > .drop-items {
   width: min(520px, 100vw - 2 * var(--gutter));
   max-width: none;
   max-height: calc(100vh - 160px);
-  padding: 16px 20px;
+  padding: var(--space-3) var(--space-4);
   overflow-y: auto;
 }
 
@@ -2077,7 +2229,7 @@ summary h2 {
   .files-menu > .drop-items {
     position: static;
     width: 100%;
-    margin-top: 8px;
+    margin-top: var(--space-2);
   }
 
   .files-menu[open] {
@@ -2086,14 +2238,14 @@ summary h2 {
 }
 
 .drop-items li + li {
-  margin-top: 12px;
-  padding-top: 12px;
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
   border-top: 1px solid var(--line);
 }
 
 .drop-items .hint {
   display: block;
-  margin: 4px 0 0;
+  margin: var(--space-1) 0 0;
 }
 
 /* While the model works: one line above the tree. */
@@ -2101,7 +2253,7 @@ summary h2 {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 20px;
+  gap: var(--space-1) var(--space-4);
 }
 
 .suggestion-runs > h2 {
@@ -2122,8 +2274,8 @@ summary h2 {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 16px;
-  margin-top: 16px;
+  gap: var(--space-2) var(--space-3);
+  margin-top: var(--space-3);
 }
 
 .source-news p {
@@ -2138,8 +2290,8 @@ summary h2 {
 
 .tabs {
   display: flex;
-  gap: 4px;
-  margin-bottom: 20px;
+  gap: var(--space-1);
+  margin-bottom: var(--space-4);
   border-bottom: 1px solid var(--line);
   overflow-x: auto;
 }
@@ -2148,7 +2300,7 @@ summary h2 {
   display: inline-flex;
   align-items: center;
   min-height: var(--control);
-  padding: 0 14px;
+  padding: 0 var(--space-3);
   border-bottom: 3px solid transparent;
   color: var(--ink);
   text-decoration: none;
@@ -2166,11 +2318,11 @@ summary h2 {
 .tabs [aria-current] {
   border-color: var(--accent);
   color: var(--accent-strong);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 #live-head {
-  margin-bottom: 20px;
+  margin-bottom: var(--space-4);
 }
 
 .notice p:last-child {
@@ -2178,60 +2330,60 @@ summary h2 {
 }
 
 div.notice {
-  margin-bottom: 16px;
+  margin-bottom: var(--space-3);
 }
 
 .live + .search-result {
-  margin-top: 16px;
+  margin-top: var(--space-3);
 }
 
 #live-estimate {
-  margin-bottom: 16px;
+  margin-bottom: var(--space-3);
 }
 
 .search-result {
-  margin-bottom: 8px;
-  font-size: 15px;
+  margin-bottom: var(--space-2);
+  font-size: var(--text);
 }
 
 .search-result ul {
-  margin: 0 0 16px;
+  margin: 0 0 var(--space-3);
 }
 
 /* The tree and the list of pages */
 /* What the language model suggests, above the tree. */
 .suggestion {
-  margin-bottom: 12px;
-  padding: 16px 20px;
+  margin-bottom: var(--space-2);
+  padding: var(--space-3) var(--space-4);
 }
 
 #suggestion-setup {
-  margin: 0 0 16px;
+  margin: 0 0 var(--space-3);
 }
 
 .suggestion > summary h2 {
   display: inline;
-  font-size: 16px;
+  font-size: var(--text);
 }
 
 .suggestion[open] > summary {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-2);
 }
 
 /* The row of a summary is higher than its text. */
 details.suggestion:not([open]) {
-  margin-bottom: 4px;
+  margin-bottom: var(--space-1);
   padding-block: 0;
   border-color: transparent;
   background: none;
 }
 
 details.suggestion > summary {
-  min-height: 36px;
+  min-height: var(--control);
 }
 
 .suggestion > .more:last-child {
-  margin-bottom: -12px;
+  margin-bottom: calc(-1 * var(--space-2));
 }
 
 .suggestion > .more:last-child[open] {
@@ -2242,11 +2394,11 @@ details.suggestion > summary {
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
-  gap: 12px;
+  gap: var(--space-2);
 }
 
 .suggest-form + .suggest-form {
-  margin-top: 16px;
+  margin-top: var(--space-3);
 }
 
 .suggest-form .field {
@@ -2256,7 +2408,7 @@ details.suggestion > summary {
 }
 
 .suggest-form ~ .hint {
-  margin: 12px 0 0;
+  margin: var(--space-2) 0 0;
 }
 
 .suggest-fit,
@@ -2264,19 +2416,19 @@ details.suggestion > summary {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
-  margin-top: 16px;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
 }
 
 .eyebrow {
   margin: 0;
-  font-size: 14px;
+  font-size: var(--text-small);
   color: var(--muted);
 }
 
 .proposal-heading {
-  margin: 0 0 4px;
-  font-size: 20px;
+  margin: 0 0 var(--space-1);
+  font-size: var(--h2);
 }
 
 /* What it is, and what was asked for, in one line. */
@@ -2284,7 +2436,7 @@ details.suggestion > summary {
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 0 16px;
+  gap: 0 var(--space-3);
 }
 
 .proposal-top .one-line {
@@ -2297,12 +2449,12 @@ details.suggestion > summary {
 }
 
 .proposal-way {
-  margin: 12px 0 0;
+  margin: var(--space-2) 0 0;
 }
 
 .reason {
   display: block;
-  font-size: 14px;
+  font-size: var(--text-small);
   color: var(--muted);
   overflow-wrap: anywhere;
 }
@@ -2315,28 +2467,28 @@ details.suggestion > summary {
 .doubt-choice {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 6px;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
 }
 
 .proposal-end {
-  margin-top: 16px;
-  padding-top: 16px;
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
   border-top: 1px solid var(--line);
 }
 
 .proposal-end .choice,
 .proposal-end > .hint {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-2);
 }
 
 .proposal-over .row {
-  margin-top: 12px;
+  margin-top: var(--space-2);
 }
 
 /* The other kinds of cards */
 .proposal-change > p {
-  margin: 8px 0 0;
+  margin: var(--space-2) 0 0;
 }
 
 .proposal-change > .eyebrow {
@@ -2344,7 +2496,7 @@ details.suggestion > summary {
 }
 
 .proposal-change .notice {
-  margin: 12px 0;
+  margin: var(--space-2) 0;
 }
 
 /* How much of a website: one press each, or a short field first. The chosen one looks as on the
@@ -2352,19 +2504,19 @@ details.suggestion > summary {
 .extents {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin: 4px 0 12px;
+  gap: var(--space-2);
+  margin: var(--space-1) 0 var(--space-2);
 }
 
 .extent,
 .extent-asks > summary {
   min-height: var(--control);
-  padding: 0 12px;
+  padding: 0 var(--space-2);
   border: 1px solid var(--field-line);
   border-radius: var(--radius-field);
   background: var(--paper);
   color: var(--ink);
-  font-size: 14px;
+  font-size: var(--text-small);
   font-weight: 400;
   text-decoration: none;
 }
@@ -2379,12 +2531,12 @@ details.suggestion > summary {
 
 .extent[aria-pressed="true"] {
   box-shadow: inset 0 0 0 1px var(--accent);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .extent[aria-pressed="true"]::before {
   content: "✓" / "";
-  margin-right: 6px;
+  margin-right: var(--space-1);
   color: var(--accent);
 }
 
@@ -2400,14 +2552,14 @@ details.suggestion > summary {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 8px;
-  margin-top: 8px;
+  gap: var(--space-1) var(--space-2);
+  margin-top: var(--space-2);
 }
 
 .extent-asks form label:not(.visually-hidden) {
   flex: 1 0 100%;
   margin: 0;
-  font-size: 14px;
+  font-size: var(--text-small);
 }
 
 .extent-asks form input {
@@ -2417,11 +2569,11 @@ details.suggestion > summary {
 
 /* The fields of a new set, each with its kind. */
 .set-fields {
-  margin: 8px 0;
+  margin: var(--space-2) 0;
   padding: 0;
   list-style: none;
   columns: 2 180px;
-  column-gap: 20px;
+  column-gap: var(--space-4);
 }
 
 .set-fields li {
@@ -2430,18 +2582,18 @@ details.suggestion > summary {
 }
 
 .set-fields .muted {
-  font-size: 13px;
+  font-size: var(--text-tiny);
 }
 
 .proposal-facts {
-  margin: 12px 0 0;
+  margin: var(--space-2) 0 0;
 }
 
 .proposal-facts > div {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 8px;
-  padding: 6px 0;
+  gap: 0 var(--space-2);
+  padding: var(--space-1) 0;
   border-top: 1px solid var(--line);
 }
 
@@ -2460,21 +2612,21 @@ details.suggestion > summary {
 }
 
 .proposal-change .tags {
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 
 .proposal-buttons {
-  margin-top: 16px;
+  margin-top: var(--space-3);
 }
 
 .row > a.proposal-hand {
   padding-inline: 0;
-  font-size: 14px;
+  font-size: var(--text-small);
 }
 
 /* The chat: _chat_column.html */
 .chat-body {
-  padding: 12px 16px 16px;
+  padding: var(--space-2) var(--space-3) var(--space-3);
   border: 1px solid var(--line);
   border-radius: var(--radius-card);
   background: var(--paper);
@@ -2482,20 +2634,20 @@ details.suggestion > summary {
 
 .chat-head {
   flex: none;
-  margin: 0 -16px 8px;
-  padding: 0 16px 8px;
+  margin: 0 calc(-1 * var(--space-3)) var(--space-2);
+  padding: 0 var(--space-3) var(--space-2);
   border-bottom: 1px solid var(--line);
 }
 
 .chat-back {
-  margin: 0 0 8px;
+  margin: 0 0 var(--space-2);
 }
 
 .chat-bar,
 .chat-tools {
   display: flex;
   align-items: center;
-  gap: 4px 12px;
+  gap: var(--space-1) var(--space-2);
 }
 
 .chat-bar form {
@@ -2504,11 +2656,11 @@ details.suggestion > summary {
 
 .chat-tools {
   gap: 0;
-  margin: 0 -8px 0 auto;
+  margin: 0 calc(-1 * var(--space-2)) 0 auto;
 }
 
 .chat-all {
-  font-size: 15px;
+  font-size: var(--text);
 }
 
 .chat-tools > * > :is(summary, button) {
@@ -2519,7 +2671,7 @@ details.suggestion > summary {
   padding: 0;
   border-radius: var(--radius-field);
   color: var(--ink);
-  font-size: 18px;
+  font-size: var(--h2);
   text-decoration: none;
 }
 
@@ -2542,7 +2694,7 @@ details.suggestion > summary {
   z-index: 2;
   width: max-content;
   max-width: 300px;
-  padding: 4px;
+  padding: var(--space-1);
   border: 1px solid var(--field-line);
   border-radius: var(--radius-field);
   background: var(--paper);
@@ -2552,19 +2704,19 @@ details.suggestion > summary {
 .chat-menu-items button.plain {
   width: 100%;
   justify-content: flex-start;
-  padding: 0 12px;
-  font-size: 15px;
+  padding: 0 var(--space-2);
+  font-size: var(--text);
 }
 
 .chat-title {
-  margin: 8px 0 0;
-  font-size: 15px;
+  margin: var(--space-2) 0 0;
+  font-size: var(--text);
 }
 
 .chat-about {
   margin: 0;
   max-width: none;
-  font-size: 14px;
+  font-size: var(--text-small);
   color: var(--muted);
 }
 
@@ -2573,11 +2725,11 @@ details.suggestion > summary {
 }
 
 .chat-new {
-  padding: 20px 24px;
+  padding: var(--space-4);
 }
 
 .chat-form label:not(.visually-hidden) {
-  font-size: 19px;
+  font-size: var(--h2);
 }
 
 .chat-intro {
@@ -2587,15 +2739,15 @@ details.suggestion > summary {
 /* The rows of what runs, which are cards here, without a line for the time. */
 .chat-now .jobs {
   max-height: 34vh;
-  margin-bottom: 8px;
-  padding: 0 12px;
+  margin-bottom: var(--space-2);
+  padding: 0 var(--space-2);
   border-radius: var(--radius-field);
   background: var(--page);
   overflow-y: auto;
 }
 
 .chat-now .jobs .job {
-  padding: 8px 0;
+  padding: var(--space-2) 0;
 }
 
 .chat-now .jobs .job-kind {
@@ -2609,15 +2761,15 @@ details.suggestion > summary {
 .chat-write {
   display: flex;
   align-items: flex-end;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .chat-write textarea {
   flex: 1;
   min-width: 0;
   max-width: none;
-  min-height: calc(3em + 18px); /* two lines of 1.5em, with the padding and the border */
-  max-height: calc(9em + 18px); /* six, then it scrolls */
+  min-height: calc(2.9em + 18px); /* two lines of 1.45em, with the padding and the border */
+  max-height: calc(8.7em + 18px); /* six, then it scrolls */
   resize: none;
   field-sizing: content; /* it grows with its text; for a browser that does not know this: ui.js */
 }
@@ -2629,8 +2781,8 @@ details.suggestion > summary {
 .chat-first {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
-  margin-top: 12px;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
 }
 
 .chat-first > * {
@@ -2638,11 +2790,11 @@ details.suggestion > summary {
 }
 
 #chat-cost {
-  font-size: 13px;
+  font-size: var(--text-tiny);
 }
 
 .message {
-  margin: 0 0 16px;
+  margin: 0 0 var(--space-3);
 }
 
 .message > p {
@@ -2657,38 +2809,38 @@ details.suggestion > summary {
 
 .message-user > p {
   max-width: min(85%, var(--measure));
-  padding: 8px 14px;
+  padding: var(--space-2) var(--space-3);
   border-radius: 14px 14px 2px;
   background: var(--accent-wash);
 }
 
 .message-event > p {
-  font-size: 14px;
+  font-size: var(--text-small);
   color: var(--muted);
 }
 
 .message-card > .live {
-  padding: 16px;
-  border: 1px solid var(--field-line);
+  padding: var(--space-3);
+  border: 1px solid var(--button-line);
   border-radius: var(--radius-card);
 }
 
 .message-card .proposal-over .proposal-heading {
-  font-size: 16px;
+  font-size: var(--text);
 }
 
 .message-card .proposal-over p {
-  margin: 4px 0 0;
+  margin: var(--space-1) 0 0;
 }
 
 .chat-steps > summary {
-  min-height: 32px;
-  font-size: 14px;
+  min-height: var(--control-tiny);
+  font-size: var(--text-small);
 }
 
 .chat-steps .plain-list {
-  margin: 0 0 8px 20px;
-  font-size: 14px;
+  margin: 0 0 var(--space-2) var(--space-4);
+  font-size: var(--text-small);
   color: var(--muted);
 }
 
@@ -2697,14 +2849,14 @@ details.suggestion > summary {
 }
 
 .chat-now:has(button, .notice) {
-  padding-bottom: 12px;
+  padding-bottom: var(--space-2);
 }
 
 .chat-work {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 12px;
+  gap: var(--space-1) var(--space-2);
 }
 
 .chat-work progress {
@@ -2717,9 +2869,9 @@ details.suggestion > summary {
 .job-line {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
-  padding: 6px 12px;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  padding: var(--space-1) var(--space-2);
   border: 1px solid var(--line);
   border-radius: var(--radius-field);
 }
@@ -2731,8 +2883,8 @@ details.suggestion > summary {
 }
 
 .job-line button {
-  min-height: 32px;
-  padding: 0 10px;
+  min-height: var(--control-small);
+  padding: 0 var(--space-2);
   white-space: nowrap;
 }
 
@@ -2745,7 +2897,7 @@ details.suggestion > summary {
 .chat-end {
   position: sticky; /* the field stays in view while the page scrolls */
   bottom: 0;
-  padding-top: 8px;
+  padding-top: var(--space-2);
   background: var(--paper);
 }
 
@@ -2753,8 +2905,8 @@ details.suggestion > summary {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 10px 0;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
   border-top: 1px solid var(--line);
 }
 
@@ -2771,7 +2923,7 @@ details.suggestion > summary {
 .chat-new:has(.chat-first) {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 32px;
+  gap: 0 var(--space-6);
 }
 
 .chat-new > .chat-form {
@@ -2811,8 +2963,8 @@ details.suggestion > summary {
     flex: 1;
     flex-direction: column-reverse; /* so it begins at its end, also without a script */
     min-height: 0;
-    margin: 0 -8px;
-    padding: 0 8px;
+    margin: 0 calc(-1 * var(--space-2));
+    padding: 0 var(--space-2);
     overflow-y: auto;
   }
 
@@ -2875,7 +3027,7 @@ details.suggestion > summary {
 }
 
 .to-chat {
-  margin: 8px 0 0;
+  margin: var(--space-2) 0 0;
 }
 
 form:has(#take-review:checked) .only-fitting,
@@ -2886,18 +3038,18 @@ form:has(#take-all:checked) .only-fitting {
 .selection {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  gap: 16px;
+  gap: var(--space-3);
   align-items: start;
 }
 
 .selection .card {
   margin: 0;
-  padding: 12px 20px 16px;
+  padding: var(--space-2) var(--space-4) var(--space-3);
 }
 
 .tree {
   position: sticky; /* beside a list that is longer */
-  top: 16px;
+  top: var(--space-3);
 }
 
 /* The tree of a source and that of a proposal: _tree_rows.html */
@@ -2910,7 +3062,7 @@ form:has(#take-all:checked) .only-fitting {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 .tree-chosen {
@@ -2923,16 +3075,16 @@ form:has(#take-all:checked) .only-fitting {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 16px;
-  margin-bottom: 8px;
+  gap: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-2);
 }
 
 .proposal-tree {
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 
 .proposal-tree > p {
-  margin: 0 0 8px;
+  margin: 0 0 var(--space-2);
 }
 
 .proposal-unsure {
@@ -2946,11 +3098,11 @@ form:has(#take-all:checked) .only-fitting {
 
 .proposal-tree .leaf,
 .proposal-tree summary {
-  padding-right: 19rem; /* "4.068 von 6.229 Seiten" */
+  padding-right: 15rem; /* "4.068 von 6.229 Seiten" */
 }
 
 .proposal-tree .node-count {
-  min-width: 11rem;
+  min-width: 9.5rem;
 }
 
 /* On a wide page the buttons stand beside the tree, in sight. */
@@ -2958,7 +3110,7 @@ form:has(#take-all:checked) .only-fitting {
   .suggestion .proposal-body {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(320px, 26rem);
-    gap: 32px;
+    gap: var(--space-6);
     align-items: start;
   }
 
@@ -2968,14 +3120,14 @@ form:has(#take-all:checked) .only-fitting {
   }
 
   .suggestion .proposal-side {
-    margin-top: 8px;
-    padding: 16px 20px;
+    margin-top: var(--space-2);
+    padding: var(--space-3) var(--space-4);
     border: 1px solid var(--line);
     border-radius: var(--radius-card);
   }
 
   .suggestion .proposal-side > .proposal-more:first-child {
-    margin: 0 0 16px;
+    margin: 0 0 var(--space-3);
   }
 
   .suggestion .proposal-end {
@@ -2987,7 +3139,7 @@ form:has(#take-all:checked) .only-fitting {
 
 @media (min-width: 720px) and (min-height: 600px) {
   .suggestion .tree-rows {
-    max-height: max(280px, 100vh - 470px);
+    max-height: max(280px, 100vh - 400px);
   }
 }
 
@@ -2999,7 +3151,7 @@ form:has(#take-all:checked) .only-fitting {
 
 /* The two columns in it are cards of their own. */
 .selection-fold {
-  margin-bottom: 24px;
+  margin-bottom: var(--space-4);
 }
 
 .selection-fold > summary h2 {
@@ -3011,7 +3163,7 @@ form:has(#take-all:checked) .only-fitting {
 }
 
 .selection-fold[open] > summary {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-2);
 }
 
 .tree-bar > .tree-find {
@@ -3021,7 +3173,7 @@ form:has(#take-all:checked) .only-fitting {
 }
 
 .tree-bar ~ p {
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
 }
 
 .tree-level {
@@ -3032,7 +3184,7 @@ form:has(#take-all:checked) .only-fitting {
 
 .node {
   position: relative;
-  padding-left: 40px;
+  padding-left: var(--row);
 }
 
 .node + .node {
@@ -3047,8 +3199,8 @@ form:has(#take-all:checked) .only-fitting {
 }
 
 .tick {
-  width: 40px;
-  min-height: 40px;
+  width: var(--row);
+  min-height: var(--row);
   padding: 0;
   border: 0;
   background: none;
@@ -3060,11 +3212,11 @@ form:has(#take-all:checked) .only-fitting {
 
 .tick::before {
   content: "";
-  width: 22px;
-  height: 22px;
-  border: 2px solid var(--field-line);
-  border-radius: 5px;
-  background: var(--paper) center / 18px no-repeat;
+  width: var(--tick);
+  height: var(--tick);
+  border: 1.5px solid var(--field-line);
+  border-radius: var(--radius-small);
+  background: var(--paper) center / contain no-repeat;
 }
 
 /* Nobody has decided, not even the AI: neither a tick nor "some of it". */
@@ -3092,17 +3244,17 @@ form:has(#take-all:checked) .only-fitting {
 .leaf {
   display: flex;
   align-items: flex-start;
-  min-height: 40px;
-  padding: 8px 15rem 6px 4px; /* the button and the number stand there */
+  min-height: var(--row);
+  padding: calc((var(--row) - 1.45em) / 2) 12rem var(--space-1) var(--space-1); /* the button and the number stand there */
   text-decoration: none;
 }
 
 .node summary::before {
-  margin-top: 8px;
+  margin-top: 5px;
 }
 
 .leaf {
-  padding-left: 24px;
+  padding-left: var(--space-4);
 }
 
 .node-text {
@@ -3117,7 +3269,7 @@ form:has(#take-all:checked) .only-fitting {
 .samples {
   display: block;
   overflow: hidden;
-  font-size: 13px;
+  font-size: var(--text-tiny);
   color: var(--muted);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3129,25 +3281,25 @@ form:has(#take-all:checked) .only-fitting {
   right: 0;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
 }
 
 .node-count {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  min-width: 6.5rem;
-  min-height: 40px;
-  padding: 0 8px;
-  font-size: 14px;
+  min-width: 6.25rem;
+  min-height: var(--row);
+  padding: 0 var(--space-2);
+  font-size: var(--text-small);
   text-align: right;
 }
 
 .node-only {
-  min-height: 32px;
-  padding: 0 10px;
-  border-color: var(--line);
-  font-size: 14px;
+  min-height: var(--control-tiny);
+  padding: 0 var(--space-2);
+  border-color: transparent;
+  font-size: var(--text-small);
   font-weight: 400;
   color: var(--accent-strong);
   background: none;
@@ -3161,7 +3313,7 @@ form:has(#take-all:checked) .only-fitting {
 }
 
 .node-chosen > .node-side > .node-count {
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .node-chosen > .leaf,
@@ -3171,30 +3323,48 @@ form:has(#take-all:checked) .only-fitting {
 
 .node-more {
   margin: 0;
-  padding: 12px 0;
+  padding: var(--space-2) 0;
+}
+
+/* Where there is room, the name and its first pages stand in one line. */
+@container tree (min-width: 560px) {
+  .tree-level .node-text:has(> .samples):not(:has(> .reason)) {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-2);
+  }
+
+  .tree-level .node-text > .pill {
+    flex: none;
+  }
+
+  .tree-level .node-text > .samples {
+    flex: 1 1 0;
+    min-width: 0;
+  }
 }
 
 /* In a narrow tree only the first line leaves room for the button and the number; what is below
    the name has the whole width. */
-@container tree (max-width: 639.98px) {
+@container tree (max-width: 559.98px) {
   .tree-level .leaf,
   .tree-level summary {
     padding-right: 0;
   }
 
   .leaf {
-    padding-left: 4px;
+    padding-left: var(--space-1);
   }
 
   .node-text::before {
     content: "";
     float: right;
-    width: 13rem;
+    width: 11.5rem;
     height: 27px;
   }
 
   .proposal-tree .node-text::before {
-    width: 17rem; /* "4.068 von 6.229 Seiten" */
+    width: 14.5rem; /* "4.068 von 6.229 Seiten" */
   }
 
   .tree-level .samples {
@@ -3202,13 +3372,13 @@ form:has(#take-all:checked) .only-fitting {
   }
 
   .tree-level .node-count {
-    min-width: 6.25rem;
+    min-width: 6rem;
     padding: 0;
   }
 }
 
 /* In a very narrow one the button stands beside the samples. */
-@container tree (max-width: 459.98px) {
+@container tree (max-width: 399.98px) {
   .node:has(> .node-side > .node-only) > .leaf,
   .node:has(> .node-side > .node-only) > details > summary {
     min-height: 62px;
@@ -3239,31 +3409,31 @@ form:has(#take-all:checked) .only-fitting {
   .tree-level .node-count {
     min-width: 0;
     min-height: 32px;
-    padding-top: 8px;
+    padding-top: var(--space-2);
     line-height: 18px;
   }
 
   .node-only {
     min-height: 28px;
-    padding: 0 8px;
+    padding: 0 var(--space-2);
   }
 }
 
 .branch {
-  margin-left: -20px; /* a level moves in by 20 px */
+  margin-left: calc(20px - var(--row)); /* a level moves in by 20 px */
   border-top: 1px solid var(--line);
 }
 
 .branch > p {
-  margin: 8px 24px;
+  margin: var(--space-2) var(--space-4);
 }
 
 .page-filter {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
-  gap: 8px 12px;
-  margin: 0 0 8px;
+  gap: var(--space-2);
+  margin: 0 0 var(--space-2);
 }
 
 .page-filter .field {
@@ -3278,8 +3448,8 @@ form:has(#take-all:checked) .only-fitting {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  margin-bottom: 8px;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
 }
 
 .pages-found p {
@@ -3294,20 +3464,20 @@ form:has(#take-all:checked) .only-fitting {
 
 .page-table tbody tr {
   display: grid;
-  grid-template-columns: 40px minmax(0, 1fr) auto;
-  gap: 0 4px;
+  grid-template-columns: var(--row) minmax(0, 1fr) auto;
+  gap: 0 var(--space-1);
   border-top: 1px solid var(--line);
 }
 
 .page-table th,
 .page-table td {
-  padding: 8px 0;
+  padding: var(--space-1) 0;
   text-align: left;
   font-weight: 400;
 }
 
 .page-table td:first-child {
-  padding: 4px 0;
+  padding: 0;
 }
 
 .page-title {
@@ -3330,13 +3500,17 @@ form:has(#take-all:checked) .only-fitting {
 .page-table th a {
   display: block;
   overflow: hidden;
-  font-size: 13px;
+  font-size: var(--text-tiny);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
 .page-table th .one-line a {
   display: inline;
+}
+
+.page-table .one-line {
+  line-height: 24px; /* a link right below another one */
 }
 
 .page-table th .hit-title {
@@ -3347,7 +3521,7 @@ form:has(#take-all:checked) .only-fitting {
 .snippet {
   display: -webkit-box;
   overflow: hidden;
-  font-size: 13px;
+  font-size: var(--text-tiny);
   color: var(--muted);
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
@@ -3368,7 +3542,7 @@ form:has(#take-all:checked) .only-fitting {
 }
 
 .with-text::before {
-  margin-top: 9px;
+  margin-top: var(--space-1);
 }
 
 .with-text h2 {
@@ -3376,7 +3550,7 @@ form:has(#take-all:checked) .only-fitting {
 }
 
 .with-text + * {
-  margin-top: 16px;
+  margin-top: var(--space-3);
 }
 
 .summary-text {
@@ -3387,7 +3561,7 @@ form:has(#take-all:checked) .only-fitting {
 
 .domain-actions {
   align-items: center;
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
 }
 
 .domain-actions p {
@@ -3396,14 +3570,14 @@ form:has(#take-all:checked) .only-fitting {
 
 .page-error {
   display: block;
-  font-size: 13px;
+  font-size: var(--text-tiny);
   color: var(--error);
 }
 
 /* The start, the settings, the results */
 .settings-page {
   display: grid;
-  gap: 24px;
+  gap: var(--space-4);
 }
 
 .settings-page > .card {
@@ -3411,7 +3585,7 @@ form:has(#take-all:checked) .only-fitting {
 }
 
 .settings-main .split h2 {
-  margin-top: 28px;
+  margin-top: var(--space-5);
 }
 
 .settings-main .split h2:first-child {
@@ -3420,7 +3594,7 @@ form:has(#take-all:checked) .only-fitting {
 
 .start-form {
   display: grid;
-  gap: 24px;
+  gap: var(--space-4);
   align-items: start;
 }
 
@@ -3431,7 +3605,7 @@ form:has(#take-all:checked) .only-fitting {
 .start-form .choices {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
-  gap: 0 32px;
+  gap: 0 var(--space-6);
 }
 
 /* What is chosen at the left, what it means at the right. */
@@ -3451,19 +3625,19 @@ form:has(#take-all:checked) .only-fitting {
 
   .start-side {
     position: sticky;
-    top: 16px;
+    top: var(--space-3);
   }
 }
 
 .estimate {
-  font-size: 18px;
+  font-size: var(--h2);
 }
 
 .order {
   display: flex;
   flex-wrap: wrap;
   align-items: end;
-  gap: 8px 12px;
+  gap: var(--space-2);
 }
 
 .order > .field {
@@ -3485,7 +3659,7 @@ form:has(#take-all:checked) .only-fitting {
 }
 
 .files {
-  margin: 8px 0 0;
+  margin: var(--space-2) 0 0;
   padding: 0;
   list-style: none;
 }
@@ -3495,8 +3669,8 @@ form:has(#take-all:checked) .only-fitting {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 16px;
-  padding: 12px 0;
+  gap: var(--space-2) var(--space-3);
+  padding: var(--space-2) 0;
   border-top: 1px solid var(--line);
 }
 
@@ -3569,12 +3743,12 @@ form:has(#take-all:checked) .only-fitting {
 }
 
 #live-previews form {
-  margin-top: 16px;
+  margin-top: var(--space-3);
 }
 
 .with-picture {
   display: flex;
-  gap: 12px;
+  gap: var(--space-2);
   align-items: flex-start;
 }
 
@@ -3633,15 +3807,15 @@ form:has(#take-all:checked) .only-fitting {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 12px;
-  font-size: 15px;
+  gap: var(--space-1) var(--space-2);
+  font-size: var(--text);
 }
 
 /* The text stays beside its data, which can be longer. */
 .record {
   display: grid;
   grid-template: auto 1fr / minmax(0, 1fr) minmax(0, 1fr);
-  gap: 24px;
+  gap: var(--space-4);
   align-items: start;
 }
 
@@ -3652,10 +3826,10 @@ form:has(#take-all:checked) .only-fitting {
 @container page (min-width: 860px) {
   .record-read {
     position: sticky;
-    top: 16px;
+    top: var(--space-3);
     display: flex;
     flex-direction: column;
-    max-height: calc(100vh - 32px);
+    max-height: calc(100vh - 2 * var(--space-3));
   }
 
   .record-read .record-text {
@@ -3684,17 +3858,17 @@ form:has(#take-all:checked) .only-fitting {
 }
 
 .record .card + .card {
-  margin-top: 24px;
+  margin-top: var(--space-4);
 }
 
 .record h3 {
-  margin: 20px 0 8px;
+  margin: var(--space-4) 0 var(--space-2);
 }
 
 .record-text {
   max-height: min(60vh, 640px);
-  margin: 0 -8px;
-  padding: 0 8px; /* room for the outline of a place that a link leads to */
+  margin: 0 calc(-1 * var(--space-2));
+  padding: 0 var(--space-2); /* room for the outline of a place that a link leads to */
   overflow-y: auto;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
@@ -3702,21 +3876,44 @@ form:has(#take-all:checked) .only-fitting {
 
 /* Metadata sets and lists of values */
 .part {
-  margin-top: 32px;
+  margin-top: var(--space-6);
 }
 
 .tiles h3 {
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
 }
 
 .pair {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
-  gap: 0 24px;
+  gap: 0 var(--space-4);
 }
 
 .under {
-  margin: -12px 0 20px;
+  margin: calc(-1 * var(--space-2)) 0 var(--space-4);
+}
+
+/* A word and its other language, a user and what is missing: one line where there is room. */
+@media (min-width: 720px) {
+  .pending {
+    display: inline;
+    margin: 0 0 0 var(--space-2);
+  }
+
+  @container page (min-width: 1000px) {
+    .entries tbody th > .aside-line {
+      display: inline;
+      margin-left: var(--space-2);
+    }
+  }
+
+  .sets td:nth-child(2) {
+    white-space: nowrap;
+  }
+
+  .lists tbody th {
+    min-width: 11rem;
+  }
 }
 
 /* The table of the metadata sets */
@@ -3729,7 +3926,7 @@ form:has(#take-all:checked) .only-fitting {
 }
 
 .sets .pill {
-  margin: 0 4px;
+  margin: 0 var(--space-1);
 }
 
 /* A name is read, a button is only found: so the name has the room. */
@@ -3739,17 +3936,10 @@ form:has(#take-all:checked) .only-fitting {
   }
 }
 
-.sets .actions button:not(.user-actions button) {
-  min-height: 0;
-  padding: 6px 12px;
-  font-size: 14px;
-  font-weight: 400;
-}
-
 .sets .actions > .row {
   flex-wrap: nowrap;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
 }
 
 @container page (max-width: 899.98px) {
@@ -3759,15 +3949,9 @@ form:has(#take-all:checked) .only-fitting {
   }
 }
 
-.sets .actions .button {
-  padding: 6px 12px;
-  font-size: 14px;
-  font-weight: 400;
-}
-
 .sets .user-actions > summary {
-  padding: 0 8px;
-  font-size: 14px;
+  padding: 0 var(--space-2);
+  font-size: var(--text-small);
 }
 
 @media (max-width: 719.98px) {
@@ -3791,12 +3975,12 @@ form:has(#take-all:checked) .only-fitting {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0 24px;
+  gap: 0 var(--space-4);
   max-width: none;
 }
 
 .other-sets > summary {
-  min-height: 32px;
+  min-height: var(--control-tiny);
 }
 
 .other-sets > .drop-items {
@@ -3812,8 +3996,8 @@ form:has(#take-all:checked) .only-fitting {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 24px;
-  margin-bottom: 16px;
+  gap: var(--space-1) var(--space-4);
+  margin-bottom: var(--space-3);
 }
 
 .set-head > p {
@@ -3834,12 +4018,12 @@ div.template-note > p {
 }
 
 .name-edit > summary {
-  min-height: 32px;
+  min-height: var(--control-tiny);
 }
 
 .name-edit[open] {
   flex: 1 0 100%;
-  padding: 12px 20px;
+  padding: var(--space-2) var(--space-4);
   border: 1px solid var(--line);
   border-radius: var(--radius-field);
   background: var(--paper);
@@ -3847,15 +4031,15 @@ div.template-note > p {
 
 .set-name {
   display: grid;
-  gap: 0 24px;
-  margin-top: 8px;
+  gap: 0 var(--space-4);
+  margin-top: var(--space-2);
 }
 
 .set-name .field,
 .set-name > button {
   justify-self: start;
   width: 100%;
-  margin-bottom: 12px;
+  margin-bottom: var(--space-2);
 }
 
 .set-name > button {
@@ -3867,7 +4051,10 @@ div.template-note {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 24px;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--line);
+  background: var(--paper);
 }
 
 .saved {
@@ -3883,7 +4070,7 @@ div.template-note {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 12px;
+  gap: var(--space-2);
   max-width: none;
 }
 
@@ -3900,13 +4087,13 @@ div.template-note {
 }
 
 .group-title {
-  margin: 20px 0 4px;
-  font-size: 14px;
+  margin: var(--space-4) 0 var(--space-1);
+  font-size: var(--text-small);
   color: var(--muted);
 }
 
 .group-title:first-of-type {
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 
 .field-list,
@@ -3940,10 +4127,10 @@ div.template-note {
   flex: 1;
   flex-wrap: wrap;
   align-items: center;
-  gap: 0 8px;
+  gap: 0 var(--space-2);
   min-width: 0;
-  min-height: var(--control);
-  padding: 4px 8px;
+  min-height: var(--row);
+  padding: var(--space-1) var(--space-2);
   overflow-wrap: anywhere;
   color: var(--ink);
   text-decoration: none;
@@ -3972,12 +4159,12 @@ div.template-note {
 .moves {
   display: flex;
   flex: none;
-  width: 72px;
+  width: calc(2 * var(--control-small));
 }
 
 .icon {
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   fill: none;
   stroke: currentcolor;
   stroke-width: 1.8;
@@ -3996,7 +4183,7 @@ div.template-note {
   flex: none;
   align-items: center;
   justify-content: center;
-  width: 34px;
+  width: var(--control-small);
 }
 
 @container page (max-width: 479.98px) {
@@ -4044,13 +4231,13 @@ div.template-note {
 }
 
 .arrow {
-  width: 36px;
-  min-height: 40px;
+  width: var(--row);
+  min-height: var(--row);
   padding: 0;
   border: 0;
   background: none;
   color: var(--muted);
-  font-size: 17px;
+  font-size: var(--text);
 }
 
 .arrow:is(button):hover {
@@ -4063,7 +4250,7 @@ div.template-note {
 }
 
 .set-extensions {
-  margin-top: 28px;
+  margin-top: var(--space-5);
 }
 
 .extensions > li {
@@ -4075,7 +4262,7 @@ div.template-note {
   display: inline-flex;
   align-items: center;
   min-height: var(--control);
-  margin-right: 8px;
+  margin-right: var(--space-2);
 }
 
 .opener::before {
@@ -4083,7 +4270,7 @@ div.template-note {
   flex: none;
   width: 7px;
   height: 7px;
-  margin: 0 10px 0 3px;
+  margin: 0 var(--space-2) 0 3px;
   border: solid currentcolor;
   border-width: 0 2px 2px 0;
   transform: rotate(-45deg);
@@ -4094,22 +4281,22 @@ div.template-note {
 }
 
 .extension-open {
-  padding: 0 0 20px 12px;
+  padding: 0 0 var(--space-4) var(--space-2);
 }
 
 /* A name, a kind of value, a button; with the choice of a list below them. */
 .new-field {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 12px;
+  gap: var(--space-2);
   align-items: end;
-  padding-top: 16px;
+  padding-top: var(--space-3);
   border-top: 1px solid var(--line);
 }
 
 .new-field-title {
   flex: 1 0 100%;
-  font-size: 15px;
+  font-size: var(--text);
 }
 
 .new-field .field {
@@ -4126,7 +4313,7 @@ div.template-note {
 }
 
 .new-field-type select {
-  padding-inline: 8px;
+  padding-inline: var(--space-2);
 }
 
 .new-field > button {
@@ -4134,8 +4321,8 @@ div.template-note {
 }
 
 .new-field label {
-  margin-bottom: 4px;
-  font-size: 14px;
+  margin-bottom: var(--space-1);
+  font-size: var(--text-small);
   font-weight: 400;
 }
 
@@ -4149,7 +4336,7 @@ div.template-note {
 }
 
 .extension-open > form:last-child {
-  margin-top: 16px;
+  margin-top: var(--space-3);
 }
 
 button.remove-link {
@@ -4165,9 +4352,9 @@ button.remove-link {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 16px;
-  margin: -12px -8px 0;
-  padding: 12px 8px 8px;
+  gap: var(--space-2) var(--space-3);
+  margin: calc(-1 * var(--space-2)) calc(-1 * var(--space-2)) 0;
+  padding: var(--space-2) var(--space-2) var(--space-2);
   background: var(--paper);
 }
 
@@ -4181,12 +4368,16 @@ button.remove-link {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 8px 16px;
+  gap: var(--space-2) var(--space-3);
 }
 
 .not-saved {
   color: var(--warn);
-  font-size: 14px;
+  font-size: var(--text-small);
+}
+
+.field-form textarea {
+  max-width: none; /* as wide as the fields around it */
 }
 
 .field-form .choice {
@@ -4202,7 +4393,7 @@ button.remove-link {
   align-items: center;
   min-height: var(--control);
   margin: 0;
-  padding: 0 14px;
+  padding: 0 var(--space-3);
   border-bottom: 3px solid transparent;
   font-weight: 400;
   white-space: nowrap;
@@ -4216,7 +4407,7 @@ button.remove-link {
 .field-tabs input:checked + label {
   border-color: var(--accent);
   color: var(--accent-strong);
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .field-tabs input:focus-visible + label {
@@ -4243,7 +4434,7 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 }
 
 .to-list {
-  margin-bottom: 8px;
+  margin-bottom: var(--space-2);
 }
 
 #field-title {
@@ -4251,18 +4442,18 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 }
 
 .now-stored {
-  margin-bottom: 20px;
-  padding: 16px;
+  margin-bottom: var(--space-4);
+  padding: var(--space-3);
   border-radius: var(--radius-field);
   background: var(--neutral-wash);
 }
 
 .ranks {
   display: grid;
-  gap: 8px;
+  gap: var(--space-2);
   max-width: 440px;
-  margin: 12px 0;
-  padding-left: 24px;
+  margin: var(--space-2) 0;
+  padding-left: var(--space-4);
 }
 
 .ranks li::marker {
@@ -4285,7 +4476,7 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
   .panes {
     display: grid;
     grid-template-columns: minmax(400px, 1fr) minmax(0, 1.15fr);
-    gap: 24px;
+    gap: var(--space-4);
     align-items: start;
   }
 
@@ -4296,10 +4487,10 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
   @media (min-height: 600px) {
     .panes > .set-list {
       position: sticky;
-      top: 16px;
+      top: var(--space-3);
       display: flex;
       flex-direction: column;
-      max-height: max(540px, 100vh - 270px);
+      max-height: max(540px, 100vh - 250px);
     }
 
     .set-rows {
@@ -4307,8 +4498,8 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
       min-height: 0;
       position: relative; /* what is hidden in it does not make the page longer */
       overflow-y: auto;
-      margin: 0 -12px;
-      padding: 0 12px;
+      margin: 0 calc(-1 * var(--space-2));
+      padding: 0 var(--space-2);
     }
 
     .set-list > :not(.set-rows) {
@@ -4321,7 +4512,7 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 .group-head {
   display: flex;
   align-items: flex-start;
-  margin-top: 16px;
+  margin-top: var(--space-3);
 }
 
 .group-edit {
@@ -4332,8 +4523,8 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 .group-edit > summary {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-  min-height: 40px;
+  gap: var(--space-2);
+  min-height: var(--control);
   color: var(--muted);
   text-decoration: none;
 }
@@ -4349,7 +4540,7 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 .group-edit .group-title {
   margin: 0;
   overflow-wrap: anywhere;
-  font-size: 16px;
+  font-size: var(--text);
   color: var(--ink);
 }
 
@@ -4359,20 +4550,20 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 
 .group-form,
 .group-new form {
-  margin: 4px 0 12px;
-  padding: 12px;
+  margin: var(--space-1) 0 var(--space-2);
+  padding: var(--space-2);
   border-radius: var(--radius-field);
   background: var(--neutral-wash);
 }
 
 .group-form .field,
 .group-new .field {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-2);
 }
 
 .group-empty {
   margin: 0;
-  padding: 8px 0;
+  padding: var(--space-2) 0;
   border-top: 1px solid var(--line);
 }
 
@@ -4383,10 +4574,10 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 /* A line that unfolds the form for a new field or a new group */
 .field-new > summary,
 .group-new > summary {
-  min-height: 40px;
-  gap: 8px;
+  min-height: var(--control);
+  gap: var(--space-2);
   color: var(--accent-strong);
-  font-size: 14px;
+  font-size: var(--text-small);
   text-decoration: none;
 }
 
@@ -4402,8 +4593,8 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 }
 
 .field-new > .new-field {
-  margin-bottom: 12px;
-  padding: 12px;
+  margin-bottom: var(--space-2);
+  padding: var(--space-2);
   border: 0;
   border-radius: var(--radius-field);
   background: var(--neutral-wash);
@@ -4412,9 +4603,9 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 .set-list-end {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 24px;
-  margin-top: 8px;
-  padding-top: 8px;
+  gap: 0 var(--space-4);
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
   border-top: 1px solid var(--line);
 }
 
@@ -4435,18 +4626,18 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 }
 
 .list-shared form {
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 
 .list-undo {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-2);
 }
 
 .list-tools {
   display: flex;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: center;
-  margin-bottom: 12px;
+  margin-bottom: var(--space-2);
 }
 
 .list-tools .field {
@@ -4466,16 +4657,16 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
   display: grid;
   grid-template-columns: minmax(0, var(--field)) auto auto auto;
   justify-content: start;
-  gap: 0 4px;
+  gap: 0 var(--space-1);
   align-items: center;
-  padding: 4px 0;
+  padding: var(--space-1) 0;
   border-top: 1px solid var(--line);
 }
 
 .entry-more > summary {
-  min-height: 40px;
-  padding: 0 4px;
-  font-size: 14px;
+  min-height: var(--control);
+  padding: 0 var(--space-1);
+  font-size: var(--text-small);
 }
 
 @container page (max-width: 479.98px) {
@@ -4500,16 +4691,20 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 /* A URI: small, beside or below the word that it stands for */
 .uri {
   display: inline-block; /* goes to the next line as a whole */
-  font-size: 13px;
+  font-size: var(--text-tiny);
   color: var(--muted);
   overflow-wrap: anywhere;
+}
+
+a.uri {
+  padding-block: var(--space-1); /* small letters, but room enough to hit it */
 }
 
 .tags li:has(> .uri) {
   display: inline-flex;
   flex-wrap: wrap;
   align-items: baseline;
-  column-gap: 8px;
+  column-gap: var(--space-2);
   border-radius: 12px; /* also for two lines on a phone */
 }
 
@@ -4522,12 +4717,12 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 .entry-rows .entry-uri {
   grid-column: 1 / -1;
   grid-row: 2; /* also below an entry that is unfolded */
-  padding: 0 12px;
+  padding: 0 var(--space-2);
 }
 
 .entry-now {
   grid-column: 1 / -1;
-  margin: 4px 0;
+  margin: var(--space-1) 0;
 }
 
 .entry-words {
@@ -4535,21 +4730,21 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 }
 
 .entry-words > li {
-  padding: 4px 0;
+  padding: var(--space-1) 0;
   break-inside: avoid;
   overflow-wrap: anywhere;
 }
 
 .list-end {
   align-items: center;
-  margin-top: 16px;
+  margin-top: var(--space-3);
 }
 
 .list-turns {
   display: flex;
-  margin-top: 12px;
+  margin-top: var(--space-2);
   flex-wrap: wrap;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: center;
 }
 
@@ -4558,15 +4753,15 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 }
 
 .list-add {
-  margin-top: 24px;
-  padding-top: 16px;
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
   border-top: 1px solid var(--line);
 }
 
 /* The ways to a new set */
 .set-ways {
   display: grid;
-  gap: 24px;
+  gap: var(--space-4);
   align-items: start;
 }
 
@@ -4579,8 +4774,8 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px 24px;
-  padding: 12px 0;
+  gap: var(--space-2) var(--space-4);
+  padding: var(--space-2) 0;
   border-top: 1px solid var(--line);
 }
 
@@ -4597,7 +4792,7 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 /* The statistics */
 .charts {
   columns: 3 440px;
-  column-gap: 24px;
+  column-gap: var(--space-4);
 }
 
 .charts:not(:has(> :nth-child(4))) {
@@ -4613,19 +4808,19 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 }
 
 .charts + p {
-  margin-top: 24px;
+  margin-top: var(--space-4);
 }
 
 .chart {
   width: 100%;
   border-collapse: collapse;
   table-layout: fixed;
-  font-size: 15px;
+  font-size: var(--text);
 }
 
 .chart th,
 .chart td {
-  padding: 6px 0;
+  padding: var(--space-1) 0;
   border-top: 1px solid var(--line);
   text-align: left;
   vertical-align: top;
@@ -4633,7 +4828,7 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 
 .chart th {
   width: 55%;
-  padding-right: 12px;
+  padding-right: var(--space-2);
   font-weight: 400;
   overflow-wrap: anywhere;
 }
@@ -4659,7 +4854,7 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 .field-values > summary {
   display: flex;
   align-items: flex-start;
-  padding: 6px 0;
+  padding: var(--space-1) 0;
   text-decoration: none;
 }
 
@@ -4681,7 +4876,7 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 }
 
 .field-values > .chart {
-  margin: 0 0 12px;
+  margin: 0 0 var(--space-2);
 }
 
 /* As above: without :has() the day is there all the time. */
@@ -4708,21 +4903,21 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 }
 
 .entry-value {
-  font-size: 14px;
+  font-size: var(--text-small);
   color: var(--muted);
   overflow-wrap: anywhere;
 }
 
 /* The metadata of a source and of a page */
 .set-choices .choice {
-  padding: 10px 0;
+  padding: var(--space-2) 0;
 }
 
 .choice-name {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 4px 10px;
+  gap: var(--space-1) var(--space-2);
 }
 
 .set-choices .choice label {
@@ -4730,13 +4925,13 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 }
 
 .fold {
-  padding: 4px 0;
+  padding: var(--space-1) 0;
   border-top: 1px solid var(--line);
 }
 
 .fold > summary {
   align-items: flex-start;
-  padding: 10px 0;
+  padding: var(--space-2) 0;
   text-decoration: none;
 }
 
@@ -4750,29 +4945,29 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 }
 
 .fold[open] {
-  padding-bottom: 16px;
+  padding-bottom: var(--space-3);
 }
 
 .fold-count {
   display: inline-block;
-  margin-left: 8px;
-  padding: 0 10px;
+  margin-left: var(--space-2);
+  padding: 0 var(--space-2);
   border-radius: 999px;
   background: var(--neutral-wash);
-  font-size: 14px;
+  font-size: var(--text-small);
   font-weight: 400;
 }
 
 .form-end {
-  margin-top: 24px;
+  margin-top: var(--space-4);
 }
 
 .column-row {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
   align-items: center;
-  gap: 4px 24px;
-  padding: 8px 0;
+  gap: var(--space-1) var(--space-4);
+  padding: var(--space-2) 0;
 }
 
 .column-row label {
@@ -4785,18 +4980,18 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 }
 
 .entry-row {
-  margin-bottom: 16px;
-  padding: 12px 16px 16px;
+  margin-bottom: var(--space-3);
+  padding: var(--space-2) var(--space-3) var(--space-3);
   border: 1px solid var(--line);
   border-radius: var(--radius-field);
 }
 
 .entry-row > .field {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-2);
 }
 
 .selector-row .choice {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-2);
 }
 
 .adder {
@@ -4813,15 +5008,15 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 }
 
 .tester {
-  margin-top: 20px;
+  margin-top: var(--space-4);
 }
 
 .tester > .field {
-  margin-bottom: 12px;
+  margin-bottom: var(--space-2);
 }
 
 .tester > p {
-  margin: 12px 0 0;
+  margin: var(--space-2) 0 0;
 }
 
 .code {
@@ -4831,17 +5026,17 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 /* The check report, as it is in the file. */
 .report {
   max-height: 60vh;
-  margin: 16px 0 0;
-  padding: 12px 16px;
+  margin: var(--space-3) 0 0;
+  padding: var(--space-2) var(--space-3);
   overflow: auto;
   border: 1px solid var(--line);
   border-radius: var(--radius-field);
-  font: 13px/1.5 var(--font-code);
+  font: var(--text-small) / 1.5 var(--font-code);
 }
 
 .found {
-  margin: 4px 0 12px;
-  padding: 8px 12px;
+  margin: var(--space-1) 0 var(--space-2);
+  padding: var(--space-2);
   border-radius: var(--radius-field);
   background: var(--accent-wash);
   overflow-wrap: anywhere;
@@ -4858,7 +5053,7 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 .boxes {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(220px, 100%), 1fr));
-  gap: 0 16px;
+  gap: 0 var(--space-3);
 }
 
 .boxes > .field-problem {
@@ -4866,12 +5061,12 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 }
 
 .part-of + .part-of {
-  padding-top: 12px;
+  padding-top: var(--space-2);
   border-top: 1px solid var(--line);
 }
 
 .field select + select {
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 
 .more-filters {
@@ -4884,11 +5079,22 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 }
 
 @container page (min-width: 672px) {
-  .filters > .more-filters:not([open]),
-  .filters:has(> .more-filters) > .filter-actions {
-    grid-column: auto;
-    align-self: end;
-    white-space: nowrap;
+  .filters:has(> .more-filters) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+  }
+
+  .filters:has(> .more-filters) > .field {
+    flex: 0 1 180px;
+  }
+
+  .filters > .more-filters[open] {
+    flex: 1 0 100%;
+  }
+
+  .filters > .more-filters:not([open]) > :not(summary) {
+    display: none; /* else what is folded has a width, too */
   }
 }
 
@@ -4898,21 +5104,11 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
     grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   }
 
-  .filters:has(> .more-filters) {
-    grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); /* all of them in one line */
-  }
-
-  .more-filters:not([open]) {
-    grid-column: auto;
-    align-self: end;
-    white-space: nowrap;
-  }
-
   .task-filters {
     display: flex;
     flex-wrap: wrap;
     align-items: flex-end;
-    gap: 12px;
+    gap: var(--space-2);
   }
 
   .task-filters .field {
@@ -4939,9 +5135,9 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 
 .values > div {
   display: grid;
-  grid-template-columns: 11rem 1fr;
-  gap: 4px 20px;
-  padding: 12px 0;
+  grid-template-columns: 10rem 1fr;
+  gap: var(--space-1) var(--space-4);
+  padding: 6px 0;
   border-top: 1px solid var(--line);
 }
 
@@ -4965,7 +5161,7 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 4px 16px;
+  gap: var(--space-1) var(--space-3);
 }
 
 .values dd > * {
@@ -4974,11 +5170,7 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 }
 
 .values dd > .value {
-  flex: 1 1 10rem;
-}
-
-.values dd > .value:has(.long-value, a) {
-  flex-basis: 100%;
+  flex: 1 1 auto; /* a short one leaves room for where it comes from */
 }
 
 .values dd > p:has(> .pill) {
@@ -5006,38 +5198,38 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px 10px;
-  margin-top: 4px;
-  font-size: 14px;
+  gap: 2px var(--space-2);
+  margin-top: var(--space-1);
+  font-size: var(--text-small);
   color: var(--muted);
 }
 
 .whence button.link {
   min-height: 24px;
-  font-size: 14px;
+  font-size: var(--text-small);
 }
 
 /* What somebody has changed by hand is the exception, and stands out. */
 .origin-manual {
   display: inline-block;
-  padding: 0 8px;
+  padding: 0 var(--space-2);
   border: 1px solid var(--accent);
   border-radius: 6px;
   color: var(--accent-strong);
 }
 
 .record-note {
-  padding: 6px 12px;
+  padding: var(--space-1) var(--space-2);
   border-radius: var(--radius-field);
   background: var(--warn-wash);
   color: var(--warn);
-  font-size: 15px;
+  font-size: var(--text);
 }
 
 /* The language model: the choice, its jobs, and what it has read */
 .llm-choice {
-  margin-top: 24px;
-  padding-top: 16px;
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
   border-top: 1px solid var(--line);
 }
 
@@ -5045,7 +5237,7 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 @container page (min-width: 900px) {
   .split .llm-choice {
     margin-top: 0;
-    padding-top: 10px;
+    padding-top: var(--space-2);
     border-top: 0;
   }
 }
@@ -5057,11 +5249,11 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 
 /* It is also there without the tick, as a search order can cost something, too. */
 .llm-choice > .live {
-  margin-top: 16px;
+  margin-top: var(--space-3);
 }
 
 .llm-choice > .live > p {
-  margin-bottom: 16px;
+  margin-bottom: var(--space-3);
 }
 
 .llm-choice .choice label {
@@ -5069,7 +5261,7 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 }
 
 .llm-without {
-  margin: 0 0 16px 30px; /* below the words of the box */
+  margin: 0 0 var(--space-3) 30px; /* below the words of the box */
 }
 
 .llm-choice:has(#llm:checked) .llm-without {
@@ -5077,12 +5269,12 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 }
 
 .llm-more {
-  margin: 8px 0 0 32px;
+  margin: var(--space-2) 0 0 var(--space-6);
 }
 
 .card > form > .worker-names + button,
 .job-worker .worker-names + button {
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 
 /* A browser that does not know :has() shows it all the time. */
@@ -5096,11 +5288,11 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 
 .llm-start p,
 .llm-line {
-  margin-bottom: 16px;
+  margin-bottom: var(--space-3);
 }
 
 .progress-text + .notice {
-  margin-top: 12px;
+  margin-top: var(--space-2);
 }
 
 .raise {
@@ -5114,7 +5306,7 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 #live-ai,
 #live-ai-line,
 .record-ai {
-  margin-bottom: 20px;
+  margin-bottom: var(--space-4);
 }
 
 #live-ai:not(:has(*)),
@@ -5124,11 +5316,11 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 
 .record-ai p,
 .record-ai form {
-  margin: 0 0 8px;
+  margin: 0 0 var(--space-2);
 }
 
 .values dd > .evidence {
-  font-size: 14px;
+  font-size: var(--text-small);
   color: var(--muted);
 }
 
@@ -5160,8 +5352,13 @@ mark:target {
   width: 12rem;
 }
 
+.updates tbody a {
+  display: inline-block;
+  padding-block: 2px;
+}
+
 #schedule-save {
-  margin-top: 12px;
+  margin-top: var(--space-2);
 }
 
 .start-lines {
@@ -5169,7 +5366,7 @@ mark:target {
 }
 
 .start-lines li + li {
-  margin-top: 6px;
+  margin-top: var(--space-1);
 }
 
 .start-lines li {
@@ -5177,11 +5374,11 @@ mark:target {
 }
 
 .start-lines + p {
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 
 .schedule-when {
-  gap: 0 24px;
+  gap: 0 var(--space-4);
 }
 
 .schedule-when .field {
@@ -5212,13 +5409,13 @@ mark:target {
 @media (min-width: 720px) {
   #schedule-form .choice {
     display: inline-grid;
-    margin-right: 28px;
+    margin-right: var(--space-5);
   }
 
   .changes-box {
     max-height: 420px;
-    margin: 0 -8px;
-    padding: 0 8px;
+    margin: 0 calc(-1 * var(--space-2));
+    padding: 0 var(--space-2);
     overflow-y: auto;
   }
 }
@@ -5231,7 +5428,7 @@ mark:target {
 }
 
 .changes {
-  margin: 0 0 16px;
+  margin: 0 0 var(--space-3);
   padding: 0;
   list-style: none;
 }
@@ -5245,7 +5442,7 @@ mark:target {
 }
 
 .change {
-  padding: 10px 0;
+  padding: var(--space-2) 0;
   border-top: 1px solid var(--line);
 }
 
@@ -5285,12 +5482,12 @@ mark:target {
 
 @media (max-width: 719.98px) {
   .steps {
-    gap: 8px 14px;
-    font-size: 15px;
+    gap: var(--space-2) var(--space-3);
+    font-size: var(--text);
   }
 
   .steps li {
-    gap: 6px;
+    gap: var(--space-1);
   }
 
   .step-number {
@@ -5310,7 +5507,7 @@ mark:target {
 
   .tabs a {
     padding: 0 7px;
-    font-size: 14px;
+    font-size: var(--text-small);
   }
 }
 
@@ -5318,7 +5515,7 @@ mark:target {
 @media (max-width: 1119.98px) {
   .masthead-inner {
     flex-wrap: wrap;
-    padding-block: 6px;
+    padding-block: var(--space-1);
   }
 
   .brand {
@@ -5343,7 +5540,7 @@ mark:target {
   }
 
   .navigation {
-    margin-left: -8px;
+    margin-left: calc(-1 * var(--space-2));
   }
 
   .user-menu {
@@ -5359,7 +5556,7 @@ mark:target {
   .navigation a,
   .user-menu a,
   button.plain {
-    padding: 0 8px;
+    padding: 0 var(--space-2);
   }
 }
 
@@ -5370,7 +5567,7 @@ mark:target {
   }
 
   .workspace {
-    padding-top: 20px;
+    padding-top: var(--space-4);
   }
 
   .navigation .apart {
@@ -5397,8 +5594,8 @@ mark:target {
   .menu ~ .navigation {
     flex: 1 0 100%;
     order: 0;
-    margin: 0 0 4px;
-    padding: 4px 0;
+    margin: 0 0 var(--space-1);
+    padding: var(--space-1) 0;
     border-block: 1px solid var(--line);
   }
 
@@ -5407,15 +5604,15 @@ mark:target {
   }
 
   .menu ~ .language {
-    margin-left: -8px !important;
+    margin-left: calc(-1 * var(--space-2)) !important;
   }
 
   h1 {
-    font-size: 22px;
+    font-size: var(--h1);
   }
 
   .card {
-    padding: 20px 16px;
+    padding: var(--space-4) var(--space-3);
   }
 
   .new-user {
@@ -5443,7 +5640,7 @@ mark:target {
   }
 
   .users tr {
-    padding: 16px 0;
+    padding: var(--space-3) 0;
     border-top: 1px solid var(--line);
   }
 
@@ -5453,15 +5650,15 @@ mark:target {
 
   .users tbody th {
     max-width: none;
-    padding: 0 0 8px;
+    padding: 0 0 var(--space-2);
     border: 0;
-    font-size: 17px;
+    font-size: var(--text);
   }
 
   .users td {
     display: grid;
     grid-template-columns: 9.5rem 1fr;
-    padding: 4px 0;
+    padding: var(--space-1) 0;
     border: 0;
   }
 
@@ -5476,21 +5673,21 @@ mark:target {
   }
 
   .jobs .job {
-    padding: 11px 0;
+    padding: var(--space-2) 0;
   }
 
   .charts > .card {
-    margin-bottom: 16px;
-    padding: 20px;
+    margin-bottom: var(--space-3);
+    padding: var(--space-4);
   }
 
   .charts .chart :is(th, td) {
-    padding-block: 5px;
+    padding-block: var(--space-1);
   }
 
   .figures {
     grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
-    gap: 12px 16px;
+    gap: var(--space-2) var(--space-3);
   }
 
   .filters {
@@ -5508,18 +5705,18 @@ mark:target {
 
   .pager-above {
     display: flex;
-    margin: 0 0 8px;
+    margin: 0 0 var(--space-2);
   }
 
   .pager-pages {
     flex: 1;
     justify-content: space-between;
-    gap: 8px;
+    gap: var(--space-2);
   }
 
   .jump {
     margin: 0 auto;
-    gap: 6px;
+    gap: var(--space-1);
   }
 
   .jump input {
@@ -5527,7 +5724,7 @@ mark:target {
   }
 
   .filter-fold {
-    margin-bottom: 8px;
+    margin-bottom: var(--space-2);
   }
 
   /* Rows of two or three lines: what matters first, the rest beside each other. */
@@ -5535,8 +5732,8 @@ mark:target {
     display: flex;
     flex-wrap: wrap;
     align-items: baseline;
-    gap: 2px 10px;
-    padding: 8px 0;
+    gap: 2px var(--space-2);
+    padding: var(--space-2) 0;
     line-height: 1.4;
   }
 
@@ -5544,14 +5741,14 @@ mark:target {
     flex: 1 0 100%;
     min-width: 0;
     padding: 0;
-    font-size: 16px;
+    font-size: var(--text);
   }
 
   .list-rows .users td {
     display: block;
     min-width: 0;
     padding: 0;
-    font-size: 14px;
+    font-size: var(--text-small);
   }
 
   .records tbody th a:not(.picture),
@@ -5580,7 +5777,7 @@ mark:target {
     display: flex;
     flex-wrap: wrap; /* with a wide font the time does not fit beside the state */
     align-items: baseline;
-    gap: 0 8px;
+    gap: 0 var(--space-2);
   }
 
   .task-state .aside-line {
@@ -5609,12 +5806,12 @@ mark:target {
   .task-extras summary,
   .task-extras button {
     min-height: 28px;
-    font-size: 14px !important;
+    font-size: var(--text-small) !important;
   }
 
   .task-extras:not(:has(details[open])) {
     flex-wrap: nowrap;
-    gap: 8px;
+    gap: var(--space-2);
     white-space: nowrap;
   }
 
@@ -5663,7 +5860,7 @@ mark:target {
     display: flex;
     flex: 1 0 100%;
     order: 1; /* below the word and its button */
-    gap: 6px;
+    gap: var(--space-1);
     color: var(--muted);
     white-space: nowrap;
   }
@@ -5696,7 +5893,7 @@ mark:target {
 
   .users td.actions {
     display: block;
-    padding-top: 12px;
+    padding-top: var(--space-2);
   }
 
   .actions .row,
@@ -5710,19 +5907,19 @@ mark:target {
   .lists tr {
     display: grid;
     grid-template-columns: 1fr auto;
-    gap: 0 12px;
-    padding: 12px 0;
+    gap: 0 var(--space-2);
+    padding: var(--space-2) 0;
   }
 
   .lists tbody th {
     padding: 0;
-    font-size: 16px;
+    font-size: var(--text);
   }
 
   .lists td {
     display: block;
     padding: 0;
-    font-size: 14px;
+    font-size: var(--text-small);
     color: var(--muted);
   }
 
@@ -5742,7 +5939,7 @@ mark:target {
 @media (max-width: 359.98px) {
   .task-extras summary,
   .task-extras button {
-    font-size: 13px !important;
+    font-size: var(--text-tiny) !important;
   }
 }
 

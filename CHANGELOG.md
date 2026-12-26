@@ -161,6 +161,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- The interface is denser: smaller letters, fields and buttons, less empty space, and lists that use the height of the
+  window, so that up to twice as many rows are in sight. Buttons in the rows of a list are light. With a finger
+  everything stays large, and the letters follow the size that is set in the browser.
 - A source has one slim head on all of its pages, with the same buttons everywhere: what is next, "Update", "More"
   and "Chat". Until the first reading the four steps lead through it. The tree of the pages begins near the top of
   the window, and the suggestion of the AI is one line until you open it. "Unsure" has a sign of its own.
