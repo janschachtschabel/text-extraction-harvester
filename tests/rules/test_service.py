@@ -204,6 +204,77 @@ def test_only_pages_of_the_source_are_read(tools: Rules, fake: FakeWorker, porta
     assert {body["url"] for body in fake.extracts} == {FIRST}
 
 
+def test_many_saved_places_are_tried_in_one_go(tools: Rules, fake: FakeWorker, portal: int) -> None:
+    """A look visits each page as often with twenty of them as with none. One that the worker
+    refuses is found with a few more."""
+    good = {f"f{number}": Selector(css=f"h1, .n{number}") for number in range(20)}
+
+    async def looked() -> Any:
+        fake.visits.clear()
+        fake.extracts.clear()
+        tools.rules.look(portal, ANNA, ai=False)
+        view = await tools.over_with(portal, "places")
+        assert view.state == "done"
+        return view.places
+
+    async def test() -> None:
+        async with tools.running():
+            await looked()
+            without = len(fake.visits)
+            tools.sources.change_rules(portal, ANNA, selectors=good)
+            places = await looked()
+            assert len(fake.visits) == without
+            assert places.refused == ()
+            assert places.at(Place("h1, .n7")).values[0] == ("Brüche kürzen",)
+
+            wrong = Selector(css="p:has(")
+            tools.sources.change_rules(portal, ANNA, selectors=good | {"level": wrong})
+            places = await looked()
+            assert places.refused == (Place("p:has("),)
+            assert len(fake.visits) <= without + 6
+            assert places.at(Place("h1, .n19")) is not None
+
+    run(test)
+
+
+def test_the_search_for_wrong_places_has_an_end(
+    tools: Rules, fake: FakeWorker, portal: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked_for: list[int] = []
+    refuses = websites.refuses
+
+    def counted(rules: dict[str, dict[str, Any]]) -> bool:
+        asked_for.append(len(rules))
+        return refuses(rules)
+
+    monkeypatch.setattr(websites, "refuses", counted)
+    wrong = {f"f{number}": Place(f"p:has({number}") for number in range(50)}
+
+    async def test() -> None:
+        async with tools.running():
+            tools.rules.try_places(portal, ANNA, wrong)
+            view = await tools.over_with(portal, "places")
+        assert view.state == "done"
+        assert set(view.places.refused) == set(wrong.values())  # none of them can be saved
+
+    run(test)
+    assert len(asked_for) < 50
+
+
+def test_a_worker_that_is_too_old_to_look_for_places(
+    tools: Rules, portal: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(websites, "refuses", lambda rules: bool(rules))
+
+    async def test() -> None:
+        async with tools.running():
+            tools.rules.look(portal, ANNA, ai=False)
+            view = await tools.over_with(portal, "places")
+            assert (view.state, view.reason) == ("failed", "old_worker")
+
+    run(test)
+
+
 def test_no_worker_a_restart_and_a_cancel(tools: Rules, portal: int) -> None:
     async def never(*_: object) -> None:
         await asyncio.Event().wait()
@@ -286,6 +357,94 @@ def test_from_words_to_values_and_an_update(
             await tools.read_all(portal)
             assert tools.rules.news() == {portal: RuleNews(pages=2, broken=(("subject", 2),))}
             assert len(llm.bodies) == asked_before
+
+    run(test)
+
+
+def test_a_word_is_paid_once_and_its_suggestion_stays(
+    tools: Rules, fake: FakeWorker, llm: FakeLlm, portal: int
+) -> None:
+    rules = {"subject": Selector(css=OF_SUBJECT, all=True)}
+
+    async def asked_words() -> Any:
+        tools.rules.ask_words(portal, ANNA)
+        return await tools.over_with(portal, "words")
+
+    async def test() -> None:
+        tools.sources.change_rules(portal, ANNA, selectors=rules)
+        async with tools.running():
+            await tools.read_all(portal)
+            meaning(llm, {"Mathe": "Mathematik", "Technik": "Physik", "Informatik": None})
+            await asked_words()
+            fake.pages[FIRST] = fake.pages[FIRST].replace("Mathe</a>", "Rechnen</a>")
+            await tools.read_all(portal)
+            llm.bodies.clear()
+
+            key, llm.key = llm.key, "another"
+            view = await asked_words()
+            assert (view.state, view.reason) == ("failed", "auth")
+            assert view.words.said == {"subject": {"mathe": MATH, "technik": PHYSICS}}
+            llm.key = key
+            llm.bodies.clear()
+
+            meaning(llm, {"Rechnen": "Mathematik"})
+            view = await asked_words()
+            assert view.state == "done"
+            assert view.words.said["subject"] == {
+                **{"mathe": MATH, "technik": PHYSICS, "rechnen": MATH}
+            }
+            (body,) = llm.bodies
+            words = asked(body).partition("<words>")[2]
+            assert "Rechnen" in words
+            assert "Mathe" not in words
+            assert "Informatik" not in words  # it is known that it has none
+
+            llm.bodies.clear()
+            await asked_words()
+            assert llm.bodies == []
+
+    run(test)
+
+
+def without_physics(tools: Rules) -> None:
+    (known,) = [
+        one for one in tools.metadata.list_vocabularies() if one.vocabulary.key == "subjects"
+    ]
+    rest = [one for one in known.vocabulary.entries if one.value != PHYSICS]
+    tools.metadata.save_vocabulary(
+        known.id, known.vocabulary.name, rest, closed=True, expected_edits=known.edits
+    )
+
+
+def test_a_word_whose_entry_was_deleted_is_open_again(
+    tools: Rules, llm: FakeLlm, portal: int
+) -> None:
+    rules = {"subject": Selector(css=OF_SUBJECT, all=True)}
+
+    async def test() -> None:
+        tools.sources.change_rules(
+            portal, ANNA, selectors=rules, value_map={"subject": {"technik": PHYSICS}}
+        )
+        async with tools.running():
+            await tools.read_all(portal)
+            meaning(llm, {"Mathe": "Physik", "Informatik": None})
+            tools.rules.ask_words(portal, ANNA)
+            await tools.over_with(portal, "words")
+            without_physics(tools)
+            tools.computing.recompute(portal)
+            tools.compute()
+            open_ = {one.text for one in tools.rules.open_words(portal)["subject"]}
+            assert open_ == {"Mathe", "Physik", "Informatik", "Technik"}
+
+            # Nor is the suggestion one any more, so that it can be asked anew.
+            llm.bodies.clear()
+            meaning(llm, {"Mathe": "Mathematik"})
+            tools.rules.ask_words(portal, ANNA)
+            view = await tools.over_with(portal, "words")
+            assert view.words.said["subject"] == {"mathe": MATH}
+            (body,) = llm.bodies
+            assert "Mathe\n" in asked(body)
+            assert "Informatik" not in asked(body)
 
     run(test)
 

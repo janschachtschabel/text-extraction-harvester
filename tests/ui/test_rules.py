@@ -259,6 +259,29 @@ def test_without_a_worker(app: FastAPI, ben: TestClient, portal: int) -> None:
     assert sources_of(app).get(portal).selectors["title"]["css"] == "h2"
 
 
+def test_only_what_was_tried_in_vain_is_saved_untried(
+    app: FastAPI, ben: TestClient, portal: int
+) -> None:
+    """And only while there is no worker."""
+    path = f"/sources/{portal}/rules"
+    sources_of(app).change_rules(portal, 1, selectors=SELECTORS)
+
+    def save(css: str) -> str:
+        form = form_of(ben.get(path).text, "places-form") | {"own/title": css, "action": "save"}
+        return ben.post(f"{path}/places", data=form).headers["location"]
+
+    assert save("h2") == f"{path}#places"
+    finish(app, None)
+    assert save("h3") == f"{path}#places"  # another one
+    finish(app, {})
+    assert WORDS["rules_failed.unreadable"] in text_of(ben.get(path).text)
+    assert save("h3") == f"{path}#places"
+    assert set(sources_of(app).get(portal).selectors) == {"subject"}
+    finish(app, None)
+    assert save("h3") == f"/sources/{portal}/start"
+    assert sources_of(app).get(portal).selectors["title"]["css"] == "h3"
+
+
 def test_only_pages_of_the_source_and_a_cancel(app: FastAPI, ben: TestClient, portal: int) -> None:
     path = f"/sources/{portal}/rules"
     answer = ben.post(f"{path}/look", data={"urls": "http://169.254.169.254/latest"})
@@ -401,6 +424,20 @@ def test_what_is_no_entry_is_said_at_its_word(
     assert 'value="Quatsch"' in answer.text
     assert 'value="Mathematik" list=' in answer.text  # and what was right is still there
     assert sources_of(app).get(portal).value_map == {}
+
+
+def test_an_entry_that_was_deleted_is_said_to_be_gone(
+    app: FastAPI, ben: TestClient, portal: int, database: Database, clock: Clock
+) -> None:
+    gone = "https://example.org/gone"
+    sources_of(app).change_rules(
+        portal, 1, selectors=SELECTORS, value_map={"subject": {"mathe": gone, "technik": None}}
+    )
+    has_read(app, database, clock, portal)
+    page = text_of(ben.get(f"/sources/{portal}/rules").text)
+    assert "Mathe 2 pages" in page
+    assert f"mathe → {WORDS['rules.entry_gone']}" in page
+    assert "technik → is left out" in page
 
 
 def test_words_of_older_results_are_collected_by_a_click(

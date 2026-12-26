@@ -60,7 +60,7 @@ from harvester.workers.client import Selector
 
 router = APIRouter()
 
-_OWN_REASONS: Final = ("no_pages", "no_worker", "unreadable")
+_OWN_REASONS: Final = ("no_pages", "no_worker", "old_worker", "unreadable")
 _USUALLY_SHOWN: Final = 6  # fields without a place that are not folded away
 
 
@@ -175,7 +175,14 @@ def _word_values(
 ) -> dict[str, Any]:
     language, service = language_of(request), rules_of(request)
     job = service.latest(source.id, "words")
-    said = job.words if job else Words()
+    said = Words()
+    if job:
+        matchers = {
+            key: lists.matchers[one.vocabulary or ""] for key, one in lists.with_words.items()
+        }
+        said = job.words.still_true(
+            lambda key, value: key in matchers and matchers[key].match(value) is not None
+        )
     words = service.open_words(source.id)
     fields = word_fields(
         *(language, lists.with_words, lists.vocabularies, words, source.value_map, said),
@@ -327,8 +334,10 @@ def change_places(
             base = _base_values(request, source, user) | {"rules_seen": form["seen"]}
             return render(request, "_rules_places.html", **base, **values)
         return page(**values, rules_seen=form["seen"])
-    could_not_try = job is not None and job.state == "failed"
-    if form["action"] == "show" or (unknown - saved and not could_not_try):
+    # Nobody can say that these are wrong while there is no worker.
+    in_vain = job is not None and (job.state, job.reason) == ("failed", "no_worker")
+    untried = unknown - saved - set(job.tried if job and in_vain else ())
+    if form["action"] == "show" or untried:
         begin = partial(service.try_places, source_id, user.id, chosen)
         answer = _begun(request, user, source_id, begin, "places")
         if for_live_part(request):

@@ -1,6 +1,6 @@
 """What the jobs have found, as it is stored until a user has decided about it."""
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass, field
 from typing import Any, Self
 
@@ -67,3 +67,24 @@ class Words:
     said: dict[str, dict[str, str]] = field(default_factory=dict)
     asked: dict[str, list[str]] = field(default_factory=dict)  # folded, also those without an entry
     ai_problem: AskReason | None = None  # why it has not come to its end
+
+    def still_true(self, is_entry: Callable[[str, str], bool]) -> "Words":
+        """Without what names an entry that its list does not have any more: about such a word one
+        can ask again. ``is_entry`` gets the key of a field and the value."""
+        gone = {
+            (key, word)
+            for key, words in self.said.items()
+            for word, value in words.items()
+            if not is_entry(key, value)
+        }
+        return Words(
+            {
+                key: {word: value for word, value in words.items() if (key, word) not in gone}
+                for key, words in self.said.items()
+            },
+            {
+                key: [word for word in words if (key, word) not in gone]
+                for key, words in self.asked.items()
+            },
+            self.ai_problem,
+        )

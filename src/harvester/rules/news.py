@@ -1,7 +1,7 @@
 """What rules do not cope with by now: words that nobody has said the meaning of, and places that
 have become empty."""
 
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
@@ -39,9 +39,12 @@ class RuleNews:
         return bool(self.pages or self.broken)
 
 
-def open_words(session: Session, source: Source) -> dict[str, list[OpenWord]]:
+def open_words(
+    session: Session, source: Source, is_entry: Callable[[str, str], bool]
+) -> dict[str, list[OpenWord]]:
     """The words by the keys of the fields. What the map says something about is left out, also
-    while the records are still computed anew."""
+    while the records are still computed anew. An entry that has left its list says nothing:
+    ``is_entry`` gets the key of a field and the value."""
     fields = func.json_each(RecordMetadata.words).table_valued("key", "value", name="of_field")
     words = func.json_each(fields.c.value).table_valued("value", name="word")
     query = (
@@ -59,7 +62,8 @@ def open_words(session: Session, source: Source) -> dict[str, list[OpenWord]]:
     for key, word, pages in session.execute(query):
         same = found.setdefault(key, {})
         folded = fold(word)
-        if folded in source.value_map.get(key, {}):
+        decided = source.value_map.get(key, {})
+        if folded in decided and ((to := decided[folded]) is None or is_entry(key, to)):
             continue
         before = same.get(folded)
         same[folded] = OpenWord(

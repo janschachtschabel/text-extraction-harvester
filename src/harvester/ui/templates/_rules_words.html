@@ -76,7 +76,7 @@
   <form method="post" action="{{ base }}/words">
     <input type="hidden" name="seen" value="{{ rules_seen }}">
     <ul class="decided-words">
-      {% for each in one.decided %}<li><span><q>{{ each.word }}</q> → {{ each.meaning or t("rules.dropped") }}</span>{% if may_change %} <button class="link" name="forget" value="{{ one.key }} {{ each.word }}">{{ t("source_metadata.drop") }}<span class="visually-hidden"> {{ each.word }}</span></button>{% endif %}</li>{% endfor %}
+      {% for each in one.decided %}<li><span><q>{{ each.word }}</q> → {{ t("rules.entry_gone") if each.is_gone else each.meaning or t("rules.dropped") }}</span>{% if may_change %} <button class="link" name="forget" value="{{ one.key }} {{ each.word }}">{{ t("source_metadata.drop") }}<span class="visually-hidden"> {{ each.word }}</span></button>{% endif %}</li>{% endfor %}
     </ul>
     {% if one.more_decided %}<p class="muted">{{ tn("rules.more_decided", one.more_decided) }}</p>{% endif %}
   </form>

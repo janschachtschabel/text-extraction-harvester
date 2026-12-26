@@ -17,7 +17,7 @@ import asyncio
 import contextlib
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import timedelta
 from decimal import Decimal
 from functools import partial
@@ -51,7 +51,7 @@ from harvester.rules.models import RuleJob
 from harvester.rules.news import MOST_WORDS, OpenWord, RuleNews, news_of, open_words
 from harvester.rules.reading import Reading, samples_of
 from harvester.selection.question import Language, Question
-from harvester.selection.reading import CannotReadError, PageReader, Patience
+from harvester.selection.reading import CannotReadError, PageReader, Patience, RefusedError
 from harvester.sources.errors import SourceBusyError, SourceNotFoundError
 from harvester.sources.models import Page, Source
 from harvester.sources.service import SourceService, SourceView
@@ -59,7 +59,9 @@ from harvester.sources.service import SourceService, SourceView
 type Kind = Literal["places", "words"]
 type State = Literal["waiting", "working", "done", "failed", "cancelled"]
 # Why one has failed. The texts of the first ones are those of `ui.proposal_words.ask_error_text`.
-type Reason = AskReason | Literal["no_pages", "no_worker", "unreadable", "internal_error"]
+type Reason = (
+    AskReason | Literal["no_pages", "no_worker", "old_worker", "unreadable", "internal_error"]
+)
 type Step = Literal["waiting", "reading", "asking"]
 type Said = Mapping[str, Mapping[str, str]]  # by field and folded word the value of an entry
 
@@ -93,6 +95,7 @@ class JobView:
     calls: int
     cost: Decimal  # USD; 0 without prices
     urls: tuple[str, ...]  # that the user has named
+    tried: tuple[Place, ...]  # what `RulesService.try_places` was to look at
     places: Places
     words: Words
 
@@ -204,8 +207,11 @@ class RulesService:
         return self._begin(source_id, by, "places", wanted, found=known.dump())
 
     def ask_words(self, source_id: int, by: int) -> int:
-        """Ask a model what the words of the source mean about which nobody has said it."""
-        return self._begin(source_id, by, "words", {})
+        """Ask a model what the words of the source mean about which nobody has said it. What it
+        has said before stays, and is not asked and paid again."""
+        last = self.latest(source_id, "words")
+        known = last.words.still_true(self._entries_of(source_id)) if last else Words()
+        return self._begin(source_id, by, "words", {}, asdict(replace(known, ai_problem=None)))
 
     def _begin(
         self,
@@ -273,6 +279,7 @@ class RulesService:
                 calls=used.calls,
                 cost=used.cost,
                 urls=tuple(row.wanted.get("urls", ())),
+                tried=tuple(Place(*one) for one in row.wanted.get("own", ())),
                 places=Places.load(row.found) if kind == "places" else Places(),
                 words=Words(**row.found) if kind == "words" else Words(),
             )
@@ -287,7 +294,27 @@ class RulesService:
             source = session.get(Source, source_id)
             if source is None:
                 raise SourceNotFoundError
-            return open_words(session, source)
+            words = open_words(session, source, self._is_entry(source))
+        return words
+
+    def _entries_of(self, source_id: int) -> Callable[[str, str], bool]:
+        return self._is_entry(self._sources.get(source_id))
+
+    def _is_entry(self, source: Source | SourceView) -> Callable[[str, str], bool]:
+        """Whether the list of a field has a value, by the key of the field."""
+        fields = fields_with_lists(self._metadata.get_set(source.metadata_set_id).definition)
+        matchers: dict[str, Matcher] = {}
+
+        def is_entry(key: str, value: str) -> bool:
+            if key not in fields:
+                return False
+            if key not in matchers:  # only few of the lists are needed
+                shown = SetDefinition(fields=(fields[key],))
+                (one,) = self._metadata.vocabularies_for(shown).values()
+                matchers[key] = Matcher(one)
+            return matchers[key].match(value) is not None
+
+        return is_entry
 
     def news(self, source_ids: Sequence[int] | None = None) -> dict[int, RuleNews]:
         with self._database.read() as session:
@@ -446,6 +473,8 @@ class RulesService:
             found = await reading.look(urls, own, one_done, names=not is_trial)
         except CannotReadError:
             raise _FailedError("no_worker") from None
+        except RefusedError:  # not by what the user has typed: that is named as such
+            raise _FailedError("old_worker") from None
         if not found.read:
             raise _FailedError("unreadable")
         if is_trial:
@@ -534,7 +563,7 @@ class RulesService:
             try:
                 said = await self._ask(job, question, read, "words")
             except AskError as error:
-                if not words.said:
+                if not (job.done and words.said):
                     raise
                 words.ai_problem = error.reason  # with what there is
                 break
@@ -549,7 +578,7 @@ class RulesService:
             source = session.get(Source, job.source_id)
             if source is None:
                 raise _OverError
-            found = open_words(session, source)
+            found = open_words(session, source, self._is_entry(source))
             definition = self._metadata.get_set(source.metadata_set_id).definition
         fields = fields_with_lists(definition)
         waiting = {key: some[:MOST_WORDS] for key, some in found.items() if key in fields}

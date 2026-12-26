@@ -1,6 +1,7 @@
 """What sample pages of a source have at which place, asked from a worker."""
 
 import asyncio
+from collections import deque
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any, Final
 
@@ -24,6 +25,7 @@ from harvester.workers.client import MAX_SELECTORS, Selector
 
 SAMPLES: Final = 4  # pages that are looked at
 _AREAS: Final = 2  # that the pages are from
+_MOST_TRIES: Final = 24  # requests to find the selectors that a worker refuses
 _TIMED_OUT: Final = "selectors_timed_out"
 
 
@@ -43,7 +45,8 @@ class Reading:
         *,
         names: bool,
     ) -> Places:
-        """``names``: look for places, too, and not only at the ``own`` ones."""
+        """``names``: look for places, too, and not only at the ``own`` ones. `RefusedError` if the
+        worker does not even take our selectors."""
         seen: dict[str, dict[str, list[str]]] = {}
         titles: dict[str, str] = {}
         refused: list[Place] = []
@@ -52,15 +55,21 @@ class Reading:
                 if (page := await self._values(url, NAME_RULES)) is not None:
                     titles[url], seen[url] = page
         places = await asyncio.to_thread(places_in, list(seen.values())) if seen else []
-        # Alone, since one that is refused takes the others with it.
-        good = [one for one in own if await self._is_known(urls, one, refused)]
+        good = list(own)
         asked = [*good, *(one.place for one in places if one.place not in good)]
         found: list[dict[Place, list[str]]] = []
         read: list[SamplePage] = []
         for url in urls:
             values: dict[Place, list[str]] | None = None
             if not names or url in seen:
-                values = await self._at(url, asked, titles)
+                try:
+                    values = await self._at(url, asked, titles)
+                except RefusedError:  # one takes all others with it
+                    if not (wrong := await self._refused(url, good)):
+                        raise
+                    refused += wrong
+                    good, asked = _without(good, wrong), _without(asked, wrong)
+                    values = await self._at(url, asked, titles)
             read.append(SamplePage(url, titles.get(url, ""), values is not None))
             if values is not None:
                 found.append(values)
@@ -74,21 +83,32 @@ class Reading:
         ordered = [one for one in candidates if unique.pop(one.place, None) is not None]
         return Places(tuple(read), tuple(ordered) if found else (), refused=tuple(refused))
 
-    async def _is_known(self, urls: Sequence[str], place: Place, refused: list[Place]) -> bool:
-        try:
-            await self._values(urls[0], {"own": place})
-        except RefusedError:
-            refused.append(place)
-            return False
-        return True
+    async def _refused(self, url: str, places: Sequence[Place]) -> list[Place]:
+        """Those that the worker does not understand, by halves. Each try with good ones visits the
+        page, so their number has an end; what is not cleared up by then counts as refused, for one
+        wrong selector would break the reading of every page."""
+        waiting = deque(_portions(places))
+        wrong: list[Place] = []
+        for _ in range(_MOST_TRIES):
+            if not waiting:
+                break
+            some = waiting.popleft()
+            try:
+                await self._values(url, _named(some), halvings=0)
+            except RefusedError:
+                half = len(some) // 2
+                if half:
+                    waiting += (some[:half], some[half:])
+                else:
+                    wrong += some
+        return [*wrong, *(one for some in waiting for one in some)]
 
     async def _at(
         self, url: str, places: Sequence[Place], titles: dict[str, str]
     ) -> dict[Place, list[str]] | None:
         values: dict[Place, list[str]] = {}
-        for start in range(0, max(len(places), 1), MAX_SELECTORS):
-            some = places[start : start + MAX_SELECTORS]
-            named = {f"p{number}": one for number, one in enumerate(some)}
+        for some in _portions(places) or [[]]:
+            named = _named(some)
             page = await self._values(url, named)
             if page is None:
                 return None
@@ -119,6 +139,19 @@ class Reading:
             return data.title or "", values
         got = data.structured.values if data.structured else {}
         return data.title or "", {name: _as_texts(got.get(name)) for name in places}
+
+
+def _portions(places: Sequence[Place]) -> list[Sequence[Place]]:
+    """As many as a worker takes at once."""
+    return [places[start : start + MAX_SELECTORS] for start in range(0, len(places), MAX_SELECTORS)]
+
+
+def _named(places: Sequence[Place]) -> dict[str, Place]:
+    return {f"p{number}": one for number, one in enumerate(places)}
+
+
+def _without(places: Sequence[Place], wrong: Sequence[Place]) -> list[Place]:
+    return [one for one in places if one not in wrong]
 
 
 def _as_texts(raw: Any) -> list[str]:

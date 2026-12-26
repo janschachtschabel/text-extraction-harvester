@@ -184,6 +184,8 @@ def _outcome(
         matcher = matchers[field.vocabulary]
         for word in page if field.multiple else page[:1]:
             meant = decided.get(fold(word), word)
+            if meant is not None and matcher.match(meant) is None:
+                meant = word  # that entry has left the list, so nothing is decided
             entry = matcher.match(meant) if meant is not None else None
             if entry is not None:
                 texts.append(entry.label.get(language) or entry.value)
@@ -212,6 +214,7 @@ class WordRow:
 class Decided:
     word: str  # folded
     meaning: str  # the label of an entry; empty: it is left out
+    is_gone: bool = False  # the list has no such entry any more
 
 
 @dataclass(frozen=True)
@@ -275,7 +278,12 @@ def word_fields(
                 rows.append(
                     WordRow(word, each.text, each.pages, meaning, is_suggested=bool(meaning))
                 )
-        listed = [Decided(word, labels.get(to or "", "")) for word, to in sorted(decided.items())]
+        matcher = Matcher(vocabulary) if decided else None
+        listed = []
+        for word, to in sorted(decided.items()):
+            entry = matcher.match(to) if matcher and to is not None else None
+            meaning = _label(entry, language) if entry else ""
+            listed.append(Decided(word, meaning, is_gone=to is not None and entry is None))
         found.append(
             WordField(
                 key,
