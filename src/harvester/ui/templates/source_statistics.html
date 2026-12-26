@@ -2,6 +2,3 @@
 <div class="live" id="live-statistics" tabindex="-1" data-live>
 {% include "_statistics.html" %}
 </div>
-{% if user.role == "admin" %}
-<p><a id="to-check" href="/statistics/check{% if source is defined %}?source={{ source.id }}{% endif %}">{{ t("check.link") }}</a></p>
-{% endif %}

@@ -24,7 +24,7 @@
       </div>
     </fieldset>
     {{ checkbox("model", t("check.model"), form["model"] == "on", t("check.model_hint")) }}
-    <button id="show">{{ t("check.show") }}</button>
+    <button{% if report is not none %} class="secondary"{% endif %} id="show">{{ t("check.show") }}</button>
   </form>
 </section>
 {% endif %}

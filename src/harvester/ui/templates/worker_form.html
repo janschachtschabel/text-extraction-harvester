@@ -40,7 +40,7 @@
   <form id="worker" method="post" action="/workers{{ '/' ~ worker.id if worker }}">
     <input type="hidden" name="kept" value="{{ kept }}">
     <div class="form-columns">
-    {{ field("name", t("field.name"), problem, value=form["name"], hint=t("worker_form.name_hint"), required=false) }}
+    {{ field("name", t("field.name"), problem, value=form["name"], required=false) }}
     {{ field("base_url", t("worker_form.url"), problem, value=form["base_url"], hint=t("worker_form.url_hint"), required=false) }}
     {{ field("key", t("worker_form.key"), problem, type="password", autocomplete="new-password", hint=t("worker_form.key_kept") if key_kept else t("worker_form.key_stored") if worker else t("worker_form.key_hint"), required=false) }}
     </div>

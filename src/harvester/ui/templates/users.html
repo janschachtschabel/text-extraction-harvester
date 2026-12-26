@@ -59,7 +59,7 @@
       {% for one in users.items %}
       {% set named %}<span class="visually-hidden"> {{ one.name }}</span>{% endset %}
       <tr role="row">
-        <th role="rowheader" scope="row">{{ one.name }}{% if one.id == user.id %} <span class="pill">{{ t("users.you") }}</span>{% endif %}</th>
+        <th role="rowheader" scope="row">{{ one.name }}{% if one.id == user.id %} <span class="pill pill-plain">{{ t("users.you") }}</span>{% endif %}</th>
         <td role="cell" data-label="{{ t('field.role') }}"><span>{{ t("role." ~ one.role) }}</span></td>
         <td role="cell" data-label="{{ t('users.state') }}">
           <span>
@@ -86,7 +86,7 @@
             {% if not one.active and one.id != user.id %}
             <form method="post" action="/users/{{ one.id }}/remove" data-confirm-title="{{ t('users.remove_title', name=one.name) }}" data-confirm-text="{{ t('users.remove_text', name=one.name) }}" data-confirm-yes="{{ t('users.remove_yes') }}">
               <input type="hidden" name="sure" value="">
-              <button class="secondary">{{ t("users.remove") }}{{ named }}</button>
+              <button class="secondary remove-link">{{ t("users.remove") }}{{ named }}</button>
             </form>
             {% endif %}
           </div>

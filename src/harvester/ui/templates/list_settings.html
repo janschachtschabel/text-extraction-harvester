@@ -5,7 +5,7 @@
 {% block title %}{{ row.name }}{% endblock %}
 {% block heading %}{{ row.name }}{% endblock %}
 {% block content %}
-<p class="lead"><a href="/metadata/lists/{{ row.id }}">{{ t("lists.back_to_list") }}</a></p>
+<p class="lead alone"><a href="/metadata/lists/{{ row.id }}">{{ t("lists.back_to_list") }}</a></p>
 {{ form_problem(problem) }}
 <div class="form-grid">
 <section class="card">
@@ -31,7 +31,7 @@
   <p>{{ t("lists.remove_text") }}</p>
   <form method="post" action="/metadata/lists/{{ row.id }}/remove" data-confirm-title="{{ t('source.remove_title', name=row.name) }}" data-confirm-text="{{ t('lists.remove_text') }}" data-confirm-yes="{{ t('source.remove_yes') }}">
     <input type="hidden" name="sure" value="">
-    <button class="secondary" id="remove">{{ t("lists.remove") }}</button>
+    <button class="link remove-link" id="remove">{{ t("lists.remove") }}</button>
   </form>
   {% endif %}
 </section>

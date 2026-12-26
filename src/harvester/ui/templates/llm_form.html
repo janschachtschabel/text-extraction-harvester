@@ -31,7 +31,7 @@
     <input type="hidden" name="kept" value="{{ kept }}">
     <input type="hidden" name="priced" value="{{ priced }}">
     <div class="form-columns">
-    {{ field("name", t("field.name"), problem, value=form["name"], hint=t("llm_form.name_hint"), required=false) }}
+    {{ field("name", t("field.name"), problem, value=form["name"], required=false) }}
     {{ field("key", t("worker_form.key"), problem, type="password", autocomplete="new-password", hint=t("worker_form.key_kept") if key_kept else t("worker_form.key_stored") if profile and profile.has_key else t("llm_form.key_hint"), required=false) }}
     {{ field("base_url", t("worker_form.url"), problem, value=form["base_url"], hint=t("llm_form.url_hint"), required=false) }}
     {{ field("model", t("llm.model"), problem, value=form["model"], hint=t("llm_form.model_hint"), required=false) }}

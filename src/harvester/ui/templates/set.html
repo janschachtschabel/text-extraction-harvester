@@ -13,17 +13,17 @@
   <form method="post" action="/metadata/sets/{{ view.id }}/remove" data-drops-unsaved{% if card.remove_text %} data-confirm-title="{{ t('source.remove_title', name=card.name) }}" data-confirm-text="{{ card.remove_text }}" data-confirm-yes="{{ t('source.remove_yes') }}"{% endif %}>
     {% if card.remove_text %}<input type="hidden" name="sure" value="">{% endif %}
     <input type="hidden" name="default" value="{{ 'yes' if card.is_default }}">
-    <button class="secondary" id="remove-set">{{ t("sets.remove") }}</button>
+    <button class="link remove-link" id="remove-set">{{ t("sets.remove") }}</button>
   </form>
   {% endif %}
 </div>
 {% endblock %}
 {% block content %}
 <div class="lead set-ways-out"><a href="/metadata">{{ t("sets.back") }}</a>
-  <details class="drop-menu other-sets" id="other-sets">
+  <details class="drop-menu to-left other-sets" id="other-sets">
     <summary>{{ t("sets.others") }}</summary>
     <ul class="drop-items">
-      {% for id, name, is_template in other_sets %}<li><a href="/metadata/sets/{{ id }}">{{ name }}</a>{% if is_template %} <span class="pill">{{ t("sets.template") }}</span>{% endif %}</li>{% endfor %}
+      {% for id, name, is_template in other_sets %}<li><a href="/metadata/sets/{{ id }}">{{ name }}</a>{% if is_template %} <span class="pill pill-plain">{{ t("sets.template") }}</span>{% endif %}</li>{% endfor %}
       <li><a href="/metadata/new">{{ t("sets.new") }}</a></li>
     </ul>
   </details>

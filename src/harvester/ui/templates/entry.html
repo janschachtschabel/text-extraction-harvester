@@ -49,7 +49,7 @@
   <form method="post" action="{{ remove_action }}" data-confirm-title="{{ t('source.remove_title', name=headline) }}" data-confirm-text="{{ t('entry_form.remove_text') }}" data-confirm-yes="{{ t('entry_form.remove') }}">
     <input type="hidden" name="sure" value="">
     <input type="hidden" name="seen" value="{{ seen }}">
-    <button class="secondary" id="remove">{{ t("entry_form.remove") }}</button>
+    <button class="link remove-link" id="remove">{{ t("entry_form.remove") }}</button>
   </form>
 </section>
 {% endif %}

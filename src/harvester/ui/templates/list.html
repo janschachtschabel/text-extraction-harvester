@@ -5,28 +5,27 @@
 {% set user_title = true %}
 {% block title %}{{ row.name }}{% endblock %}
 {% block heading %}{{ row.name }}{% endblock %}
+{% block actions %}
+<div class="row page-actions">
+  {% if row.builtin %}
+  <form method="post" action="/metadata/lists/{{ row.id }}/copy"><button id="copy">{{ t("sets.copy_and_change") }}</button></form>
+  {% else %}
+  <a class="button secondary" id="settings" href="/metadata/lists/{{ row.id }}/settings">{{ t("source_tab.settings") }}</a>
+  {% endif %}
+  <a class="button secondary" id="export" href="/metadata/lists/{{ row.id }}/file" download>{{ t("sets.export") }}</a>
+</div>
+{% endblock %}
 {% block content %}
-<p class="lead"><a href="/metadata/lists">{{ t("lists.back") }}</a></p>
+<p class="lead alone"><a href="/metadata/lists">{{ t("lists.back") }}</a></p>
 {% if news %}<p class="notice notice-good" role="status">{{ news }}</p>{% endif %}
 {% if note %}<p class="notice notice-good" role="status">{{ t("lists.note." ~ note) }}</p>{% endif %}
 {% if same_uri %}<p class="notice notice-warn">{{ same_uri }}</p>{% endif %}
 {% if lost_levels %}<p class="notice">{{ t("lists.levels_lost") }}</p>{% endif %}
 {% if has_only_bars %}<p class="notice notice-warn">{{ t("lists.only_bars") }}</p>{% endif %}
-<section class="card set-head" aria-label="{{ t('lists.head') }}">
-  <div>
-    {% if row.builtin %}<p>{{ t("lists.is_builtin") }}</p>{% endif %}
-    <p>{{ t("list_form.closed") if view.vocabulary.closed else t("list_form.open") }}</p>
-    <p class="muted">{{ t("sets.used_by", names=row.used_by) if row.used_by else t("lists.unused_yet") }}</p>
-  </div>
-  <div class="row">
-    {% if row.builtin %}
-    <form method="post" action="/metadata/lists/{{ row.id }}/copy"><button id="copy">{{ t("sets.copy_and_change") }}</button></form>
-    {% else %}
-    <a class="button secondary" id="settings" href="/metadata/lists/{{ row.id }}/settings">{{ t("source_tab.settings") }}</a>
-    {% endif %}
-    <a class="button secondary" id="export" href="/metadata/lists/{{ row.id }}/file" download>{{ t("sets.export") }}</a>
-  </div>
-</section>
+<div class="set-texts muted" role="group" aria-label="{{ t('lists.head') }}">
+  {% if row.builtin %}<p>{{ t("lists.is_builtin") }}</p>{% endif %}
+  <p>{{ t("list_form.closed") if view.vocabulary.closed else t("list_form.open") }}. {{ t("sets.used_by", names=row.used_by) if row.used_by else t("lists.unused_yet") }}</p>
+</div>
 <section class="card" id="entries" aria-labelledby="entries-title">
   <div class="card-head">
     <h2 id="entries-title">{{ t("lists.entries") }}</h2>

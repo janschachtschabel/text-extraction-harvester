@@ -792,3 +792,29 @@ def test_no_button_without_a_script_drops_what_is_typed(
                 expect(alone).to_be_visible()
                 part(page, "basis")
                 expect(save).to_be_visible()
+
+
+def test_the_tools_of_a_row_wait_for_the_pointer_or_the_focus(
+    chromium: Browser, filled: tuple[FastAPI, str, int]
+) -> None:
+    app, origin, recipes = filled
+    seen = "one => getComputedStyle(one).opacity === '1'"
+    with browsing(chromium, "de", 1440) as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/metadata/sets/{recipes}")
+        page.mouse.move(0, 0)
+        row = page.locator("li.field-row").nth(1)
+        tools = row.locator(".row-tools")
+        height = row.evaluate("one => one.offsetHeight")
+        assert not tools.evaluate(seen)
+        row.hover()
+        assert tools.evaluate(seen)
+        assert row.evaluate("one => one.offsetHeight") == height
+        page.mouse.move(0, 0)
+        assert not tools.evaluate(seen)
+        tools.locator("button").first.focus()
+        assert tools.evaluate(seen)
+    with browsing(chromium, "de", 390, has_touch=True, is_mobile=True) as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/metadata/sets/{recipes}")
+        assert all(one.evaluate(seen) for one in page.locator(".row-tools").all())

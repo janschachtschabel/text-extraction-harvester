@@ -3,5 +3,5 @@
 <input type="hidden" name="group_was" value="{{ form["group_was"] }}">
 {% set found = namespace(all=[]) %}
 {% for one in choices %}{% set found.all = found.all + [(one.id, one.label.get(lang))] %}{% endfor %}
-{{ select("group", t("field_form.group"), found.all + [("+new", t("groups.new"))], form["group"], wrong, hint=t("field_form.group_hint"), empty=t("sets.no_group")) }}
+{{ select("group", t("field_form.group"), found.all + [("+new", t("groups.new"))], form["group"], wrong, empty=t("sets.no_group")) }}
 <div class="new-group">{{ text_field("new_group", t("groups.name"), wrong, value=form["new_group"], required=false) }}</div>

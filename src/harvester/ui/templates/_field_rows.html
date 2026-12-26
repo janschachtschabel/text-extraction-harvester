@@ -39,19 +39,19 @@
 {#- The heading of a group with all that can be done to it. -#}
 {% macro group_head(t, tn, lang, set_id, shown, spot, at, group, title) %}
 {% set address = "/metadata/sets/" ~ set_id ~ "/groups" %}
-<div class="group-head">
+<div class="group-head acts">
   <details class="group-edit" id="{{ group.id }}-edit"{% if group.typed %} open{% endif %}>
     <summary title="{{ t('groups.change') }}"><h3 class="group-title">{{ title }}</h3> {{ icon("rename") }}<span class="visually-hidden">{{ t("groups.change") }}</span></summary>
     {{ group_form(t, lang, set_id, shown, spot, at, group) }}
   </details>
-  <form class="row-tools" method="post" action="{{ address }}" hx-post="{{ address }}">
+  <form class="row-tools act" method="post" action="{{ address }}" hx-post="{{ address }}">
     <input type="hidden" name="shown" value="{{ shown }}">
     {{ where(spot, at) }}
     {% for name, is_there in (("up", not group.first), ("down", not group.last)) %}
     {% if is_there %}<button class="arrow arrow-{{ name }}" id="{{ group.id }}-{{ name }}" name="{{ name }}" value="{{ group.group.id }}" title="{{ t('groups.' ~ name) }}">{{ icon(name) }}<span class="visually-hidden">{{ t("sets." ~ name, name=title) }}</span></button>{% else %}<span class="arrow"></span>{% endif %}
     {% endfor %}
   </form>
-  <form class="row-tools" method="post" action="{{ address }}" hx-post="{{ address }}"{% if group.rows %} hx-trigger="confirmed" data-confirm-title="{{ t('groups.remove_title', name=title) }}" data-confirm-text="{{ t('groups.remove_hint') }}" data-confirm-yes="{{ t('groups.remove') }}"{% endif %}>
+  <form class="row-tools act" method="post" action="{{ address }}" hx-post="{{ address }}"{% if group.rows %} hx-trigger="confirmed" data-confirm-title="{{ t('groups.remove_title', name=title) }}" data-confirm-text="{{ t('groups.remove_hint') }}" data-confirm-yes="{{ t('groups.remove') }}"{% endif %}>
     <input type="hidden" name="shown" value="{{ shown }}">
     {{ where(spot, at) }}
     <input type="hidden" name="remove" value="{{ group.group.id }}">
@@ -82,12 +82,12 @@
   {% set name = one.label.get(lang) %}
   {% set id = anchor(row.at) %}
   {% set is_current = row.at == current %}
-  <li id="{{ id }}" class="field-row{{ ' field-off' if not one.active }}{{ ' is-current' if is_current }}" data-at="{{ row.at }}">
-    {% if editable %}<span class="grip" draggable="true" title="{{ t('sets.drag') }}">{{ icon("grip") }}</span>
+  <li id="{{ id }}" class="acts field-row{{ ' field-off' if not one.active }}{{ ' is-current' if is_current }}" data-at="{{ row.at }}">
+    {% if editable %}<span class="grip act" draggable="true" title="{{ t('sets.drag') }}">{{ icon("grip") }}</span>
     <button type="submit" form="{{ form }}" class="tick" role="checkbox" aria-checked="{{ 'true' if one.active else 'false' }}" id="{{ id }}-tick" name="{{ 'off' if one.active else 'on' }}" value="{{ row.at }}" title="{{ t('sets.switch_hint') }}"><span class="visually-hidden">{{ t("sets.switch", name=name) }}</span></button>{% endif %}
-    <a class="field-text" id="{{ id }}-link" href="{{ address_of(row.at) }}"{% if is_current %} aria-current="true"{% endif %} hx-get="{{ address_of(row.at) }}" hx-target="#set-editor" data-step data-reveal="field-pane"><span class="field-name">{{ name }}</span>{% if one.required %} <span class="pill">{{ t("sets.required") }}</span>{% endif %} <span class="aside-line">{{ t("field_type." ~ one.type) }}{% if one.multiple %} · {{ t("sets.several") }}{% endif %}</span></a>
+    <a class="field-text" id="{{ id }}-link" href="{{ address_of(row.at) }}"{% if is_current %} aria-current="true"{% endif %} hx-get="{{ address_of(row.at) }}" hx-target="#set-editor" data-step data-reveal="field-pane"><span class="field-name">{{ name }}</span>{% if one.required %} <span class="pill pill-plain">{{ t("sets.required") }}</span>{% endif %} <span class="aside-line">{{ t("field_type." ~ one.type) }}{% if one.multiple %} · {{ t("sets.several") }}{% endif %}</span></a>
     {% if editable %}
-    <div class="row-tools">
+    <div class="row-tools act">
       {% for step, is_there in (("up", not row.first), ("down", not row.last)) %}
       {% if is_there %}<button type="submit" form="{{ form }}" class="arrow arrow-{{ step }}" id="{{ id }}-{{ step }}" name="{{ step }}" value="{{ row.at }}" title="{{ t('groups.' ~ step) }}">{{ icon(step) }}<span class="visually-hidden">{{ t("sets." ~ step, name=name) }}</span></button>{% else %}<span class="arrow"></span>{% endif %}
       {% endfor %}

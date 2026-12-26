@@ -88,6 +88,7 @@ def _live_values(request: Request, source_id: int | None) -> dict[str, Any]:
             if (chart.rows or chart.fields) and not (no_metadata and chart.key in _OF_METADATA)
         ],
         "live_path": f"{path}/live",
+        "source_id": source_id,
     }
 
 

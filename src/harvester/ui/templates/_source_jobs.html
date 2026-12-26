@@ -1,7 +1,10 @@
 {#- The live part of source_runs.html with the jobs of the source: the open ones and the last ones. -#}
 {% from "_jobs.html" import job_table, remove_ended, stop_all with context %}
+<div class="card-head jobs-head">
+  <h2 id="jobs-title">{{ t("source_tab.runs") }}</h2>
+  {{ stop_all(found.open, job_rows.return_to, source.id) }}{{ remove_ended(found, job_rows.return_to, source.id) }}
+</div>
 {% if found.total %}
-{% if found.open > 1 or found.ended > 1 %}<div class="row jobs-head">{{ stop_all(found.open, job_rows.return_to, source.id) }}{{ remove_ended(found, job_rows.return_to, source.id) }}</div>{% endif %}
 {{ job_table(job_rows) }}
 {% if found.total > job_rows.rows | length %}<p class="aside alone"><a id="more-jobs" href="/jobs?source={{ source.id }}">{{ t("jobs.show_all_of_source", count=num(found.total)) }}</a></p>{% endif %}
 {% else %}

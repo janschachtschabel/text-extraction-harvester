@@ -6,10 +6,13 @@
 {% endmacro %}
 
 {#- What only somebody who knows about models wants to know. -#}
+{% macro check_words(t, check) %}
+{{ t("llm_mode." ~ check.mode) }}{% if check.tools %} {{ t("llm.tools_native") if check.tools == "native" else t("llm.tools_steps") }}{% endif %}
+{% endmacro %}
 {% macro check_details(t, check, id) %}
 <details class="more" id="{{ id }}">
   <summary id="{{ id }}-summary">{{ t("update.details") }}</summary>
-  <p>{{ t("llm_mode." ~ check.mode) }}{% if check.tools %} {{ t("llm.tools_native") if check.tools == "native" else t("llm.tools_steps") }}{% endif %}</p>
+  <p>{{ check_words(t, check) }}</p>
 </details>
 {% endmacro %}
 

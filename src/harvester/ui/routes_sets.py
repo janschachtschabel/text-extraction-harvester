@@ -36,6 +36,7 @@ from harvester.ui.templating import render
 
 router = APIRouter()
 
+_MOST_USERS: Final = 3  # sources in a row of the table
 _NOTES: Final = frozenset({"removed", "default", "hidden", "shown"})  # texts `sets.note.<key>`
 _HIDDEN: Final = {"yes": True, "no": False}
 _NAME_FIELDS: Final = {"description_too_long": "description"}  # the others belong to the name
@@ -102,7 +103,7 @@ def card_of(request: Request, user: UserView, view: SetView) -> SetCard:
         sum(one.active for one in fields),
         sum(not one.active for one in fields),
         len(view.definition.extensions),
-        some_names(language, view.used_by),
+        some_names(language, view.used_by, _MOST_USERS),
         view.is_default,
         view.hidden,
         _removal(request, view) if can_go else "",

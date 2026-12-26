@@ -223,7 +223,7 @@ def _set_choices(request: Request, chosen: int, own: int) -> list[_SetChoice]:
         holds = translate_count(
             language, "sets.fields", sum(one.active for one in view.definition.fields)
         )
-        if groups:
+        if groups and not text:  # else the text says what it is for
             more = " …" if len(groups) > _MOST_GROUPS else ""
             holds = f"{holds}: {', '.join(groups[:_MOST_GROUPS])}{more}"
         if extensions := len(view.definition.extensions):

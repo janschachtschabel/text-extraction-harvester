@@ -9,7 +9,7 @@
   {% for state in states if run.counts[state] %}
   <li class="count-{{ state }}">{{ t("queue.count." ~ state, count=num(run.counts[state])) }}</li>
   {% endfor %}
-  {% if run.contract %}<li><span class="pill">{{ t("feature.unblock") }}</span></li>{% endif %}
+  {% if run.contract %}<li><span class="pill pill-plain">{{ t("feature.unblock") }}</span></li>{% endif %}
 </ul>
 {% if run.errors %}
 <div class="card-head run-errors">

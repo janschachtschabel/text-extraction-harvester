@@ -48,10 +48,10 @@ def set_name(language: Language, name: str) -> str:
     return name
 
 
-def some_names(language: Language, names: Sequence[str]) -> str:
+def some_names(language: Language, names: Sequence[str], most: int = _MOST_SHOWN) -> str:
     """The first ones, and how many more there are."""
-    shown = ", ".join(set_name(language, one) for one in names[:_MOST_SHOWN])
-    more = len(names) - _MOST_SHOWN
+    shown = ", ".join(set_name(language, one) for one in names[:most])
+    more = len(names) - most
     if more <= 0:
         return shown
     return " ".join((shown, translate_count(language, "sets.more_names", more)))

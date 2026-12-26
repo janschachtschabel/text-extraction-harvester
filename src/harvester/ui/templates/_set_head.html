@@ -2,7 +2,11 @@
 {% from "fields.html" import form_problem %}
 {% set wrong_field = name_problem.field if name_problem else "" %}
 <div class="set-head" aria-label="{{ t('sets.head') }}" role="group">
+  <div class="set-texts">
   {% if card.description %}<p class="set-about">{{ card.description }}</p>{% endif %}
+  {% if card.used_by %}<p class="muted">{{ t("sets.used_by", names=card.used_by) }}{% if not card.builtin %} {{ t("sets.effect") }}{% endif %}</p>{% endif %}
+  {% if card.is_locked %}<p class="muted">{{ t("sets.remove_admin") }}</p>{% endif %}
+  </div>
   {% if not card.builtin %}
   <details class="name-edit" id="name-edit"{% if name_problem or is_fresh_copy and not name_note %} open{% endif %}>
   <summary>{{ t("sets.rename") }}</summary>
@@ -22,10 +26,14 @@
   </details>
   {% if name_note %}<span class="saved" id="name-saved" role="status">{{ t("saved.title") }}</span>{% endif %}
   {% endif %}
-  {% if card.used_by %}<p class="muted">{{ t("sets.used_by", names=card.used_by) }}{% if not card.builtin %} {{ t("sets.effect") }}{% endif %}</p>{% endif %}
-  {% if card.is_locked %}<p class="muted">{{ t("sets.remove_admin") }}</p>{% endif %}
-  {% if waiting %}
-  <p class="set-waiting"><span>{{ t("sets.take_for") }}</span> {% for id, source in waiting %}<a class="button secondary small" href="/sources/{{ id }}/metadata?set={{ view.id }}"><span class="one-line">{{ source }}</span></a> {% endfor %}</p>
+  {% if waiting | length == 1 %}
+  {% set id, source = waiting[0] %}
+  <a class="button secondary small" id="take-for" href="/sources/{{ id }}/metadata?set={{ view.id }}"><span class="one-line">{{ t("sets.take_for_one", name=source) }}</span></a>
+  {% elif waiting %}
+  <details class="drop-menu to-left" id="take-for">
+    <summary>{{ t("sets.take_for") }}</summary>
+    <div class="drop-items menu-list">{% for id, source in waiting %}<a href="/sources/{{ id }}/metadata?set={{ view.id }}"><span class="one-line">{{ source }}</span></a>{% endfor %}</div>
+  </details>
   {% endif %}
 </div>
 {% if renamed %}<div hx-swap-oob="innerHTML:.page-head h1">{{ card.name }}</div>{% endif %}

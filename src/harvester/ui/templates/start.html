@@ -11,7 +11,7 @@
 {{ more(part, more_link) }}
 {% endmacro %}
 {% macro more(part, link="") %}
-{% if part.more %}<p class="muted">{% if link %}<a href="{{ link }}">{{ tn("start.more", part.more) }}</a>{% else %}{{ tn("start.more", part.more) }}{% endif %}</p>{% endif %}
+{% if part.more %}<p class="muted alone">{% if link %}<a href="{{ link }}">{{ tn("start.more", part.more) }}</a>{% else %}{{ tn("start.more", part.more) }}{% endif %}</p>{% endif %}
 {% endmacro %}
 {% block title %}{{ t("nav.start") }}{% endblock %}
 {% block heading %}{{ t("nav.start") }}{% endblock %}
@@ -69,10 +69,10 @@
   {% if source_count or order_count or workers_down or failed %}
   <section class="card" id="needs" aria-labelledby="needs-title">
     <h2 id="needs-title">{{ t("start.attention") }}</h2>
-    {% if workers_down %}<p>{{ problem_pill() }}<a href="/workers">{{ tn("start.workers_down", workers_down) }}</a></p>{% endif %}
+    {% if workers_down %}<p class="alone">{{ problem_pill() }}<a href="/workers">{{ tn("start.workers_down", workers_down) }}</a></p>{% endif %}
     {% if needs.lines %}{{ lines(needs, needs.link) }}
     {% elif not workers_down and not failed %}<p>{{ t("start.needs_nothing") }}</p>{% endif %}
-    {% if failed %}<p><a href="/jobs?state=failed">{{ tn("start.failed", failed) }}</a></p>{% endif %}
+    {% if failed %}<p class="alone"><a href="/jobs?state=failed">{{ tn("start.failed", failed) }}</a></p>{% endif %}
   </section>
   {% endif %}
   {% if was_updated %}

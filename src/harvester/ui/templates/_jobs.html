@@ -56,7 +56,7 @@
       {% if job.can_pause %}{{ button(table, row, "pause", t("queue.pause"), "secondary small") }}{% endif %}
       {% if job.can_resume %}{{ button(table, row, "resume", t("queue.resume"), "small") }}{% endif %}
       {% if job.can_stop %}{{ button(table, row, "stop", t("jobs.stop"), "secondary small", asks=row.asks) }}{% endif %}
-      {% if job.finished_at and table.with_details %}{{ button(table, row, "remove", t("jobs.remove"), "secondary small", asks=true) }}{% endif %}
+      {% if job.finished_at and table.with_details %}{{ button(table, row, "remove", t("jobs.remove"), "secondary small remove-link", asks=true) }}{% endif %}
       {% if row.details and table.with_details %}<a class="job-details" id="{{ row.name }}-details" href="{{ row.details }}">{{ t("queue.details") }}<span class="visually-hidden"> {{ row.kind }}, {{ row.source }}</span></a>{% endif %}
     </div>
   </td>

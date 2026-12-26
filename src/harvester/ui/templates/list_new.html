@@ -3,7 +3,7 @@
 {% block title %}{{ t("lists.new") }}{% endblock %}
 {% block heading %}{{ t("lists.new") }}{% endblock %}
 {% block content %}
-<p class="lead"><a href="/metadata/lists">{{ t("lists.back") }}</a></p>
+<p class="lead alone"><a href="/metadata/lists">{{ t("lists.back") }}</a></p>
 {{ form_problem(problem) }}
 <section class="card">
   <form method="post" action="/metadata/lists/upload" enctype="multipart/form-data">

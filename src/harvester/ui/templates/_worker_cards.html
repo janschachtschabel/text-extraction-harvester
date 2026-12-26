@@ -12,9 +12,6 @@
     <p class="state"><span class="pill {{ pills[card.state] | default('') }}">{{ t("worker_state." ~ card.state) }}</span> {{ when(worker.state_since, since=true) }}</p>
   </div>
   <p class="muted">{{ worker.base_url }}</p>
-  {% if card.problem %}
-  <p class="notice {{ 'notice-warn' if card.state == 'limited' else 'notice-error' }}"><strong>{{ t("worker_problem." ~ card.problem ~ ".what") }}</strong> {{ t("worker_problem." ~ card.problem ~ ".do") }}</p>
-  {% endif %}
   <dl class="figures">
     <div><dt>{{ t("workers.in_work") }}</dt><dd>{{ t("workers.in_work_value", count=num(stats.in_work), max=num(worker.max_pages)) }}</dd></div>
     <div><dt>{{ t("workers.today") }}</dt><dd>{{ num(stats.finished_today) }}</dd></div>
@@ -22,9 +19,14 @@
     <div><dt>{{ t("workers.average") }}</dt><dd>{% if stats.average_seconds is none %}{{ t("workers.nothing") }}{% else %}{{ t("workers.seconds", count=num(stats.average_seconds, 1 if stats.average_seconds < 4.95 else 0)) }}{% endif %}</dd></div>
     <div><dt>{{ t("workers.error_share") }}</dt><dd>{% if stats.error_share is none %}{{ t("workers.nothing") }}{% else %}{{ t("workers.percent", count=num(stats.error_share * 100)) }}{% endif %}</dd></div>
   </dl>
+  {% if card.problem %}
+  <p class="notice {{ 'notice-warn' if card.state == 'limited' else 'notice-error' }}"><strong>{{ t("worker_problem." ~ card.problem ~ ".what") }}</strong> {{ t("worker_problem." ~ card.problem ~ ".do") }}</p>
+  {% endif %}
   {% if card.abilities %}
   {{ limits_of_key(t, card.abilities) }}
   {% endif %}
+  <details class="more" id="{{ name }}-more">
+  <summary id="{{ name }}-more-summary">{{ t("update.details") }}{{ named }}</summary>
   <dl class="facts">
     {% if stats.last_error %}
     <div><dt>{{ t("workers.last_page_error") }}</dt><dd>{{ error(stats.last_error, "what") }} <span class="muted">({{ when(stats.last_error_at) }})</span></dd></div>
@@ -39,6 +41,7 @@
     <div><dt>{{ t("workers.group") }}</dt><dd>{{ worker.ip_group or worker.address or t("workers.group_unknown") }}
       {% if card.partners %}<span class="aside-line">{{ t("workers.one_address", names=card.partners | join(", ")) }}</span>{% endif %}</dd></div>
   </dl>
+  </details>
   <div class="row card-action">
     <form method="post" action="/workers/{{ worker.id }}/check"><button class="secondary small" id="{{ name }}-check">{{ t("workers.check_now") }}{{ named }}</button></form>
     <a class="button secondary small" id="{{ name }}-edit" href="/workers/{{ worker.id }}/edit">{{ t("workers.edit") }}{{ named }}</a>

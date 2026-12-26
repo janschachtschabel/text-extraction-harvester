@@ -2,7 +2,7 @@
     Two live parts, each with a job in the background that finds suggestions. -#}
 {% from "_metadata_news.html" import metadata_news %}
 {% set base = "/sources/" ~ source.id %}
-<p class="rules-back"><a href="{{ base }}/metadata">{{ t("rules.back") }}</a></p>
+<p class="rules-back alone"><a href="{{ base }}/metadata">{{ t("rules.back") }}</a></p>
 {% if note == "places" and not news.unread %}
 <p class="notice notice-good" role="status">{{ t("rules.saved_places") }}</p>
 {% elif note == "words" %}

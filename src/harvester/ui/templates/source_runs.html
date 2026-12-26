@@ -3,7 +3,6 @@
 {% if reading_already %}<p class="notice notice-good" role="status">{{ t("source.reading_already") }}</p>{% endif %}
 {% if asked_already %}<p class="notice notice-good" role="status">{{ t("llm_job.asked_already") }}</p>{% endif %}
 <section class="card" id="jobs" aria-labelledby="jobs-title">
-  <h2 class="visually-hidden" id="jobs-title">{{ t("source_tab.runs") }}</h2>
   <div class="live" id="live-jobs" tabindex="-1" data-live hx-get="/sources/{{ source.id }}/runs/live" hx-trigger="every 5s, refresh, jobs-changed from:body" hx-swap="innerHTML">
   {% include "_source_jobs.html" %}
   </div>

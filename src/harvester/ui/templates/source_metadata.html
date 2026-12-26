@@ -4,7 +4,7 @@
 {% macro choice(one) %}
 <div class="choice">
   <input type="radio" id="set-{{ one.id }}" name="set" value="{{ one.id }}"{% if one.chosen %} checked{% endif %} aria-describedby="{% if one.is_default %}set-{{ one.id }}-default {% endif %}set-{{ one.id }}-hint">
-  <div class="choice-name"><label for="set-{{ one.id }}">{{ one.name }}</label>{% if one.is_default %} <span class="pill" id="set-{{ one.id }}-default">{{ t("source_metadata.default") }}</span>{% endif %}</div>
+  <div class="choice-name"><label for="set-{{ one.id }}">{{ one.name }}</label>{% if one.is_default %} <span class="pill pill-plain" id="set-{{ one.id }}-default">{{ t("source_metadata.default") }}</span>{% endif %}</div>
   <p class="hint" id="set-{{ one.id }}-hint">{{ one.text }}</p>
 </div>
 {% endmacro %}
@@ -51,7 +51,7 @@
       {% endif %}
     </fieldset>
     <p data-without-script><button class="secondary" name="action" value="show">{{ t("source_metadata.show_fields") }}</button></p>
-    <p class="muted"><a href="/metadata">{{ t("source_metadata.to_sets") }}</a></p>
+    <p class="alone"><a href="/metadata">{{ t("source_metadata.to_sets") }}</a></p>
     </div>
     <div class="live" id="live-fields" tabindex="-1" data-live hx-target="#live-fields" hx-swap="innerHTML" hx-sync="#live-fields:queue all">
     {% include "_source_metadata_fields.html" %}

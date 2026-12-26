@@ -718,6 +718,12 @@ button.secondary[aria-current] {
   background: var(--layer);
 }
 
+/* In each row of a list it would shout, so it says so when somebody is about to. */
+:is(.users, .jobs, .chat-list) .remove-link:is(:hover, :focus-visible) {
+  background: var(--error-wash) !important;
+  color: var(--error) !important;
+}
+
 button.danger {
   background: var(--error);
 }
@@ -821,6 +827,11 @@ button:disabled:hover {
   border-radius: 50%;
 }
 
+/* A kind, no state */
+.pill-plain::before {
+  content: none;
+}
+
 .pill-good::before {
   border-color: var(--accent);
 }
@@ -892,7 +903,24 @@ dialog::backdrop {
   background: rgb(31 35 40 / 50%);
 }
 
-/* Workers and the queue */
+/* Workers and the queue: the figures of the cards beside each other are in line, and the buttons. */
+#live-workers {
+  align-items: stretch;
+}
+
+#live-workers > .card {
+  display: flex;
+  flex-direction: column;
+}
+
+#live-workers .card-action {
+  margin-top: auto;
+}
+
+#live-workers .more {
+  margin-bottom: var(--space-2);
+}
+
 h3 {
   margin: 0;
   font-size: var(--h3);
@@ -1280,6 +1308,10 @@ button.link:hover {
   font-size: var(--text-small);
 }
 
+.jobs .of-source :is(.job-kind, .job-time) {
+  grid-row: 1;
+}
+
 .jobs .job-time,
 .jobs .job-worker {
   color: var(--muted);
@@ -1367,8 +1399,8 @@ form:has([name="which"][value="all"]:checked) .worker-names {
   align-items: center;
 }
 
-.jobs-head > form:only-child {
-  margin-left: auto;
+.jobs-head > h2 {
+  margin-right: auto;
 }
 
 /* What runs, and below it what is over: each scrolls in its own box, and both are in sight. */
@@ -2275,8 +2307,19 @@ dialog {
 }
 
 .menu-list :is(a, button.plain) {
-  width: 100%;
+  display: flex;
+  align-items: center;
   justify-content: flex-start;
+  width: 100%;
+  min-height: var(--control);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-field);
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.menu-list a:hover {
+  background: var(--layer);
 }
 
 /* The files of the results: a whole form, its button below what it is about. */
@@ -3827,7 +3870,8 @@ main:has(#ai-line-jobs) #ai-line-again {
   line-clamp: 2;
 }
 
-.records .number {
+.users .number {
+  padding-right: var(--space-5);
   text-align: right;
 }
 
@@ -4081,16 +4125,24 @@ main:has(#ai-line-jobs) #ai-line-again {
   max-width: none;
 }
 
+#take-for {
+  max-width: 100%;
+}
+
+#take-for > summary,
 .other-sets > summary {
   min-height: var(--control-tiny);
 }
 
-.other-sets > .drop-items {
+.to-left > .drop-items {
   right: auto;
   left: 0;
   max-height: min(420px, 60vh);
-  margin: 0;
   overflow-y: auto;
+}
+
+.other-sets > .drop-items {
+  margin: 0;
   list-style: none;
 }
 
@@ -4102,12 +4154,16 @@ main:has(#ai-line-jobs) #ai-line-again {
   margin-bottom: var(--space-3);
 }
 
-.set-head > p {
+.set-head > .set-texts {
+  flex: 1 0 100%;
+}
+
+.set-texts > p {
   margin: 0;
 }
 
-.set-about {
-  flex: 1 0 100%;
+.set-texts + .card {
+  margin-top: var(--space-3);
 }
 
 div.template-note > p {
@@ -4115,7 +4171,7 @@ div.template-note > p {
   margin: 0;
 }
 
-.set-head:has(.name-edit[open]) > .set-about {
+.set-head:has(.name-edit[open]) .set-about {
   display: none; /* it stands in its field */
 }
 
@@ -4169,14 +4225,6 @@ div.template-note::before {
 
 .saved::before {
   content: "✓ ";
-}
-
-.set-waiting {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-  max-width: none;
 }
 
 .panes > *,
@@ -4237,6 +4285,7 @@ div.template-note::before {
   padding: var(--space-1) var(--space-2);
   overflow-wrap: anywhere;
   color: var(--ink);
+  text-decoration: none; /* the row answers */
 }
 
 .field-name {
@@ -5749,7 +5798,8 @@ mark:target {
     margin: 0;
   }
 
-  .records .number {
+  .users .number {
+    padding-right: 0;
     text-align: left;
   }
 
@@ -5828,7 +5878,12 @@ mark:target {
   }
 
   .list-rows .users td[data-label]::before {
-    content: attr(data-label) ": ";
+    content: attr(data-label) ":";
+    margin-right: var(--space-1);
+  }
+
+  .list-rows .users td:is(.number, .lists td)::before {
+    content: none; /* "5 entries" says it */
   }
 
   #ai-line-again {
@@ -5950,18 +6005,17 @@ mark:target {
   align-content: center;
   gap: 2px;
   padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--field-line);
+  border: 1px solid var(--line);
   border-radius: var(--radius-card);
   background: var(--paper);
   color: var(--muted);
 }
 
 .door strong {
-  color: var(--accent);
+  color: var(--accent-strong);
 }
 
 .door:hover {
-  border-color: var(--accent);
   background: var(--accent-wash);
   color: var(--ink);
 }

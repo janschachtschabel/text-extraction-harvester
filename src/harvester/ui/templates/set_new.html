@@ -4,7 +4,7 @@
 {% block title %}{{ t("set_new.title") }}{% endblock %}
 {% block heading %}{{ t("set_new.title") }}{% endblock %}
 {% block content %}
-<p class="lead"><a href="/metadata">{{ t("sets.back") }}</a></p>
+<p class="lead alone"><a href="/metadata">{{ t("sets.back") }}</a></p>
 {{ form_problem(problem) }}
 <div class="set-ways">
 <section class="card" aria-labelledby="template-title">
@@ -28,7 +28,7 @@
       <label for="text">{{ t("set_new.words_label") }}</label>
       <textarea id="text" name="text" rows="3">{{ t("set_new.words_begin") ~ " " }}</textarea>
     </div>
-    <button>{{ t("set_new.words_submit") }}</button>
+    <button class="secondary">{{ t("set_new.words_submit") }}</button>
   </form>
 </section>
 {% endif %}
@@ -37,14 +37,14 @@
   <form method="post" action="/metadata/new">
     {{ field("name", t("field.name"), problem, value=form["name"], hint=t("set_new.name_hint"), required=false) }}
     {{ text_area("description", t("set_new.description"), problem, value=form["description"], hint=t("set_new.description_hint"), rows=2) }}
-    <button>{{ t("set_new.submit") }}</button>
+    <button class="secondary">{{ t("set_new.submit") }}</button>
   </form>
 </section>
 <section class="card" id="import" aria-labelledby="import-title">
   <h2 id="import-title">{{ t("set_new.import") }}</h2>
   <form method="post" action="/metadata/upload" enctype="multipart/form-data">
     {{ file_field("file", t("set_new.file"), problem, ".json,.zip", 20000000, t("metadata_file.files_too_large"), t("set_new.file_hint"), multiple=true) }}
-    <button>{{ t("set_new.import_submit") }}</button>
+    <button class="secondary">{{ t("set_new.import_submit") }}</button>
   </form>
 </section>
 </div>

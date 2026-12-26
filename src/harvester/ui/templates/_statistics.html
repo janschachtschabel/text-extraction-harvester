@@ -55,5 +55,5 @@
   </section>
   {% endfor %}
 </div>
-<p class="muted">{{ t("statistics.counted") }} {{ when(figures.made_at) }}</p>
+<p class="muted">{{ t("statistics.counted") }} {{ when(figures.made_at) }}{% if user.role == "admin" %} · <a id="to-check" href="/statistics/check{% if source_id %}?source={{ source_id }}{% endif %}">{{ t("check.link") }}</a>{% endif %}</p>
 {% endif %}

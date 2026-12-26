@@ -54,14 +54,14 @@
   <ul class="entry-rows">
     {% for row in list_rows %}
     {% set word = row.form["label"] %}
-    <li id="{{ row.id }}"{% if row.is_unsaved %} data-unsaved{% endif %}>
+    <li class="acts" id="{{ row.id }}"{% if row.is_unsaved %} data-unsaved{% endif %}>
       <input type="hidden" name="old" value="{{ row.old }}"><input type="hidden" name="seen" value="{{ row.seen }}">
       <input class="entry-word" id="{{ row.id }}-label" name="label" type="text" value="{{ word }}" autocomplete="off" aria-label="{{ t('entry_form.word') }}" data-keep>
-      <div class="moves">
+      <div class="moves act">
         {% if not row.first %}<button class="arrow" id="{{ row.id }}-up" name="up" value="{{ row.old }}"><span aria-hidden="true">↑</span><span class="visually-hidden">{{ t("sets.up", name=word) }}</span></button>{% endif %}
         {% if not row.last %}<button class="arrow arrow-down" id="{{ row.id }}-down" name="down" value="{{ row.old }}"><span aria-hidden="true">↓</span><span class="visually-hidden">{{ t("sets.down", name=word) }}</span></button>{% endif %}
       </div>
-      <button class="arrow entry-remove" id="{{ row.id }}-remove" name="{{ 'drop' if row.is_new else 'remove' }}" value="{{ row.old }}" title="{{ t('sets.remove') }}"><span aria-hidden="true">✕</span><span class="visually-hidden">{{ t("field_list.remove", name=word) }}</span></button>
+      <button class="arrow entry-remove act" id="{{ row.id }}-remove" name="{{ 'drop' if row.is_new else 'remove' }}" value="{{ row.old }}" title="{{ t('sets.remove') }}"><span aria-hidden="true">✕</span><span class="visually-hidden">{{ t("field_list.remove", name=word) }}</span></button>
       {% if row.uri %}<p class="entry-uri">{{ uri(row.uri) }}</p>{% endif %}
       <details class="entry-more" id="{{ row.id }}-more"{% if row.now or row.is_new %} open{% endif %}>
         <summary><span class="entry-more-word">{{ t("sets.more") }}<span class="visually-hidden"> {{ word }}</span></span></summary>

@@ -20,7 +20,7 @@
   <table class="users sets" role="table" aria-label="{{ t('metadata.sets') }}">
     <thead role="rowgroup"><tr role="row">
       <th role="columnheader" scope="col">{{ t("field.name") }}</th>
-      <th role="columnheader" scope="col">{{ t("sets.fields_title") }}</th>
+      <th role="columnheader" scope="col" class="number">{{ t("sets.fields_title") }}</th>
       <th role="columnheader" scope="col">{{ t("lists.used_by") }}</th>
       <th role="columnheader" scope="col">{{ t("users.actions") }}</th>
     </tr></thead>
@@ -31,11 +31,11 @@
       <tr role="row" id="{{ id }}">
         <th role="rowheader" scope="row">
           <a id="{{ id }}-link" href="/metadata/sets/{{ card.id }}">{{ card.name }}</a>
-          {% if card.builtin %}<span class="pill">{{ t("sets.template") }}</span>{% endif %}
-          {% if card.is_default %}<span class="pill pill-good">{{ t("sets.default") }}</span>{% elif card.hidden %}<span class="pill">{{ t("sets.hidden") }}</span>{% endif %}
+          {% if card.builtin %}<span class="pill pill-plain">{{ t("sets.template") }}</span>{% endif %}
+          {% if card.is_default %}<span class="pill pill-plain">{{ t("sets.default") }}</span>{% elif card.hidden %}<span class="pill">{{ t("sets.hidden") }}</span>{% endif %}
           {% if card.description %}<span class="aside-line set-text">{{ card.description }}</span>{% endif %}
         </th>
-        <td role="cell" data-label="{{ t('sets.fields_title') }}"><span>{{ tn("sets.fields", card.fields) }}{% if card.extensions %}<span class="aside-line">{{ tn("sets.extensions", card.extensions) }}</span>{% endif %}</span></td>
+        <td role="cell" class="number" data-label="{{ t('sets.fields_title') }}"><span>{{ tn("sets.fields", card.fields) }}{% if card.extensions %}<span class="aside-line">{{ tn("sets.extensions", card.extensions) }}</span>{% endif %}</span></td>
         <td role="cell" data-label="{{ t('lists.used_by') }}"><span>{{ card.used_by or t("sets.unused") }}</span></td>
         <td role="cell" class="actions">
           <div class="row">
@@ -50,7 +50,7 @@
               {% if card.remove_text %}<input type="hidden" name="sure" value="">{% endif %}
               <input type="hidden" name="from" value="list">
               <input type="hidden" name="default" value="{{ 'yes' if card.is_default }}">
-              <button class="secondary" id="{{ id }}-remove">{{ t("sets.remove") }}{{ named }}</button>
+              <button class="secondary remove-link" id="{{ id }}-remove">{{ t("sets.remove") }}{{ named }}</button>
             </form>
             {% endif %}
             {% if user.role == "admin" and not card.is_default %}

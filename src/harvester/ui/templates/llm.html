@@ -1,6 +1,6 @@
 {% extends "frame.html" %}
 {% from "fields.html" import form_problem %}
-{% from "llm_facts.html" import check_details, good_words, problem_words %}
+{% from "llm_facts.html" import check_words, good_words, problem_words %}
 {% set pills = {"ready": "pill-good", "faulty": "pill-off", "no_key": "pill-warn", "unchecked": "pill-warn"} %}
 {% macro who(has_prices=true) %}
 {{ t("llm.chat_who") }} {{ t("llm.chat_most", chat=limit(chat_cap.usd), selection=limit(selection_cap.usd)) if has_prices else t("llm.chat_most_tokens", chat=num(chat_cap.tokens), selection=num(selection_cap.tokens)) }} {{ t("llm.chat_more") }}
@@ -52,7 +52,7 @@
       {%- elif profile.for_metadata %}{{ t("llm.for_metadata") }}
       {%- elif profile.for_chat %}{{ t("llm.for_chat") }}
       {%- else %}{{ t("llm.for_nothing") }}{% endif %}
-      {%- if profile.for_chat %}<span class="aside-line">{{ who(profile.price_input is not none and profile.price_output is not none) }}</span>{% endif %}</dd></div>
+</dd></div>
     <div><dt>{{ t("llm.this_month") }}</dt><dd>
       {%- if not used or not (used.tokens_input or used.tokens_output) %}{{ t("llm.nothing_yet") }}
       {%- elif used.unpriced and not used.cost %}{{ t("llm.cost_unknown") }}
@@ -63,9 +63,16 @@
     <div><dt>{{ t("llm.prices") }}</dt><dd>{{ t("llm.no_prices") }}</dd></div>
     {% endif %}
     {% if profile.checked_at %}
-    <div><dt>{{ t("llm.last_check") }}</dt><dd>{% if profile.state == "ready" %}{{ good_words(t, num, profile.check) }} {% endif %}<span class="muted">({{ when(profile.checked_at) }})</span>{% if profile.state == "ready" %}{{ check_details(t, profile.check, name ~ "-details") }}{% endif %}</dd></div>
+    <div><dt>{{ t("llm.last_check") }}</dt><dd>{% if profile.state == "ready" %}{{ good_words(t, num, profile.check) }} {% endif %}<span class="muted">({{ when(profile.checked_at) }})</span></dd></div>
     {% endif %}
   </dl>
+  {% if profile.for_chat or profile.state == "ready" %}
+  <details class="more" id="{{ name }}-details">
+    <summary id="{{ name }}-details-summary">{{ t("update.details") }}{{ named }}</summary>
+    {% if profile.for_chat %}<p>{{ who(profile.price_input is not none and profile.price_output is not none) }}</p>{% endif %}
+    {% if profile.state == "ready" %}<p>{{ check_words(t, profile.check) }}</p>{% endif %}
+  </details>
+  {% endif %}
   <div class="row card-action">
     {% if profile.has_key %}
     <form method="post" action="/llm/{{ profile.id }}/check"><button class="secondary small" id="{{ name }}-check">{{ t("llm.check_now") }}{{ named }}</button></form>
