@@ -64,6 +64,7 @@ from harvester.metadata.vocabulary import (
     Entry,
     Matcher,
     Vocabulary,
+    is_uri,
     parse_vocabulary,
     vocabulary_problems,
 )
@@ -86,10 +87,12 @@ _VOCABULARY_FORMAT: Final = "harvester-vocabulary"
 _MAX_NAME: Final = 200
 _MAX_DESCRIPTION: Final = 2000
 _COLUMNS: Final = {  # of a table with entries, by the names that people give them
-    "value": ("value", "wert", "uri", "url", "id", "key", "schlüssel"),
+    "value": ("value", "wert"),
     "de": ("label_de", "de", "deutsch", "label", "name", "bezeichnung", "begriff"),
     "en": ("label_en", "en", "englisch", "english"),
     "synonyms": ("synonyms", "synonyme"),
+    "uri": ("uri", "url"),
+    "id": ("id", "key", "schlüssel"),  # the value, if there is neither a value nor a URI
 }
 
 _log = structlog.get_logger(__name__)
@@ -730,12 +733,12 @@ def _package() -> tuple[dict[str, tuple[str, dict[str, Any]]], dict[str, Vocabul
     )
 
 
-type _Outline = tuple[Label, bool, tuple[tuple[str, Label], ...]]
+type _Outline = tuple[Label, bool, tuple[tuple[str, Label, str], ...]]
 
 
 def _outline(vocabulary: Vocabulary) -> _Outline:
     """What a list shows, without its synonyms."""
-    entries = tuple((one.value, one.label) for one in vocabulary.entries)
+    entries = tuple((one.value, one.label, one.uri) for one in vocabulary.entries)
     return vocabulary.name, vocabulary.closed, entries
 
 
@@ -1035,8 +1038,10 @@ def _vocabulary_in(data: dict[str, Any]) -> Vocabulary:
 def read_entries(file_name: str, content: bytes) -> list[Entry]:
     """The entries in an uploaded or pasted list, for a new vocabulary or an open one. JSON has a
     list of entries or of words, or SKOS; any other table one row for each: with the columns
-    ``value``, ``label_de``, ``label_en`` and ``synonyms`` (with ``|`` between them) in any order,
-    or without their names in this one. A single column holds words that are value and label.
+    ``value``, ``label_de``, ``label_en``, ``synonyms`` (with ``|`` between them) and ``uri`` in any
+    order, or without their names in this one; one with nothing but addresses is that of the URIs.
+    A single column holds words that are value and label, or ``word | URI``. Without a value of its
+    own an entry has its URI as the value.
 
     `MetadataFileError` if it is no such file, `DefinitionError` if an entry is not usable; the
     vocabulary itself is checked when it is saved."""
@@ -1047,13 +1052,21 @@ def read_entries(file_name: str, content: bytes) -> list[Entry]:
         return list(_vocabulary_in(data).entries)
     if isinstance(data, list):
         found: Iterable[object] = (
-            {"value": one, "label": {"de": one}} if isinstance(one, str) else one for one in data
+            {"value": one, "label": {"de": one}} if isinstance(one, str) else _with_value(one)
+            for one in data
         )
     elif data is not None:
         raise MetadataFileError("unknown_format")
     else:
         found = _rows(_read_table(file_name, content))
     return list(validated(_Entries, {"entries": list(found)}).entries)
+
+
+def _with_value(entry: object) -> object:
+    """An entry of a JSON file that has only a URI has it as its value, as everywhere."""
+    if isinstance(entry, dict) and "value" not in entry and "uri" in entry:
+        return {"value": entry["uri"]} | {key: one for key, one in entry.items() if key != "uri"}
+    return entry
 
 
 def loses_levels(file_name: str, content: bytes) -> bool:
@@ -1095,23 +1108,52 @@ def _rows(table: Table) -> Iterator[dict[str, Any]]:
     rows = table.rows
     if all(place is None for place in places.values()):
         # They were no names, or `read_table` has made them: A, B, C where a cell was empty.
-        places = {part: at if at < len(names) else None for at, part in enumerate(places)}
         first = [
             "" if name == get_column_letter(number) else name
             for number, name in enumerate(table.columns, 1)
         ]
         rows = [first, *rows] if any(first) else rows
+        places = _places(rows, len(names))
 
     def cell(row: Sequence[str], part: str) -> str:
         place = places[part]
         return "" if place is None else row[place]
 
     for row in rows:
-        value = cell(row, "value") or cell(row, "de") or cell(row, "en")
+        if len(names) == 1:
+            word, uri = _word_and_uri(row[0])
+            yield {"value": uri or word, "label": {"en" if places["en"] == 0 else "de": word}}
+            continue
+        uri = cell(row, "uri")
+        own = cell(row, "value") or uri or cell(row, "id")
+        value = own or cell(row, "de") or cell(row, "en")
         label = {"de": cell(row, "de"), "en": cell(row, "en")}
         synonyms = [one.strip() for one in cell(row, "synonyms").split("|") if one.strip()]
         yield {
             "value": value,
             "label": label if any(label.values()) else {"de": value},
             "synonyms": synonyms,
+            "uri": uri,
         }
+
+
+def _places(rows: Sequence[Sequence[str]], width: int) -> dict[str, int | None]:
+    """The columns of a table without their names, by what is in them. A first column with
+    addresses is that of the values, as it always was; another one has the URIs."""
+
+    def has_uris(at: int) -> bool:
+        cells = [row[at] for row in rows if row[at]]
+        return bool(cells) and all(map(is_uri, cells))
+
+    uris = next((at for at in range(1, width) if has_uris(at)), None)
+    rest = [at for at in range(width) if at != uris]
+    # A word and its address, or what a table has had here since before there were URIs.
+    parts = ("de",) if uris is not None and len(rest) == 1 else ("value", "de", "en", "synonyms")
+    places: dict[str, int | None] = dict.fromkeys(_COLUMNS)
+    return places | dict(zip(parts, rest, strict=False)) | {"uri": uris}
+
+
+def _word_and_uri(line: str) -> tuple[str, str]:
+    """``Mathematik | https://...`` in its two parts; the second one is empty if there is none."""
+    word, _, uri = (one.strip() for one in line.rpartition("|"))
+    return (word, uri) if word and is_uri(uri) else (line, "")

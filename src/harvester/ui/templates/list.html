@@ -1,13 +1,13 @@
 {#- One list with its entries. -#}
 {% extends "frame.html" %}
-{% from "_list.html" import both_ends, rows_box %}
+{% from "_list.html" import rows_box %}
 {% from "_pager.html" import pager_bar %}
 {% set user_title = true %}
 {% block title %}{{ row.name }}{% endblock %}
 {% block heading %}{{ row.name }}{% endblock %}
 {% block content %}
 <p class="lead"><a href="/metadata/lists">{{ t("lists.back") }}</a></p>
-{% if news %}<p class="notice notice-good" role="status">{{ tn("lists.added", news.added) }}{% if news.known %} {{ tn("lists.known", news.known) }}{% endif %}</p>{% endif %}
+{% if news %}<p class="notice notice-good" role="status">{{ tn("lists.added", news.added) }}{% if news.mapped %} {{ tn("lists.mapped", news.mapped) }}{% endif %}{% if news.known %} {{ tn("lists.known", news.known) }}{% endif %}</p>{% endif %}
 {% if note %}<p class="notice notice-good" role="status">{{ t("lists.note." ~ note) }}</p>{% endif %}
 {% if lost_levels %}<p class="notice">{{ t("lists.levels_lost") }}</p>{% endif %}
 <section class="card set-head" aria-label="{{ t('lists.head') }}">
@@ -52,7 +52,8 @@
     <thead role="rowgroup"><tr role="row">
       <th role="columnheader" scope="col">{{ t("entry_form.word") }}</th>
       <th role="columnheader" scope="col">{{ t("entry_form.synonyms_short") }}</th>
-      <th role="columnheader" scope="col">{{ t("entry_form.value_short") }}</th>
+      {% if has_uris %}<th role="columnheader" scope="col">{{ t("entry_form.uri") }}</th>{% endif %}
+      {% if has_codes %}<th role="columnheader" scope="col">{{ t("entry_form.value_short") }}</th>{% endif %}
       {% if not row.builtin %}<th role="columnheader" scope="col">{{ t("users.actions") }}</th>{% endif %}
     </tr></thead>
     <tbody role="rowgroup">
@@ -62,7 +63,8 @@
       <tr role="row">
         <th role="rowheader" scope="row">{{ word }}{% if other and other != word %}<span class="aside-line on-desktop">{{ other }}</span>{% endif %}</th>
         <td role="cell"{% if one.synonyms %} data-label="{{ t('entry_form.synonyms_short') }}"{% endif %}><span>{{ one.synonyms | join(", ") }}</span></td>
-        <td role="cell" data-label="{{ t('entry_form.value_short') }}"><span class="entry-value">{{ both_ends(one.value) }}</span></td>
+        {% if has_uris %}<td role="cell"{% if one.address %} data-label="{{ t('entry_form.uri') }}"{% endif %}><span>{{ uri(one.address) }}</span></td>{% endif %}
+        {% if has_codes %}<td role="cell"{% if one.address != one.value %} data-label="{{ t('entry_form.value_short') }}"{% endif %}><span class="entry-value">{% if one.address != one.value %}{{ one.value }}{% endif %}</span></td>{% endif %}
         {% if not row.builtin %}<td role="cell" class="actions"><a class="button secondary small" href="{{ entry_address(one) }}">{{ t("lists.edit") }}<span class="visually-hidden"> {{ word }}</span></a></td>{% endif %}
       </tr>
       {% endfor %}

@@ -54,7 +54,7 @@ _CORRECTED: Final = "proposal-changed"
 _CHOICES: Final[dict[str, LineChoice]] = {one: one for one in TAKES}
 
 # With all that a file from the chat can have in it; a table has what a person reads.
-_WHOLE_FILE: Final = Form({"content": "on", "origins": "on"})
+_WHOLE_FILE: Final = Form({"content": "on", "origins": "on", "uris": "on"})
 
 _log = structlog.get_logger(__name__)
 

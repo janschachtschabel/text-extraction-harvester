@@ -15,6 +15,8 @@
   <dl class="facts">
     <div><dt>{{ t("field_form.label_de") }}</dt><dd>{{ changed.label.de or t("field_form.nothing") }}</dd></div>
     <div><dt>{{ t("field_form.label_en") }}</dt><dd>{{ changed.label.en or t("field_form.nothing") }}</dd></div>
+    {% if changed.address %}<div><dt>{{ t("entry_form.uri") }}</dt><dd>{{ changed.address }}</dd></div>{% endif %}
+    {% if changed.address != changed.value %}<div><dt>{{ t("entry_form.value") }}</dt><dd>{{ changed.value }}</dd></div>{% endif %}
     <div><dt>{{ t("entry_form.synonyms") }}</dt><dd>{{ changed.synonyms | join(", ") or t("field_form.nothing") }}</dd></div>
   </dl>
 </section>
@@ -29,10 +31,15 @@
       {{ field("label_en", t("field_form.label_en"), problem, value=form["label_en"], hint=t("field_form.label_en_hint"), required=false) }}
     </div>
     {{ text_area("synonyms", t("entry_form.synonyms"), problem, value=form["synonyms"], hint=t("entry_form.synonyms_hint"), rows=4) }}
+    {% if is_uri_the_value %}
+    {{ field("value", t("entry_form.uri"), problem, value=form["value"], hint=t("entry_form.uri_value_hint"), required=false) }}
+    {% else %}
+    {{ field("uri", t("entry_form.uri"), problem, value=form["uri"], hint=t("entry_form.uri_hint"), required=false) }}
     <details class="more" id="more"{% if problem is not none and problem.field == "value" %} open{% endif %}>
       <summary>{{ t("worker_form.more") }}</summary>
       {{ field("value", t("entry_form.value"), problem, value=form["value"], hint=t("entry_form.value_hint"), required=false) }}
     </details>
+    {% endif %}
     <div class="row">
       <button id="save">{{ t("worker_form.save") }}</button>
       <a class="button secondary" href="{{ back }}">{{ t("confirm.no") }}</a>

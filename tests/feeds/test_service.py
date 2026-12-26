@@ -43,7 +43,13 @@ from harvester.records.models import Record, RecordText
 from harvester.records.service import RecordService
 from harvester.sources.errors import AdminNeededError, SourceNotFoundError
 from harvester.sources.models import Page, Source
-from harvester.sources.service import FoundPage, SourceDraft, SourceService, note_fit
+from harvester.sources.service import (
+    FoundPage,
+    SourceDraft,
+    SourceMetadata,
+    SourceService,
+    note_fit,
+)
 from sourcing import add_users, insert_records
 from speed import WAIT, cost_of, in_turns
 
@@ -726,3 +732,83 @@ def test_50_000_records_while_a_run_writes(
     # One state of the database: what the file calls new is what it gives as changed.
     news = [one["url"] for one in document["records"] if one["title"] == "New"]
     assert [one["url"] for one in some["records"]] == news
+
+
+# A stable link from before there were URIs in the files. Its three files in ``older/`` were made by
+# the harvester of commit 9e04770, for the source of `filled` and with `make_link`; the options in
+# the database did not say anything about URIs then.
+OLDER: Final = Path(__file__).parent / "older"
+FORMATS: Final = ("csv", "jsonl", "json")
+PAGE: Final = {"license": {"id": "CC-BY-SA-4.0", "source": "json-ld", "confidence": "high"}}
+
+
+@pytest.fixture
+def filled(database: Database, clock: Clock, sources: SourceService, source_id: int) -> int:
+    """Pages with a subject, which is a URI, and a licence, which is none."""
+    metadata = MetadataService(database, clock)
+    wlo = next(one.id for one in metadata.list_sets() if one.builtin_key == "wlo_base")
+    fixed = {"ccm:taxonid": ["Mathematik", "Physik"]}
+    with database.write() as session:
+        session.execute(update(Record).values(page_data=PAGE))
+    sources.change_metadata(source_id, SourceMetadata(wlo, fixed_values=fixed), 1)
+    MetadataRunner(database, metadata, clock)._compute_some()
+    clock.advance(minutes=5)
+    return source_id
+
+
+def make_link(feeds: FeedService, source_id: int, format: Any) -> str:
+    options = ExportOptions(content=False, headings="keys")
+    return feeds.create(source_id, "A", format, options, 1)[1]
+
+
+@pytest.mark.parametrize("format", FORMATS)
+def test_an_older_link_goes_on(
+    database: Database,
+    clock: Clock,
+    make_feeds: MakeFeeds,
+    filled: int,
+    tmp_path: Path,
+    format: str,
+) -> None:
+    feeds = make_feeds()
+    token = make_link(feeds, filled, format)
+    feeds.start()
+    made = served(feeds, token)
+    feeds.stop()
+    with database.write() as session:
+        link = session.get_one(Feed, 1)
+        link.options = {key: one for key, one in link.options.items() if key != "uris"}
+    older = OLDER / f"link.{format}"
+    pairs = {
+        made.path: older,
+        made.index: OLDER / f"link-{format}.index",
+        made.removed: OLDER / f"link-{format}.removed",
+    }
+    for path, file in pairs.items():
+        assert path.read_bytes() == file.read_bytes()  # the same as before, byte by byte
+        shutil.copyfile(file, path)
+
+    # With the new version nothing is built again, and nothing has changed.
+    feeds = make_feeds()
+    feeds.start()
+    clock.advance(minutes=20)
+    feeds.wake()
+    known = served(feeds, token)
+    assert (known.path, known.etag) == (made.path, made.etag)
+    since = clock()
+    assert SITE.encode() not in b"".join(changes(known, since))
+
+    # Then a page changes: only this one is news, in the columns that the program knows.
+    touch(database, 2, last_changed_at=clock(), title="Neu")
+    clock.advance(minutes=20)
+    feeds.wake()
+    until(lambda: feeds.open(token).etag != made.etag)
+    new = feeds.open(token)
+    some = b"".join(changes(new, since))
+    assert [one for one in range(1, 5) if f"{SITE}{one}".encode() in some] == [2]
+    assert b"uri" not in new.path.read_bytes()
+    before = older.read_bytes().splitlines()
+    after = new.path.read_bytes().splitlines()
+    at = next(n for n, one in enumerate(before) if f"{SITE}2".encode() in one)
+    first = 1 if format == "json" else 0  # its start says when the file was made
+    assert after[first:at] + after[at + 1 :] == before[first:at] + before[at + 1 :]

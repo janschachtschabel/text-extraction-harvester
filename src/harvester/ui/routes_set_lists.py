@@ -15,8 +15,9 @@ from harvester.accounts.service import Language, UserView
 from harvester.metadata.definition import FieldDef, Label, SetDefinition, validated
 from harvester.metadata.editing import Place, PlaceGoneError, field_at, replace_field
 from harvester.metadata.errors import DefinitionError, InUseError, MetadataFileError
+from harvester.metadata.errors import Problem as MistakeAt
 from harvester.metadata.service import SetView, VocabularyView, loses_levels, read_entries
-from harvester.metadata.vocabulary import MAX_ENTRIES, Entry
+from harvester.metadata.vocabulary import MAX_ENTRIES, Entry, is_uri
 from harvester.ui.forms import Form, Problem, RowId, SentForm, SentUpload, whole_number
 from harvester.ui.i18n import translate, translate_count
 from harvester.ui.metadata_words import OtherwiseChangedError, file_problem, in_use, metadata_of
@@ -34,7 +35,7 @@ from harvester.ui.routes_sets import own_set
 from harvester.ui.routes_vocabularies import (
     copy_name,
     file_in,
-    not_yet_in,
+    joined,
     nothing_or_both,
     update_list,
 )
@@ -154,10 +155,14 @@ def _entry_of(row: Typed, language: Language, old: Entry | None = None) -> Entry
     if old is not None and not label[other] and not old.label.model_dump()[language]:
         # The only word is that of the other language, and the reader has seen it as the name.
         label = {language: "", other: label[language]}
+    value, uri = row["value"].strip(), row["uri"].strip()
+    if value and not uri and old is not None and old.address == old.value and not is_uri(value):
+        raise DefinitionError([MistakeAt("uri", "invalid")])  # one input for both, so a slip
     return validated(
         Entry,
         {
-            "value": row["value"].strip() or label["de"] or label["en"],
+            "value": value or uri or label["de"] or label["en"],
+            "uri": uri,
             "label": label,
             "synonyms": list(
                 dict.fromkeys(one.strip() for one in row["synonyms"].splitlines() if one.strip())
@@ -170,7 +175,9 @@ def _entry_problem(language: Language, error: DefinitionError) -> str:
     first = error.problems[0]
     if first.code == "too_many":
         return translate(language, "metadata_file.too_many", most=MAX_ENTRIES)
-    key = {"twice": "twice", "too_long": "too_long"}.get(first.code, "label_missing")
+    is_uri_wrong = first.code == "invalid" and first.path.endswith("uri")
+    usual = "uri_invalid" if is_uri_wrong else "label_missing"
+    key = {"twice": "twice", "too_long": "too_long"}.get(first.code, usual)
     return translate(language, f"entry_form.{key}")
 
 
@@ -334,7 +341,7 @@ def _undone(text: str) -> tuple[int, Entry]:
 def add_entries(request: Request, user: CurrentUser, set_id: RowId, upload: SentUpload) -> Response:
     """More entries, one in each line, or as a file or JSON of SkoHub."""
     form, language = upload.form, language_of(request)
-    counts = {"added": 0, "known": 0}
+    counts = {"added": 0, "known": 0, "mapped": 0}
 
     def change(view: VocabularyView) -> tuple[Label, Sequence[Entry], bool]:
         vocabulary = view.vocabulary
@@ -342,11 +349,11 @@ def add_entries(request: Request, user: CurrentUser, set_id: RowId, upload: Sent
         if form["replace"] == "on":
             if form["edits"] != str(view.edits):
                 raise _ConflictError("field_list.replace_changed")
-            counts.update(added=len(entries), known=0)
+            counts.update(added=len(entries), known=0, mapped=0)
             return name, entries, closed
-        added = not_yet_in(old, entries)
-        counts.update(added=len(added), known=len(entries) - len(added))
-        return name, (*old, *added), closed
+        found, new = joined(old, entries)
+        counts.update(new)
+        return name, found, closed
 
     def conflict(key: str) -> Response:
         text = translate(language, key)
@@ -390,10 +397,10 @@ def add_entries(request: Request, user: CurrentUser, set_id: RowId, upload: Sent
 
 
 def _counted(language: Language, counts: Mapping[str, int]) -> str:
-    said = translate_count(language, "lists.added", counts["added"])
-    if counts["known"]:
-        said = f"{said} {translate_count(language, 'lists.known', counts['known'])}"
-    return said
+    names = [one for one in ("added", "mapped", "known") if counts[one] or one == "added"]
+    if counts["mapped"] and not counts["added"]:
+        names.remove("added")
+    return " ".join(translate_count(language, f"lists.{one}", counts[one]) for one in names)
 
 
 @router.post("/metadata/sets/{set_id}/list/copy")

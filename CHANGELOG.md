@@ -31,6 +31,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The set editor shows the values of a list right at its field: change, move, add and remove them there, start a new
   list with one value per line, or take a copy of a list that belongs to others. Groups can be added, renamed, moved
   and removed, and a field can have good examples, which the AI follows.
+- Values of lists have URIs: they stand beside the word at a page, and in the files as a column "Subject (URI)" (JSON:
+  `uris`). A Creative Commons licence gets its address from its version. An entry of your own list can keep a value and
+  a URI, typed as `Mathematics | https://...` or from a column `uri`. The AI still sees only the words, and stable links
+  that exist stay as they are.
 - "New set" and "From a file" take schemas of the schemata editor, one, several or its whole export (zip), and say what
   could not be taken over. Such an upload may have 20 MB. Lists can come from SkoHub (SKOS), as a file or pasted.
 - "Check report" at the statistics, for admins: what a source has done, in numbers alone, for the people who

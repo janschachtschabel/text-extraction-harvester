@@ -7,15 +7,18 @@ from typing import Any
 import pytest
 from fastapi import FastAPI
 from playwright.sync_api import Browser, Dialog, FilePayload, Page, expect
+from sqlalchemy import update
 
 from conftest import Clock
 from harvester.accounts.service import Language
 from harvester.db import Database
 from harvester.llm.profiles import CheckResult, ProfileData
+from harvester.records.models import Record
 from harvester.sources.models import Source
+from harvester.sources.service import SourceMetadata
 from harvester.ui.i18n import translate
 from metadata.schemata_files import FOLDER, export
-from ui.source_data import add_list
+from ui.source_data import add_list, add_records, compute, sources_of
 from ui.test_browser import browsing, chromium, clock, enter, look, sets
 
 __all__ = ["chromium", "clock", "sets"]
@@ -455,3 +458,72 @@ def test_lists_and_groups_without_a_script(
         expect(page.locator("#field-title")).to_have_text("Fach")
         [group] = app.state.metadata.get_set(recipes).definition.groups[-1:]
         assert group.label.de == "Küche"
+
+
+@pytest.mark.parametrize(("size", "language"), SIZES)
+def test_the_uris_at_a_page_and_at_a_list(
+    chromium: Browser,
+    filled: tuple[FastAPI, str, int],
+    database: Database,
+    clock: Clock,
+    size: tuple[int, int],
+    language: Language,
+) -> None:
+    app, origin, recipes = filled
+    app.state.accounts.set_language(1, language)
+    url = "https://a.example/brueche"
+    source_id = add_list(app, [url], "Mathe-Material")
+    add_records(database, clock, source_id, [url])
+    licence = {"id": "CC-BY-SA-4.0", "source": "json-ld", "confidence": "high"}
+    with database.write() as session:
+        page_data = {"license": licence, "keywords": ["Brüche", "Kürzen"]}
+        query = update(Record).where(Record.source_id == source_id)
+        session.execute(query.values(page_data=page_data, title="Brüche kürzen"))
+    fixed = {
+        "ccm:taxonid": ["Mathematik", "Physik", "Informatik"],
+        "ccm:educationalcontext": ["Sekundarstufe I", "Grundschule"],
+        "ccm:oeh_lrt": ["Arbeitsblatt"],
+        "cclom:general_language": ["Deutsch"],
+    }
+    sources_of(app).change_metadata(source_id, SourceMetadata(recipes, fixed_values=fixed), 1)
+    compute(app)
+    with browsing(chromium, language, size[0]) as page:
+        page.set_viewport_size({"width": size[0], "height": size[1]})
+        enter(page, app, origin)
+        page.goto(f"{origin}/sources/{source_id}/results/1")
+        subject = page.locator('[id="field-ccm:taxonid"] .uri')
+        expect(subject).to_have_count(3)
+        expect(subject.first).to_have_attribute("target", "_blank")
+        look(page, "uri-record")
+
+        page.goto(f"{origin}/sources/{source_id}/results")
+        page.locator("#to-files").click()
+        page.locator("#file-options > summary").click()
+        expect(page.locator("#uris")).to_be_checked()
+        page.locator("#uris").scroll_into_view_if_needed()
+        look(page, "uri-files")
+        page.select_option("#format", "json")  # which has them always
+        expect(page.locator("#uris")).to_be_hidden()
+
+        page.goto(f"{origin}/metadata/sets/{recipes}?at=-/ccm:taxonid")
+        page.locator("#list-copy").click()
+        first = page.locator(".entry-rows > li").first
+        expect(first.locator(".uri")).to_be_visible()
+        page.fill("#list-new", "Rechnen | https://a.example/fach/rechnen\nBasteln")
+        page.locator("#list-add-submit").click()
+        last = page.locator(".entry-rows > li").last
+        expect(last.locator(".entry-word")).to_have_value("Basteln")
+        last.locator(".entry-more > summary").click()
+        uri = last.locator("[name=uri]")
+        uri.fill("https://a.example/fach/basteln")
+        look(page, "uri-list-open")
+        uri.press("Enter")
+        expect(last.locator(".entry-uri")).to_have_text("a.example/fach/basteln")
+        look(page, "uri-list")
+
+        subjects = max(app.state.metadata.list_vocabularies(), key=lambda one: one.id)
+        page.goto(f"{origin}/metadata/lists/{subjects.id}")
+        look(page, "uri-entries")
+        page.locator(".entries .actions a").first.click()
+        expect(page.locator("#value")).to_have_value(re.compile("^http"))
+        look(page, "uri-entry")

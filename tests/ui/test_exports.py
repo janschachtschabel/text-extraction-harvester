@@ -135,7 +135,7 @@ def test_the_table_that_somebody_gets_without_a_choice(
     )
     texts = CATALOGUES[language]
     assert head[0] == texts["file_column.url"]
-    assert len(head) < 35
+    assert len([one for one in head if not one.endswith("(URI)")]) < 35
     assert len({one.casefold() for one in head}) == len(head)
     assert not [one for one in head if "page." in one or "__" in one]
     assert texts["file_column.content"] not in head
@@ -244,3 +244,40 @@ def test_only_what_has_changed(
     assert file.finished_at
     assert last.options.since
     assert day < last.options.since <= file.finished_at.isoformat()
+
+
+@pytest.mark.parametrize("language", ["en", "de"])
+def test_a_table_has_the_uris_without_a_choice(
+    app: FastAPI, ben: TestClient, exports: ExportService, school: int, language: Language
+) -> None:
+    client = browse(app, language=language, token=ben.cookies["harvester_session"])
+    path = f"/sources/{school}"
+    page = client.get(f"{path}/results").text
+    order = usual_values(page, "order")
+    without = {key: one for key, one in order.items() if key != "uris"}
+    json_order = without | {"format": "json"}  # these have both in any case
+    feed = usual_values(client.get(f"{path}/feeds").text, f"{path}/feeds")
+    for sent in (order, order | {"headings": "keys"}, without, json_order):
+        client.post(f"{path}/files", data=sent)
+    options = [one.options.uris for one in reversed(exports.list_exports())]
+    assert options == [True, True, False, True]
+    assert client.post(f"{path}/feeds", data=feed | {"name": "A"}).status_code == 200
+    (link,) = app.state.feeds.list(school)
+    assert link.options.uris
+    compute(app)
+    exports.start()
+    until(lambda: all(one.state == "ready" for one in exports.list_exports()))
+    heads = [
+        client.get(f"/exports/{n}/file")
+        .content.decode("utf-8-sig")
+        .splitlines()[0]
+        .split(order["separator"])
+        for n in (1, 2, 3)
+    ]
+    subject = {"en": "Subject", "de": "Fach"}[language]
+    for head, name, uri in (
+        (heads[0], subject, f"{subject} (URI)"),
+        (heads[1], "ccm:taxonid", "ccm:taxonid__uri"),
+    ):
+        assert head[head.index(name) + 1] == uri
+    assert not [one for one in heads[2] if "URI" in one]

@@ -629,6 +629,7 @@ def options_of(
         language=language,
         origins=form[f"{table}origins"] == "on",
         evidence=form["evidence"] == "on",
+        uris=format != "csv" or form["uris"] == "on",  # the other files always have them
         headings="keys" if form["headings"] == "keys" else "names",
         origin_word=translate(language, "files.origin_word"),
         evidence_word=translate(language, "files.evidence_word"),

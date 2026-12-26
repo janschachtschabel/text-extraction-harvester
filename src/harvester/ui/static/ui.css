@@ -4264,6 +4264,34 @@ button.remove-link {
   grid-column: 1 / -1;
 }
 
+/* A URI: small, beside or below the word that it stands for */
+.uri {
+  display: inline-block; /* goes to the next line as a whole */
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.tags li:has(> .uri) {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  border-radius: 12px; /* also for two lines on a phone */
+}
+
+.entry-uri {
+  display: block;
+  margin: 0;
+  line-height: 1.4;
+}
+
+.entry-rows .entry-uri {
+  grid-column: 1 / -1;
+  grid-row: 2; /* also below an entry that is unfolded */
+  padding: 0 12px;
+}
+
 .entry-now {
   grid-column: 1 / -1;
   margin: 4px 0;
@@ -4426,6 +4454,7 @@ button.remove-link {
 /* As above: without :has() the day is there all the time. */
 .order:has(#changes option:checked:not([value="day"])) .only-day,
 .order:has(#format option:checked:not([value="csv"])) .only-table,
+.order:has(#format option:checked:not([value="csv"])) .only-csv,
 .order:has(#headings option:checked:not([value="names"])) .only-table,
 .order:has(#format option[value="csv"]:checked):has(#headings option[value="names"]:checked) .not-table {
   display: none;
@@ -4443,10 +4472,6 @@ button.remove-link {
 
 .entries tbody th {
   min-width: 9rem;
-}
-
-.entries .entry-value .address {
-  max-width: 26cqw; /* else it takes the room of the names */
 }
 
 .entry-value {
