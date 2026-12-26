@@ -11,14 +11,14 @@ from harvester.accounts.service import Language
 from harvester.metadata.definition import FieldDef
 from harvester.metadata.editing import Place
 from harvester.metadata.service import SetView, VocabularyView
-from harvester.metadata.vocabulary import Entry, fold
+from harvester.metadata.vocabulary import Entry, fold, is_uri
 from harvester.ui.forms import Form
 from harvester.ui.i18n import translate
 from harvester.ui.metadata_words import mark, metadata_of, some_names
 
 ROWS: Final = 25
 OTHER: Final[Mapping[Language, Language]] = {"de": "en", "en": "de"}
-INPUTS: Final = ("label", "other", "synonyms", "value")  # of a row
+INPUTS: Final = ("label", "other", "synonyms", "value", "uri")  # of a row
 NEW_LIST: Final = "+new"  # no key of a list begins with a plus
 NOT_YET: Final = "new"  # the mark of a row that is in the form and not in the list
 type Typed = Mapping[str, str]  # one row of the form, by the names of its inputs
@@ -40,6 +40,17 @@ class EntryRow:
         return self.seen == NOT_YET
 
     @property
+    def uri(self) -> str:
+        """The address that its inputs name."""
+        value, uri = self.form["value"].strip(), self.form["uri"].strip()
+        return uri or (value if is_uri(value) else "")
+
+    @property
+    def is_uri_the_value(self) -> bool:
+        """So one input is enough for both."""
+        return bool(self.uri) and not self.form["uri"].strip()
+
+    @property
     def is_unsaved(self) -> bool:
         return is_typed({**self.form, "seen": self.seen})
 
@@ -54,6 +65,7 @@ def entry_form(entry: Entry, language: Language) -> dict[str, str]:
         "other": other if other != shown else "",
         "synonyms": "\n".join(entry.synonyms),
         "value": entry.value,
+        "uri": entry.uri,
     }
 
 
@@ -73,7 +85,10 @@ def _differs(row: Typed, now: Typed, language: Language) -> str:
         "label": "entry_form.word",
         "other": f"field_form.label_{OTHER[language]}",
         "synonyms": "entry_form.synonyms",
-        "value": "entry_form.value",
+        "value": "entry_form.uri"
+        if is_uri(now["value"]) and not now["uri"]
+        else "entry_form.value",
+        "uri": "entry_form.uri",
     }
     return "; ".join(
         f"{translate(language, names[one])}: {', '.join(now[one].splitlines()) or '-'}"
@@ -91,7 +106,7 @@ class ListPlace:
 
 
 def _matches(entry: Entry, wanted: str) -> bool:
-    words = (entry.label.de, entry.label.en, entry.value, *entry.synonyms)
+    words = (entry.label.de, entry.label.en, entry.value, entry.uri, *entry.synonyms)
     return any(wanted in fold(one) for one in words)
 
 

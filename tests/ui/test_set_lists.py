@@ -660,3 +660,88 @@ def test_examples_of_a_field(app: FastAPI, ben: TestClient) -> None:
     assert "Höchstens 10 Beispiele." in text_of(answer.text)
     answer = ben.post(address, data=form | {"examples": "x" * 301})
     assert "höchstens 300 Zeichen" in text_of(answer.text)
+
+
+URI = "https://a.example/"
+
+
+@pytest.fixture
+def mapped(app: FastAPI) -> tuple[int, int]:
+    """A list with a code, a code that has a URI, and an entry whose value is its URI."""
+    entries = [
+        Entry(value="r", label=Label(de="Rot")),
+        Entry(value="g", label=Label(de="Grün"), uri=f"{URI}g"),
+        Entry(value=f"{URI}b", label=Label(de="Blau")),
+    ]
+    list_id = service_of(app).create_vocabulary(Label(de="Farben", en="Colours"), entries)
+    set_id = add_set(app, text("a", type="vocabulary", vocabulary=key_of(app, list_id)))
+    return set_id, list_id
+
+
+def test_the_uri_of_a_value_is_seen_and_changed(
+    app: FastAPI, ben: TestClient, mapped: tuple[int, int]
+) -> None:
+    set_id, list_id = mapped
+    page = ben.get(f"/metadata/sets/{set_id}?at=-/a").text
+    shown = [f'<p class="entry-uri"><a class="uri" href="{URI}{one}"' for one in "gb"]
+    assert [page.count(one) for one in shown] == [1, 1]
+    # One input where the value is the URI, and else one for each.
+    assert text_of(page).count("Value in the file") == 2
+    form = form_in(page, "/list?at")
+    assert (form["value"], form["uri"]) == (["r", "g", f"{URI}b"], ["", f"{URI}g", ""])
+    form["uri"][0], form["value"][2] = f"{URI}r", f"{URI}blue"
+    assert "Saved." in ben.post(path_of(set_id), data=form, headers=HTMX).text
+    assert [(one.value, one.uri) for one in entries_of(app, list_id)] == [
+        ("r", f"{URI}r"),
+        ("g", f"{URI}g"),
+        (f"{URI}blue", ""),
+    ]
+    # Without a word that comes back, a slip is none that is stored.
+    for name, number, slip in (("uri", 0, "a.example"), ("value", 2, "htps://a.example/b")):
+        form = rows(ben, set_id)
+        form[name][number] = slip
+        page = ben.post(path_of(set_id), data=form, headers=HTMX).text
+        assert "A URI begins with http:// or https://." in text_of(page)
+        assert form_in(page, "/list?at")[name][number] == slip
+    assert values(app, list_id) == ["r", "g", f"{URI}blue"]
+
+
+def test_a_uri_that_somebody_else_has_changed(
+    app: FastAPI, ben: TestClient, mapped: tuple[int, int]
+) -> None:
+    set_id, list_id = mapped
+    mine, other = rows(ben, set_id), rows(ben, set_id)
+    other["uri"][0] = f"{URI}red"
+    ben.post(path_of(set_id), data=other, headers=HTMX)
+    mine["uri"][0] = f"{URI}rouge"
+    page = ben.post(path_of(set_id), data=mine, headers=HTMX).text
+    assert "Somebody has changed this entry" in text_of(page)
+    assert f"Now saved: URI: {URI}red" in text_of(page)
+    assert entries_of(app, list_id)[0].uri == f"{URI}red"
+    ben.post(path_of(set_id), data=form_in(page, "/list?at"), headers=HTMX)
+    assert entries_of(app, list_id)[0].uri == f"{URI}rouge"
+    # Deleted and brought back, it is all there.
+    answer = ben.post(path_of(set_id), data=rows(ben, set_id) | {"remove": "r"})
+    start = answer.text.partition('class="list-undo"')[0].rpartition("<form")[0]
+    undo = form_in(answer.text[len(start) :], "/list?at") | {"undo": "yes"}
+    ben.post(path_of(set_id), data=undo)
+    assert entries_of(app, list_id)[0].uri == f"{URI}rouge"
+
+
+def test_words_and_their_uris_are_added(
+    app: FastAPI, ben: TestClient, mapped: tuple[int, int]
+) -> None:
+    set_id, list_id = mapped
+    # The one for red goes to the red that is there: a second one would be nobody's.
+    page = add(ben, set_id, text=f"Rot | {URI}r\nGelb | {URI}y\nBlau | {URI}b\nLila")
+    assert "2 entries taken. 1 entry has a URI now. 1 was already there." in text_of(page)
+    assert [(one.label.de, one.value, one.uri) for one in entries_of(app, list_id)] == [
+        ("Rot", "r", f"{URI}r"),
+        ("Grün", "g", f"{URI}g"),
+        ("Blau", f"{URI}b", ""),
+        ("Gelb", f"{URI}y", ""),
+        ("Lila", "Lila", ""),
+    ]
+    page = add(ben, set_id, text=f"Lila | {URI}l")
+    assert "1 entry has a URI now." in text_of(page)
+    assert "taken" not in text_of(page).partition("1 entry has a URI now.")[0][-40:]

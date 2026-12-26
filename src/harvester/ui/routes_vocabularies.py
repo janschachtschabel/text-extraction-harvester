@@ -18,13 +18,14 @@ from harvester.metadata.errors import (
     MetadataFileError,
     VocabularyChangedError,
 )
+from harvester.metadata.errors import Problem as MistakeAt
 from harvester.metadata.service import (
     VocabularyView,
     loses_levels,
     names_itself,
     read_entries,
 )
-from harvester.metadata.vocabulary import MAX_ENTRIES, Entry, fold
+from harvester.metadata.vocabulary import MAX_ENTRIES, Entry, fold, is_uri
 from harvester.ui.forms import (
     Form,
     Problem,
@@ -130,14 +131,36 @@ def file_in(upload: Upload) -> tuple[str, bytes]:
     return (upload.name, upload.content) if upload.name else pasted(upload.form["text"])
 
 
-def not_yet_in(old: Sequence[Entry], new: Sequence[Entry]) -> list[Entry]:
-    """The new entries with a value that is not there yet, each once."""
-    here, added = {fold(one.value) for one in old}, []
+def joined(old: Sequence[Entry], new: Sequence[Entry]) -> tuple[list[Entry], dict[str, int]]:
+    """The old entries, and behind them the new ones with a value that is not there yet, each
+    once. A new one that only says the URI of an old one gives it that: how else would somebody
+    who has the words get to the URIs? With the numbers of those that were ``added``, ``mapped``
+    to a URI, and ``known``."""
+    found = list(old)
+    places = {fold(one.value): at for at, one in enumerate(old)}
+    without: dict[str, set[int]] = {}
+    for at, one in enumerate(old):
+        for word in {fold(one.value), fold(one.label.de), fold(one.label.en)} - {""}:
+            if not one.address:
+                without.setdefault(word, set()).add(at)
+    counts = dict.fromkeys(("added", "known", "mapped"), 0)
     for one in new:
-        if (value := fold(one.value)) not in here:
-            here.add(value)
-            added.append(one)
-    return added
+        here = places.get(fold(one.value))
+        if here is None and one.address == one.value:
+            same = set.union(
+                *(without.get(fold(word), set()) for word in (one.label.de, one.label.en))
+            )
+            here = same.pop() if len(same) == 1 else None
+        if here is None:
+            places[fold(one.value)] = len(found)
+            found.append(one)
+            counts["added"] += 1
+        elif one.address and not found[here].address:
+            found[here] = found[here].model_copy(update={"uri": one.address})
+            counts["mapped"] += 1
+        else:
+            counts["known"] += 1
+    return found, counts
 
 
 def nothing_or_both(request: Request, upload: Upload) -> Problem | None:
@@ -232,7 +255,8 @@ def one_list(request: Request, _user: CurrentUser, list_id: RowId) -> Response:
         one
         for one in view.vocabulary.entries
         if any(
-            wanted in fold(word) for word in (one.label.de, one.label.en, one.value, *one.synonyms)
+            wanted in fold(word)
+            for word in (one.label.de, one.label.en, one.value, one.uri, *one.synonyms)
         )
     ]
     place = place_of(request, request.query_params)
@@ -245,7 +269,8 @@ def one_list(request: Request, _user: CurrentUser, list_id: RowId) -> Response:
         return f"/metadata/lists/{list_id}/entry?{urlencode(values)}"
 
     news = {
-        name: whole_number(request.query_params.get(name, "")) or 0 for name in ("added", "known")
+        name: whole_number(request.query_params.get(name, "")) or 0
+        for name in ("added", "mapped", "known")
     }
     return render(
         request,
@@ -259,6 +284,8 @@ def one_list(request: Request, _user: CurrentUser, list_id: RowId) -> Response:
             sheet, place.rows, lambda page: _address(list_id, text, page), card="entries"
         ),
         entry_address=entry_address,
+        has_uris=any(one.address for one in view.vocabulary.entries),
+        has_codes=any(one.address != one.value for one in view.vocabulary.entries),
         note=_note(request, _NOTES),
         news=news if "added" in request.query_params else None,
         lost_levels=request.query_params.get("levels") == "lost",
@@ -418,6 +445,7 @@ def _entry_page(
         problem=problem,
         changed=changed,
         seen=mark(entry.model_dump()) if entry else "",
+        is_uri_the_value=entry is not None and entry.address == entry.value,
         action=f"{base}?{urlencode(values)}" if entry else base,
         remove_action=f"{base}/remove?{urlencode(values | place)}",
         back=_address(view.id, form["text"], page),
@@ -430,6 +458,7 @@ def _entry_form(entry: Entry) -> dict[str, str]:
         "label_de": entry.label.de,
         "label_en": entry.label.en,
         "value": entry.value,
+        "uri": entry.uri,
         "synonyms": "\n".join(entry.synonyms),
     }
 
@@ -454,7 +483,13 @@ def _entry_problem(request: Request, error: DefinitionError, form: Form) -> Prob
     if first.path == "entries" or first.code == "too_many":
         text = translate(language, "metadata_file.too_many", most=MAX_ENTRIES)
         return Problem(422, text)
-    if first.code == "missing" or not (form["label_de"].strip() or form["label_en"].strip()):
+    has_label = bool(form["label_de"].strip() or form["label_en"].strip())
+    if has_label and first.code in ("invalid", "too_long") and first.path.endswith(".uri"):
+        # The one input for both is called as what it changes.
+        name = "uri" if form["uri"].strip() else "value"
+        key = "uri_invalid" if first.code == "invalid" else "too_long"
+        return Problem(422, translate(language, f"entry_form.{key}"), name)
+    if first.code == "missing" or not has_label:
         return Problem(422, translate(language, "entry_form.label_missing"), "label_de")
     if first.code == "twice":
         field = "value" if form["value"].strip() else "label_de"
@@ -468,8 +503,10 @@ def save_entry(request: Request, _user: CurrentUser, list_id: RowId, form: SentF
     old_value = request.query_params.get("value")
     label = {"de": form["label_de"].strip(), "en": form["label_en"].strip()}
     word = label[language] or label["de"] or label["en"]
+    value, uri = form["value"].strip(), form["uri"].strip()
     entry = Entry.model_construct(
-        value=form["value"].strip() or label["de"] or label["en"],
+        value=value or uri or label["de"] or label["en"],
+        uri=uri,
         label=Label.model_construct(de=label["de"], en=label["en"]),
         synonyms=tuple(
             dict.fromkeys(one.strip() for one in form["synonyms"].splitlines() if one.strip())
@@ -482,6 +519,9 @@ def save_entry(request: Request, _user: CurrentUser, list_id: RowId, form: SentF
         number = find_entry(entries, old_value)
         if form["seen"] != mark(entries[number].model_dump()):
             raise OtherwiseChangedError
+        old = entries[number]
+        if value and not uri and old.address == old.value and not is_uri(value):
+            raise DefinitionError([MistakeAt(f"entries.{number}.uri", "invalid")])
         return (*entries[:number], entry, *entries[number + 1 :])
 
     try:
@@ -574,7 +614,7 @@ def upload_entries(
         return _more_page(request, view, Form(form, how="add"), incomplete(request))
     if problem := nothing_or_both(request, upload):
         return _more_page(request, view, form, problem)
-    counts = {"added": 0, "known": 0}
+    counts = {"added": 0, "known": 0, "mapped": 0}
 
     try:
         file = file_in(upload)
@@ -594,9 +634,9 @@ def upload_entries(
                     raise OtherwiseChangedError
                 counts["added"] = len(entries)
                 return name, entries, closed
-            added = not_yet_in(old, entries)
-            counts.update(added=len(added), known=len(entries) - len(added))
-            return name, (*old, *added), closed
+            found, new = joined(old, entries)
+            counts.update(new)
+            return name, found, closed
 
         update_list(request, list_id, change)
     except OtherwiseChangedError:

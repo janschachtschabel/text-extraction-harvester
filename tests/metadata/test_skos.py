@@ -95,3 +95,16 @@ def test_the_file() -> None:
         assert names_itself(name, content)
     assert not loses_levels("a.txt", b"a\nb")
     assert not names_itself("a.json", b'["a"]')
+
+
+def test_a_code_does_not_lose_its_uri() -> None:
+    data = [concept("Physik") | {"id": "720", "uri": f"{BASE}720"}, concept("Kunst")]
+    scheme = read_scheme(data)
+    assert scheme is not None
+    assert [(one.value, one.address) for one in scheme.entries] == [
+        ("720", f"{BASE}720"),
+        (f"{BASE}Kunst", f"{BASE}Kunst"),
+    ]
+    scheme = read_scheme([concept("Physik") | {"id": "720", "uri": "discipline:720"}])
+    assert scheme is not None
+    assert scheme.entries[0].address == ""  # that is another code

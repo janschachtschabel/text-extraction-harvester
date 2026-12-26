@@ -450,3 +450,43 @@ def test_an_archive_has_the_screenshots(tmp_path: Path) -> None:
         found = json.loads(archive.read("metadata.json"))["records"]
     assert [one.get("screenshot_file") for one in found] == ["bilder/0001-brueche.webp", None, None]
     assert list(json.loads(written(write_jsonl, records[:1]))) == JSON_KEYS
+
+
+# URIs
+
+SUBJECT: Final = "http://w3id.org/openeduhub/vocabs/discipline/380"
+WITH_URIS: Final = replace(RECORD, uris={"l": [SUBJECT, None]})
+
+
+def table(record: ExportRecord, **options: Any) -> dict[str, str]:
+    target = io.BytesIO()
+    head = replace(HEAD, with_uris={"l"})
+    write_csv([record], head, target, ExportOptions(content=False, **options))
+    (row,) = rows(target.getvalue())
+    return row
+
+
+def test_a_uri_stands_right_after_its_value() -> None:
+    row = table(WITH_URIS, uris=True, words=WORDS)
+    assert list(row)[2:7] == ["Titel", "Titel (Herkunft)", "Fach", "Fach (URI)", "Fach (Herkunft)"]
+    # In the order of the values, so that both can be split alike.
+    assert (row["Fach"], row["Fach (URI)"]) == ("Eins | x", f"{SUBJECT} | ")
+    row = table(WITH_URIS, uris=True, headings="keys")
+    at = list(row).index("l")
+    assert list(row)[at : at + 3] == ["l", "l__uri", "l__origin"]
+    assert table(RECORD, uris=True)["Fach (URI)"] == ""
+    assert "Fach (URI)" not in table(WITH_URIS)
+
+
+@pytest.mark.parametrize("write", [write_json, write_jsonl, write_zip])
+def test_the_uris_beside_the_labels(write: Writer) -> None:
+    def record_of(**options: Any) -> dict[str, Any]:
+        content = written(write, [WITH_URIS], **options)
+        content = files(content)["metadata.json"] if write is write_zip else content
+        data = json.loads(content)
+        return dict(data["records"][0] if "records" in data else data)
+
+    one = record_of(uris=True)
+    assert one["uris"] == {"l": [SUBJECT, None]}
+    assert list(one)[-4:] == ["labels", "uris", "page", "import"]
+    assert "uris" not in record_of()  # as an older stable link has it

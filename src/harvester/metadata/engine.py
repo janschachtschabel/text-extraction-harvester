@@ -1,7 +1,7 @@
 """From the facts about a page to the values of its record. Pure: the same facts, definition and
 vocabularies always give the same values."""
 
-from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Final, Literal, Self
 
@@ -9,6 +9,7 @@ from harvester.metadata.definition import FieldDef, Origin, PageSource, SetDefin
 from harvester.metadata.licenses import (
     License,
     is_statement,
+    license_address,
     license_in,
     place_of,
     read_license,
@@ -16,7 +17,7 @@ from harvester.metadata.licenses import (
 )
 from harvester.metadata.page_values import Facts, declared_license, doubt, port, read
 from harvester.metadata.values import ScreenshotPath, as_note, is_address, normalize
-from harvester.metadata.vocabulary import Matcher, fold
+from harvester.metadata.vocabulary import Matcher, fold, is_uri
 from harvester.previews.paths import is_path
 
 type ValueOrigin = Origin | Literal["manual"]
@@ -39,6 +40,8 @@ class Value:
     detail: str | None  # the column of the file, the place in the page, or the model
     computed: "Value | None" = None  # what stands here again without the ``manual`` one
     evidence: str | None = None  # the words of the page that prove an answer of the model
+    # Of entries whose value is a code, in the form of the value; `uris_of` has the others, too.
+    uri: Any = None
 
     def shown(self, language: Literal["de", "en"]) -> Any:
         """The value with the labels of its entries in their place."""
@@ -51,7 +54,7 @@ class Value:
         """As JSON, without what is not there."""
         parts = {"value": self.value, "label": self.label, "origin": self.origin}
         parts |= {"detail": self.detail, "computed": self.computed and self.computed.dump()}
-        parts |= {"evidence": self.evidence}
+        parts |= {"evidence": self.evidence, "uri": self.uri}
         return {name: part for name, part in parts.items() if part is not None}
 
     @classmethod
@@ -64,6 +67,7 @@ class Value:
             data.get("detail"),
             computed and cls.load(computed),
             data.get("evidence"),
+            data.get("uri"),
         )
 
 
@@ -199,7 +203,8 @@ def corrected(
         raw = read_version(text) or raw
     found = normalize(field, raw, matchers)
     label = _label(field, found.value, matchers)
-    return Value(found.value, label, "manual", None, computed), found.note
+    uri = _entry_uri(field, found.value, matchers)
+    return Value(found.value, label, "manual", None, computed, uri=uri), found.note
 
 
 # One field
@@ -247,7 +252,8 @@ def _first(
         if found.value is not None:
             label = _label(field, found.value, matchers)
             said = detail if isinstance(detail, _Model) else _Model(detail, None)
-            return Value(found.value, label, origin, said.name, evidence=said.quote), note
+            uri = _entry_uri(field, found.value, matchers)
+            return Value(found.value, label, origin, said.name, None, said.quote, uri), note
         left += note
     return None, left
 
@@ -582,3 +588,71 @@ def _label(field: FieldDef, value: Any, matchers: Mapping[str, Matcher]) -> Any:
         return {"de": entry.label.get("de"), "en": entry.label.get("en")}
 
     return [one(text) for text in value] if isinstance(value, list) else one(value)
+
+
+def _entry_uri(field: FieldDef, value: Any, matchers: Mapping[str, Matcher]) -> Any:
+    """`Value.uri`; None if there is none in it."""
+
+    def one(part: Any) -> Any:
+        if isinstance(part, dict):
+            inner = {sub.key: _entry_uri(sub, part.get(sub.key), matchers) for sub in field.fields}
+            return {key: uri for key, uri in inner.items() if uri is not None} or None
+        entry = matchers[field.vocabulary].match(str(part)) if field.vocabulary else None
+        return entry.uri or None if entry else None
+
+    return _in_form_of(value, one)
+
+
+def _in_form_of(value: Any, one: Callable[[Any], Any]) -> Any:
+    """What ``one`` says of the value, or of each in a list; None if that is nothing at all."""
+    if not isinstance(value, list):
+        return None if value is None else one(value)
+    found = [one(part) for part in value]
+    return found if any(part is not None for part in found) else None
+
+
+def uris_of(
+    fields: Iterable[FieldDef], values: Mapping[str, Value], notes: Mapping[str, str]
+) -> dict[str, Any]:
+    """The URIs of what the values stand for, by the keys of the fields. Each has the form of its
+    value, with None in a list for one without. Nothing is guessed: a code has only the URI that
+    its list says, and a licence that of its version."""
+    fields = [one for one in fields if one.key in values]
+    found = {one.key: _known_uri(one, values[one.key].value, values[one.key].uri) for one in fields}
+    roles = {role_of(one): one.key for one in reversed(fields)}
+    for one in fields:
+        if role_of(one) == "license" and one.type != "url" and found[one.key] is None:
+            version = roles.get("license_version", "")
+            text = _text_of(values[one.key].value)
+            said = _text_of(values[version].value) if version else None
+            uri = _license_uri(text or "", said, notes.get(version, ""))
+            found[one.key] = [uri] if uri and isinstance(values[one.key].value, list) else uri
+    return {key: uri for key, uri in found.items() if uri}
+
+
+def _known_uri(field: FieldDef, value: Any, stored: Any) -> Any:
+    def one(part: Any, known: Any) -> Any:
+        if isinstance(part, dict):
+            known = known or {}
+            inner = {
+                sub.key: _known_uri(sub, part.get(sub.key), known.get(sub.key))
+                for sub in field.fields
+            }
+            return {key: uri for key, uri in inner.items() if uri} or None
+        return known or (part if field.vocabulary and is_uri(part) else None)
+
+    if not isinstance(value, list):
+        return None if value is None else one(value, stored)
+    pairs = zip(value, stored or [None] * len(value), strict=True)
+    found = [one(part, known) for part, known in pairs]
+    return found if any(found) else None
+
+
+def _license_uri(text: str, version: str | None, note: str) -> str | None:
+    """``note``: that at the version, which has the name of a licence for one country."""
+    here = read_license(text)
+    for said in note.split(" | "):
+        other = license_in(said)
+        if here and other and other.is_port and (other.key, other.version) == (here.key, version):
+            return said if is_uri(said) else None  # another one than that for all countries
+    return license_address(text, version)

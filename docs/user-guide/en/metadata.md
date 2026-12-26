@@ -70,6 +70,10 @@ If there are several values, the first one in this order counts. In a set of you
 the order for every field. One exception: if you have entered a selector for a field at the source, it
 always goes before what the page says. What was entered by hand always counts.
 
+Beside a value from a list you see its URI, small and shortened: the fixed web address that means exactly this value,
+in every language and for every program. A Creative Commons licence has one as soon as its version is known. Values
+whose URI nobody has entered have none; the Harvester does not make one up.
+
 The Harvester does not guess. If a page has a word that the list does not know, the field stays empty,
 and you read: "Found: 'Mathe LK'. The list does not know this." Nor does it use a licence that may
 belong to a picture only; it tells you about it.
@@ -79,7 +83,7 @@ belong to a picture only; it tells you about it.
 1. Open the page under "Results" and press "Correct" at the value. At empty fields this is "Enter a
    value"; you find them at the bottom under "fields are still empty". The text of the page stands beside it.
 2. Change the value and press "Save". Where a long list belongs to the field, type the first letters and take a
-   suggestion. If you save nothing, the field stays empty on purpose.
+   suggestion. You can enter the URI, too. If you save nothing, the field stays empty on purpose.
 
 "Next" and "Previous" at the top lead through the pages of the list, with the filter that you have set there.
 
@@ -145,6 +149,10 @@ you see the values right below its settings. In a list of your own you change, m
 the list belongs to a template or other sets use it, too, take "Own copy for this field". For a new list choose "New
 list of your own …" and write one value per line.
 
+If you know the URI of a value, write it behind the word: `Mathematics | https://example.org/subject/maths`. That also
+works for a word that is in the list already: it gets the URI. In a table to upload, the column is called `uri`. The
+URI stands below every entry, and you change it under "More". The AI sees only the words.
+
 Under "Metadata" and "Lists" you see all of
 them. Look for one by its name; the lists come in pages. You can copy and change the lists of the templates, or make one of your own, also from a file. A list from SkoHub (SKOS) works, too, as a JSON file or pasted;
 if it has levels, all entries are below each other here. Enter other
@@ -155,8 +163,12 @@ ways to write an entry, such as "Maths" for "Mathematics". Then the Harvester kn
 All files have the metadata. The table has a column for every field. If two fields have the same name, the
 second one gets a number: "Subject 2".
 
+If the list of a field has URIs, they stand in a column of their own beside it: "Subject (URI)". The licence has one,
+too. If you do not need them, switch them off under "More settings".
+
 Under "More settings" you take in a column with the origin of each value, such as "Subject (origin)", or the
 evidence of AI. For another program you choose identifiers instead of words there, and "Technical names" for the
 columns: then they are called as in the set, with the template "WLO Basic" for example `ccm:taxonid` and
-`ccm:taxonid__origin`, and all that the pages declare themselves is there, too. The JSON files always have the
-technical names. A stable link always gives the full table.
+`ccm:taxonid__origin` or `ccm:taxonid__uri`, and all that the pages declare themselves is there, too. The JSON files always have the
+technical names, and the URIs under `uris`. A stable link always gives the full table. A link from before there were
+URIs stays as it was; create a new one to get them.

@@ -2,6 +2,7 @@
 
 import json
 from typing import Any
+from urllib.parse import urlencode
 
 import pytest
 from fastapi import FastAPI
@@ -345,3 +346,36 @@ def test_the_settings_and_the_end(app: FastAPI, ben: TestClient) -> None:
     assert "Delete Töne?" in text_of(ben.post(f"{base}/remove").text)
     page = go(ben, ben.post(f"{base}/remove", data={"sure": "yes"}))
     assert "The list is deleted." in text_of(page)
+
+
+def test_the_uri_of_an_entry(app: FastAPI, ben: TestClient) -> None:
+    uri = "https://a.example/colours/of/the/rainbow/and/of/some/other/things/red"
+    list_id = add(app, "Rot", "Blau")
+    base = f"/metadata/lists/{list_id}"
+    path = f"{base}/entry?value=Rot"
+    form = form_in(ben.get(path).text, "entry?value=Rot")
+    answer = ben.post(path, data=form | {"uri": "a.example"})
+    assert answer.status_code == 422
+    assert "begins with http://" in error_at(answer.text, "uri")
+    page = go(ben, ben.post(path, data=form | {"uri": uri}))
+    assert vocabulary(app, list_id).entries[0].uri == uri
+    assert f'<a class="uri" href="{uri}" title="{uri}"' in page
+    assert "a.example/…/of/some/other/things/red" in text_of(page)
+    assert "Value in the file" in text_of(page)
+    # Somebody who has the older page hears of it.
+    assert ben.post(path, data=form | {"label_en": "Red"}).status_code == 409
+
+    # A new one with nothing else has it as its value, and then one input is enough.
+    go(ben, ben.post(f"{base}/entry", data={"label_de": "Grün", "uri": f"{uri}2"}))
+    assert values(app, list_id) == ["Rot", "Blau", f"{uri}2"]
+    path = f"{base}/entry?{urlencode({'value': f'{uri}2'})}"
+    page = ben.get(path).text
+    assert "Value in the file" not in text_of(page)
+    form = form_in(page, "entry?value=https")
+    assert "uri" not in form
+    answer = ben.post(path, data=form | {"value": "green"})
+    assert "begins with http://" in error_at(answer.text, "value")
+    assert ben.post(path, data=form | {"value": f"{uri}3"}).status_code == 303
+    page = go(ben, send(ben, f"{base}/upload", text=f"Blau | {uri}4", how="add"))
+    assert "1 entry has a URI now." in text_of(page)
+    assert vocabulary(app, list_id).entries[1].uri == f"{uri}4"

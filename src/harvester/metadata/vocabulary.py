@@ -8,7 +8,7 @@ import unicodedata
 from collections.abc import Iterable, Iterator
 from typing import Annotated, Any, Final
 
-from pydantic import Field, StringConstraints
+from pydantic import Field, StringConstraints, model_validator
 
 from harvester.metadata.definition import Key, Label, Strict, refuse, twice, validated
 from harvester.metadata.errors import Problem
@@ -17,6 +17,8 @@ MAX_ENTRIES: Final = 5000
 _DASHES: Final = re.compile("[\u2010-\u2015\u2212\ufe58\ufe63\uff0d]")
 _INVISIBLE: Final = re.compile("[\u00ad\u200b\ufeff]")  # the first is the soft hyphen
 
+_URI: Final = r"(?i)^https?://[^\s/?#]\S*$"
+
 type _Word = Annotated[str, StringConstraints(min_length=1, max_length=500)]
 
 
@@ -24,6 +26,24 @@ class Entry(Strict):
     value: _Word  # what is stored and exported, often a URI
     label: Label
     synonyms: tuple[_Word, ...] = Field(default=(), max_length=100)
+    # Where the value is a code. Without one it is not there, also not in a file.
+    uri: Annotated[str, StringConstraints(max_length=500, pattern=_URI)] = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _without_a_needless_uri(cls, data: Any) -> Any:
+        """An empty input of a form, or the value once more, says nothing."""
+        if isinstance(data, dict) and "uri" in data:
+            uri, value = data["uri"], data.get("value")
+            is_same = isinstance(uri, str) and isinstance(value, str) and fold(uri) == fold(value)
+            if uri is None or is_same or (isinstance(uri, str) and not uri.strip()):
+                return {name: one for name, one in data.items() if name != "uri"}
+        return data
+
+    @property
+    def address(self) -> str:
+        """The URI of what the entry stands for; empty if nobody has said one."""
+        return self.uri or (self.value if is_uri(self.value) else "")
 
 
 class Vocabulary(Strict):
@@ -58,6 +78,11 @@ def vocabulary_problems(vocabulary: Vocabulary) -> Iterator[Problem]:
             yield Problem(f"entries.{number}.label", "missing")
 
 
+def is_uri(text: object) -> bool:
+    """Whether a text is a web address, and not a code such as ``de`` or ``oeh:format/online``."""
+    return isinstance(text, str) and re.fullmatch(_URI, text) is not None
+
+
 def fold(text: str) -> str:
     """What two ways to write the same word have in common: case, spaces, soft hyphens and the
     kind of dash do not count, nor http or https and a slash at the end of an address."""
@@ -76,13 +101,14 @@ class Matcher:
         entries = vocabulary.entries
         self._names = (
             _index((one, [one.value]) for one in entries),
+            _index((one, [one.uri]) for one in entries),
             _index((one, [one.label.de, one.label.en]) for one in entries),
             _index((one, one.synonyms) for one in entries),
         )
 
     def match(self, raw: str) -> Entry | None:
-        """The entry with this value, else with this label, else with this synonym. None if there
-        is none, or if two entries have the same label."""
+        """The entry with this value, else with this URI, this label or this synonym. None if there
+        is none, or if two entries have the same."""
         name = fold(raw)
         for names in self._names:
             if name in names:

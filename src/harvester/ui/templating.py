@@ -5,7 +5,8 @@ Every template gets ``t`` and ``tn`` (texts), ``when`` (a moment), ``num``, ``si
 ``usd`` (an amount of money), ``about`` (an estimated one),
 ``error`` (what a page failed with), ``warning`` (of a worker),
 ``wait`` (why something waits), ``address`` (a foreign address as it
-can be shown), ``is_picture`` (whether a text is the address of a screenshot here), ``lang``,
+can be shown), ``uri`` (a small link to what a value stands for),
+``is_picture`` (whether a text is the address of a screenshot here), ``lang``,
 ``user`` (None before the login), ``version`` (of this service),
 ``guide`` (the address of a page of the user guide),
 ``navigation``, ``open_chat`` (the chat beside the page, or None) and ``has_chat`` (functions, since
@@ -74,6 +75,7 @@ _GUIDE: Final = (
     "https://github.com/janschachtschabel/text-extraction-harvester/blob/main/docs/user-guide"
 )
 _LONGEST_SHOWN: Final = 90  # letters of an address
+_LONGEST_URI: Final = 38  # beside a word; one line on a phone
 _HOST: Final = re.compile(r"https?://[^/?#]*", re.IGNORECASE)
 _ENCODED: Final = re.compile(r"(?:%[89a-f][0-9a-f])+", re.IGNORECASE)  # without any ASCII
 # Letters that nobody sees, or that look like a sign of an address.
@@ -268,6 +270,25 @@ def address_of(url: str) -> Address:
     return Address(text, url if safe else None, is_long)
 
 
+def uri_link(uri: str) -> Markup:
+    """A small link to what a value stands for, with the end of a long address, which says the
+    most, and all of it as the title. Nothing for what is no web address."""
+    link = address_of(uri).link
+    if link is None:
+        return Markup("")
+    host, *parts = readable_address(link).partition("://")[2].rstrip("/").split("/")
+    text = "/".join((host, *parts))
+    while len(text) > _LONGEST_URI and len(parts) > 1:
+        parts = parts[1:]
+        text = "/".join((host, "…", *parts))
+    if len(text) > _LONGEST_URI:
+        text = f"{text[: _LONGEST_URI - 13]}…{text[-12:]}"
+    element = Markup(
+        '<a class="uri" href="{}" title="{}" target="_blank" rel="noopener noreferrer">{}</a>'
+    )
+    return element.format(link, link, text)
+
+
 def size_text(language: Language, size: int) -> str:
     """The size of a file in the reader's words."""
     for unit, bytes_ in (("GB", 1e9), ("MB", 1e6), ("KB", 1e3)):
@@ -374,6 +395,7 @@ def render(
         "num": partial(format_number, language),
         "error": partial(error_text, language),
         "address": address_of,
+        "uri": uri_link,
         "search_place": partial(search_place, language),
         "size": partial(size_text, language),
         "usd": partial(usd_text, language),

@@ -615,6 +615,51 @@ def test_a_list_of_words_is_enough(name: str, content: str) -> None:
     assert read_entries(name, content.encode()) == words
 
 
+URI = "https://a.example/"
+
+
+@pytest.mark.parametrize(
+    ("name", "content", "expected"),
+    [
+        ("a.txt", f"Rot | {URI}r\nBlau\n", [("Rot", f"{URI}r", ""), ("Blau", "Blau", "")]),
+        ("a.txt", "Rot | Blau\nA | b:c", [("Rot | Blau",) * 2 + ("",), ("A | b:c",) * 2 + ("",)]),
+        ("a.csv", f"Rot;{URI}r\nBlau;\n", [("Rot", f"{URI}r", ""), ("Blau", "Blau", "")]),
+        ("a.csv", f"r;Rot;{URI}r\n", [("Rot", "r", f"{URI}r")]),
+        ("a.csv", f"{URI}r;Rot\n", [("Rot", f"{URI}r", "")]),
+        ("a.csv", f"uri;Name\n{URI}r;Rot\n", [("Rot", f"{URI}r", "")]),
+        (
+            "a.csv",
+            f"Name;Wert;URI\nRot;r;{URI}r\nBlau;b;\nGelb;;{URI}g\n",
+            [("Rot", "r", f"{URI}r"), ("Blau", "b", ""), ("Gelb", f"{URI}g", "")],
+        ),
+        ("a.csv", f"id;uri;name\n7;{URI}r;Rot\n", [("Rot", f"{URI}r", "")]),  # as always
+        (
+            "a.json",
+            json.dumps([{"value": "r", "label": {"de": "Rot"}, "uri": f"{URI}r"}]),
+            [("Rot", "r", f"{URI}r")],
+        ),
+        (
+            "a.json",
+            json.dumps([{"label": {"de": "Rot"}, "uri": f"{URI}r"}]),
+            [("Rot", f"{URI}r", "")],
+        ),
+    ],
+)
+def test_lists_with_uris(name: str, content: str, expected: list[tuple[str, str, str]]) -> None:
+    found = read_entries(name, content.encode())
+    assert [(one.label.de, one.value, one.uri) for one in found] == expected
+
+
+def test_a_list_with_uris_leaves_and_comes_back(metadata: MetadataService) -> None:
+    entries = [Entry(value="r", label=Label(de="Rot"), uri=f"{URI}r")]
+    list_id = metadata.create_vocabulary(Label(de="Farben"), entries)
+    for one in (
+        metadata.import_vocabulary("x.json", metadata.export_vocabulary(list_id)),
+        metadata.copy_vocabulary(list_id, Label(de="Kopie")),
+    ):
+        assert list(metadata.get_vocabulary(one).vocabulary.entries) == entries
+
+
 def test_an_unusable_list_is_said(metadata: MetadataService, database: Database) -> None:
     def load(name: str, content: bytes) -> Callable[[], object]:
         return lambda: metadata.import_vocabulary(name, content)
