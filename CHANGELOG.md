@@ -231,6 +231,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- For a moment after the first check of a worker, a search for pages could go to it without the wish to respect
+  robots.txt, so that the default of the worker counted, and a worker without a browser could get a page that needs one.
 - Chat: after the AI's choosing of pages was stopped, it no longer says that there are no open pages.
 - Chat: if no worker can search the internet, the AI has the pages of the source checked for the wish, also while they are
   still being looked for, and does not only ask for an area. The chat, the card and "New source" say what is missing, and
