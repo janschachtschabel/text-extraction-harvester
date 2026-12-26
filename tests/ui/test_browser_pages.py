@@ -5,7 +5,7 @@ import re
 
 import pytest
 from fastapi import FastAPI
-from playwright.sync_api import Browser, Page, Route, expect
+from playwright.sync_api import Browser, Locator, Page, Route, expect
 from sqlalchemy import update
 
 from conftest import Clock
@@ -220,7 +220,7 @@ def test_the_lists_of_values_stay_short(
 
 @pytest.mark.parametrize("width", [390, 320])
 @pytest.mark.parametrize("language", LANGUAGES)
-def test_a_phone_shows_all_tabs(
+def test_a_phone_reaches_all_tabs(
     chromium: Browser, school: tuple[FastAPI, str, int], language: Language, width: int
 ) -> None:
     app, origin, source_id = school
@@ -228,11 +228,22 @@ def test_a_phone_shows_all_tabs(
     with browsing(chromium, language, width) as page:
         enter(page, app, origin)
         page.goto(f"{origin}/sources/{source_id}/settings")
-        for tab in page.locator(".tabs a").all():
+        tabs = page.locator(".tabs a").all()
+
+        def in_sight(tab: Locator) -> bool:
             place = tab.bounding_box()
             assert place
-            assert place["x"] >= 0
-            assert place["x"] + place["width"] <= width
+            return place["x"] >= 0 and place["x"] + place["width"] <= width
+
+        # One row that scrolls: the open one is in sight, a part of another says that there is more.
+        assert len({box["y"] for tab in tabs if (box := tab.bounding_box())}) == 1
+        assert in_sight(page.locator(".tabs a[aria-current=page]"))
+        assert not all(in_sight(tab) for tab in tabs)
+        for tab in tabs:
+            tab.focus()
+            page.wait_for_timeout(50)
+            assert in_sight(tab)
+        assert page.evaluate("document.documentElement.scrollWidth") <= width
 
 
 @pytest.mark.parametrize("width", [1440, 390])

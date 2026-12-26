@@ -351,9 +351,23 @@ def stop_all_jobs(request: Request, _user: CurrentUser, form: SentForm) -> Respo
 
 @router.post("/jobs/{kind}/{job_id}/remove")
 def remove_job(request: Request, _user: CurrentUser, job_id: SecondId, form: SentForm) -> Response:
-    """Out of the list, at once, since nothing else goes with it. One that runs again stays there
-    and shows it; one that is gone already is no news."""
-    jobs_service(request).hide(_kind(request), job_id)
+    """Out of the list; nothing else goes with it. Without ``sure`` it asks, where the form has such
+    a field. One that runs again stays there and shows it; one that is gone already is no news."""
+    service, kind = jobs_service(request), _kind(request)
+    job = service.get(kind, job_id)
+    if job is not None and "sure" in form and form["sure"] != "yes":
+        language = language_of(request)
+        name = translate(language, f"job_kind.{kind}")
+        return render(
+            request,
+            "confirm.html",
+            question=translate(language, "jobs.remove_title", kind=name, name=job.source_name),
+            consequence=translate(language, "jobs.remove_text"),
+            yes=translate(language, "jobs.remove"),
+            action=f"/jobs/{kind}/{job_id}/remove",
+            return_to=way_back(form),
+        )
+    service.hide(kind, job_id)
     return _done(request, form)
 
 

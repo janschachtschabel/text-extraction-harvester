@@ -20,8 +20,9 @@
 {% if source.is_order %}{% include "_download_card.html" %}{% endif %}
 
 <section class="card" id="records" aria-labelledby="records-title">
-  <div class="card-head">
+  <div class="card-head records-head">
     <h2 id="records-title">{{ t("records.title") }}</h2>
+    {% if source.with_metadata and llm_on and not news.stale %}<a class="button secondary" id="ai-line-again" href="/sources/{{ source.id }}/recompute">{{ t("llm_line.again") }}</a>{% endif %}
     {% if not source.is_order %}
     <details class="drop-menu files-menu" id="files"{% if files_open %} open{% endif %}>
       <summary class="button" id="to-files">{{ t("files.title") }}</summary>

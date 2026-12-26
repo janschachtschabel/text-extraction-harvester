@@ -16,6 +16,11 @@
 {% set starting = starting | default(false) %}
 {% set step = none if not is_new else 4 if starting else {"pages": 2, "metadata": 3}.get(tab, 0) %}
 {% set was_read = card.read > 0 %}
+{% set opened = open_chat() if has_chat() else none %}
+{% set is_other = opened and opened.source_id != source.id %}
+{% macro chat_fields() %}<input type="hidden" name="source_id" value="{{ source.id }}">
+      <input type="hidden" name="next" value="{{ return_to | default(here) }}" data-here>{% endmacro %}
+{% macro chat_words() %}{{ t("chat.about_source") if is_other else t("chat.to_chat") if opened else t("chat.title") }}{% endmacro %}
 {% set is_broken = last_update and last_update.update.state == "failed" %}
 {% set can_read = card.unread and not run and (fresh or not was_read) %}
 {# In step 3 and 4 the form has the button that goes on. #}
@@ -66,7 +71,7 @@
     {% endif %}
     {% if was_read and not source.is_order %}
     <details class="drop-menu" id="dataset">
-      <summary class="button secondary" id="dataset-summary">{{ t("dataset.title") }}</summary>
+      <summary class="button secondary" id="dataset-summary"><span class="on-desktop">{{ t("dataset.title") }}</span><span class="on-phone">{{ t("dataset.short") }}</span></summary>
       <ul class="plain-list drop-items">
         <li>
           {% set updated = last_update.update.finished_at if last_update else card.last_run.finished_at if card.last_run else none %}
@@ -108,6 +113,10 @@
     <details class="drop-menu" id="source-more">
       <summary class="button secondary" id="source-more-summary">{{ t("source.more") }}</summary>
       <ul class="plain-list drop-items">
+        {% if has_chat() %}
+        {# On a phone the row above has no room for it. #}
+        <li class="on-phone"><form method="post" action="/chats/open">{{ chat_fields() }}<button class="secondary small" id="open-chat-more" name="to" value="chat">{{ chat_words() }}</button></form></li>
+        {% endif %}
         {% if not (update or run or searching) %}
         {% if card.failed %}<li><a class="button secondary small" id="source-start-again" href="{{ base }}/start">{{ tn("source.start_again", card.failed) }}</a></li>{% endif %}
         {% if not source.is_order %}
@@ -123,13 +132,10 @@
     </details>
     {% endif %}
     {% if has_chat() %}
-    {% set opened = open_chat() %}
-    {% set is_other = opened and opened.source_id != source.id %}
     <form class="chat-open{{ ' is-open' if opened and not is_other }}" method="post" action="/chats/open" hx-post="/chats/open" hx-target=".workspace" hx-swap="afterbegin" hx-include="unset" hx-sync="unset">
-      <input type="hidden" name="source_id" value="{{ source.id }}">
-      <input type="hidden" name="next" value="{{ return_to | default(here) }}" data-here>
+      {{ chat_fields() }}
       <button class="secondary only-beside" id="open-chat">{{ t("chat.about_source") if is_other else t("chat.title") }}</button>
-      <button class="secondary only-alone" id="open-chat-page" name="to" value="chat">{{ t("chat.about_source") if is_other else t("chat.to_chat") if opened else t("chat.title") }}</button>
+      <button class="secondary only-alone" id="open-chat-page" name="to" value="chat">{{ chat_words() }}</button>
     </form>
     {% endif %}
   </div>

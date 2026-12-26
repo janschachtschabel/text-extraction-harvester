@@ -1,5 +1,5 @@
 {#- The live part of jobs.html: one page of the jobs. -#}
-{% from "_jobs.html" import job_table, remove_ended, remove_hint, stop_all with context %}
+{% from "_jobs.html" import job_table, remove_ended, stop_all with context %}
 {% from "_list.html" import rows_box %}
 {% from "_pager.html" import pager_bar %}
 {% if found.total %}
@@ -24,7 +24,6 @@
       <h2>{{ title }}</h2>
       {{ remove_ended(found, return_to, query.filter.source_id) }}
     </div>
-    {{ remove_hint(found) }}
     {% if ended %}{% call rows_box(t, return_to, "ended-jobs", title) %}{{ job_table(jobs, ended, title) }}{% endcall %}{% endif %}
   </section>
   {% endif %}
@@ -34,5 +33,5 @@
 <p>{{ t("queue.empty") }}</p>
 {% endif %}
 {% if has_pages %}
-<p class="aside"><a id="to-pages" href="/jobs?view=pages{% if query.filter.source_id is not none %}&amp;source={{ query.filter.source_id }}{% endif %}">{{ t("jobs.to_pages") }}</a></p>
+<p class="aside alone"><a id="to-pages" href="/jobs?view=pages{% if query.filter.source_id is not none %}&amp;source={{ query.filter.source_id }}{% endif %}">{{ t("jobs.to_pages") }}</a></p>
 {% endif %}

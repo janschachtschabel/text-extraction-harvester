@@ -7,8 +7,7 @@
 {% elif previews.waiting and previews.obstacle %}<p class="notice notice-warn">{{ t("previews." ~ previews.obstacle) if previews.obstacle in ("disk_full", "worker_trouble") else wait(previews.obstacle) }}</p>{% endif %}
 {% if previews.failed %}<p class="field-problem">{{ tn("previews.failed", previews.failed) }} {{ previews.reason }}{% if previews.wanted %} {{ t("previews.try_again") }}{% endif %}</p>{% endif %}
 {% if previews.wanted %}
-<form method="post" action="/sources/{{ source.id }}/previews/renew"><button class="secondary" id="previews-renew" aria-describedby="previews-hint">{{ t("previews.renew") }}</button></form>
-<p class="hint" id="previews-hint">{{ t("previews.renew_hint") }}</p>
+<form method="post" action="/sources/{{ source.id }}/previews/renew"><button class="secondary" id="previews-renew">{{ t("previews.renew") }}</button></form>
 {% else %}
 <p class="muted">{{ t("previews.not_wanted") }}</p>
 {% if previews.may_remove %}<form method="post" action="/sources/{{ source.id }}/previews/remove" data-confirm-title="{{ tn('previews.remove_title', previews.counts.pictures) }}" data-confirm-text="{{ t('previews.remove_text') }}" data-confirm-yes="{{ t('previews.remove') }}"><button class="secondary" id="previews-remove">{{ t("previews.remove") }}</button></form>{% endif %}

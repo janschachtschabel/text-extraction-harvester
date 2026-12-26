@@ -105,7 +105,7 @@ def test_a_result_and_its_text_side_by_side(
         page.goto(f"{origin}/sources/{source_id}/results")
         # Columns without a choice, as many as there is room for.
         shown = page.locator("#records thead th").locator("visible=true")
-        expect(shown).to_have_count(6)  # the page, its state and four fields
+        expect(shown).to_have_count(5)  # the page and four fields; all are new, so no state
         page.click("#to-files")
         expect(page.locator("#files-order")).to_be_in_viewport()
         page.keyboard.press("Escape")

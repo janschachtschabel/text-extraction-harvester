@@ -288,7 +288,13 @@ def until_of(page: str) -> str:
 def test_a_job_that_is_over_is_deleted(full: None, ben: TestClient, queue: QueueStore) -> None:
     page = ben.get("/jobs").text
     assert 'hx-post="/jobs/reading/1/remove"' in page
-    assert "removes only the entry. Pages that were read stay." in text_of(page)
+    # What stays is said where somebody decides, not above the list.
+    asked = "Only the entry goes, for others too. Pages that were read stay."
+    assert f'data-confirm-text="{asked}"' in page
+    answer = ben.post("/jobs/reading/1/remove", data={"sure": ""})
+    assert answer.status_code == 200
+    assert asked in text_of(answer.text)
+    assert 'id="job-reading-1"' in ben.get("/jobs").text
     for open_id in (2, 3, 4):
         assert f'action="/jobs/reading/{open_id}/remove"' not in page
         ben.post(f"/jobs/reading/{open_id}/remove", data={})
@@ -297,7 +303,7 @@ def test_a_job_that_is_over_is_deleted(full: None, ben: TestClient, queue: Queue
     assert (answer.status_code, answer.headers["location"]) == (303, "/jobs?page=2")
     page = ben.get("/jobs").text
     assert 'id="job-reading-1"' not in page
-    assert "removes only the entry" not in text_of(page)
+    assert asked not in page
     # The pages can still be looked at.
     assert len(rows(ben.get("/jobs?run=1").text)) == 10
     assert ben.post("/jobs/reading/1/remove", data={}).headers["location"] == "/jobs"

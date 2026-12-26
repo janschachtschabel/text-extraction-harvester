@@ -29,12 +29,12 @@
   {% if in_list.previous %}<a class="button secondary small" id="record-previous" rel="prev" href="{{ in_list.previous }}">‹ {{ t("record.previous") }}</a>{% endif %}
 
   <span>{{ t("record.place", number=num(in_list.number), total=num(in_list.total)) if in_list.number else t("record.place_gone", total=num(in_list.total)) }}</span>
-  {% if in_list.next %}<a class="button small{{ ' secondary' if edit }}" id="record-next" rel="next" href="{{ in_list.next }}">{{ t("record.next") }} ›</a>{% endif %}
+  {% if in_list.next %}<a class="button secondary small" id="record-next" rel="next" href="{{ in_list.next }}">{{ t("record.next") }} ›</a>{% endif %}
 
 </nav>
 {% endblock %}
 {% block content %}
-<p class="lead">{{ foreign(record.url) }}</p>
+<p class="lead alone">{{ foreign(record.url) }}</p>
 {% if gone %}
 <p class="notice notice-warn">{{ gone }}</p>
 {% elif record.outdated %}

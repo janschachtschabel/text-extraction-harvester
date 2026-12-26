@@ -219,10 +219,18 @@ def test_jobs_that_are_over_are_deleted(chromium: Browser, busy: str, app: FastA
         ids = [one.get_attribute("id") for one in buttons.all()]
         assert len(ids) == 5
         # The next one has the focus, so a keyboard goes on from there.
+        # Each one asks first, and a "no" leaves the focus at the button.
         page.locator(f"#{ids[0]}").press("Enter")
+        expect(page.locator("#confirm-title")).to_contain_text("löschen?")
+        expect(page.locator("dialog[open]")).to_contain_text("Nur der Eintrag verschwindet")
+        page.keyboard.press("Escape")
+        expect(page.locator(f"#{ids[0]}")).to_be_focused()
+        page.locator(f"#{ids[0]}").press("Enter")
+        page.locator("#confirm-yes").press("Enter")
         expect(buttons).to_have_count(4)
         expect(page.locator(f"#{ids[1]}")).to_be_focused()
         page.locator(f"#{ids[4]}").press("Enter")
+        page.locator("#confirm-yes").press("Enter")
         expect(buttons).to_have_count(3)
         expect(page.locator(f"#{ids[3]}")).to_be_focused()
         assert page.evaluate("window.sameVisit")
@@ -299,6 +307,8 @@ def test_the_jobs_without_a_script(chromium: Browser, busy: str, app: FastAPI) -
         page.locator("main button.danger").click()
         expect(page.locator("#stop-all")).to_have_count(0)
         page.locator("#job-reading-3-remove").click()
+        expect(page.locator("main")).to_contain_text("Nur der Eintrag")
+        page.locator("main button.danger").click()
         expect(page.locator("#job-reading-3")).to_have_count(0)
         page.locator("#remove-ended").click()
         expect(page.locator("main")).to_contain_text("Gelesene Seiten bleiben")

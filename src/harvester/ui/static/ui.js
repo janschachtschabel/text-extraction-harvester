@@ -1287,3 +1287,26 @@ document.addEventListener("htmx:afterSettle", (event) => {
     chatBox().focus({ preventScroll: true }); // the button is gone: there is nothing older
   }
 });
+
+// On a phone the tabs scroll sideways: the open one is in sight, and a new answer moves nothing.
+let tabsAt = null;
+const tabsRow = () => document.querySelector("main .source-bar > .tabs");
+function showTab() {
+  const row = tabsRow();
+  const open = row?.querySelector("[aria-current]");
+  if (open && row.scrollWidth > row.clientWidth) {
+    const [box, tab] = [row, open].map((one) => one.getBoundingClientRect());
+    row.scrollLeft = tabsAt ?? row.scrollLeft + tab.left - box.left - (box.width - tab.width) / 2;
+  }
+}
+document.addEventListener("htmx:beforeSwap", () => {
+  tabsAt = tabsRow()?.scrollLeft ?? null;
+});
+document.addEventListener("htmx:afterSwap", showTab);
+showTab();
+// The browser leaves a tab half in sight when a key gets there.
+document.addEventListener("focusin", (event) => {
+  if (tabsRow()?.contains(event.target)) {
+    event.target.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+});

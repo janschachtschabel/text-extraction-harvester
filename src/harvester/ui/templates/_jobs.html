@@ -4,8 +4,9 @@
     is open survive when the part is loaded again. -#}
 {% macro button(table, row, action, text, class, asks=false) %}
 {% set job = row.job %}
+{% set consequence = "jobs.remove_text" if action == "remove" else "jobs.stop_text." ~ job.kind %}
 {# What asks first is sent by ui.js. #}
-<form class="job-{{ action }}" method="post" action="/jobs/{{ job.kind }}/{{ job.id }}/{{ action }}" hx-post="/jobs/{{ job.kind }}/{{ job.id }}/{{ action }}"{% if asks %} hx-trigger="confirmed"{% endif %} hx-swap="none" hx-include="unset" hx-sync="unset"{% if asks %} data-confirm-title="{{ t('jobs.stop_title', kind=row.kind, name=row.source) }}" data-confirm-text="{{ t('jobs.stop_text.' ~ job.kind) }}" data-confirm-yes="{{ t('jobs.stop') }}"{% endif %}>
+<form class="job-{{ action }}" method="post" action="/jobs/{{ job.kind }}/{{ job.id }}/{{ action }}" hx-post="/jobs/{{ job.kind }}/{{ job.id }}/{{ action }}"{% if asks %} hx-trigger="confirmed"{% endif %} hx-swap="none" hx-include="unset" hx-sync="unset"{% if asks %} data-confirm-title="{{ t('jobs.' ~ action ~ '_title', kind=row.kind, name=row.source) }}" data-confirm-text="{{ t(consequence) }}" data-confirm-yes="{{ t('jobs.' ~ action) }}"{% endif %}>
   <input type="hidden" name="next" value="{{ table.return_to }}">
   {% if asks %}<input type="hidden" name="sure" value="">{% endif %}
   <button class="{{ class }}" id="{{ row.name }}-{{ action }}">{{ text }}<span class="visually-hidden"> {{ row.kind }}, {{ row.source }}</span></button>
@@ -55,7 +56,7 @@
       {% if job.can_pause %}{{ button(table, row, "pause", t("queue.pause"), "secondary small") }}{% endif %}
       {% if job.can_resume %}{{ button(table, row, "resume", t("queue.resume"), "small") }}{% endif %}
       {% if job.can_stop %}{{ button(table, row, "stop", t("jobs.stop"), "secondary small", asks=row.asks) }}{% endif %}
-      {% if job.finished_at and table.with_details %}{{ button(table, row, "remove", t("jobs.remove"), "secondary small") }}{% endif %}
+      {% if job.finished_at and table.with_details %}{{ button(table, row, "remove", t("jobs.remove"), "secondary small", asks=true) }}{% endif %}
       {% if row.details and table.with_details %}<a class="job-details" id="{{ row.name }}-details" href="{{ row.details }}">{{ t("queue.details") }}<span class="visually-hidden"> {{ row.kind }}, {{ row.source }}</span></a>{% endif %}
     </div>
   </td>
@@ -119,8 +120,4 @@
   <button class="secondary small" id="remove-ended">{{ t("jobs.remove_ended") }}</button>
 </form>
 {% endif %}
-{% endmacro %}
-{#- What "Löschen" at the rows means. -#}
-{% macro remove_hint(found) %}
-{% if found.ended %}<p class="hint jobs-hint">{{ t("jobs.remove_hint") }}</p>{% endif %}
 {% endmacro %}

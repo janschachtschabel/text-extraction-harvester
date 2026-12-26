@@ -92,7 +92,7 @@ a {
 
 /* Underlined only in running text. A name in a list is ink, an address muted. */
 a:where(:hover, :focus-visible),
-:where(h2, p:not(.row, .page-actions), .source-address, .footer, .facts dd, .start-lines) a:where(:not(.button)) {
+:where(h2, p:not(.row, .page-actions, .alone), .footer, .facts dd) a:where(:not(.button)) {
   text-decoration: underline;
 }
 
@@ -740,6 +740,13 @@ button:disabled:hover {
   gap: var(--space-2);
 }
 
+/* With a mouse, what can be done with a row is there when the mouse or the focus is. */
+@media (hover: hover) and (pointer: fine) {
+  :is(.acts, .values > div):not(:hover, :focus-within) .act {
+    opacity: 0;
+  }
+}
+
 .row > a:not(.button) {
   align-self: center;
   padding: var(--space-1) var(--space-2);
@@ -1067,7 +1074,7 @@ summary {
   cursor: pointer;
 }
 
-summary:hover {
+summary:not(.button):hover {
   color: var(--accent-strong);
 }
 
@@ -1364,11 +1371,6 @@ form:has([name="which"][value="all"]:checked) .worker-names {
   margin-left: auto;
 }
 
-/* What "Delete" at the rows means. */
-.jobs-hint {
-  margin: 0 0 var(--space-2);
-}
-
 /* What runs, and below it what is over: each scrolls in its own box, and both are in sight. */
 .jobs-part + .jobs-part {
   margin-top: var(--space-4);
@@ -1511,6 +1513,8 @@ form:has([name="which"][value="all"]:checked) .worker-names {
 
   .job-actions .job-details {
     grid-column: 3;
+    justify-self: end;
+    padding-right: 0;
   }
 }
 
@@ -1575,7 +1579,7 @@ form:has([name="which"][value="all"]:checked) .worker-names {
   }
 
   .jobs th:first-child {
-    width: 17%;
+    width: 18.5%;
   }
 
   .jobs table:not(.of-source) th:nth-child(2) {
@@ -1583,7 +1587,7 @@ form:has([name="which"][value="all"]:checked) .worker-names {
   }
 
   .jobs thead th:nth-last-child(2) {
-    width: 13%;
+    width: 11%;
   }
 
   .jobs thead th:last-child {
@@ -2155,6 +2159,18 @@ summary h2 {
   color: var(--muted);
 }
 
+/* The last report is one quiet line, whose figures lead to their pages. */
+#update-line a,
+.start-lines a,
+.updates td a {
+  color: inherit;
+}
+
+#update-line a + a,
+.start-lines a {
+  font-weight: 500;
+}
+
 .source-actions {
   gap: var(--space-2);
   max-width: 100%;
@@ -2280,6 +2296,21 @@ dialog {
   /* As wide as the row of its button, wherever that stands in it. */
   .source-actions {
     position: relative;
+    width: 100%;
+  }
+
+  .source-actions :is(button, .button):not(.small) {
+    padding: 0 var(--space-2);
+  }
+
+  @media (max-width: 359.98px) {
+    .source-actions {
+      gap: var(--space-1);
+    }
+  }
+
+  .source-actions:has(#source-more) > .chat-open {
+    display: none; /* it is in that menu */
   }
 
   .source-actions .drop-menu {
@@ -3612,12 +3643,29 @@ form:has(#take-all:checked) .only-fitting {
   margin: 0;
 }
 
-.settings-main .split h2 {
-  margin-top: var(--space-5);
+/* What it is about at the left, and beside it the fields. */
+.settings-part {
+  display: grid;
+  gap: 0 var(--space-6);
 }
 
-.settings-main .split h2:first-child {
-  margin-top: 0;
+/* The end of something: a line for each way, with its button at the right. */
+.end-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0 var(--space-6);
+}
+
+.end-line + .end-line {
+  margin-top: var(--space-2);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+
+.end-line :is(p, form) {
+  margin: 0;
 }
 
 .start-form {
@@ -3630,7 +3678,7 @@ form:has(#take-all:checked) .only-fitting {
   margin: 0;
 }
 
-.start-form .choices {
+:is(.start-form, .settings-part) .choices {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr));
   gap: 0 var(--space-6);
@@ -3638,13 +3686,14 @@ form:has(#take-all:checked) .only-fitting {
 
 /* What is chosen at the left, what it means at the right. */
 @container page (min-width: 900px) {
-  .settings-page {
-    grid-template: auto 1fr / minmax(0, 1fr) minmax(0, 2fr);
+  .settings-part {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 3fr);
     align-items: start;
   }
 
-  .settings-main {
-    grid-area: 1 / 2 / 3 / 3;
+  .settings-part > :only-child {
+    grid-column: 2;
+    justify-self: start;
   }
 
   .start-form {
@@ -3721,6 +3770,19 @@ form:has(#take-all:checked) .only-fitting {
   white-space: nowrap;
 }
 
+.records-head {
+  align-items: center;
+}
+
+.records-head h2 {
+  margin-right: auto;
+}
+
+/* Not while the model is at work, which the line above says. */
+main:has(#ai-line-jobs) #ai-line-again {
+  display: none;
+}
+
 /* Without a choice of the user as many columns of the set as there is room for, see
    `_usual_columns`; where there is no room, the words and the time. */
 .usual-columns [class*="column-"]:not(.column-plain) {
@@ -3769,8 +3831,21 @@ form:has(#take-all:checked) .only-fitting {
   text-align: right;
 }
 
-#live-previews form {
-  margin-top: var(--space-3);
+#live-previews {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-4);
+}
+
+#live-previews > * {
+  margin: 0;
+}
+
+#live-previews > :first-child:not([hidden]),
+#live-previews > [hidden] + p {
+  flex: 1 0 auto;
+  max-width: 100%;
 }
 
 .with-picture {
@@ -5135,7 +5210,11 @@ a.uri {
 }
 
 .values dd > .value {
-  flex: 1 1 auto; /* a short one leaves room for where it comes from */
+  flex: 1 1 55%; /* beside it is room for where it comes from */
+}
+
+.whence > .act {
+  order: -1; /* so that the origins stand below each other */
 }
 
 .values dd > p:has(> .pill) {
@@ -5234,8 +5313,7 @@ a.uri {
   max-width: 9rem;
 }
 
-.llm-start p,
-.llm-line {
+.llm-start p {
   margin-bottom: var(--space-3);
 }
 
@@ -5444,19 +5522,20 @@ mark:target {
     height: 24px;
   }
 
-  .source-actions {
-    margin-left: 0;
-  }
-
+  /* One row that scrolls sideways, with a shadow where there is more. ui.js shows the open one. */
   .tabs {
-    flex-wrap: wrap; /* nobody would look for a tab that is out of sight */
     gap: 0;
-    overflow-x: visible;
+    background:
+      linear-gradient(90deg, var(--page) 40%, transparent) left / 40px 100% local,
+      linear-gradient(-90deg, var(--page) 40%, transparent) right / 40px 100% local,
+      linear-gradient(90deg, rgb(31 35 40 / 12%), transparent) left / 12px 100% scroll,
+      linear-gradient(-90deg, rgb(31 35 40 / 12%), transparent) right / 12px 100% scroll;
+    background-repeat: no-repeat;
+    scrollbar-width: none;
   }
 
-  .tabs a {
-    padding: 0 7px;
-    font-size: var(--text-small);
+  .source-bar > .tabs {
+    flex: 1 0 100%;
   }
 }
 
@@ -5752,6 +5831,14 @@ mark:target {
     content: attr(data-label) ": ";
   }
 
+  #ai-line-again {
+    order: 1; /* a line of its own below the files */
+  }
+
+  .list-rows .records .is-empty {
+    display: none !important;
+  }
+
   .list-rows .entries tbody th {
     flex: 1 1 50%;
   }
@@ -5913,7 +6000,7 @@ mark:target {
   clip-path: inset(50%);
 }
 
-.start-form .schedule-fields .choices {
+:is(.start-form, .settings-part) .schedule-fields .choices {
   display: block;
 }
 

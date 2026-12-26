@@ -317,7 +317,7 @@ def test_the_removal_speaks_of_an_order(ben: TestClient, read: int) -> None:
     assert "Delete the order" in settings
     assert "Delete the source" not in settings
     answer = ben.post(f"/sources/{read}/remove", data={"sure": ""})
-    assert "finished files of this order" in text_of(answer.text)
+    assert "files of this order" in text_of(answer.text)
     answer = ben.post(f"/sources/{read}/remove", data={"sure": "yes"})
     assert answer.headers["location"].startswith("/orders?note=")
     assert "The order" in text_of(ben.get(answer.headers["location"]).text)

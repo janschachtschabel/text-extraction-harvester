@@ -22,7 +22,7 @@
   </div>
 </form>
 {% endmacro %}
-{% macro edit_link(one, text) %}<a class="edit-link" id="edit-{{ one.key }}" href="{{ way(edit=one.key) }}#field-{{ one.key | urlencode }}">{{ text }}<span class="visually-hidden"> ({{ one.label }})</span></a>{% endmacro %}
+{% macro edit_link(one, text, class="") %}<a class="edit-link{{ class }}" id="edit-{{ one.key }}" href="{{ way(edit=one.key) }}#field-{{ one.key | urlencode }}">{{ text }}<span class="visually-hidden"> ({{ one.label }})</span></a>{% endmacro %}
 {% if (record.metadata.due or ai and ai.is_waiting and not ai.pause) and not edit %}
 <div hidden data-poll hx-get="{{ way() }}" hx-target="#live-metadata" hx-trigger="every 2s, refresh"></div>
 {% endif %}
@@ -55,7 +55,7 @@
         <div class="value">{{ value(one.texts, one) }}</div>
         <div class="whence"><span class="origin origin-{{ one.origin }}">{{ t("origin_badge." ~ one.origin) }}</span>
           {% if one.at %}<span>{{ one.by or t("record_meta.somebody") }}, {{ when(one.at) }}</span>{% elif one.detail %}<span>{{ one.detail }}</span>{% endif %}
-          {{ edit_link(one, t("record_meta.correct")) }}</div>
+          {{ edit_link(one, t("record_meta.correct"), " act") }}</div>
         {% elif one.required %}<p><span class="pill pill-warn">{{ t("record_meta.needed") }}</span></p>{% endif %}
         {% if one.evidence %}<p class="evidence">{{ t("record_meta.evidence") }} <q>{{ one.evidence | truncate(300) }}</q>{% if one.evidence_at %} <a id="to-{{ one.key }}" href="{{ way() }}#{{ one.evidence_at }}">{{ t("record_meta.evidence_show") }}<span class="visually-hidden"> ({{ one.label }})</span></a>{% endif %}</p>{% endif %}
         {% if one.note %}<p class="record-note">{{ t("record_note." ~ one.note_kind, text=one.note) }}</p>{% endif %}
