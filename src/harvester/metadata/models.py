@@ -99,7 +99,7 @@ class RecordMetadata(Base):
     fingerprint: Mapped[str | None] = mapped_column(String)  # `Recipe.fingerprint`
     values: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # `Value.dump` by key
     notes: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)
-    # `Computed.words`. None: computed before there was this column.
+    # `Computed.words`. None: when they were computed, the source had no rules.
     words: Mapped[dict[str, list[str]] | None] = mapped_column(JSON(none_as_null=True))
     computed_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
     # With ``due``: it is computed with the version that it has and not with the newest one, after

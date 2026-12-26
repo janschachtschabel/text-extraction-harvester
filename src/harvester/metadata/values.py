@@ -158,7 +158,7 @@ def _one(field: FieldDef, raw: Any, matchers: Mapping[str, Matcher]) -> tuple[An
         text = _clean(str(raw)).strip()
         if field.vocabulary:
             matcher = matchers[field.vocabulary]
-            entry = entry_for(matcher, raw)
+            entry = entry_of(matcher, text, raw.others if isinstance(raw, Word) else ())
             value = entry.value if entry else None
             if value is None and not matcher.vocabulary.closed:
                 value = " ".join(text.split())
@@ -180,9 +180,14 @@ def words_of(raw: str | float) -> tuple[str, ...]:
 def entry_for(matcher: Matcher, raw: str | float) -> Entry | None:
     """The entry of the list that a single value means."""
     text, *others = words_of(raw)
+    return entry_of(matcher, text, others)
+
+
+def entry_of(matcher: Matcher, text: str, others: Iterable[str]) -> Entry | None:
+    """The same for a text that is clean already, and its other names."""
     # The key of a licence is that of our templates; other lists have it as people write it.
     if (known := read_license(text)) and known.key == text:
-        others.append(known.name)
+        others = (*others, known.name)
     # An address says more than a name, which another list may have, too.
     words = sorted((text, *others), key=lambda one: not one.startswith("http"))
     return next(filter(None, map(matcher.match, words)), None)

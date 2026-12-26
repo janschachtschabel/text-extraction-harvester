@@ -151,6 +151,7 @@ class Recipe:
     import_map: Mapping[str, str]
     selected: Collection[str]  # the fields that have a selector, if these are on
     value_map: Mapping[str, Mapping[str, str | None]]  # as in `Source`
+    with_words: bool  # whether to note the words that are in no list: only for whoever has rules
     preview: PreviewMode  # as in `Source`
     fingerprint: str  # another one whenever the same page could get other values
 
@@ -471,6 +472,7 @@ class MetadataService:
             source.import_map,
             selected,
             source.value_map,
+            source.with_metadata and (source.rules_on or bool(source.value_map)),
             cast(PreviewMode, source.preview),
             hashlib.sha256(text.encode()).hexdigest(),
         )

@@ -63,6 +63,11 @@ def computed(
     return compute(definition(*fields), None, facts(**known), manual or {}, MATCHERS)
 
 
+def words_of(*fields: dict[str, Any], **known: Any) -> dict[str, list[str]] | None:
+    given = facts(**known)
+    return compute(definition(*fields), None, given, {}, MATCHERS, with_words=True).words
+
+
 EVERYWHERE: dict[str, Any] = {
     "imported": {"a": {"Titel": "from the file"}},
     "fixed": {"a": "fixed"},
@@ -137,9 +142,10 @@ def test_a_value_of_a_list_has_labels() -> None:
 def test_what_is_not_used_becomes_a_note() -> None:
     one = field("l", "vocabulary", vocabulary="levels", page_sources=["educational_level"])
     unknown = {"page_data": {"lrmi": {"educationalLevel": "Klasse 5"}}}
-    assert computed(one, **unknown) == Computed({}, {"l": "Klasse 5"}, {"l": ["Klasse 5"]})
+    assert computed(one, **unknown) == Computed({}, {"l": "Klasse 5"})
+    assert words_of(one, **unknown) == {"l": ["Klasse 5"]}
     both = computed(one, **unknown, selected={"l": "Sek 9"})
-    assert both == Computed({}, {"l": "Sek 9 | Klasse 5"}, {"l": ["Sek 9", "Klasse 5"]})
+    assert both == Computed({}, {"l": "Sek 9 | Klasse 5"})
     # Another origin has the value, so nobody misses anything.
     found = computed(one, **unknown, selected={"l": "Primary"})
     assert (found.values["l"].origin, found.notes) == ("selector", {})
@@ -517,8 +523,9 @@ def test_an_object_is_found_by_its_address_too() -> None:
     found = computed(wanted, page_data={"lrmi": {"educationalAlignment": aligned}})
     assert found.values["l"].value == LEVELS_SEK
     unknown = {"@id": "https://v.example/x", "name": "Klasse 5"}
-    found = computed(wanted, page_data={"lrmi": {"educationalLevel": [unknown]}})
-    assert found == Computed({}, {"l": "Klasse 5"}, {"l": ["Klasse 5"]})
+    said = {"lrmi": {"educationalLevel": [unknown]}}
+    assert computed(wanted, page_data=said) == Computed({}, {"l": "Klasse 5"})
+    assert words_of(wanted, page_data=said) == {"l": ["Klasse 5"]}
     words = field("t", page_sources=["educational_level"])
     found = computed(words, page_data={"lrmi": {"educationalLevel": unknown}})
     assert found.values["t"].value == "Klasse 5"
@@ -860,9 +867,10 @@ def in_list(facts: Facts, **changes: Any) -> tuple[Any, Any, Any]:
     about = {"key": "fach", "label": Label(de="Fach"), "type": "vocabulary", "multiple": True}
     about |= {"vocabulary": "subject", "page_sources": ("keywords",)}
     one = FieldDef.model_validate(about | changes)
-    found = compute(SetDefinition(fields=(one,)), None, facts, {}, SUBJECTS)
+    found = compute(SetDefinition(fields=(one,)), None, facts, {}, SUBJECTS, with_words=True)
+    assert compute(SetDefinition(fields=(one,)), None, facts, {}, SUBJECTS).words is None
     value = found.values.get("fach")
-    return value and value.value, found.notes.get("fach"), found.words.get("fach")
+    return value and value.value, found.notes.get("fach"), (found.words or {}).get("fach")
 
 
 def test_words_that_are_not_in_the_list_are_listed() -> None:

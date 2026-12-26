@@ -104,9 +104,10 @@ class MetadataRunner:
             source = session.get(Source, source_id)
             if source is None:
                 raise SourceNotFoundError
-            stale = is_stale(self.metadata.recipe(session, source))
-        # Those of before there were rules do not know yet which words they have left out.
-        stale |= and_(RecordMetadata.state == "done", RecordMetadata.words.is_(None))
+            recipe = self.metadata.recipe(session, source)
+        stale = is_stale(recipe)
+        if recipe.with_words:  # those of before there were rules do not know yet what is missing
+            stale |= and_(RecordMetadata.state == "done", RecordMetadata.words.is_(None))
         query = select(RecordMetadata.record_id).join(Record)
         query = query.where(Record.source_id == source_id, stale)
         count = last = 0
@@ -397,7 +398,10 @@ def _computed(recipe: Recipe, job: _Job) -> Computed | None:
     """None after an error, which must not hold up the other records."""
     tools = job.tools
     try:
-        return compute(tools.definition, recipe.extension, job.facts, job.manual, tools.matchers)
+        return compute(
+            *(tools.definition, recipe.extension, job.facts, job.manual, tools.matchers),
+            with_words=recipe.with_words,
+        )
     except Exception:
         _log.exception("record_metadata_failed", record_id=job.record_id)
         return None

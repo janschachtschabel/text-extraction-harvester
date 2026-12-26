@@ -3,7 +3,6 @@ vocabularies always give the same values."""
 
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
-from dataclasses import field as by_default
 from typing import Any, Final, Literal, Self
 
 from harvester.metadata.definition import FieldDef, Origin, PageSource, SetDefinition
@@ -92,11 +91,11 @@ class _Model:
 class Computed:
     """All by the keys of the fields. ``notes``: what stood somewhere and was left out;
     ``words``: those that are not in the list of their field and that no user has decided about,
-    each once."""
+    each once; None: nobody has asked for them."""
 
     values: dict[str, Value]
     notes: dict[str, str]
-    words: dict[str, list[str]] = by_default(default_factory=dict)
+    words: dict[str, list[str]] | None = None
 
 
 def compute(
@@ -105,9 +104,12 @@ def compute(
     facts: Facts,
     manual: Mapping[str, Any],
     matchers: Mapping[str, Matcher],
+    *,
+    with_words: bool = False,
 ) -> Computed:
     """The values of the active fields. ``extension``: the one of the source for all its pages;
-    None: the type of content that a page has chooses it. ``matchers`` as for `normalize`."""
+    None: the type of content that a page has chooses it. ``matchers`` as for `normalize`.
+    ``with_words``: only where somebody says what they mean, since it takes its time."""
     chosen = next((one for one in definition.extensions if one.key == extension), None)
     if chosen and chosen.type_value and definition.type_field:
         said = {definition.type_field: chosen.type_value}
@@ -117,13 +119,15 @@ def compute(
     values, _ = _filled(kind, facts, manual, matchers)
     fields = definition.fields_for(extension_of(definition, extension, values))
     values, notes = _filled(fields, facts, manual, matchers)
-    words = {
-        one.key: found
-        for one in fields
-        if one.vocabulary
-        and one.key not in manual
-        and (found := _open_words(one, facts, matchers[one.vocabulary], matchers))
-    }
+    words = None
+    if with_words:
+        words = {
+            one.key: found
+            for one in fields
+            if one.vocabulary
+            and one.key not in manual
+            and (found := _open_words(one, facts, matchers[one.vocabulary], matchers))
+        }
     return Computed(settled(fields, values, manual, matchers), notes, words)
 
 
@@ -286,12 +290,12 @@ def _candidates(
 ) -> Iterator[_Candidate]:
     """The raw values, with the entries that a user has named in the place of found words."""
     found = _raw(origin, field, facts)
-    if field.vocabulary and origin in _FOUND:
-        matcher = matchers[field.vocabulary]
-        for raw, detail in found:
-            yield _meant(field, origin, raw, facts, matcher, matchers), detail
-    else:
-        yield from found
+    if not field.vocabulary or origin not in _FOUND:
+        return found
+    if origin != "selector" and not facts.value_map.get(field.key):
+        return found  # as it is without rules, so that these cost nothing there
+    matcher = matchers[field.vocabulary]
+    return ((_meant(field, origin, raw, facts, matcher, matchers), one) for raw, one in found)
 
 
 def _raw(origin: Origin, field: FieldDef, facts: Facts) -> Iterator[_Candidate]:
@@ -345,8 +349,6 @@ def _meant(
 ) -> Any:
     """The raw value with the entries that a user has named; without them, as it was."""
     known = facts.value_map.get(field.key, {})
-    if not known and origin != "selector":
-        return raw
     parts, found = _single(field, origin, raw, facts, matchers), []
     for part in parts:
         word = _decided(part, known, matcher)
