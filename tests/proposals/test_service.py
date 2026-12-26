@@ -655,6 +655,16 @@ def test_an_order(proposals: ProposalService, sources: SourceService, add: Add) 
     assert sources.get(order).with_metadata
 
 
+def test_only_the_texts_are_read_without_pictures(
+    proposals: ProposalService, sources: SourceService, add: Add, site: int
+) -> None:
+    assert sources.get(site).preview != "none"
+    sources.decide_node(site, "e.example/blog/", "", take=True)
+    sources.want_only_texts(site, BEN)
+    proposals.confirm(add("reading", NEW, site), BEN)
+    assert sources.get(site).preview == "none"
+
+
 def test_an_order_is_not_updated(
     database: Database, proposals: ProposalService, sources: SourceService, add: Add, site: int
 ) -> None:

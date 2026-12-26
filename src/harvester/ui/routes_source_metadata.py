@@ -1,8 +1,6 @@
 """Which metadata the pages of a source get, and from where: step 3 of a new source, later the tab
 "Metadata"."""
 
-import contextlib
-import dataclasses
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -32,7 +30,6 @@ from harvester.sources.errors import (
 from harvester.sources.service import (
     Column,
     SourceCard,
-    SourceDraft,
     SourceLlm,
     SourceMetadata,
     SourceView,
@@ -460,8 +457,6 @@ def _save(request: Request, card: SourceCard, draft: _Draft, by: int, seen: str)
         ProfileNotFoundError,
     ):  # removed in this moment
         return _page(request, source.id, problem=incomplete(request))
-    if not source.with_metadata:
-        _want_pictures(request, card, by, wanted=True)
     if draft.way == "rules" and not source.selectors:  # where they are made
         return see_other(f"/sources/{source.id}/rules")
     return _next_page(card)
@@ -477,20 +472,7 @@ def _want_only_texts(request: Request, card: SourceCard, by: int, seen: str) -> 
     except SourceBusyError:
         text = translate(language_of(request), "problem.source_in_use")
         return _page(request, source_id, problem=Problem(409, text))
-    _want_pictures(request, card, by, wanted=False)
     return _next_page(card)
-
-
-def _want_pictures(request: Request, card: SourceCard, by: int, *, wanted: bool) -> None:
-    """Pictures of the pages belong to the metadata: before the first reading they are made with
-    them, or not at all. Later that is a setting of its own."""
-    if not card.is_new:
-        return
-    names = [one.name for one in dataclasses.fields(SourceDraft)]
-    draft = SourceDraft(**{name: getattr(card.source, name) for name in names})
-    draft = replace(draft, preview=SourceDraft("list").preview if wanted else "none")
-    with contextlib.suppress(SourceBusyError):  # it is no reason to refuse the rest
-        sources_of(request).update(card.source.id, draft, by)
 
 
 def _next_page(card: SourceCard) -> Response:

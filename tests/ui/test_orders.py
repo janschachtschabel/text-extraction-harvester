@@ -3,8 +3,11 @@ way to a source and back. And sources of which only the texts are wanted."""
 
 import io
 import re
+import threading
+import time
 import zipfile
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import pytest
@@ -20,9 +23,10 @@ from harvester.proposals.service import ProposalService
 from harvester.sources.files import read_table
 from harvester.sources.models import Source
 from harvester.sources.service import FoundPage, SourceDraft
-from harvester.ui import change_cards
+from harvester.ui import change_cards, routes_results
 from harvester.ui.change_cards import by_hand, variant_of
 from harvester.ui.uploads import OrderWish
+from speed import WAIT
 from ui.conftest import text_of
 from ui.queue_data import queue_of
 from ui.source_data import (
@@ -35,6 +39,7 @@ from ui.source_data import (
     compute,
     sources_of,
 )
+from ui.test_source_metadata import form_of as metadata_form
 
 CSV = "Titel;Adresse;Fach\r\nBrüche;www.a.example/1;Mathe\r\nZellen;a.example/2;Bio\r\n"
 FILE = {"file": ("Meine Liste.csv", CSV.encode())}
@@ -271,6 +276,32 @@ def test_a_file_that_takes_longer(
     assert ben.post(f"/sources/{read}/download", data={"format": "x"}).status_code == 422
 
 
+def test_only_a_few_clicks_wait_at_once(
+    ben: TestClient, read: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each one that waits holds a thread, which every other page needs, too."""
+    monkeypatch.setattr("harvester.ui.routes_results._waiting", threading.Semaphore(1))
+    monkeypatch.setattr("harvester.ui.routes_results._AT_ONCE", 5)
+    path = f"/sources/{read}/download"
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(ben.post, path, data={"format": "zip"})
+        until = time.monotonic() + WAIT
+        while routes_results._waiting._value:
+            assert time.monotonic() < until
+        assert ben.post(path, data={"format": "csv"}).headers["location"].endswith("#files")
+        assert not first.done()
+    assert first.result().headers["location"].endswith("#files")
+    assert routes_results._waiting.acquire(blocking=False)  # it was given back
+
+
+@pytest.mark.usefixtures("exports")
+def test_a_file_of_texts_always_has_them(app: FastAPI, ben: TestClient, read: int) -> None:
+    ben.post(f"/sources/{read}/files", data={"format": "text"})  # the tick was taken away
+    (made,) = app.state.exports.list_exports(read)
+    assert app.state.exports.wait_for(made.id, WAIT)
+    assert URLS[0].encode() in ben.get(f"/exports/{made.id}/file").content
+
+
 def test_how_much_a_file_has_now(app: FastAPI, ben: TestClient, read: int) -> None:
     path = f"/sources/{read}/download"
     assert ben.get(path, headers=HTMX).status_code == 286
@@ -390,7 +421,14 @@ def test_a_source_without_metadata(
     answer = ben.post(path, data={"wanted": "no", "action": "save", "seen": seen[1]})
     assert answer.headers["location"] == f"/sources/{source_id}/start"
     source = sources_of(app).get(source_id)
-    assert (source.with_metadata, source.preview) == (False, "none")
+    assert not source.with_metadata
+    # Nobody looks at pictures who wants only the texts, so none are suggested.
+    page = ben.get(f"/sources/{source_id}/start").text
+    assert re.search(r'id="preview-none"[^>]* checked', page)
+    form = {"format": "markdown", "mode": "auto", "pages_per_minute": "30", "pages_at_once": "2"}
+    ben.post(f"/sources/{source_id}/start", data=form)  # without the choice
+    assert len(queue_of(app).runs()) == 1
+    assert sources_of(app).get(source_id).preview == "none"
 
     add_records(database, clock, source_id, URLS)
     compute(app)
@@ -405,6 +443,23 @@ def test_a_source_without_metadata(
     record = re.search(rf"/sources/{source_id}/results/\d+", results)
     assert record
     assert 'id="live-metadata"' not in ben.get(record[0]).text
+
+
+@pytest.mark.parametrize("preview", ["none", "screenshot"])
+def test_the_choice_of_pictures_outlives_a_change_of_mind(
+    app: FastAPI, ben: TestClient, preview: Any
+) -> None:
+    service, source_id = sources_of(app), add_list(app, URLS)
+    service.update(source_id, SourceDraft("list", "A", preview=preview), 2)
+    path = f"/sources/{source_id}/metadata"
+    for wanted in ("no", "yes"):
+        form = metadata_form(ben.get(path).text) | {"wanted": wanted, "action": "save"}
+        assert ben.post(path, data=form).headers["location"] == f"/sources/{source_id}/start"
+        assert service.get(source_id).with_metadata is (wanted == "yes")
+    assert service.get(source_id).preview == preview
+    assert f'id="preview-{preview}" name="preview" value="{preview}" checked' in (
+        ben.get(f"/sources/{source_id}/start").text
+    )
 
 
 def test_the_card_of_an_order(app: FastAPI, ben: TestClient, database: Database) -> None:

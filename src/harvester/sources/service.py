@@ -1015,6 +1015,15 @@ class SourceService:
             source.updated_at = self._now()
         _log.info("source_wants_only_texts", source_id=source_id)
 
+    def leave_out_pictures(self, source_id: int) -> None:
+        """Before the first reading of a source of which only the texts are wanted, by somebody
+        who was not asked about pictures. Later they are a setting of their own."""
+        card = self.card(source_id)
+        if card.source.with_metadata or not card.is_new or card.source.preview == "none":
+            return
+        with self._database.write() as session:
+            _source(session, source_id).preview = "none"
+
     def columns(self, source_id: int) -> list[Column]:
         """The columns of the pages that are not gone, about in the order of the file: a page
         brings only those that are filled for it."""

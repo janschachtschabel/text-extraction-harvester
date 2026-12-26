@@ -756,7 +756,10 @@ def _start_page(
 ) -> Response:
     values = head_values(request, source_id, "pages")
     card: SourceCard = values["card"]
-    form = form or _form_of(card.source)
+    if form is None:
+        form = _form_of(card.source)
+        if card.is_new and not card.source.with_metadata:  # nobody looks at pictures then
+            form["preview"] = "none"
     if not card.unread and card.selected:
         form = Form(form, which="all")
     pages = _pages_of(card, form["which"])
@@ -804,6 +807,8 @@ def start_page(request: Request, _user: CurrentUser, source_id: RowId) -> Respon
 @router.post("/sources/{source_id}/start")
 def start_run(request: Request, user: CurrentUser, source_id: RowId, form: SentForm) -> Response:
     service = sources_of(request)
+    if not form["preview"]:
+        service.leave_out_pictures(source_id)
     source = service.get(source_id)
     if not source.contract or user.role == "admin":  # else the form has no fields
         draft = _changed(_draft_of(source), form, *_READING)

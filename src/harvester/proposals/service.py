@@ -755,6 +755,7 @@ class ProposalService:
                 return Outcome(source_id, f"{page}/settings", "settings")
             case Reading():
                 if payload.what == "new":
+                    self._sources.leave_out_pictures(source_id)
                     reads = {"run": self._sources.start_run(source_id, by, only_unread=True)}
                     self._on_run()
                 else:
