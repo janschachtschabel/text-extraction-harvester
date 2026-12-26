@@ -151,6 +151,25 @@ def test_choose_in_the_tree(
     assert len(now) == 1620
 
 
+def test_a_button_works_as_soon_as_it_is_there(
+    chromium: Browser, app: FastAPI, site: tuple[str, int]
+) -> None:
+    """Without a pause in which it would send the form as a new page and lose the focus."""
+    origin, source_id = site
+    with browsing(chromium, "de") as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/sources/{source_id}")
+        page.evaluate("""() => {
+            window.isSamePage = true;
+            const press = () => [...document.querySelectorAll(".node-only")]
+                .find((one) => one.textContent.endsWith(" Portal")).click();
+            document.addEventListener("htmx:afterSwap", () => setTimeout(press), { once: true });
+        }""")
+        page.click("#decide-all")
+        expect(page.locator("#decide-chosen")).to_have_text(re.compile(r"^2\.412 "))
+        assert page.evaluate("window.isSamePage") is True
+
+
 @pytest.mark.parametrize(("width", "language"), WIDE)
 def test_a_proposal_is_the_same_tree(
     chromium: Browser,

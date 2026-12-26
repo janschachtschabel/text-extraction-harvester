@@ -285,6 +285,7 @@ def test_the_place_and_the_draft_stay(
         expect(page.locator("#chat-text")).to_have_value(DRAFT)
         page.locator(".user-menu form button").click()
         expect(page).to_have_url(f"{origin}/login")
+        page.wait_for_load_state()  # its script empties the storage
         assert page.evaluate("sessionStorage.length") == 0
 
 
