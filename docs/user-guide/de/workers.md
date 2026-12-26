@@ -72,7 +72,7 @@ neue Schlüssel anlegen. Tauschen kannst du ihn jederzeit: Leg dort einen neuen 
 4. Füge den Schlüssel ein und drücke „Verbindung prüfen“.
 5. Steht da „Die Verbindung klappt“, drücke „Speichern“.
 
-![Die Karte eines Workers: oben sein Name und das Wort Bereit, darunter die Zahlen von heute, was er kann, und die Knöpfe Jetzt prüfen, Bearbeiten, Ausschalten und Entfernen](../images/de/worker.webp)
+![Die Karte eines Workers: oben sein Name und das Wort Bereit, darunter die Zahlen von heute, die Einzelheiten zum Aufklappen und die Knöpfe Jetzt prüfen, Bearbeiten, Ausschalten und Entfernen](../images/de/worker.webp)
 
 Jetzt solltest du eine Karte wie diese sehen. „In Arbeit“ zählt die Seiten, die er gerade liest.
 
@@ -173,7 +173,7 @@ Soll eine Quelle nur einige davon benutzen, [wähle ihre Worker aus](sources.md#
 - **Bei einer einzelnen Website hilft er** nur, wenn er auf einem anderen Server läuft. Für Websites zählt
   die Adresse im Internet, von der aus sie besucht werden.
 - **Er hilft nicht**, wenn beide auf demselben Server laufen. Dann sieht die Website nur einen Besucher und
-  gibt nicht mehr Seiten pro Minute her. Das steht auch auf der Karte des Workers.
+  gibt nicht mehr Seiten pro Minute her. Das steht auch auf der Karte des Workers unter „Einzelheiten“.
 
 Die Adresse im Internet liest der Harvester aus dem Namen des Workers ab. Manchmal stimmt das nicht, zum
 Beispiel wenn zwei Server im Büro über denselben Anschluss ins Netz gehen. Drücke dann bei beiden Workern
@@ -192,7 +192,7 @@ es doch, liest die „Volle Erschließung“ sie trotzdem. Dafür brauchst du vi
 4. Ein Admin setzt bei der Quelle den Haken „Volle Erschließung“ und schreibt auf, wer wann zugestimmt hat:
    [Wenn eine Website keine Programme will](sources.md#wenn-eine-website-keine-programme-will).
 
-Auf der Karte des Workers solltest du bei „Kann“ jetzt „Volle Erschließung“ sehen. Warten die Seiten
+Auf der Karte des Workers solltest du unter „Einzelheiten“ bei „Kann“ jetzt „Volle Erschließung“ sehen. Warten die Seiten
 trotzdem, steht unter „Vorgänge“, was fehlt.
 
 Endet die Vereinbarung, nimmt ein Admin den Haken wieder weg. Ab diesem Moment hält sich der Harvester wieder
@@ -208,8 +208,8 @@ die Betreiber, die Adresse deines Servers durchzulassen; das hilft oft mehr.
 ## Im Netz suchen
 
 Für [eine Suche im Netz](sources.md#im-ganzen-netz-suchen) fragt ein Worker Suchmaschinen. Dafür bringt er das
-Programm SearXNG mit, und mit Docker Compose ist es eingeschaltet. Auf seiner Karte solltest du „Sucht im
-Internet“ sehen.
+Programm SearXNG mit, und mit Docker Compose ist es eingeschaltet. Auf seiner Karte solltest du unter
+„Einzelheiten“ „Sucht im Internet“ sehen.
 
 - Er fragt Wikipedia und andere freie Quellen, einige davon für Wissenschaft, und dazu Bing und DuckDuckGo.
 - Bing und DuckDuckGo sperren einen Server manchmal für eine Weile. Dann gibt es weniger Treffer, vor allem

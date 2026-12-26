@@ -238,7 +238,7 @@ running or waiting, below them the ones that are over. Each part says how many t
 - **Stop:** the job ends. What has been found and read already stays. You can read the rest later.
 - **Stop all:** this is at the upper part when more than one job is running or waiting. It also ends jobs that
   others have begun, so it asks you first.
-- **Delete:** this is at every job that is over. It only takes the entry out of the list, for everybody. Pages that were
+- **Delete:** this is at every job that is over, and it asks you first. It only takes the entry out of the list, for everybody. Pages that were
   read stay, and so do metadata, reports, statistics and costs. If somebody tries pages of it again, the job is back in
   the list.
 - **Delete ended ones:** this is at the lower part when more than one job is over. It asks you first and says how many
@@ -360,5 +360,5 @@ If an admin switches it off again, everything that is still open keeps to the ru
 
 ## Delete a source
 
-Open the source, then "Settings", and press "Delete the source". All pages, results and files of this
+Open the source, then "Settings", and press "Delete the source" at the very bottom. All pages, results and files of this
 source are gone then. Download first what you still need.

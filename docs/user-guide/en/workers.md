@@ -68,7 +68,7 @@ keys. You can exchange it at any time: make a new one there, and enter it here w
 4. Paste the key and press "Check connection".
 5. When it says "The connection works", press "Save".
 
-![The card of a worker: at the top its name and the word Ready, below it the figures of today, what it can do, and the buttons Check now, Edit, Switch off and Remove](../images/en/worker.webp)
+![The card of a worker: at the top its name and the word Ready, below it the figures of today, the details behind a fold, and the buttons Check now, Edit, Switch off and Remove](../images/en/worker.webp)
 
 You should see a card like this one now. "In work" counts the pages that it is reading at the moment.
 
@@ -168,7 +168,7 @@ If a source is to use only some of them, [choose its workers](sources.md#choose-
 - **It helps with a single website** only if the second worker runs on another server. For websites, what
   counts is the address on the internet from which they are visited.
 - **It does not help** if both run on the same server. Then the website sees one visitor and gets no
-  more pages a minute. The card of the worker says so, too.
+  more pages a minute. The card of the worker says so, too, under "Details".
 
 The Harvester knows the internet address from the name of the worker. Sometimes this is wrong, for example when
 two servers in an office go out through the same connection. Then press "Edit" at both workers and
@@ -186,7 +186,7 @@ Some websites forbid programs to read them, and the Harvester keeps to that. If 
 4. An admin ticks "Full extraction" at the source and writes down who has agreed and when:
    [When a website wants no programs](sources.md#when-a-website-wants-no-programs).
 
-You should see "Full extraction" at "Can do" on the card of the worker. If the pages wait all the same, it
+You should see "Full extraction" under "Details" at "Can do" on the card of the worker. If the pages wait all the same, it
 says under "Jobs" what is missing.
 
 When the agreement ends, an admin takes the tick away. From this moment the Harvester keeps to the rules of
@@ -201,7 +201,8 @@ the owners to let the address of your server through; that often helps more.
 ## Search the web
 
 For [a search of the web](sources.md#search-the-whole-web) a worker asks search engines. For this it brings
-the program SearXNG, and with Docker Compose it is switched on. You should see "Searches the web" on its card.
+the program SearXNG, and with Docker Compose it is switched on. You should see "Searches the web" on its card
+under "Details".
 
 - It asks Wikipedia and other free sources, some of them for science, and also Bing and DuckDuckGo.
 - Bing and DuckDuckGo sometimes block a server for a while. Then there are fewer hits, above all German ones.

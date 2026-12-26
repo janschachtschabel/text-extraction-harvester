@@ -1613,7 +1613,7 @@
   "sets.is_template": "Das ist eine Vorlage. Sie bleibt, wie sie ist. Ändern kannst du eine eigene Kopie.",
   "sets.effect": "Schon gelesene Seiten behalten ihre Angaben, bis du sie dort neu berechnen lässt.",
   "sets.take_for": "Gleich benutzen für",
-  "sets.take_for_one": "Gleich benutzen für {name}",
+  "sets.take_for_one": "Für {name} benutzen",
   "sets.export": "Als Datei speichern",
   "sets.remove": "Löschen",
   "sets.remove_text": "Das Set und seine älteren Fassungen werden gelöscht. Das lässt sich nicht rückgängig machen.",

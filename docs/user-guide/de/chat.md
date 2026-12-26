@@ -90,7 +90,8 @@ Auf einem breiten Bildschirm steht der offene Chat als Spalte links, auf jeder S
 Du öffnest Quellen, wählst Seiten aus oder änderst ein Set. Der Chat bleibt, wo er ist, auch was du getippt und
 noch nicht gesendet hast. Legt eine Karte eine Quelle oder ein Metadaten-Set an, öffnet sich daneben die Seite dazu.
 
-- **Öffnen:** Drücke bei einer Quelle oben rechts auf „Chat“. Der Chat dazu, den du zuletzt benutzt hast, geht auf.
+- **Öffnen:** Drücke bei einer Quelle oben rechts auf „Chat“, am Handy unter „Mehr“. Der Chat dazu,
+  den du zuletzt benutzt hast, geht auf.
   Alle deine Chats findest du im Menü unter „Chat“.
 - **Einen anderen beginnen:** Drücke „Neuer Chat“. Unter „⋯“ gibt es auch „Neuer Chat zu dieser Quelle“.
 - **Schließen:** Drücke auf das Kreuz oben am Chat. Du findest ihn im Menü unter „Chat“ wieder.

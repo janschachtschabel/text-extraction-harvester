@@ -178,6 +178,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Changed
 
+- A calmer look: fewer borders and colours, one filled button for the main step of a page, and the tools of a row show up
+  when the mouse or the keyboard is there (on a phone they are always there). The pages stand in the header, and your
+  account, the language and "Log out" behind your name. The settings of a source are in one order with what ends it
+  last, a worker shows its five figures and keeps the rest under "Details", and "Delete" at a job asks first. On a
+  phone the tabs of a source scroll sideways in one row.
 - The interface is denser: smaller letters, fields and buttons, less empty space, and lists that use the height of the
   window, so that up to twice as many rows are in sight. Buttons in the rows of a list are light. With a finger
   everything stays large, and the letters follow the size that is set in the browser.

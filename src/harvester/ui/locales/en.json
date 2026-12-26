@@ -1613,7 +1613,7 @@
   "sets.is_template": "This is a template. It stays as it is. You can change a copy of your own.",
   "sets.effect": "Pages that are already read keep their data until you have it computed again there.",
   "sets.take_for": "Use it for",
-  "sets.take_for_one": "Use it for {name}",
+  "sets.take_for_one": "Use for {name}",
   "sets.export": "Save as a file",
   "sets.remove": "Delete",
   "sets.remove_text": "The set and its older versions are deleted. This cannot be undone.",

@@ -123,7 +123,8 @@ belong to a picture only; it tells you about it.
 
 ## Correct a value
 
-1. Open the page under "Results" and press "Correct" at the value. At empty fields this is "Enter a
+1. Open the page under "Results" and press "Correct" at the value. With a mouse, the word
+   shows up when you point at the line. At empty fields this is "Enter a
    value"; you find them at the bottom under "fields are still empty". The text of the page stands beside it.
 2. Change the value and press "Save". Where a long list belongs to the field, type the first letters and take a
    suggestion. You can enter the URI, too. If you save nothing, the field stays empty on purpose.
@@ -148,6 +149,7 @@ fields each one has and which sources use it.
 1. Press "Edit" at a set. At a template you get your own copy, and the template stays as it is.
 2. On the left are the fields. Switch them on or off with the tick. Change the order with the arrows, or drag a field by
    the dots at its left, also into another group. The buttons at its right copy or delete it.
+   With a mouse, they show up when you point at the line.
 3. Click on a name. On the right you see the settings of this field in several parts. Change them and press "Save", which
    saves all parts at once.
 4. Every group ends with a line for a new field. Enter a name and the kind of value and press Enter. The line stays open for the
@@ -155,7 +157,7 @@ fields each one has and which sources use it.
 5. The pen beside a heading renames the group, the arrows move it, and the bin removes it; its fields stay. "Add a group"
    is at the end of the list.
 6. Then choose the set at your source under "Metadata". If you are still setting up a source, there is a button for
-   it at the top, at "Use it now for".
+   it at the top, or the menu "Use it for" if there are several.
 
 ![The editor: at the top the name of the set, on the left the groups with their fields and the buttons for each, on the right the settings of the field Subject with its name, kind of value and list](../images/en/set.webp)
 

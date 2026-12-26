@@ -84,8 +84,8 @@ On a wide screen the open chat is a column on the left, on every page. On the ri
 sources, choose pages or change a set. The chat stays where it is, also what you have typed and not sent yet.
 When a card creates a source or a metadata set, its page opens beside it.
 
-- **Open:** press "Chat" at the top right of a source. The chat about it that you used last opens. You find all your
-  chats under "Chat" in the menu.
+- **Open:** press "Chat" at the top right of a source, on a phone under "More". The chat about it that you used last
+  opens. You find all your chats under "Chat" in the menu.
 - **Begin another one:** press "New chat". Under "⋯" there is also "New chat about this source".
 - **Close:** press the cross at the top of the chat. You find it again under "Chat" in the menu.
 

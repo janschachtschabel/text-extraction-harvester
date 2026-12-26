@@ -101,13 +101,13 @@ Schlüssel keine volle Erschließung geht, ist in Ordnung: Du brauchst sie nicht
 2. Schau zu, oder hol dir einen Kaffee. Der Harvester liest höchstens etwa 60 Seiten in der Minute, damit
    die Website nicht überlastet wird.
 
-**Das solltest du sehen:** zuerst „Wird gelesen“, am Ende „Gelesen“ und den Knopf „Ergebnisse ansehen“.
+**Das solltest du sehen:** zuerst „Wird gelesen“, am Ende „Gelesen“.
 
 **Etwas anderes?** [Es passiert nichts, oder alles wartet](help.md#lesen)
 
 ## 9. Die Tabelle in Excel öffnen (3 Minuten)
 
-1. Drücke „Ergebnisse ansehen“.
+1. Öffne den Reiter „Ergebnisse“.
 2. Drücke über der Liste „Herunterladen“. Lass die Tabelle für Excel, wie sie ist, ohne den Text der Seiten.
 3. Hat dein Excel eine andere Sprache als diese Seite, öffne „Weitere Einstellungen“ und sieh bei
    „Trennzeichen“ nach. Ein deutsches Excel nimmt das Semikolon, ein englisches das Komma.

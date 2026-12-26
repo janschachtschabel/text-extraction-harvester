@@ -347,10 +347,14 @@ class Camera:
         self.page.goto(self._origin + path)
         self.page.evaluate("document.fonts.ready")
 
-    def shoot(self, name: str, first: str, last: str | None = None) -> None:
+    def shoot(
+        self, name: str, first: str, last: str | None = None, *, pointed: str | None = None
+    ) -> None:
         """From the top of ``first`` to the end of ``last``, two selectors, over the whole
-        width."""
+        width, with the mouse at ``pointed``."""
         self.page.mouse.move(0, 0)
+        if pointed is not None:
+            self.page.locator(pointed).first.hover()
         upper = self.page.locator(first).first.bounding_box()
         lower = self.page.locator(last or first).first.bounding_box()
         assert upper, name
@@ -459,7 +463,8 @@ def take_all(browser: Browser, language: Language, data_dir: Path, folder: Path)
         read_garden(app, clock, source_id, words)
         camera.take("results", f"/sources/{source_id}/results", "main h1", "#records")
         describe_soup(app, source_id, language, words)
-        camera.take("record", f"/sources/{source_id}/results/1", "main h1", "main")
+        camera.open(f"/sources/{source_id}/results/1")
+        camera.shoot("record", "main h1", "main", pointed=".values > div")  # for "Correct"
         keep_reading(database, clock)
         add_jobs(app, clock, source_id, add_others(app, clock, words), words)
         camera.take("jobs", "/jobs", "header", "#jobs")

@@ -98,13 +98,13 @@ possible with this key is fine: you do not need it.
 2. Watch, or have a coffee. The Harvester reads about 60 pages a minute at most, so that the website is
    not overloaded.
 
-**You should see:** at first "Being read", and in the end "Read" and the button "Show the results".
+**You should see:** at first "Being read", and in the end "Read".
 
 **Something else?** [Nothing happens or everything waits](help.md#reading)
 
 ## 9. Open the table in Excel (3 minutes)
 
-1. Press "Show the results".
+1. Open the tab "Results".
 2. Press "Download" above the list. Leave the table for Excel as it is, without the text of the pages.
 3. If your Excel speaks another language than this page, open "More settings" and look at "Separator". An
    English Excel takes the comma, a German one the semicolon.

@@ -246,7 +246,7 @@ wartet, darunter, was zu Ende ist. Jeder Teil sagt, wie viele es sind, und hat s
 - **Stoppen:** Der Vorgang ist zu Ende. Was schon gefunden und gelesen ist, bleibt. Den Rest kannst du später lesen.
 - **Alle stoppen:** Das steht am oberen Teil, wenn mehr als ein Vorgang läuft oder wartet. Es beendet auch
   Vorgänge, die andere begonnen haben, darum fragt es vorher nach.
-- **Löschen:** Das steht bei jedem Vorgang, der zu Ende ist. Es nimmt nur den Eintrag aus der Liste, für alle. Gelesene
+- **Löschen:** Das steht bei jedem Vorgang, der zu Ende ist, und fragt vorher nach. Es nimmt nur den Eintrag aus der Liste, für alle. Gelesene
   Seiten bleiben, ebenso Metadaten, Berichte, Statistik und Kosten. Versucht jemand Seiten daraus noch einmal, steht der
   Vorgang wieder da.
 - **Beendete löschen:** Das steht am unteren Teil, wenn mehr als ein Vorgang zu Ende ist. Es fragt vorher nach und sagt,
@@ -375,5 +375,5 @@ Schaltet ein Admin sie wieder aus, hält sich alles, was noch offen ist, sofort 
 
 ## Eine Quelle löschen
 
-Öffne die Quelle, dann „Einstellungen“, und drücke „Quelle löschen“. Alle Seiten, Ergebnisse und
+Öffne die Quelle, dann „Einstellungen“, und drücke ganz unten „Quelle löschen“. Alle Seiten, Ergebnisse und
 Dateien dieser Quelle sind dann weg. Lade vorher herunter, was du noch brauchst.

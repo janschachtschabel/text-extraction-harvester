@@ -123,7 +123,8 @@ vielleicht nur zu einem Bild gehört, übernimmt er nicht, sondern nennt sie dir
 
 ## Einen Wert korrigieren
 
-1. Öffne unter „Ergebnisse“ die Seite und drücke beim Wert „Korrigieren“. Bei leeren Feldern heißt es
+1. Öffne unter „Ergebnisse“ die Seite und drücke beim Wert „Korrigieren“. Mit einer Maus erscheint
+   das Wort, sobald du auf die Zeile zeigst. Bei leeren Feldern heißt es
    „Eintragen“; du findest sie unten bei „Felder sind noch leer“. Der Text der Seite steht daneben.
 2. Ändere den Wert und drücke „Speichern“. Gehört zu dem Feld eine lange Liste, tippe die ersten Buchstaben und
    nimm einen Vorschlag. Du kannst auch die URI eintragen. Speicherst du nichts, bleibt das Feld mit Absicht leer.
@@ -148,15 +149,16 @@ viele Felder jedes hat und welche Quellen es benutzen.
 1. Drücke bei einem Set „Bearbeiten“. Bei einer Vorlage bekommst du eine eigene Kopie, und die Vorlage bleibt, wie sie
    ist.
 2. Links stehen die Felder. Schalte sie mit dem Haken an oder aus. Die Reihenfolge änderst du mit den Pfeilen, oder du
-   ziehst ein Feld an den Punkten links, auch in eine andere Gruppe. Die Knöpfe rechts kopieren oder löschen es.
+   ziehst ein Feld an den Punkten links, auch in eine andere Gruppe. Die Knöpfe rechts kopieren oder löschen es. Mit
+   einer Maus erscheinen sie, sobald du auf die Zeile zeigst.
 3. Klick auf einen Namen. Rechts siehst du die Einstellungen dieses Felds in mehreren Teilen. Ändere sie und drücke
    „Speichern“, das speichert alle Teile auf einmal.
 4. Jede Gruppe endet mit einer Zeile für ein neues Feld. Trag einen Namen und die Art des Werts ein und drücke die Eingabetaste. Die
    Zeile bleibt offen für das nächste Feld.
 5. Mit dem Stift neben einer Überschrift benennst du die Gruppe um, mit den Pfeilen verschiebst du sie, und mit dem
    Papierkorb löst du sie auf; ihre Felder bleiben. „Gruppe hinzufügen“ steht am Ende der Liste.
-6. Wähle das Set dann bei deiner Quelle unter „Metadaten“. Richtest du gerade eine Quelle ein, steht oben bei „Gleich
-   benutzen für“ ein Knopf dafür.
+6. Wähle das Set dann bei deiner Quelle unter „Metadaten“. Richtest du gerade eine Quelle ein, steht oben ein Knopf dafür,
+   bei mehreren das Menü „Gleich benutzen für“.
 
 ![Der Editor: oben der Name des Sets, links die Gruppen mit ihren Feldern und den Knöpfen dafür, rechts die Einstellungen des Felds Fach mit Name, Art des Werts und Liste](../images/de/set.webp)
 

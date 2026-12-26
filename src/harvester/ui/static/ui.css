@@ -917,10 +917,6 @@ dialog::backdrop {
   margin-top: auto;
 }
 
-#live-workers .more {
-  margin-bottom: var(--space-2);
-}
-
 h3 {
   margin: 0;
   font-size: var(--h3);
@@ -1395,6 +1391,7 @@ form:has([name="which"][value="all"]:checked) .worker-names {
   display: none;
 }
 
+/* A title at the left, the buttons at the right. */
 .jobs-head {
   align-items: center;
 }
@@ -3813,14 +3810,6 @@ form:has(#take-all:checked) .only-fitting {
   white-space: nowrap;
 }
 
-.records-head {
-  align-items: center;
-}
-
-.records-head h2 {
-  margin-right: auto;
-}
-
 /* Not while the model is at work, which the line above says. */
 main:has(#ai-line-jobs) #ai-line-again {
   display: none;
@@ -4129,8 +4118,7 @@ main:has(#ai-line-jobs) #ai-line-again {
   max-width: 100%;
 }
 
-#take-for > summary,
-.other-sets > summary {
+:is(#take-for, .other-sets, .name-edit) > summary {
   min-height: var(--control-tiny);
 }
 
@@ -4173,10 +4161,6 @@ div.template-note > p {
 
 .set-head:has(.name-edit[open]) .set-about {
   display: none; /* it stands in its field */
-}
-
-.name-edit > summary {
-  min-height: var(--control-tiny);
 }
 
 .name-edit[open] {
@@ -5273,6 +5257,12 @@ a.uri {
 .values dd > .value + .whence {
   flex: 0 1 auto;
   margin: 0;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .values dd > .value + .whence {
+    margin-left: auto; /* a link that waits leaves no gap at the left */
+  }
 }
 
 .values dd > .edit-link {
