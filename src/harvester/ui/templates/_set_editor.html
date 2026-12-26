@@ -1,15 +1,36 @@
 {#- Both panes: the list, and the chosen field. A narrow page shows one of them at a time. -#}
 {% from "fields.html" import form_problem %}
-{% from "_field_rows.html" import new_field %}
+{% from "_field_rows.html" import fold_new_field, where %}
+{% from "_icons.html" import icon %}
 <input type="hidden" id="view-path" value="{{ return_to }}" disabled>
 {% if wrong and not (field and is_unsaved) %}{{ form_problem(wrong) }}{% endif %}
+{% if not editable %}
+<div class="notice template-note">
+  <p>{{ t("sets.is_template") }}</p>
+  <form id="edit-form" method="post" action="/metadata/sets/{{ set_id }}/edit"><button id="edit">{{ t("sets.edit_copy") }}</button></form>
+</div>
+{% endif %}
 <div class="panes{{ ' is-chosen' if spot.chosen }}">
   <section class="card set-list" aria-labelledby="fields-title">
     <h2 id="fields-title">{{ t("sets.fields_title") }}</h2>
     <div class="live set-rows" id="live-fields" tabindex="-1" data-live data-keep-scroll data-shows="{{ set_id }}" hx-target="#live-fields" hx-swap="innerHTML" hx-sync="#set-editor:queue all">
     {% include "_set_fields.html" %}
     </div>
-    {% if editable %}{{ new_field(t, lang, set_id, spot, at, "-", types_in("-"), vocabularies, origins, adding, t("sets.add_field")) }}{% endif %}
+    {% if editable %}
+    <div class="set-list-end">
+      <details class="group-new" name="add" id="group-new">
+        <summary>{{ icon("add") }}{{ t("groups.add") }}</summary>
+        <form method="post" action="/metadata/sets/{{ set_id }}/groups" hx-post="/metadata/sets/{{ set_id }}/groups" hx-target="#live-fields" data-clears data-guard>
+          <input type="hidden" name="shown" value="-">
+          {{ where(spot, at) }}
+          <div class="field"><label for="group-new-name">{{ t("groups.name") }}</label>
+            <input id="group-new-name" name="new_group" type="text" autocomplete="off" data-keep></div>
+          <button class="secondary" id="group-new-submit" name="add" value="yes">{{ t("sets.add") }}</button>
+        </form>
+      </details>
+      {{ fold_new_field(t, lang, set_id, spot, at, "-", types_in("-"), vocabularies, origins, adding, t("sets.add_free") if groups | selectattr("group") | list else t("sets.add_field"), "", not groups) }}
+    </div>
+    {% endif %}
   </section>
   <div class="field-pane" id="field-pane">
   {% include "_field_pane.html" %}

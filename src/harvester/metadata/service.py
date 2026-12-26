@@ -421,6 +421,16 @@ class MetadataService:
                     found.append(source.name)
         return found
 
+    def field_users(self, set_id: int) -> dict[str, list[str]]:
+        """The keys of the fields that `sources_using` finds, each with the names of its sources."""
+        found: dict[str, list[str]] = {}
+        with self._database.read() as session:
+            query = select(Source).where(Source.metadata_set_id == set_id)
+            for source in session.scalars(query.order_by(func.lower(Source.name))):
+                for key in {*source.fixed_values, *source.selectors, *source.import_map.values()}:
+                    found.setdefault(key, []).append(source.name)
+        return found
+
     def vocabularies_for(self, definition: SetDefinition) -> dict[str, Vocabulary]:
         """The vocabularies that the fields name, by their keys. For a `Matcher` of each, and
         `Vocabulary.fingerprint` tells when it needs a new one."""

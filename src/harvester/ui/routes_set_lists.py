@@ -430,7 +430,7 @@ def own_copy(request: Request, user: CurrentUser, set_id: RowId, form: SentForm)
         others = shared_with(view, place, known, language)
         if not known.builtin and not any(others.values()):  # as after a second press
             if not for_live_part(request):
-                return see_other(f"{address_at(set_id, place)}#list")
+                return see_other(f"{address_at(set_id, place)}&part=list#list")
             return shown("field_list.own")
         if form["list"] != str(known.id):
             return shown("field_list.other", is_problem=True)
@@ -449,7 +449,7 @@ def own_copy(request: Request, user: CurrentUser, set_id: RowId, form: SentForm)
         except OtherwiseChangedError:  # by another press just now, or by somebody else
             return shown("field_list.other", is_problem=True)
         if not for_live_part(request):
-            return see_other(f"{address_at(set_id, place)}#list")
+            return see_other(f"{address_at(set_id, place)}&part=list#list")
         return shown("field_list.copied")
     except PlaceGoneError:
         return _gone(request, user, set_id)

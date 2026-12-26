@@ -103,18 +103,21 @@ Under "Metadata" in the menu you see all sets in one table: your own ones first,
 fields each one has and which sources use it.
 
 1. Press "Edit" at a set. At a template you get your own copy, and the template stays as it is.
-2. On the left are the fields. Switch them on or off with the tick, and change the order with the arrows.
-3. Click on a name. On the right you see the settings of this field. Change them and press "Save".
-4. For a new field enter its name and the kind of value under "Add field" at the end of the list, and press "Add".
-5. Headings group the fields. "change" beside a heading renames the group, moves it or removes it; its fields stay.
-   "Add a group" is at the end of the list. At the chosen field you say into which group it belongs.
+2. On the left are the fields. Switch them on or off with the tick. Change the order with the arrows, or drag a field by
+   the dots at its left, also into another group. The buttons at its right copy or delete it.
+3. Click on a name. On the right you see the settings of this field in several parts. Change them and press "Save", which
+   saves all parts at once.
+4. Every group ends with a line for a new field. Enter a name and the kind of value and press Enter. The line stays open for the
+   next field.
+5. The pen beside a heading renames the group, the arrows move it, and the bin removes it; its fields stay. "Add a group"
+   is at the end of the list.
 6. Then choose the set at your source under "Metadata". If you are still setting up a source, there is a button for
    it at the top, at "Use it now for".
 
-![The editor: at the top the name of the set, on the left the list of the fields with ticks, on the right the settings of the field Subject with its name, kind of value and list](../images/en/set.webp)
+![The editor: at the top the name of the set, on the left the groups with their fields and the buttons for each, on the right the settings of the field Subject with its name, kind of value and list](../images/en/set.webp)
 
 If you have changed a field and not saved it, the Harvester asks before you go on to another one. What you need less
-often is folded, for example under "Where does the value come from?".
+often is under "Origin" and "More". "Open another set" at the top leads to your other sets.
 
 "New set" at the top offers more ways: from a template, empty, or from a file: a set that you have saved here, or files
 of the [schemata editor](https://github.com/janschachtschabel/schemata-editor). Take its whole export (zip) and choose
@@ -145,7 +148,7 @@ pages are not read again for that.
 ## Lists of your own
 
 Fields such as the subject take only values from a list. If a field is a "Choice from a list",
-you see the values right below its settings. In a list of your own you change, move, add or remove them there. If
+you see the values in its settings under "Values of the list". In a list of your own you change, move, add or remove them there. If
 the list belongs to a template or other sets use it, too, take "Own copy for this field". For a new list choose "New
 list of your own …" and write one value per line.
 

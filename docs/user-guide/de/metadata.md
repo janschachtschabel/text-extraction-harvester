@@ -104,20 +104,21 @@ viele Felder jedes hat und welche Quellen es benutzen.
 
 1. Drücke bei einem Set „Bearbeiten“. Bei einer Vorlage bekommst du eine eigene Kopie, und die Vorlage bleibt, wie sie
    ist.
-2. Links stehen die Felder. Schalte sie mit dem Haken an oder aus, und ändere die Reihenfolge mit den Pfeilen.
-3. Klick auf einen Namen. Rechts siehst du die Einstellungen dieses Felds. Ändere sie und drücke „Speichern“.
-4. Für ein neues Feld trägst du am Ende der Liste bei „Feld hinzufügen“ den Namen und die Art des Werts ein und drückst
-   „Hinzufügen“.
-5. Überschriften gliedern die Felder. Mit „ändern“ neben einer Überschrift benennst du die Gruppe um, verschiebst sie
-   oder löst sie auf; ihre Felder bleiben. „Gruppe hinzufügen“ steht am Ende der Liste. Beim gewählten Feld sagst du,
-   in welche Gruppe es gehört.
+2. Links stehen die Felder. Schalte sie mit dem Haken an oder aus. Die Reihenfolge änderst du mit den Pfeilen, oder du
+   ziehst ein Feld an den Punkten links, auch in eine andere Gruppe. Die Knöpfe rechts kopieren oder löschen es.
+3. Klick auf einen Namen. Rechts siehst du die Einstellungen dieses Felds in mehreren Teilen. Ändere sie und drücke
+   „Speichern“, das speichert alle Teile auf einmal.
+4. Jede Gruppe endet mit einer Zeile für ein neues Feld. Trag einen Namen und die Art des Werts ein und drücke die Eingabetaste. Die
+   Zeile bleibt offen für das nächste Feld.
+5. Mit dem Stift neben einer Überschrift benennst du die Gruppe um, mit den Pfeilen verschiebst du sie, und mit dem
+   Papierkorb löst du sie auf; ihre Felder bleiben. „Gruppe hinzufügen“ steht am Ende der Liste.
 6. Wähle das Set dann bei deiner Quelle unter „Metadaten“. Richtest du gerade eine Quelle ein, steht oben bei „Gleich
    benutzen für“ ein Knopf dafür.
 
-![Der Editor: oben der Name des Sets, links die Liste der Felder mit Haken, rechts die Einstellungen des Felds Fach mit Name, Art des Werts und Liste](../images/de/set.webp)
+![Der Editor: oben der Name des Sets, links die Gruppen mit ihren Feldern und den Knöpfen dafür, rechts die Einstellungen des Felds Fach mit Name, Art des Werts und Liste](../images/de/set.webp)
 
 Hast du ein Feld geändert und nicht gespeichert, fragt der Harvester nach, bevor du zu einem anderen gehst. Was du
-seltener brauchst, ist zugeklappt, zum Beispiel unter „Woher kommt der Wert?“.
+seltener brauchst, steht unter „Herkunft“ und „Weiteres“. „Anderes Set öffnen“ oben führt zu deinen anderen Sets.
 
 „Neues Set“ oben bietet noch mehr Wege: aus einer Vorlage, leer oder aus einer Datei: einem Set, das du hier
 gespeichert hast, oder Dateien aus dem [Schemata-Editor](https://github.com/janschachtschabel/schemata-editor). Nimm
@@ -148,7 +149,7 @@ wenn du so weit bist. Die Seiten werden dafür nicht noch einmal gelesen.
 ## Eigene Listen
 
 Felder wie das Fach nehmen nur Werte aus einer Liste an. Ist ein Feld eine „Auswahl aus einer Liste“,
-siehst du die Werte gleich unter seinen Einstellungen. Bei einer eigenen Liste änderst, verschiebst, ergänzt oder
+siehst du die Werte in seinen Einstellungen unter „Werte der Liste“. Bei einer eigenen Liste änderst, verschiebst, ergänzt oder
 löschst du sie dort. Gehört die Liste zu einer Vorlage oder benutzen sie auch andere Sets, nimm „Eigene Kopie für
 dieses Feld“. Für eine neue Liste wählst du „Neue eigene Liste …“ und schreibst einen Wert pro Zeile.
 

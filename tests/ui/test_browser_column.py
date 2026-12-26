@@ -577,6 +577,7 @@ def test_a_narrow_tree_and_a_narrow_set(
             assert align != "center"
             assert max(map(abs, away)) <= 4, away
         page.goto(origin + paths["set"])
+        page.locator("#new-- > summary").click()
         kinds = page.locator("#add---type")
         # Room for the longest kind: as wide as it would be by itself.
         there, wanted = kinds.evaluate("""one => {
