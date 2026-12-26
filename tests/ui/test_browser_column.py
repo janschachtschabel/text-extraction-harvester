@@ -616,3 +616,22 @@ def test_a_new_record_page_is_opened_beside_the_chat(
         expect(page.locator("main h1")).to_have_text("Vorgänge")
         with database.read() as session:
             assert session.scalar(select(Record.id).limit(1))
+
+
+def test_another_part_of_a_field_is_nothing_unsaved(
+    chromium: Browser, full: tuple[FastAPI, str, dict[str, str]]
+) -> None:
+    """The page beside the chat follows it, and the part that is open stays open."""
+    app, origin, paths = full
+    with browsing(chromium, "de", 1920) as page:
+        enter(page, app, origin)
+        page.goto(origin + paths["chat"])
+        page.goto(origin + paths["set"])
+        expect(page.locator(THERE)).to_be_visible()
+        page.locator("label[for=part-origins]").click()
+        title = page.locator("#field-title").inner_text()
+        page.evaluate("document.querySelector('#field-title').textContent = 'old'")
+        page.evaluate("document.dispatchEvent(new Event('selection-changed'))")
+        expect(page.locator("#field-title")).to_have_text(title)
+        expect(page.locator("#part-origins")).to_be_checked()
+        expect(page.locator("#work-outdated")).to_be_hidden()

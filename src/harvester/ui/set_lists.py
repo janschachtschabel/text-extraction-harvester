@@ -164,7 +164,9 @@ def list_values(
         "list_form": Form(),
         "list_undo": None,
         "list_levels": False,
+        "list_bars": request.query_params.get("bars") == "only",
         "copied": False,
+        "marks": None,
     }
 
 

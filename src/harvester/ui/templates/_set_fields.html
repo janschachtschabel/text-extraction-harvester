@@ -11,7 +11,7 @@
 {% if editable %}{{ change_form("change", set_id, spot.open or "-", spot, at) }}
 {% else %}{# What the copy of a template shows then, too. #}
 <input type="hidden" form="edit-form" name="at" value="{{ at if spot.chosen }}"><input type="hidden" form="edit-form" name="open" value="{{ spot.open }}">{% endif %}
-{% if groups %}{{ field_list(t, tn, lang, groups, "change", editable, current, touched, anchor, address_of, set_id, "-", spot, at, "-", add_here) }}
+{% if groups %}{{ field_list(t, tn, lang, groups, "change", editable, current, touched, anchor, address_of, set_id, "-", spot, at, "-", add_here, adding) }}
 {% else %}<p>{{ t("sets.no_fields") }}</p>{% endif %}
 {% if extensions %}
 <section class="set-extensions" id="extensions" aria-labelledby="extensions-title">
@@ -27,7 +27,7 @@
       <span class="muted">{{ tn("sets.fields", one.fields | length) }}{% if chooser and one.type_value is none %} · {{ t("sets.by_hand") }}{% endif %}</span>
       {% if is_open %}
       <div class="extension-open">
-        {{ field_list(t, tn, lang, open_groups, "change", editable, current, touched, anchor, address_of, set_id, one.key, spot, at, one.key, add_there) }}
+        {{ field_list(t, tn, lang, open_groups, "change", editable, current, touched, anchor, address_of, set_id, one.key, spot, at, one.key, add_there, adding) }}
         {% if editable %}
         {{ fold_new_field(t, lang, set_id, spot, at, one.key, types_in(one.key), vocabularies, origins, adding, t("sets.add_field")) }}
         <form method="post" action="/metadata/sets/{{ set_id }}/extension/remove" data-confirm-title="{{ t('sets.extension_remove_title', name=name) }}" data-confirm-text="{{ open_remove_text }}" data-confirm-yes="{{ t('workers.remove_yes') }}">

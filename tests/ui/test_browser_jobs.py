@@ -239,6 +239,7 @@ def test_jobs_that_are_over_are_deleted(chromium: Browser, busy: str, app: FastA
         expect(page.locator("#stop-all")).to_have_count(0)
         page.locator("#remove-ended").click()
         page.locator("#confirm-yes").click()
+        expect(buttons).to_have_count(0)  # on the new page; the link was on the old one, too
         expect(page.locator("#to-pages")).to_be_visible()
         look(page, "jobs-empty")
         assert app.state.jobs.list().total == 0

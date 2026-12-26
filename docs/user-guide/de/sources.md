@@ -199,19 +199,19 @@ Für alle, die das Programm schreiben:
 ## Vorgänge ansehen, anhalten und stoppen
 
 Alles, was der Harvester für dich tut, ist ein Vorgang: Seiten suchen, lesen, aktualisieren, mit KI Seiten auswählen und
-mit KI Metadaten füllen. Im Menü unter „Vorgänge“ stehen die von allen Quellen, zuerst was läuft oder wartet, dann was zu
-Ende ist. Die Startseite zeigt, was gerade läuft, und der Reiter „Vorgänge“ einer Quelle nur ihre eigenen.
+mit KI Metadaten füllen. Im Menü unter „Vorgänge“ stehen die von allen Quellen in zwei Teilen: oben, was läuft oder
+wartet, darunter, was zu Ende ist. Jeder Teil sagt, wie viele es sind, und hat seine eigenen Knöpfe. Die Startseite zeigt, was gerade läuft, und der Reiter „Vorgänge“ einer Quelle nur ihre eigenen.
 
-![Die Seite Vorgänge: eine Tabelle mit der Quelle, der Art des Vorgangs, Status und Fortschritt, dem Worker und den Knöpfen Anhalten und Stoppen](../images/de/jobs.webp)
+![Die Seite Vorgänge: oben drei laufende mit ihrem Fortschritt und den Knöpfen Anhalten und Stoppen, darunter vier beendete mit dem Knopf Löschen](../images/de/jobs.webp)
 
 - **Anhalten:** Das Lesen und das Füllen der Metadaten warten, bis jemand „Weiter“ drückt.
 - **Stoppen:** Der Vorgang ist zu Ende. Was schon gefunden und gelesen ist, bleibt. Den Rest kannst du später lesen.
-- **Alle stoppen:** Das steht über der Tabelle, wenn mehr als ein Vorgang läuft oder wartet. Es beendet auch
+- **Alle stoppen:** Das steht am oberen Teil, wenn mehr als ein Vorgang läuft oder wartet. Es beendet auch
   Vorgänge, die andere begonnen haben, darum fragt es vorher nach.
 - **Löschen:** Das steht bei jedem Vorgang, der zu Ende ist. Es nimmt nur den Eintrag aus der Liste, für alle. Gelesene
   Seiten bleiben, ebenso Metadaten, Berichte, Statistik und Kosten. Versucht jemand Seiten daraus noch einmal, steht der
   Vorgang wieder da.
-- **Beendete löschen:** Das steht über der Tabelle, wenn mehr als ein Vorgang zu Ende ist. Es fragt vorher nach und sagt,
+- **Beendete löschen:** Das steht am unteren Teil, wenn mehr als ein Vorgang zu Ende ist. Es fragt vorher nach und sagt,
   wie viele es sind. Was läuft oder wartet, bleibt immer stehen.
 - **Einzelheiten:** Du siehst, wie viele Seiten gelesen sind und warum manche nicht, und kannst diese noch einmal
   versuchen.

@@ -11,6 +11,7 @@
 {% if note %}<p class="notice notice-good" role="status">{{ t("lists.note." ~ note) }}</p>{% endif %}
 {% if same_uri %}<p class="notice notice-warn">{{ same_uri }}</p>{% endif %}
 {% if lost_levels %}<p class="notice">{{ t("lists.levels_lost") }}</p>{% endif %}
+{% if has_only_bars %}<p class="notice notice-warn">{{ t("lists.only_bars") }}</p>{% endif %}
 <section class="card set-head" aria-label="{{ t('lists.head') }}">
   <div>
     {% if row.builtin %}<p>{{ t("lists.is_builtin") }}</p>{% endif %}

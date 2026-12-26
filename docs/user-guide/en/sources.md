@@ -192,19 +192,19 @@ For those who write the program:
 ## See, pause and stop jobs
 
 All that the Harvester does for you is a job: finding pages, reading, updating, choosing pages with AI, and
-filling metadata with AI. In the menu under "Jobs" you see those of all sources, first those that are running or waiting,
-then the ones that are over. The start page shows what is running, and the tab "Jobs" of a source shows only its own.
+filling metadata with AI. In the menu under "Jobs" you see those of all sources in two parts: at the top those that are
+running or waiting, below them the ones that are over. Each part says how many there are and has its own buttons. The start page shows what is running, and the tab "Jobs" of a source shows only its own.
 
-![The page Jobs: a table with the source, the kind of job, its state and progress, the worker, and the buttons Pause and Stop](../images/en/jobs.webp)
+![The page Jobs: at the top three jobs that are running, with their progress and the buttons Pause and Stop, below them four that are over, with the button Delete](../images/en/jobs.webp)
 
 - **Pause:** reading and filling metadata wait until somebody presses "Go on".
 - **Stop:** the job ends. What has been found and read already stays. You can read the rest later.
-- **Stop all:** this is above the table when more than one job is running or waiting. It also ends jobs that
+- **Stop all:** this is at the upper part when more than one job is running or waiting. It also ends jobs that
   others have begun, so it asks you first.
 - **Delete:** this is at every job that is over. It only takes the entry out of the list, for everybody. Pages that were
   read stay, and so do metadata, reports, statistics and costs. If somebody tries pages of it again, the job is back in
   the list.
-- **Delete ended ones:** this is above the table when more than one job is over. It asks you first and says how many
+- **Delete ended ones:** this is at the lower part when more than one job is over. It asks you first and says how many
   there are. What is running or waiting always stays.
 - **Details:** you see how many pages were read and why some were not, and you can try these again.
 

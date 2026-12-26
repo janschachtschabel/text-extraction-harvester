@@ -96,8 +96,8 @@ _COLUMNS: Final = {  # of a table with entries, by the names that people give th
     "id": ("id", "key", "schlüssel"),  # the value, if there is none
 }
 _ADDRESS_LIKE: Final = re.compile(
-    r"(\S*://|www\.|https?:).+", re.IGNORECASE
-)  # also with a slip in it
+    r"([^\s;]*://|www\.|https?:).+", re.IGNORECASE
+)  # also with a slip in it, but not behind the next cell of a table
 
 _log = structlog.get_logger(__name__)
 
@@ -1139,10 +1139,23 @@ def has_uri_lines(text: str) -> bool:
     return any(map(_ADDRESS_LIKE.fullmatch, tails)) and not _names_columns(lines[0])
 
 
+def has_only_bars(file_name: str, content: bytes) -> bool:
+    """Whether every line of a text has a bar and none an address behind it. A word may have a bar,
+    but this looks like addresses that were not understood. After `read_entries`."""
+    if PurePath(file_name).suffix.lower() != ".txt":
+        return False
+    text = read_text(content)
+    lines = [line for line in text.splitlines() if line.strip()]
+    if not lines or _names_columns(lines[0]) or has_uri_lines(text):
+        return False
+    return all("|" in line for line in lines)
+
+
 def _names_columns(line: str) -> bool:
-    """Whether this is the head of a table with bars between its columns."""
-    names = {name.strip().casefold() for name in line.split("|")}
-    return len(names) > 1 and names <= {name for known in _COLUMNS.values() for name in known}
+    """Whether this is the head of a table."""
+    known = {name for names in _COLUMNS.values() for name in names}
+    cells = ({name.strip().casefold() for name in line.split(sign)} for sign in "|;\t")
+    return any(len(names) > 1 and names <= known for names in cells)
 
 
 def _lines_with_uris(file_name: str, content: bytes) -> list[dict[str, Any]] | None:

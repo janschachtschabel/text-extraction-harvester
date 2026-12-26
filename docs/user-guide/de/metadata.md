@@ -157,6 +157,10 @@ Kennst du die URI eines Werts, schreib sie hinter das Wort: `Mathematik | https:
 bei einem Wort, das schon in der Liste steht: Es bekommt die URI. In einer Tabelle zum Hochladen heißt die Spalte `uri`.
 Die URI steht unter jedem Eintrag, und du änderst sie unter „Mehr“. Die KI sieht nur die Wörter.
 
+Hat deine Tabelle auch eine Spalte `id`, wird die ID zum Wert in der Datei. Ein Eintrag, der schon mit seiner URI als Wert
+in der Liste steht, behält sie, auch wenn du die alten Werte ersetzt: Gelesene Seiten haben sie schon. Der Harvester sagt,
+wie viele das sind. Willst du trotzdem die neuen Werte, nenne die Spalte `Wert` und ersetze die alten.
+
 Unter „Metadaten“ und „Auswahllisten“ siehst du
 sie alle. Such eine über ihren Namen; die Übersicht hat mehrere Seiten. Die Listen der Vorlagen kannst du kopieren und ändern, oder du legst eine eigene an, auch aus einer
 Datei. Auch eine Liste von SkoHub (SKOS) geht, als JSON-Datei oder eingefügt; hat sie Ebenen, stehen hier alle Einträge

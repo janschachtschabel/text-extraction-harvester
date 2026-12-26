@@ -1,0 +1,8 @@
+{#- The marks of the open field, renewed after an own change of its parts or its list. They stand in
+    other parts of the page. -#}
+{% if marks %}
+<input type="hidden" id="field-whole" name="whole" value="{{ marks.whole }}" hx-swap-oob="true">
+<input type="hidden" id="{{ marks.row }}" name="seen" value="{{ marks.whole }}" hx-swap-oob="true">
+<input type="hidden" id="remove-seen" name="seen" value="{{ marks.field }}" hx-swap-oob="true">
+<input type="hidden" id="field-parts-seen" name="seen_parts" value="{{ marks.parts }}" hx-swap-oob="true">
+{% endif %}

@@ -15,7 +15,14 @@ from harvester.accounts.service import Language, UserView
 from harvester.metadata.definition import FieldDef, Label, SetDefinition, validated
 from harvester.metadata.editing import Place, PlaceGoneError, field_at, replace_field
 from harvester.metadata.errors import DefinitionError, InUseError, MetadataFileError
-from harvester.metadata.service import SetView, VocabularyView, has_ids, loses_levels, read_entries
+from harvester.metadata.service import (
+    SetView,
+    VocabularyView,
+    has_ids,
+    has_only_bars,
+    loses_levels,
+    read_entries,
+)
 from harvester.metadata.vocabulary import MAX_ENTRIES, Entry, is_uri
 from harvester.ui.forms import Form, Problem, RowId, SentForm, SentUpload, whole_number
 from harvester.ui.i18n import translate
@@ -25,6 +32,7 @@ from harvester.ui.routes_set_editor import (
     editor_page,
     list_choices,
     new_list_for,
+    renewed_marks,
     seen_field,
     seen_whole,
     spot_at,
@@ -123,7 +131,7 @@ def _gone(request: Request, user: UserView, set_id: int, typed: str = "") -> Res
     if words := " ".join(typed.split())[:500]:
         text = f"{text} {translate(language, 'field_list.not_saved', names=words)}"
     if for_live_part(request):
-        return render(request, "_set_list.html", list=None, message=text)
+        return render(request, "_set_list.html", list=None, message=text, marks=None)
     return editor_page(request, user, set_id, problem=Problem(409, text))
 
 
@@ -400,10 +408,13 @@ def add_entries(request: Request, user: CurrentUser, set_id: RowId, upload: Sent
         except (DefinitionError, MetadataFileError) as error:
             return again(file_problem(request, error, "text"))
         said = counted(language, counts)
-        levels = loses_levels(*file)
+        news: dict[str, Any] = {
+            "list_levels": loses_levels(*file),
+            "list_bars": has_only_bars(*file),
+        }
         # The new ones are at the end.
         last = ListPlace(page=1 if form["replace"] == "on" else MAX_ENTRIES)
-        return _answer(request, user, set_id, place, last, list_note=said, list_levels=levels)
+        return _answer(request, user, set_id, place, last, list_note=said, **news)
     except PlaceGoneError:
         return _gone(request, user, set_id, form["text"])
 
@@ -413,15 +424,19 @@ def own_copy(request: Request, user: CurrentUser, set_id: RowId, form: SentForm)
     """A list of the package, or one that others use, as an own one for this field."""
     language = language_of(request)
     at = ListPlace(form["text"].strip()[:200], whole_number(form["page"]) or 1)
+    renewed: dict[str, Any] = {}
 
     def shown(key: str, *, is_problem: bool = False) -> Response:
         """The list that the field has now."""
         text = translate(language, key)
-        news = {"list_problem": Problem(409, text)} if is_problem else {"list_note": text}
+        news: dict[str, Any] = {"list_note": text}
+        if is_problem:
+            news = {"list_problem": Problem(409, text)}
         field = field_at(metadata_of(request).get_set(set_id).definition, place)
         # The form of the field learns of its new list, unless it is older than that anyway.
         before = field.model_copy(update={"vocabulary": old_key})
         knows = old_key is not None and form["seen"] == seen_field(before)
+        news |= renewed
         return _answer(request, user, set_id, place, at, is_copied=knows, **news)
 
     try:
@@ -450,7 +465,9 @@ def own_copy(request: Request, user: CurrentUser, set_id: RowId, form: SentForm)
             return replace_field(definition, place, changed)
 
         try:
-            update_fields(request, set_id, change, [new])
+            before = update_fields(request, set_id, change, [new]).definition
+            now = metadata_of(request).get_set(set_id).definition
+            renewed = renewed_marks(form, before, now, place)
         except OtherwiseChangedError:  # by another press just now, or by somebody else
             return shown("field_list.other", is_problem=True)
         if not for_live_part(request):

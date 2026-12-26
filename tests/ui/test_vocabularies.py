@@ -528,3 +528,15 @@ def test_two_entries_with_one_uri(app: FastAPI, ben: TestClient) -> None:
     form = form_in(ben.get(f"{base}/entry?value=b").text, "entry?value=b")
     page = go(ben, ben.post(f"{base}/entry?value=b", data=form | {"uri": f"{URI}g/"}))
     assert "These entries have the same URI: Grün, Blau." in text_of(page)
+
+
+def test_bars_without_addresses_are_said(app: FastAPI, ben: TestClient) -> None:
+    list_id = add(app, "Rot")
+    path, lines = (
+        f"/metadata/lists/{list_id}/upload",
+        "Gelb | a.example/y\nBlau | http//a.example/b",
+    )
+    assert "no web address" in text_of(go(ben, send(ben, path, text=lines, how="add")))
+    assert "no web address" not in text_of(go(ben, send(ben, path, text="Grün", how="add")))
+    page = go(ben, send(ben, "/metadata/lists/upload", text=lines, name="Farben", closed="yes"))
+    assert "no web address" in text_of(page)

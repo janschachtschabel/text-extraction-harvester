@@ -314,6 +314,30 @@ def test_an_image_and_its_origin_belong_together() -> None:
     assert found.values["from"].computed is not None
 
 
+def test_the_first_of_two_fields_for_the_same_wins() -> None:
+    """As the copy of a field had it, which is no reason to empty the original."""
+    copies = (KEY | {"key": "key2"}, VERSION | {"key": "version2"}, CUSTOM | {"key": "custom2"})
+    said = by_llm(
+        key=("CC_BY_SA", "CC BY-SA 4.0"),
+        key2=("CC_BY", "irgendeine freie Lizenz"),
+        version=("4.0", "CC BY-SA 4.0"),
+        version2=("3.0", "CC BY 3.0"),
+    )
+    found = licensed(KEY, VERSION, CUSTOM, *copies, **said)[0]
+    assert (found["key"], found["version"]) == (("CC_BY_SA", "llm"), ("4.0", "llm"))
+    said = by_llm(custom=("Vertrag", "Alle Rechte vorbehalten"), custom2=("x", "x"))
+    found = licensed(KEY, VERSION, CUSTOM, *copies, **said)[0]
+    assert found["custom"] == ("Alle Rechte vorbehalten", "llm")
+
+    origins = [{"value": one, "label": {"de": one}} for one in ("page", "fixed")]
+    own = parse_vocabulary({"key": "own", "name": LABEL, "entries": origins})
+    source = IMAGE_ORIGIN | {"vocabulary": "own"}
+    both = (IMAGE, source, IMAGE | {"key": "image2"}, source | {"key": "from2"})
+    known = facts(fixed={"image": PICTURE})
+    values = compute(definition(*both), None, known, {}, {"own": Matcher(own)}).values
+    assert (values["image"].value, values["from"].value) == (PICTURE, "fixed")
+
+
 # Values of a user
 
 

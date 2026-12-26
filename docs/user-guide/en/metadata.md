@@ -156,6 +156,10 @@ If you know the URI of a value, write it behind the word: `Mathematics | https:/
 works for a word that is in the list already: it gets the URI. In a table to upload, the column is called `uri`. The
 URI stands below every entry, and you change it under "More". The AI sees only the words.
 
+If your table also has a column `id`, the id becomes the value in the file. An entry that is there already with its URI
+as the value keeps that, also when you replace the old values: pages that were read have it already. The Harvester says
+how many these are. If you want the new values all the same, call the column `value` and replace the old ones.
+
 Under "Metadata" and "Lists" you see all of
 them. Look for one by its name; the lists come in pages. You can copy and change the lists of the templates, or make one of your own, also from a file. A list from SkoHub (SKOS) works, too, as a JSON file or pasted;
 if it has levels, all entries are below each other here. Enter other

@@ -60,7 +60,7 @@ Worker.
 
 **Die Vorgänge.** Was läuft, was wartet und was zu Ende ist, mit den Knöpfen zum Anhalten und Stoppen.
 
-![Die Seite Vorgänge: eine Tabelle mit der Quelle, der Art des Vorgangs, Status und Fortschritt, dem Worker und den Knöpfen Anhalten und Stoppen](docs/user-guide/images/de/jobs.webp)
+![Die Seite Vorgänge: oben drei laufende mit ihrem Fortschritt und den Knöpfen Anhalten und Stoppen, darunter vier beendete mit dem Knopf Löschen](docs/user-guide/images/de/jobs.webp)
 
 ## Installation
 

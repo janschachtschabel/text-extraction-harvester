@@ -298,22 +298,27 @@ def _note_of_model(field: FieldDef, facts: Facts) -> str | None:
 # Fields that belong together: the parts of a licence, an image and where it comes from. Parts of
 # two licences would make a third one that nobody has named, so all come from the same origin.
 
-LICENSE_PARTS: Final = ("license", "license_version", "custom_license")
-_IMAGE: Final = ("image", "image_origin")
+LICENSE_PARTS: Final[tuple[PageSource, ...]] = ("license", "license_version", "custom_license")
+IMAGE_PARTS: Final[tuple[PageSource, ...]] = ("image", "image_origin")
 _NAMES: Final = ("license", "custom_license", "image")  # the others name nothing alone
 
 
 def role_of(field: FieldDef) -> PageSource | None:
     """What the field is within its group; its first page source says it."""
     first = field.page_sources[0] if field.page_sources else None
-    return first if first in LICENSE_PARTS + _IMAGE else None
+    return first if first in LICENSE_PARTS + IMAGE_PARTS else None
+
+
+def _by_role(members: Sequence[FieldDef]) -> dict[PageSource | None, FieldDef]:
+    """The first one of each kind: a set may have two fields for the same."""
+    return {role_of(one): one for one in reversed(members)}
 
 
 def _groups(
     fields: Iterable[FieldDef],
 ) -> Iterator[tuple[tuple[PageSource, ...], list[FieldDef]]]:
     fields = [one for one in fields if role_of(one)]
-    for sources in (LICENSE_PARTS, _IMAGE):
+    for sources in (LICENSE_PARTS, IMAGE_PARTS):
         members = [one for one in fields if role_of(one) in sources]
         if members:
             yield sources, members
@@ -400,8 +405,8 @@ def _said(
         return found
     if origin == "llm" and sources is LICENSE_PARTS:
         return _said_by_model(members, facts, matchers)
-    if sources is _IMAGE:
-        by_role = {role_of(one): one for one in members}
+    if sources is IMAGE_PARTS:
+        by_role = _by_role(members)
         image, place = by_role.get("image"), by_role.get("image_origin")
         if not image or not _first(image, origin, _candidates(origin, image, facts), matchers)[0]:
             return {}
@@ -433,7 +438,7 @@ def _said_by_model(
     members: Sequence[FieldDef], facts: Facts, matchers: Mapping[str, Matcher]
 ) -> dict[str, _Candidate]:
     """The licence as the quotes of the page name it, whatever the LLM makes of them."""
-    fields = {role_of(one): one for one in members}
+    fields = _by_role(members) | _by_role([one for one in members if _answer(one, facts)])
     quotes = {
         role: (answer[1].quote or "", answer[1])
         for role, one in fields.items()
@@ -518,10 +523,10 @@ def settled(
     for sources, members in _groups(fields):
         by_hand = {
             role_of(one): result[one.key].value
-            for one in members
+            for one in reversed(members)  # so that the first one wins
             if one.key in manual and one.key in result
         }
-        if sources is _IMAGE:
+        if sources is IMAGE_PARTS:
             hidden = {"image_origin"} if "image" in by_hand else set()
         elif by_hand.get("license") is not None or by_hand.get("custom_license") is not None:
             hidden = set(LICENSE_PARTS)

@@ -104,6 +104,18 @@ def test_a_copy_stands_behind_the_original() -> None:
     assert parse_definition(changed) == changed
 
 
+@pytest.mark.parametrize(
+    "role", ["license", "license_version", "custom_license", "image", "image_origin"]
+)
+def test_a_copy_is_no_second_licence_or_image(role: str) -> None:
+    """There is one of each on a page, and the original has it."""
+    old = FieldDef.model_validate(text("a", page_sources=[role, "title"]))
+    before = parse_definition({"fields": [old.model_dump()]})
+    changed, key = copy_field(before, (BASE, "a"), Label(de="A (Kopie)"))
+    assert field_at(changed, (BASE, "a")) == old
+    assert field_at(changed, (BASE, key)).page_sources == ("title",)
+
+
 def test_changes() -> None:
     new = FieldDef.model_validate(text("new"))
     assert keys(add_field(SET, ("event",), new), "event") == ["start", "new"]

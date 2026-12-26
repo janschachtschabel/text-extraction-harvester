@@ -1027,3 +1027,70 @@ def test_the_parts_of_the_settings(app: FastAPI, ben: TestClient, query: str, pa
     set_id = add_set(app, text("a", type="object", fields=[text("b")]))
     page = ben.get(f"/metadata/sets/{set_id}?at=-/a{query}").text
     assert re.findall(r'id="part-(\w+)"[^>]* checked', page) == [part]
+
+
+def test_a_new_field_for_a_group_that_is_gone(app: FastAPI, ben: TestClient) -> None:
+    """What is typed is in the line for a field without a group."""
+    set_id = add_set(app, text("a"))
+    base = f"/metadata/sets/{set_id}"
+    ben.post(f"{base}/groups", data={"shown": "-", "add": "yes", "new_group": "Place"})
+    form = form_in(ben.get(base).text, "field?in=-") | {"group": "place", "label_en": "Town"}
+    ben.post(f"{base}/groups", data={"shown": "-", "remove": "place"})
+    for headers, status in ((HTMX, 200), ({}, 409)):
+        for name in ("Town", "x" * 301):  # also with another mistake
+            sent = form | {"label_en": name}
+            answer = ben.post(f"{base}/field?in=-", data=sent, headers=headers)
+            assert answer.status_code == status
+            assert "no longer in the set" in error_at(answer.text, "add---label")
+            assert re.search(rf'id="add---label"[^>]* value="{name}"', answer.text)
+            assert re.search(r'<details[^>]* id="new--"[^>]* open', answer.text)
+    assert keys(app, set_id) == ["a"]
+
+
+def test_a_mistake_in_a_folded_group_is_seen(app: FastAPI, ben: TestClient) -> None:
+    groups = [{"id": one, "label": {"en": one}} for one in ("on", "off")]
+    fields = text("a", group="on"), text("b", group="off", active=False)
+    set_id = add_set(app, *fields, groups=groups)
+    form = form_in(ben.get(f"/metadata/sets/{set_id}").text, "field?in=-")
+    sent = form | {"group": "off", "label_en": " "}
+    page = ben.post(f"/metadata/sets/{set_id}/field?in=-", data=sent).text
+    assert "Give the field a name" in error_at(page, "add---off-label")
+    assert re.search(r'<details class="fold"[^>]* open', page)
+
+
+def marks(page: str) -> dict[str, str]:
+    """The marks in the page, by the ids of their inputs."""
+    return dict(re.findall(r'<input type="hidden" id="([^"]*)" name="\w+" value="([^"]*)"', page))
+
+
+def test_own_changes_of_the_parts_are_no_changes_of_others(app: FastAPI, ben: TestClient) -> None:
+    set_id = add_set(app, text("a", type="object", fields=[text("b"), text("c")]))
+    base = f"/metadata/sets/{set_id}"
+    known = marks(ben.get(f"{base}?at=-/a").text)
+    parts = HTMX | {"hx-target": "live-parts"}
+    sent = {"shown": "-/a", "at": "-/a", "chosen": "yes", "off": "-/a/b"}
+    page = ben.post(f"{base}/fields", data=sent | {"whole": known["field-whole"]}, headers=parts)
+    new = marks(page.text)
+    names = {"field-whole", "remove-seen", "field-parts-seen", "field---a-seen"}
+    assert names <= new.keys()
+    known |= new
+    assert {one: known[one] for one in names} == {
+        one: value for one, value in marks(ben.get(f"{base}?at=-/a").text).items() if one in names
+    }
+    # Somebody else has changed it in between: the old marks stay, so that this is said.
+    address, form = edit(ben, set_id, "-/a")
+    ben.post(address, data=form | {"label_en": "Other"})
+    sent = sent | {"off": "", "on": "-/a/b", "whole": known["field-whole"]}
+    page = ben.post(f"{base}/fields", data=sent, headers=parts)
+    assert not names & marks(page.text).keys()
+
+    known = marks(ben.get(f"{base}?at=-/a").text)
+    remove = {"seen": marks(page.text)["field---a-b-seen"]}
+    remove |= YES | {"at": "-/a", "chosen": "yes", "whole": known["field-whole"]}
+    page = ben.post(f"{base}/field/remove?at=-/a/b", data=remove, headers=parts)
+    assert names <= marks(page.text).keys()
+    known |= marks(page.text)
+    remove = YES | {"seen": known["remove-seen"]}
+    editor = HTMX | {"hx-target": "set-editor"}
+    page = ben.post(f"{base}/field/remove?at=-/a", data=remove, headers=editor)
+    assert "The field is deleted." in text_of(page.text)

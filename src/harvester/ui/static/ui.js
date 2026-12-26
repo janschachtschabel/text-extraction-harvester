@@ -1,6 +1,11 @@
 // Extras. Every page works without them.
 "use strict";
 
+// What only a browser without a script needs ([data-without-script]) goes, also in parts that come
+// later. (`noscript` stays empty where a browser that knows scripts has them switched off for the
+// page.)
+document.documentElement.classList.add("has-script");
+
 // Copy the start password. Over plain HTTP by IP address browsers have no navigator.clipboard,
 // so the text is selected and copied the old way there.
 async function copyText(source) {
@@ -29,11 +34,6 @@ document.addEventListener("click", async (event) => {
 function prepare(root) {
   for (const button of root.querySelectorAll("button[data-copy]")) {
     button.hidden = false;
-  }
-  // What only a browser without a script needs. (`noscript` stays empty where a browser that knows
-  // scripts has them switched off for the page.)
-  for (const part of root.querySelectorAll("[data-without-script]")) {
-    part.hidden = true;
   }
   localTimes(root);
   newlyFinished(root); // that is no news
@@ -146,7 +146,19 @@ function unsent(part, asking) {
   return [...part.querySelectorAll("[data-keep]")]
     .filter((one) => !sent?.contains(one))
     .filter((one) => isChanged(one) || one.closest("li[data-unsaved]")) // refused by the server
-    .map((one) => ({ id: one.id, value: one.value, checked: one.checked, mark: seenMark(one)?.value }));
+    .map((one) => ({
+      id: one.id,
+      free: freeLine(one),
+      value: one.value,
+      checked: one.checked,
+      mark: seenMark(one)?.value,
+    }));
+}
+
+// The same input in the line for a field without a group, for when the group is gone.
+function freeLine(field) {
+  const group = field.closest(".new-field")?.elements.group.value;
+  return group ? field.id.replace(`-${group}-`, "-") : null;
 }
 
 function inUse(part) {
@@ -277,8 +289,15 @@ document.addEventListener("htmx:afterSwap", (event) => {
   if (samePart && !samePart.closest("[data-tab]")) {
     samePart.checked = true;
   }
-  for (const { id, value, checked, mark } of typed) {
-    const field = document.getElementById(id);
+  for (const { id, free, value, checked, mark } of typed) {
+    let field = document.getElementById(id);
+    if (!field && free) {
+      field = document.getElementById(free);
+      if (!field || isChanged(field)) {
+        continue; // something else is typed there
+      }
+      field.closest("details").open = true;
+    }
     if (field) {
       Object.assign(field, { value, checked });
       if (mark !== undefined && seenMark(field)) {
@@ -358,7 +377,7 @@ function isChanged(field) {
 }
 
 function isUnsaved(form) {
-  const fields = form.querySelectorAll("input:not([type=hidden]), select, textarea");
+  const fields = form.querySelectorAll("input:not([type=hidden], [type=search]), select, textarea");
   return form.dataset.unsaved !== undefined || [...fields].some(isChanged);
 }
 
@@ -422,6 +441,56 @@ document.addEventListener("htmx:confirm", (event) => {
   }
 });
 
+// An extension opens in the list alone, and the forms beside that do not know it.
+document.addEventListener("htmx:configRequest", (event) => {
+  const { elt, formData } = event.detail;
+  const open = document.querySelector("#change [name=open]");
+  if (open && elt.closest("#set-editor") && formData.has("open")) {
+    formData.set("open", open.value);
+  }
+});
+
+// Whatever is pressed in a list while an answer is on its way waits for that, which has the button
+// anew: htmx would forget it together with the old one.
+const pressed = [];
+const isAnswering = () => document.querySelector("#set-editor .htmx-request") !== null;
+let isNextPressed = false;
+
+document.addEventListener("htmx:confirm", (event) => {
+  const { elt, triggeringEvent } = event.detail;
+  const isInList = elt.closest("#set-editor [data-live]") && ["submit", "click"].includes(triggeringEvent?.type);
+  if (event.defaultPrevented || !isInList || isNextPressed || !(pressed.length || isAnswering())) {
+    return;
+  }
+  event.preventDefault();
+  if (elt.matches("form") && !triggeringEvent.submitter?.id) { // the Enter key, or a dropped field
+    const { take, before, group } = elt.elements;
+    pressed.push({ form: elt.id, dropped: take?.value ? [take.value, before.value, group.value] : null });
+  } else {
+    pressed.push({ button: (triggeringEvent.submitter ?? elt).id });
+  }
+});
+
+function pressNext() {
+  if (!pressed.length || isAnswering()) {
+    return;
+  }
+  const { button, form, dropped } = pressed.shift();
+  isNextPressed = true;
+  if (button) {
+    document.getElementById(button)?.click();
+  } else if (dropped) {
+    drop(document.getElementById(form), dropped);
+  } else {
+    document.getElementById(form)?.requestSubmit();
+  }
+  isNextPressed = false;
+  if (!isAnswering()) {
+    pressNext(); // that button is gone
+  }
+}
+document.addEventListener("htmx:afterRequest", () => setTimeout(pressNext));
+
 document.addEventListener("close", (event) => {
   const unsaved = event.target;
   if (unsaved.id !== "unsaved") {
@@ -449,11 +518,11 @@ addEventListener("beforeunload", (event) => {
   }
 });
 
-// Beside the button that saves a field stands whether there is something to save.
+// Beside the button that saves a field and its list stands whether there is something to save.
 function sayUnsaved() {
-  const [form, note] = ["field-form", "not-saved"].map((id) => document.getElementById(id));
-  if (form && note) {
-    note.hidden = !isUnsaved(form);
+  const note = document.getElementById("not-saved");
+  if (note) {
+    note.hidden = !unsavedForm();
     if (!note.hidden) {
       document.getElementById("saved")?.remove();
     }
@@ -480,6 +549,16 @@ const DROPS = ["drop-before", "drop-after"];
 function clearDrops() {
   for (const one of document.querySelectorAll(".drop-before, .drop-after")) {
     one.classList.remove(...DROPS);
+  }
+}
+function drop(form, [take, before, group]) {
+  const fill = (...values) => ["take", "before", "group"].forEach((name, at) => {
+    form.elements[name].value = values[at];
+  });
+  if (form) {
+    fill(take, before, group);
+    form.requestSubmit();
+    fill("", "", "");
   }
 }
 // The group below the mouse, the row there, and whether the lower half of it.
@@ -519,11 +598,8 @@ document.addEventListener("drop", (event) => {
   const { group, row, isAfter } = place;
   const before = isAfter ? row?.nextElementSibling : row;
   const form = document.getElementById(dragged.querySelector(".tick").getAttribute("form"));
-  const { take, before: next, group: into } = form.elements;
   if (before !== dragged && !(isAfter && row === dragged)) {
-    [take.value, next.value, into.value] = [dragged.dataset.at, before?.dataset.at ?? "", group.dataset.group];
-    form.requestSubmit();
-    [take.value, next.value, into.value] = ["", "", ""];
+    drop(form, [dragged.dataset.at, before?.dataset.at ?? "", group.dataset.group]);
   }
 });
 document.addEventListener("dragend", () => {
@@ -965,7 +1041,7 @@ const work = () => document.getElementById("main");
 let asked = 0;
 
 const holdsUnsaved = () => [
-  ...work().querySelectorAll("input:not([type=hidden], [type=search]), select, textarea"),
+  ...work().querySelectorAll("input:not([type=hidden], [type=search], [name=field_tab]), select, textarea"),
 ].some(isChanged);
 
 async function getPage(path) {
@@ -1040,12 +1116,17 @@ async function loadWorkAgain() {
     return;
   }
   const open = [...work().querySelectorAll("details[open][id]")].map((one) => one.id);
+  const tab = work().querySelector("[name=field_tab]:checked")?.id;
   const boxes = [...work().querySelectorAll("[data-keep-scroll][id]")];
   const scrolled = boxes.map((one) => [one.id, one.scrollTop]);
   const top = scrollY;
   putPage(found.page);
   for (const id of open) {
     document.getElementById(id)?.setAttribute("open", "");
+  }
+  const samePart = document.getElementById(tab);
+  if (samePart) {
+    samePart.checked = true;
   }
   for (const [id, place] of scrolled) {
     document.getElementById(id)?.scrollTo(0, place);

@@ -7,3 +7,4 @@
 {{ field_list(t, tn, lang, parts, "change-parts", editable, "", touched, anchor, address_of, set_id, parent, spot, at) }}
 {% if editable %}{{ new_field(t, lang, set_id, spot, at, parent, types_in(parent), vocabularies, origins, adding, t("field_form.add_part")) }}{% endif %}
 {% endif %}
+{% include "_field_marks.html" %}

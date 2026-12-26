@@ -2,17 +2,19 @@
 has typed and not saved."""
 
 import re
+import time
 from typing import Any
 
 import pytest
 from fastapi import FastAPI
-from playwright.sync_api import Browser, Dialog, FilePayload, Page, expect
+from playwright.sync_api import Browser, Dialog, FilePayload, Page, Route, expect
 from sqlalchemy import update
 
 from conftest import Clock
 from harvester.accounts.service import Language
 from harvester.db import Database
 from harvester.llm.profiles import CheckResult, ProfileData
+from harvester.metadata.editing import remove_group
 from harvester.records.models import Record
 from harvester.sources.models import Source
 from harvester.sources.service import SourceMetadata
@@ -667,3 +669,126 @@ def test_from_one_set_to_another_and_from_a_template(
         page.locator(link("cclom:title")).click()
         expect(page.locator("#field-title")).to_have_text("Titel")
         expect(page.locator("#part-more")).to_be_checked()
+
+
+def answers_slowly(page: Page, path: str) -> None:
+    """Every answer to this address takes a moment."""
+
+    def later(route: Route) -> None:
+        time.sleep(0.4)
+        route.continue_()
+
+    page.route(re.compile(path), later)
+
+
+def test_quick_ticks_during_a_slow_answer_all_count(
+    chromium: Browser, filled: tuple[FastAPI, str, int]
+) -> None:
+    app, origin, recipes = filled
+    before = app.state.metadata.get_set(recipes).definition.fields
+    with browsing(chromium, "de") as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/metadata/sets/{recipes}")
+        answers_slowly(page, "/fields$")
+        ticks = page.locator("#live-fields .tick")
+        keys = [ticks.nth(number).get_attribute("value") for number in range(5)]
+        page.evaluate("""() => {
+          for (const one of [...document.querySelectorAll("#live-fields .tick")].slice(0, 5)) {
+            one.click();
+          }
+          document.querySelectorAll("#live-fields .field-text")[6].click();
+        }""")
+        expect(page.locator(".is-current")).to_have_count(1)
+        seventh = page.locator("#live-fields .field-row").nth(6)
+        expect(seventh).to_have_class(re.compile("is-current"), timeout=10_000)
+        now = {f"-/{one.key}": one for one in app.state.metadata.get_set(recipes).definition.fields}
+        was = {f"-/{one.key}": one.active for one in before}
+        assert [now[key or ""].active for key in keys] == [not was[key or ""] for key in keys]
+
+
+def test_what_is_typed_for_an_extension_stays(
+    chromium: Browser, filled: tuple[FastAPI, str, int]
+) -> None:
+    app, origin, _ = filled
+    own = next(one.id for one in app.state.metadata.list_sets() if "Region" in one.name)
+    with browsing(chromium, "de") as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/metadata/sets/{own}")
+        page.locator("#open-event").click()
+        page.locator("#new-event > summary").click()
+        page.fill("#add-event-label", "Eintritt")
+        page.locator("#group-new > summary").click()
+        page.fill("#group-new-name", "Küche")
+        page.locator("#group-new-submit").click()
+        expect(page.locator("#live-fields")).to_contain_text("Küche")
+        expect(page.locator("#add-event-label")).to_have_value("Eintritt")
+        # Nor does it go with the buttons of the open field.
+        page.fill("#label_de", "Anders")
+        page.locator("#save").click()
+        expect(page.locator("#saved")).to_be_visible()
+        expect(page.locator("#add-event-label")).to_have_value("Eintritt")
+
+
+def test_what_is_typed_for_a_group_that_goes_stays(
+    chromium: Browser, filled: tuple[FastAPI, str, int]
+) -> None:
+    app, origin, recipes = filled
+    service = app.state.metadata
+    with browsing(chromium, "de") as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/metadata/sets/{recipes}")
+        group = service.get_set(recipes).definition.groups[0].id
+        page.locator(f'[id="new---{group}"] > summary').click()
+        page.fill(f'[id="add---{group}-label"]', "Dauer")
+        view = service.get_set(recipes)
+        changed = remove_group(view.definition, group)
+        service.save(recipes, changed, view.name, "", expected_edits=view.edits)
+        page.locator("#live-fields .tick").first.click()
+        expect(page.locator(f'[id="add---{group}-label"]')).to_have_count(0)
+        expect(page.locator("#add---label")).to_be_visible()
+        expect(page.locator("#add---label")).to_have_value("Dauer")
+
+
+def test_the_word_for_what_is_not_saved_counts_the_list(
+    chromium: Browser, filled: tuple[FastAPI, str, int]
+) -> None:
+    app, origin, recipes = filled
+    with browsing(chromium, "de") as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/metadata/sets/{recipes}?at=-/ccm:taxonid&part=list")
+        page.locator("#list-copy").click()
+        expect(page.locator(".entry-word").first).to_be_visible()
+        note = page.locator("#not-saved")
+        expect(note).to_be_hidden()
+        page.locator(".entry-word").first.fill("Alles")
+        expect(note).to_be_visible()
+        page.locator("#list-save").click()
+        expect(note).to_be_hidden()
+        page.fill("#list-new", "Kochen")
+        expect(note).to_be_visible()
+        page.locator("#list-add-submit").click()
+        expect(note).to_be_hidden()
+
+
+def test_no_button_without_a_script_drops_what_is_typed(
+    chromium: Browser, filled: tuple[FastAPI, str, int]
+) -> None:
+    app, origin, recipes = filled
+    for has_script in (False, True):
+        with browsing(chromium, "de", java_script_enabled=has_script) as page:
+            enter(page, app, origin)
+            page.goto(f"{origin}/metadata/sets/{recipes}?at=-/ccm:taxonid&part=list")
+            if not has_script:
+                page.locator("#list-copy").click()
+            save, alone = page.locator("#save"), page.locator("#list .saved-alone")
+            if has_script:
+                expect(save).to_be_visible()
+                expect(alone).to_be_hidden()
+                page.locator(link("cclom:title")).click()
+                page.locator(link("ccm:taxonid")).click()
+                expect(alone).to_be_hidden()
+            else:
+                expect(save).to_be_hidden()
+                expect(alone).to_be_visible()
+                part(page, "basis")
+                expect(save).to_be_visible()

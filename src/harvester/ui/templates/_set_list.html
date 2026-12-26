@@ -36,10 +36,11 @@
 {% endif %}
 {% if list_same_uri %}<p class="notice notice-warn" id="list-same-uri">{{ list_same_uri }}</p>{% endif %}
 {% if list_levels %}<p class="notice">{{ t("lists.levels_lost") }}</p>{% endif %}
+{% if list_bars %}<p class="notice notice-warn">{{ t("lists.only_bars") }}</p>{% endif %}
 {% if editable and (list.builtin or list_shared.sets or list_shared.fields) %}
 <div class="notice list-shared">
   <p>{% if list.builtin %}{{ t("field_list.builtin") }}{% else %}{% if list_shared.sets %}{{ t("field_list.sets", names=list_shared.sets) }} {% endif %}{% if list_shared.fields %}{{ t("field_list.fields", names=list_shared.fields) }} {% endif %}{{ t("field_list.for_all") }}{% endif %}</p>
-  <form method="post" action="{{ base }}/copy?{{ asked }}" hx-post="{{ base }}/copy?{{ asked }}" hx-include="#field-seen">{{ which() }}<input type="hidden" name="text" value="{{ list_text }}"><input type="hidden" name="page" value="{{ list_page }}"><button class="secondary small" id="list-copy">{{ t("field_list.copy") }}</button></form>
+  <form method="post" action="{{ base }}/copy?{{ asked }}" hx-post="{{ base }}/copy?{{ asked }}" hx-include="#field-seen, #field-whole">{{ which() }}<input type="hidden" name="text" value="{{ list_text }}"><input type="hidden" name="page" value="{{ list_page }}"><button class="secondary small" id="list-copy">{{ t("field_list.copy") }}</button></form>
 </div>
 {% endif %}
 {% if list_problem %}<p class="notice notice-error" role="alert">{{ list_problem.text }}</p>{% endif %}
@@ -116,3 +117,4 @@
 </div>
 {% endif %}
 {% endif %}
+{% include "_field_marks.html" %}

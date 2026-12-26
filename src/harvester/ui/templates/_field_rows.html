@@ -4,7 +4,7 @@
 
 {#- The buttons of the rows belong to this form. ``shown``: the place whose fields these are. -#}
 {% macro change_form(id, set_id, shown, spot, at) %}
-<form id="{{ id }}" method="post" action="/metadata/sets/{{ set_id }}/fields" hx-post="/metadata/sets/{{ set_id }}/fields">
+<form id="{{ id }}" method="post" action="/metadata/sets/{{ set_id }}/fields" hx-post="/metadata/sets/{{ set_id }}/fields" hx-include="#field-whole">
   <input type="hidden" name="shown" value="{{ shown }}">
   {{ where(spot, at) }}
   {# What a row says that is dropped somewhere else (ui.js). #}
@@ -62,7 +62,7 @@
 
 {#- ``shown``: with it the groups can be changed, and each one ends with a line for a new field,
     which ``add_here`` makes for the id of a group. -#}
-{% macro field_list(t, tn, lang, groups, form, editable, current, touched, anchor, address_of, set_id, parent, spot, at, shown="", add_here=none) %}
+{% macro field_list(t, tn, lang, groups, form, editable, current, touched, anchor, address_of, set_id, parent, spot, at, shown="", add_here=none, adding=none) %}
 {% for group in groups %}
 {% set title = group.title or (t("sets.no_group") if groups | length > 1 else "") %}
 {# What nobody uses takes one line, unless it is what one has come for. #}
@@ -70,7 +70,7 @@
 {% set changes = editable and shown and group.group %}
 <div class="field-group" data-group="{{ group.group.id if group.group }}" data-parent="{{ parent }}">
 {% if folded %}
-<details class="fold" id="{{ group.id }}"{% if group.rows | selectattr("at", "in", (touched, current)) | list %} open{% endif %}>
+<details class="fold" id="{{ group.id }}"{% if group.rows | selectattr("at", "in", (touched, current)) | list or (adding and adding.parent == shown and adding.form["group"] == group.group.id) %} open{% endif %}>
 <summary><span><strong>{{ title }}</strong> <span class="aside-line">{{ tn("sets.group_off", group.rows | length) }}</span></span></summary>
 {% endif %}
 {% if changes %}{{ group_head(t, tn, lang, set_id, shown, spot, at, group, title) }}
@@ -94,8 +94,8 @@
       <button type="submit" form="{{ form }}" class="arrow" id="{{ id }}-copy" name="copy" value="{{ row.at }}" title="{{ t('sets.field_copy') }}">{{ icon("copy") }}<span class="visually-hidden">{{ t("sets.field_copy") }}: {{ name }}</span></button>
       {% if row.remove_text %}
       {% set remove = "/metadata/sets/" ~ set_id ~ "/field/remove?" ~ ({"at": row.at} | urlencode) %}
-      <form method="post" action="{{ remove }}" hx-post="{{ remove }}" hx-trigger="confirmed"{% if is_current %} hx-target="#set-editor" data-step data-drops-unsaved{% endif %} data-confirm-title="{{ t('source.remove_title', name=name) }}" data-confirm-text="{{ row.remove_text }}" data-confirm-yes="{{ t('field_form.remove') }}">
-        {{ where(spot, at) }}<input type="hidden" name="sure" value=""><input type="hidden" name="seen" value="{{ row.seen }}">
+      <form method="post" action="{{ remove }}" hx-post="{{ remove }}" hx-include="#field-whole" hx-trigger="confirmed"{% if is_current %} hx-target="#set-editor" data-step data-drops-unsaved{% endif %} data-confirm-title="{{ t('source.remove_title', name=name) }}" data-confirm-text="{{ row.remove_text }}" data-confirm-yes="{{ t('field_form.remove') }}">
+        {{ where(spot, at) }}<input type="hidden" name="sure" value=""><input type="hidden" id="{{ id }}-seen" name="seen" value="{{ row.seen }}">
         <button class="arrow arrow-remove" id="{{ id }}-remove" title="{{ t('field_form.remove') }}">{{ icon("remove") }}<span class="visually-hidden">{{ t("field_form.remove") }}: {{ name }}</span></button>
       </form>
       {% else %}<span class="arrow"></span>{% endif %}

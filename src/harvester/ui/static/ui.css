@@ -39,7 +39,8 @@ body {
   background: var(--page);
 }
 
-[hidden] {
+[hidden],
+.has-script [data-without-script] {
   display: none !important;
 }
 
@@ -4228,6 +4229,16 @@ button.remove-link {
 .field-card:has(#part-parts:checked) .tab:not(.tab-parts),
 .field-card:has(#part-origins:checked) .tab:not(.tab-origins),
 .field-card:has(#part-more:checked) .tab:not(.tab-more) {
+  display: none;
+}
+
+.tab-list,
+.tab-parts {
+  scroll-margin-top: 72px; /* below the head, which stays in sight */
+}
+
+/* Without a script this button sends nothing of these parts, which have their own. */
+html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #save {
   display: none;
 }
 

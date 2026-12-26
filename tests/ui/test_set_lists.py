@@ -796,3 +796,47 @@ def test_a_page_from_before_there_were_uris(
     assert entries_of(app, list_id) == before
     again = form_in(answer.text, "/list?at")
     assert again["label"][0] == "Karmin"
+
+
+def test_an_own_copy_renews_the_mark_of_the_row(
+    app: FastAPI, ben: TestClient, colours: tuple[int, int]
+) -> None:
+    set_id, _ = colours
+    service_of(app).copy(set_id, "Another", 1)  # uses the list, too
+    page = ben.get(f"/metadata/sets/{set_id}?at=-/a").text
+    whole = page.partition('id="field-whole" name="whole" value="')[2].partition('"')[0]
+    sent = sent_with(ben, set_id, "/copy") | {"whole": whole}
+    page = ben.post(path_of(set_id, "/copy"), data=sent, headers=HTMX).text
+    seen = page.partition('id="field---a-seen" name="seen" value="')[2].partition('"')[0]
+    remove = {"sure": "yes", "seen": seen, "at": "-/a"}
+    rows = HTMX | {"hx-target": "live-fields"}
+    page = ben.post(f"/metadata/sets/{set_id}/field/remove?at=-/a", data=remove, headers=rows).text
+    assert "The field is deleted." in text_of(page)
+
+
+def test_bars_without_addresses_are_said(
+    app: FastAPI, ben: TestClient, colours: tuple[int, int]
+) -> None:
+    """The lines are taken as they are, since a word may have a bar."""
+    set_id, _ = colours
+    said = "no web address"
+    lines = "Maths | a.example/m\nArt | http//a.example/a"
+    assert said not in text_of(add(ben, set_id, text="Pink"))
+    assert said in text_of(add(ben, set_id, text=lines))
+    path = f"/metadata/sets/{set_id}/field?in=-"
+    form = form_in(ben.get(f"/metadata/sets/{set_id}").text, "field?in=-")
+    form |= {"type": "vocabulary", "vocabulary": "+new", "new_values": lines}
+    page = ben.post(path, data=form | {"label_en": "Subject"}, headers=HTMX).text
+    assert said in text_of(page)
+    assert said in text_of(go(ben, ben.post(path, data=form | {"label_en": "Other"})))
+
+
+def test_a_table_with_synonyms_and_uris_is_pasted(
+    app: FastAPI, ben: TestClient, colours: tuple[int, int]
+) -> None:
+    set_id, list_id = colours
+    table = "value;label_de;synonyms;uri\n1;Mathe;Rechnen|Zahlen;https://a.example/m"
+    assert "1 entry taken" in text_of(add(ben, set_id, text=table))
+    new = entries_of(app, list_id)[-1]
+    assert (new.value, new.label.de) == ("1", "Mathe")
+    assert (new.synonyms, new.uri) == (("Rechnen", "Zahlen"), "https://a.example/m")

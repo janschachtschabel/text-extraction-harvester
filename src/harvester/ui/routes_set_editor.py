@@ -63,7 +63,7 @@ from harvester.metadata.errors import (
 from harvester.metadata.errors import (
     Problem as Mistake,
 )
-from harvester.metadata.service import SetView, VocabularyView, read_entries
+from harvester.metadata.service import SetView, VocabularyView, has_only_bars, read_entries
 from harvester.metadata.vocabulary import Entry, Vocabulary, parse_vocabulary
 from harvester.ui.forms import Form, Problem, RowId, SentForm, incomplete, whole_number
 from harvester.ui.i18n import CATALOGUES, translate
@@ -326,6 +326,7 @@ def _shared_values(request: Request, view: SetView, spot: Spot) -> dict[str, Any
         "message": None,
         "said": "",
         "groups_changed": False,
+        "marks": None,
     }
 
 
@@ -494,6 +495,7 @@ def change_fields(request: Request, user: CurrentUser, set_id: RowId, form: Sent
         return editor_page(request, user, set_id, problem=incomplete(request))
     place = tuple(form[name].split("/"))
     problem, said, touched = None, "", form[name]
+    before: SetView | None = None
 
     def change(definition: SetDefinition) -> SetDefinition:
         nonlocal touched
@@ -514,7 +516,7 @@ def change_fields(request: Request, user: CurrentUser, set_id: RowId, form: Sent
     try:
         if len(place) < 2:
             raise PlaceGoneError
-        update_fields(request, set_id, change)
+        before = update_fields(request, set_id, change)
     except PlaceGoneError:
         problem = Problem(409, translate(language_of(request), "sets.place_gone"))
     except DefinitionError as error:
@@ -534,8 +536,22 @@ def change_fields(request: Request, user: CurrentUser, set_id: RowId, form: Sent
         return see_other(f"{address}#{quote(_anchor(touched))}")
     text = None if problem is None else problem.text
     return _rows(
-        request, view, spot, parent, touched, message=text, said=said, regrouped=name == "take"
+        request,
+        view,
+        spot,
+        parent,
+        touched,
+        message=text,
+        said=said,
+        regrouped=name == "take",
+        **_marks_after(form, before, view, spot),
     )
+
+
+def _marks_after(form: Form, before: SetView | None, now: SetView, spot: Spot) -> dict[str, Any]:
+    if before is None or spot.place is None:
+        return {}
+    return renewed_marks(form, before.definition, now.definition, spot.place)
 
 
 def _rows(
@@ -562,7 +578,7 @@ def _rows(
             values["groups_changed"] = True
         return render(request, "_set_fields.html", **values)
     try:
-        values |= _parts_values(request, view, parent)
+        values |= _parts_values(request, view, parent) | more
     except PlaceGoneError:
         values |= {"parent": "", "parts": []}
     return render(request, "_set_parts.html", **values)
@@ -942,6 +958,29 @@ def seen_whole(field: FieldDef) -> str:
     return mark(field.model_dump(exclude={"active", "group"}))
 
 
+def renewed_marks(
+    form: Form, before: SetDefinition, now: SetDefinition, place: Place
+) -> dict[str, Any]:
+    """What `_field_marks.html` needs after somebody has changed the parts or the list of the open
+    field at ``place``: the marks of the field, so that the own change does not count as one of
+    somebody else. If there was such a one before, the old marks stay and say so."""
+    row = place[:2]
+    try:
+        if form["whole"] != seen_whole(field_at(before, row)):
+            return {}
+        field, whole = field_at(now, place), seen_whole(field_at(now, row))
+    except PlaceGoneError:
+        return {}
+    return {
+        "marks": {
+            "whole": whole,
+            "row": f"{_anchor('/'.join(row))}-seen",
+            "field": seen_whole(field),
+            "parts": mark(field.model_dump()["fields"]),
+        }
+    }
+
+
 def _groups_for(definition: SetDefinition, parent: Place, language: Language) -> list[Group]:
     """Those of the fields beside it, and those that no field has."""
     here = {one.group for one in fields_in(definition, parent)}
@@ -982,6 +1021,7 @@ def _pane_values(
         "seen": seen_field(field),
         "seen_parts": mark(field.model_dump()["fields"]),
         "seen_whole": seen_whole(field),
+        "whole": seen_whole(field_at(definition, place[:2])),
         "users": _field_users(request, view, place),
         "remove_text": _field_consequence(request, view, place),
         "changed": changed,
@@ -1057,7 +1097,14 @@ def save_field(request: Request, user: CurrentUser, set_id: RowId, form: SentFor
     def again(problem: Problem, changed: Sequence[Fact] = ()) -> Response:
         definition = own_set(request, set_id).definition
         if is_new:
-            spot, adding = _spot_of(definition, form), NewField("/".join(parent), form, problem)
+            typed = form
+            if form["group"] and all(
+                one.id != form["group"] for one in groups_in(definition, parent)
+            ):  # its line is gone: what is typed goes into the one without a group
+                typed = Form(form, group="")
+                if all(one.id != form["group"] for one in definition.groups):
+                    problem = Problem(409, translate(language, "sets.place_gone"))
+            spot, adding = _spot_of(definition, form), NewField("/".join(parent), typed, problem)
             return editor_page(request, user, set_id, spot, adding=adding)
         spot = spot_at(definition, "/".join(place), form["open"])
         return editor_page(request, user, set_id, spot, form=form, problem=problem, changed=changed)
@@ -1067,6 +1114,7 @@ def save_field(request: Request, user: CurrentUser, set_id: RowId, form: SentFor
         parent = place if is_new else place[:-1]
         try:
             new_list = _new_list(form)
+            has_bars = new_list is not None and has_only_bars(*pasted(form["new_values"]))
         except (DefinitionError, MetadataFileError) as error:
             return again(file_problem(request, error, "new_values"))
         try:
@@ -1082,12 +1130,14 @@ def save_field(request: Request, user: CurrentUser, set_id: RowId, form: SentFor
         if not for_live_part(request):
             address = address_at(set_id, saved, form["open"])
             more = f"&part={tab}" if tab in _TABS else ""
+            more += "&bars=only" if has_bars else ""
             return see_other(_noted(f"{address}{more}", note))
         now = metadata_of(request).get_set(set_id).definition
         spot = spot_at(now, "/".join(saved), form["open"])
     except PlaceGoneError:
         return _gone(request, user, set_id, form["open"])
-    return editor_page(request, user, set_id, spot, note=note, tab=tab)
+    bars = {"list_bars": has_bars}
+    return editor_page(request, user, set_id, spot, note=note, tab=tab, values_of_list=bars)
 
 
 def _new_list(form: Form) -> Vocabulary | None:
@@ -1158,12 +1208,15 @@ def drop_field(request: Request, user: CurrentUser, set_id: RowId, form: SentFor
             return_to=address,
         )
 
+    before: SetView | None = None
+
     def in_place(text: str = "", *, said: str = "") -> Response:
         """The answer to a button of the open page: the rows it is in, or both panes."""
         now = metadata_of(request).get_set(set_id)
         if request.headers.get("hx-target") in _ROWS:
             spot = _spot_of(now.definition, form)
-            return _rows(request, now, spot, place[:-1], message=text or None, said=said)
+            marks = _marks_after(form, before, now, spot)
+            return _rows(request, now, spot, place[:-1], message=text or None, said=said, **marks)
         if text:
             spot = _spot_of(now.definition, Form(at="/".join(place), open=form["open"]))
             return editor_page(request, user, set_id, spot, problem=Problem(409, text))
@@ -1185,7 +1238,7 @@ def drop_field(request: Request, user: CurrentUser, set_id: RowId, form: SentFor
         if form["sure"] != "yes":
             return question()
         try:
-            update_fields(request, set_id, change)
+            before = update_fields(request, set_id, change)
         except OtherwiseChangedError:
             if is_live:
                 return in_place(translate(language, "sets.changed_remove"))

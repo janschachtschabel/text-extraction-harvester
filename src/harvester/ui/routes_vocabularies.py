@@ -21,6 +21,7 @@ from harvester.metadata.errors import (
 from harvester.metadata.service import (
     VocabularyView,
     has_ids,
+    has_only_bars,
     has_uri_lines,
     loses_levels,
     names_itself,
@@ -133,6 +134,12 @@ def pasted(text: str) -> tuple[str, bytes]:
 
 def file_in(upload: Upload) -> tuple[str, bytes]:
     return (upload.name, upload.content) if upload.name else pasted(upload.form["text"])
+
+
+def _lost_in(file: tuple[str, bytes]) -> dict[str, str]:
+    """What the page of a list is to say about the file that it comes from."""
+    levels = {"levels": "lost"} if loses_levels(*file) else {}
+    return levels | ({"bars": "only"} if has_only_bars(*file) else {})
 
 
 type Counts = dict[str, int]
@@ -300,7 +307,7 @@ def create_list(request: Request, _user: CurrentUser, upload: SentUpload) -> Res
             list_id = service.create_vocabulary(name, read_entries(*file), closed=closed)
         else:
             list_id = service.import_vocabulary(*file)
-        levels = loses_levels(*file)
+        lost = _lost_in(file)
     except DefinitionError as error:
         if error.problems[0].path.startswith("name"):
             text = translate(language, "metadata_input.name_invalid")
@@ -312,7 +319,7 @@ def create_list(request: Request, _user: CurrentUser, upload: SentUpload) -> Res
         return _new_page(
             request, form, file_problem(request, error, "file" if upload.name else "text")
         )
-    return see_other(f"/metadata/lists/{list_id}?note=created{'&levels=lost' if levels else ''}")
+    return see_other(f"/metadata/lists/{list_id}?{urlencode({'note': 'created'} | lost)}")
 
 
 def copy_name(old: Label) -> Label:
@@ -387,6 +394,7 @@ def one_list(request: Request, _user: CurrentUser, list_id: RowId) -> Response:
         news=counted(language, counts) if "added" in request.query_params else "",
         same_uri="" if view.builtin else same_uri(language, view.vocabulary.entries),
         lost_levels=request.query_params.get("levels") == "lost",
+        has_only_bars=request.query_params.get("bars") == "only",
         return_to=_address(list_id, text, sheet.page),
     )
 
@@ -711,7 +719,7 @@ def upload_entries(
     try:
         file = file_in(upload)
         entries = read_entries(*file)
-        levels, ids = loses_levels(*file), has_ids(*file)
+        lost, ids = _lost_in(file), has_ids(*file)
         if not entries:
             text = translate(language_of(request), "metadata_file.no_entries")
             return _more_page(
@@ -741,9 +749,5 @@ def upload_entries(
     except (DefinitionError, MetadataFileError) as error:
         field = "file" if upload.name else "text"
         return _more_page(request, view, form, file_problem(request, error, field))
-    query = urlencode(
-        {"added": 0}
-        | {name: one for name, one in counts.items() if one}
-        | ({"levels": "lost"} if levels else {})
-    )
+    query = urlencode({"added": 0} | {name: one for name, one in counts.items() if one} | lost)
     return see_other(f"/metadata/lists/{list_id}?{query}")

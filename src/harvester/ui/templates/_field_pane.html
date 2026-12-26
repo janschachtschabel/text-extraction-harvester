@@ -62,7 +62,8 @@
   {% else %}
   <form class="field-form" id="field-form" method="post" action="{{ action }}" hx-post="{{ action }}" hx-target="#set-editor" data-guard{% if is_unsaved %} data-unsaved{% endif %}>
     <input type="hidden" id="field-seen" name="seen" value="{{ seen }}">
-    <input type="hidden" name="seen_parts" value="{{ seen_parts }}">
+    <input type="hidden" id="field-parts-seen" name="seen_parts" value="{{ seen_parts }}">
+    <input type="hidden" id="field-whole" name="whole" value="{{ whole }}">
     <input type="hidden" name="open" value="{{ spot.open }}">
     <div class="tab tab-basis">
     {% set options = namespace(all=[]) %}
@@ -143,6 +144,7 @@
   {% endif %}
   {% if has_list %}
   <div class="tab tab-list" id="list">
+    {% if list_editable %}<p class="muted saved-alone" data-without-script>{{ t("field_tab.saved_alone") }}</p>{% endif %}
     <div class="live" id="live-list" tabindex="-1" data-live hx-target="#live-list" hx-swap="innerHTML" hx-sync="#set-editor:queue all">
     {% include "_set_list.html" %}
     </div>
@@ -150,7 +152,8 @@
   {% endif %}
   {% if has_parts %}
   <div class="tab tab-parts" id="parts">
-    {% if editable %}<p class="muted">{{ t("field_form.parts_help") }}</p>{% endif %}
+    {% if editable %}<p class="muted">{{ t("field_form.parts_help") }}</p>
+    <p class="muted saved-alone" data-without-script>{{ t("field_tab.saved_alone") }}</p>{% endif %}
     <div class="live" id="live-parts" tabindex="-1" data-live hx-target="#live-parts" hx-swap="innerHTML" hx-sync="#set-editor:queue all">
     {% include "_set_parts.html" %}
     </div>

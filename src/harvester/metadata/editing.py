@@ -10,6 +10,7 @@ from collections.abc import Callable, Sequence
 from typing import Final
 
 from harvester.metadata.definition import FieldDef, Group, Label, SetDefinition, make_key
+from harvester.metadata.engine import IMAGE_PARTS, LICENSE_PARTS
 from harvester.metadata.errors import MetadataError
 
 BASE: Final = "-"  # no key begins with it
@@ -127,10 +128,13 @@ def remove_field(definition: SetDefinition, place: Place) -> SetDefinition:
 
 
 def copy_field(definition: SetDefinition, place: Place, label: Label) -> tuple[SetDefinition, str]:
-    """With the key of the copy, which stands behind the original."""
+    """With the key of the copy, which stands behind the original. That stays the only one for the
+    licence or the image of a page."""
     old = field_at(definition, place)
     key = make_key(label.de or label.en, taken_keys(definition, place[:-1]))
-    copy = old.model_copy(update={"key": key, "label": label})
+    parts = LICENSE_PARTS + IMAGE_PARTS
+    sources = tuple(one for one in old.page_sources if one not in parts)
+    copy = old.model_copy(update={"key": key, "label": label, "page_sources": sources})
 
     def change(fields: _Fields) -> _Fields:
         return _with(fields, _index([one.key for one in fields], old.key), old, copy)
