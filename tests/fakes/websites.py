@@ -135,6 +135,27 @@ PORTAL: Final = {
         1,
     )
 }
+
+
+def many_materials(count: int) -> dict[str, str]:
+    """The portal with more pages, and with the words that teachers use for subjects."""
+    subjects = ["Mathe", "Deutsch", "Bio", "Kunst", "Sachkunde", "Englisch", "Powi", "Mathe LK"]
+    topics = ["Brüche kürzen", "Gedichte lesen", "Der Wald", "Farben mischen", "Rund ums Rad"]
+    topics += ["Simple Past", "Wahlen in Europa", "Kurven untersuchen"]
+    kinds, people = ["AB", "Video", "Spiel"], ["Anna Weber", "Ben Kurz", "Cem Aydin", "Eda Tuna"]
+    return {
+        f"https://material.example/{number + 1}": _material(
+            f"{topics[number % 8]} {number // 8 + 1}",
+            [subjects[number % 8], *(["Projekt"] if number % 5 == 0 else [])],
+            f"Klasse {number % 6 + 5}",
+            kinds[number % 3],
+            "CC BY 4.0",
+            people[number % 4],
+        )
+        for number in range(count)
+    }
+
+
 MODERN: Final = {
     f"https://modern.example/{number}": _modern(number, *rest)
     for number, rest in enumerate(

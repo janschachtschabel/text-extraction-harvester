@@ -81,6 +81,13 @@ def test_a_table_with_links_as_tags() -> None:
     assert values["Fach"][1] == ("Physik", "Technik")
     labels = {one.name for one in found if one.kind == "label"}
     assert {"Fach", "Klassenstufe", "Materialart", "Autor:in", "Lizenz"} <= labels
+    # Several values on one page alone are enough to offer each on its own.
+    seldom = websites.many_materials(4)
+    places = by_css(candidates_of(seldom))
+    subject = next(
+        one for css, one in places.items() if css.endswith("td a") and one.name == "Fach"
+    )
+    assert subject.values[:2] == (("Mathe", "Projekt"), ("Deutsch",))
     # The licence is the same on all pages, and may be right all the same: it is only not first.
     license_ = next(one for one in found if one.name == "Lizenz")
     assert found.index(license_) > found.index(next(one for one in found if one.name == "Fach"))

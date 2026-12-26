@@ -145,6 +145,7 @@ def _place_values(
         others = []
     price = service.price_of_look(len(rows))
     samples = [one.url for one in found.pages] or service.samples(source.id)
+    is_draft = any(one.is_new for one in rows)
     return {
         "places": [one for one in rows if one not in others],
         "other_places": others,
@@ -157,8 +158,11 @@ def _place_values(
         "places_job": _progress(request, job) if job and job.is_open else None,
         "places_failed": _reason_text(request, job),
         "by_ai": found.by_ai,
-        "ai_problem": ask_error_text(language, found.ai_problem) if found.ai_problem else "",
-        "is_draft": any(one.is_new for one in rows),
+        # It says how the suggestions came about, so it goes with them.
+        "ai_problem": ask_error_text(language, found.ai_problem)
+        if found.ai_problem and is_draft
+        else "",
+        "is_draft": is_draft,
         "was_looked": bool(found.pages),
         "has_rules": bool(saved),
         "look_price": about_text(language, price) if price is not None else "",

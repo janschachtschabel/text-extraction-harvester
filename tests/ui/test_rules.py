@@ -134,15 +134,21 @@ def look(app: FastAPI, client: TestClient, source_id: int, **form: str) -> str:
     return client.get(path).text
 
 
-def has_read(app: FastAPI, database: Database, clock: Clock, source_id: int) -> None:
+def has_read(
+    app: FastAPI,
+    database: Database,
+    clock: Clock,
+    source_id: int,
+    pages: Mapping[str, str] = websites.PORTAL,
+) -> None:
     """The pages were read with the rules that the source has now."""
-    add_records(database, clock, source_id, websites.PORTAL)
+    add_records(database, clock, source_id, pages)
     selectors = sources_of(app).get(source_id).selectors
     with database.write() as session:
         for record in session.scalars(select(Record).order_by(Record.page_id)):
-            url = list(websites.PORTAL)[record.page_id - 1]
+            html_ = list(pages.values())[record.page_id - 1]
             record.selected_values = websites.select(
-                websites.PORTAL[url], {key: dict(one) for key, one in selectors.items()}
+                html_, {key: dict(one) for key, one in selectors.items()}
             )
     compute(app)
 
@@ -277,6 +283,21 @@ def test_ai_matches_the_places(app: FastAPI, ben: TestClient, portal: int, llm: 
     assert "This is a suggestion of the AI." in text_of(page)
     assert "Klasse 6" in text_of(page)
     assert len(llm.bodies) == 1
+
+
+def test_why_ai_has_not_matched_stays_only_with_the_suggestions(
+    app: FastAPI, ben: TestClient, portal: int, llm: FakeLlm
+) -> None:
+    connect(app, llm)
+    llm.key = "another"
+    page = look(app, ben, portal, ai="on")
+    assert WORDS["rules.ai_failed"] in text_of(page)
+    assert "CC BY" not in "".join(re.findall(r"You match these after reading: [^<]*", page))
+    ben.post(
+        f"/sources/{portal}/rules/places", data=form_of(page, "places-form") | {"action": "save"}
+    )
+    assert sources_of(app).get(portal).selectors
+    assert WORDS["rules.ai_failed"] not in text_of(ben.get(f"/sources/{portal}/rules").text)
 
 
 # Which word means what?

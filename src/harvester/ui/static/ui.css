@@ -5802,6 +5802,7 @@ mark:target {
   display: flex;
   flex-wrap: wrap;
   gap: 2px 16px;
+  max-width: none;
   margin: 12px 0;
   font-size: 0.9em;
 }
@@ -5817,9 +5818,9 @@ mark:target {
 .rule-row {
   display: grid;
   grid-template-columns: minmax(9rem, 1fr) minmax(0, 2fr) minmax(0, 2.6fr);
-  gap: 4px 20px;
+  gap: 2px 20px;
   align-items: start;
-  padding: 10px 0;
+  padding: 6px 0;
   border-top: 1px solid var(--line);
 }
 
@@ -5842,8 +5843,14 @@ mark:target {
   max-width: none;
 }
 
+.rule-own,
+.rule-own > summary {
+  margin: 0;
+  padding: 0;
+  min-height: 24px;
+}
+
 .rule-own {
-  margin: 2px 0 0;
   font-size: 0.875em;
 }
 
@@ -5854,22 +5861,35 @@ mark:target {
 
 .rule-found {
   min-width: 0;
+  padding-top: 4px;
   overflow-wrap: anywhere;
 }
 
+/* Short values of the pages stand side by side, a long one has a line of its own. */
 .rule-samples {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 16px;
   margin: 0;
-  padding: 0 0 0 1.6em;
+  padding: 0;
+  list-style: none;
+  counter-reset: page;
   font-size: 0.9em;
 }
 
-.rule-samples li::marker,
+.rule-samples li::before {
+  content: counter(page) ". ";
+  color: var(--muted);
+  counter-increment: page;
+}
+
 .rule-samples .is-empty {
   color: var(--muted);
 }
 
 .rule-becomes {
-  margin: 4px 0 0;
+  max-width: none;
+  margin: 2px 0 0;
   font-size: 0.9em;
 }
 
@@ -5895,8 +5915,12 @@ mark:target {
   gap: 4px 16px;
   align-items: center;
   max-width: 1000px;
-  padding: 6px 0;
+  padding: 4px 0;
   border-top: 1px solid var(--line);
+}
+
+.word-row > label > .muted {
+  font-weight: 400;
 }
 
 .word-row > label {
@@ -5922,6 +5946,16 @@ mark:target {
 
 .word-drop label {
   margin: 0;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.word-drop input {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  min-height: 0;
+  margin: 0;
 }
 
 /* What is left out needs no entry. */
@@ -5938,9 +5972,17 @@ mark:target {
 }
 
 @container page (max-width: 760px) {
-  .rule-row,
-  .word-row {
+  .rule-row {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .word-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .word-row > label,
+  .word-means {
+    grid-column: 1 / -1;
   }
 
   .rule-field {
@@ -5949,6 +5991,6 @@ mark:target {
 
   .word-row > .pill,
   .word-drop {
-    grid-column: 1;
+    grid-column: auto;
   }
 }

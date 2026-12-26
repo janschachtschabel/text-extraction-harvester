@@ -11,6 +11,8 @@ from pydantic import ValidationError
 
 from harvester.accounts.service import Language
 from harvester.metadata.definition import FieldDef
+from harvester.metadata.engine import role_of
+from harvester.metadata.licenses import read_license
 from harvester.metadata.values import normalize
 from harvester.metadata.vocabulary import Entry, Matcher, Vocabulary, fold
 from harvester.rules.assign import fits
@@ -185,6 +187,8 @@ def _outcome(
             entry = matcher.match(meant) if meant is not None else None
             if entry is not None:
                 texts.append(entry.label.get(language) or entry.value)
+            elif role_of(field) == "license" and read_license(word) is not None:
+                continue  # the harvester knows how licences are written
             elif meant is not None:
                 unknown.append(word)
     return list(dict.fromkeys(texts))[:4], list(dict.fromkeys(unknown))[:4]

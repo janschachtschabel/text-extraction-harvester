@@ -15,7 +15,7 @@ the worker takes only one step, such as ``> a:nth-of-type(2)``.
 
 import re
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass, replace
 from itertools import zip_longest
 from typing import Any, Final, Literal, Self
@@ -242,14 +242,18 @@ def _names(found: Found, kind: str) -> list[str]:
     return list(dict.fromkeys(texts))
 
 
-def _on_page(found: Found) -> dict[Place, Candidate]:
-    """The places that one page has."""
+def _on_page(found: Found, several: Mapping[str, Set[str]]) -> dict[Place, Candidate]:
+    """The places that one page has. ``several``: by kind, what has several values on any page of
+    the website, since most pages may have one alone."""
     places: dict[Place, Candidate] = {}
     for kind in NAME_RULES:
         base, _, part = kind.partition("_")
-        names = _names(found, base if part and base in _LABELS else kind)
-        if part and base in _LABELS and not found.get(kind):
-            continue
+        if base in _LABELS and part:
+            names = _names(found, base) if several[kind] else []
+        elif kind in several:
+            names = [name for name in _names(found, base) if name in several[kind]]
+        else:
+            names = _names(found, kind)
         for name in names:
             one = _of_label(base, name, names, part) if base in _LABELS else _of_name(kind, name)
             if one is not None:
@@ -270,7 +274,12 @@ def places_in(pages: Sequence[Found]) -> list[Candidate]:
     """The places to look at next, the most promising first, `MOST_PLACES` at most. ``pages``:
     what each has answered to `NAME_RULES`. A name that only one of several pages has says
     nothing about the website."""
-    found = [_on_page(one) for one in pages]
+    several = {
+        kind: {name for one in pages for name in _names(one, kind)}
+        for kind in NAME_RULES
+        if kind.endswith(tuple(f"_{part}" for part in _PARTS))
+    }
+    found = [_on_page(one, several) for one in pages]
     counts = Counter(place for one in found for place in one)
     least = 2 if len(pages) > 1 else 1
     known: dict[Place, Candidate] = {}
