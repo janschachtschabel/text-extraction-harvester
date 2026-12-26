@@ -14,7 +14,7 @@ from harvester.metadata.service import SetView, VocabularyView
 from harvester.metadata.vocabulary import Entry, fold, is_uri
 from harvester.ui.forms import Form
 from harvester.ui.i18n import translate
-from harvester.ui.metadata_words import mark, metadata_of, some_names
+from harvester.ui.metadata_words import mark, metadata_of, same_uri, some_names, value_and_uri
 
 ROWS: Final = 25
 OTHER: Final[Mapping[Language, Language]] = {"de": "en", "en": "de"}
@@ -46,11 +46,6 @@ class EntryRow:
         return uri or (value if is_uri(value) else "")
 
     @property
-    def is_uri_the_value(self) -> bool:
-        """So one input is enough for both."""
-        return bool(self.uri) and not self.form["uri"].strip()
-
-    @property
     def is_unsaved(self) -> bool:
         return is_typed({**self.form, "seen": self.seen})
 
@@ -64,8 +59,7 @@ def entry_form(entry: Entry, language: Language) -> dict[str, str]:
         "label": shown,
         "other": other if other != shown else "",
         "synonyms": "\n".join(entry.synonyms),
-        "value": entry.value,
-        "uri": entry.uri,
+        **value_and_uri(entry),
     }
 
 
@@ -85,9 +79,7 @@ def _differs(row: Typed, now: Typed, language: Language) -> str:
         "label": "entry_form.word",
         "other": f"field_form.label_{OTHER[language]}",
         "synonyms": "entry_form.synonyms",
-        "value": "entry_form.uri"
-        if is_uri(now["value"]) and not now["uri"]
-        else "entry_form.value",
+        "value": "entry_form.value",
         "uri": "entry_form.uri",
     }
     return "; ".join(
@@ -165,6 +157,7 @@ def list_values(
         "list_editable": view.builtin_key is None and not found.builtin,
         "list_shared": shared_with(view, place, found, language),
         "list_edits": found.edits,
+        "list_same_uri": "" if found.builtin else same_uri(language, every),
         "list_note": "",
         "list_problem": None,
         "list_add_problem": None,

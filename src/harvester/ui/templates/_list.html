@@ -1,8 +1,8 @@
 {#- The parts of a long list. On a desktop its rows scroll in a box of their own; on a phone the
     page scrolls, and the filters are folded away. -#}
 {#- ``shows`` says which rows these are: with the same ones a live part keeps its place. -#}
-{% macro rows_box(t, shows) %}
-<div class="list-rows" id="list-rows" role="group" aria-label="{{ t('pager.list') }}" tabindex="0" data-keep-scroll data-shows="{{ shows }}">
+{% macro rows_box(t, shows, id="list-rows", label="") %}
+<div class="list-rows" id="{{ id }}" role="group" aria-label="{{ label or t('pager.list') }}" tabindex="0" data-keep-scroll data-shows="{{ shows }}">
 {{ caller() }}
 </div>
 {% endmacro %}

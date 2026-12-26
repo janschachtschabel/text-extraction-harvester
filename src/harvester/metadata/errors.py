@@ -13,6 +13,7 @@ type ProblemCode = Literal[
     "too_long",
     "too_many",
     "too_deep",
+    "no_uri",  # what stands in the place of a web address is none
 ]
 type InputProblem = Literal[
     "name_missing",
@@ -46,7 +47,8 @@ type FileProblem = Literal[
 
 @dataclass(frozen=True)
 class Problem:
-    """``path`` says where, for example ``fields.3.vocabulary`` or ``entries.0.value``."""
+    """``path`` says where, for example ``fields.3.vocabulary``, ``entries.0.value`` or
+    ``lines.0.uri``."""
 
     path: str
     code: ProblemCode

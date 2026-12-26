@@ -13,6 +13,7 @@ from harvester.accounts.service import Language
 from harvester.metadata.errors import DefinitionError, InUseError, MetadataFileError
 from harvester.metadata.errors import Problem as Mistake
 from harvester.metadata.service import TEMPLATES, MetadataService
+from harvester.metadata.vocabulary import Entry, fold
 from harvester.ui.forms import Problem
 from harvester.ui.i18n import CATALOGUES, translate, translate_count
 from harvester.ui.session import language_of
@@ -56,6 +57,24 @@ def some_names(language: Language, names: Sequence[str]) -> str:
     return " ".join((shown, translate_count(language, "sets.more_names", more)))
 
 
+def value_and_uri(entry: Entry) -> dict[str, str]:
+    """For their two inputs: a value that is the URI is not there twice."""
+    is_same = entry.address == entry.value
+    return {"value": "" if is_same else entry.value, "uri": entry.address}
+
+
+def same_uri(language: Language, entries: Sequence[Entry]) -> str:
+    """A hint if entries have the same URI, with their names; else empty."""
+    found: dict[str, list[str]] = {}
+    for one in entries:
+        if one.address:
+            found.setdefault(fold(one.address), []).append(one.label.get(language))
+    names = [name for some in found.values() if len(some) > 1 for name in some]
+    if not names:
+        return ""
+    return translate(language, "lists.same_uri", names=some_names(language, names))
+
+
 def _places(language: Language, path: str) -> Iterator[str]:
     """``fields.3.vocabulary`` as "field 4" and "list"."""
     parts = path.split(".")
@@ -86,8 +105,10 @@ def file_problem(
     language = language_of(request)
     if isinstance(error, MetadataFileError):
         return Problem(422, translate(language, f"metadata_file.{error.code}"), field)
-    advice = translate(language, "metadata_file.compare")
-    return Problem(422, f"{sentences(language, error.problems)} {advice}", field)
+    text = sentences(language, error.problems)
+    if not error.problems[0].path.startswith("lines."):  # of a text there is no file to look at
+        text = f"{text} {translate(language, 'metadata_file.compare')}"
+    return Problem(422, text, field)
 
 
 def in_use(request: Request, error: InUseError, key: str) -> Problem:

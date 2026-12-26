@@ -392,3 +392,27 @@ def test_the_uris_of_a_users_list_stay_here() -> None:
     assert "f1: Tisch" in sent
     assert "Bank" in sent
     assert uri not in sent
+
+
+def test_answers_from_before_there_were_numbers_stay_usable() -> None:
+    """The names that the model reads have changed, but not what it is asked: nobody pays again."""
+    uri = "https://a.example/"
+    entries = [
+        {"value": f"{uri}1", "label": {"de": "Bank"}},
+        {"value": f"{uri}2", "label": {"de": "Bank"}},
+        {"value": "t", "label": {"de": "Tisch"}},
+    ]
+
+    def made(entries: list[dict[str, Any]]) -> Question:
+        matcher = Matcher(parse_vocabulary({"key": "v", "name": LABEL, "entries": entries}))
+        return asked(field("a", "vocabulary", vocabulary="v"), v=matcher)
+
+    now = made(entries)
+    assert now.lists == {"v": ["Bank (1)", "Bank (2)", "Tisch"]}
+    # As the code of 9e04770 has computed it.
+    old = "b3b3492748725d4918800381417f63199cfa363a07989b52ee1a453b79a2dc27"
+    assert now.hash_part == old
+    # Another address is another list, though the model reads the same.
+    entries[1] = entries[1] | {"value": f"{uri}3"}
+    assert made(entries).system == now.system
+    assert made(entries).hash_part != old

@@ -8,6 +8,7 @@ All methods use the database and block, so async code calls them in a thread.
 
 import hashlib
 import json
+import re
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -70,7 +71,7 @@ from harvester.metadata.vocabulary import (
 )
 from harvester.previews.paths import PreviewMode
 from harvester.sources.errors import AdminNeededError, FileError
-from harvester.sources.files import Table, read_table
+from harvester.sources.files import Table, read_table, read_text
 from harvester.sources.models import Source
 
 MAX_FILE: Final = 5_000_000
@@ -92,8 +93,11 @@ _COLUMNS: Final = {  # of a table with entries, by the names that people give th
     "en": ("label_en", "en", "englisch", "english"),
     "synonyms": ("synonyms", "synonyme"),
     "uri": ("uri", "url"),
-    "id": ("id", "key", "schlüssel"),  # the value, if there is neither a value nor a URI
+    "id": ("id", "key", "schlüssel"),  # the value, if there is none
 }
+_ADDRESS_LIKE: Final = re.compile(
+    r"(\S*://|www\.|https?:).+", re.IGNORECASE
+)  # also with a slip in it
 
 _log = structlog.get_logger(__name__)
 
@@ -1040,8 +1044,8 @@ def read_entries(file_name: str, content: bytes) -> list[Entry]:
     list of entries or of words, or SKOS; any other table one row for each: with the columns
     ``value``, ``label_de``, ``label_en``, ``synonyms`` (with ``|`` between them) and ``uri`` in any
     order, or without their names in this one; one with nothing but addresses is that of the URIs.
-    A single column holds words that are value and label, or ``word | URI``. Without a value of its
-    own an entry has its URI as the value.
+    A single column holds words that are value and label, and in a text also ``word | URI``. The
+    value is that of the column ``value``, else of ``id``, else the URI, else the word.
 
     `MetadataFileError` if it is no such file, `DefinitionError` if an entry is not usable; the
     vocabulary itself is checked when it is saved."""
@@ -1057,6 +1061,8 @@ def read_entries(file_name: str, content: bytes) -> list[Entry]:
         )
     elif data is not None:
         raise MetadataFileError("unknown_format")
+    elif (lines := _lines_with_uris(file_name, content)) is not None:
+        found = lines
     else:
         found = _rows(_read_table(file_name, content))
     return list(validated(_Entries, {"entries": list(found)}).entries)
@@ -1067,6 +1073,19 @@ def _with_value(entry: object) -> object:
     if isinstance(entry, dict) and "value" not in entry and "uri" in entry:
         return {"value": entry["uri"]} | {key: one for key, one in entry.items() if key != "uri"}
     return entry
+
+
+def has_ids(file_name: str, content: bytes) -> bool:
+    """Whether the values come from a column ``id`` beside one with URIs. Nobody has called them the
+    values, and before there were URIs in the lists, those were taken from such a table. After
+    `read_entries`."""
+    if (
+        _json_or_none(file_name, content) is not None
+        or _lines_with_uris(file_name, content) is not None
+    ):
+        return False
+    places = _named_places(_read_table(file_name, content).columns)
+    return places["value"] is None and None not in (places["id"], places["uri"])
 
 
 def loses_levels(file_name: str, content: bytes) -> bool:
@@ -1091,6 +1110,9 @@ def _read_table(file_name: str, content: bytes) -> Table:
     if len(content) > MAX_FILE:
         raise MetadataFileError("too_large")
     try:
+        if PurePath(file_name).suffix.lower() == ".txt":
+            lines = read_text(content).strip().splitlines()
+            file_name = "table.csv" if lines and _names_columns(lines[0]) else file_name
         return read_table(file_name, content)
     except FileError as error:
         if error.code == "too_many_rows":
@@ -1099,12 +1121,58 @@ def _read_table(file_name: str, content: bytes) -> Table:
         raise MetadataFileError(code) from None
 
 
-def _rows(table: Table) -> Iterator[dict[str, Any]]:
-    names = [name.strip().casefold() for name in table.columns]
-    places = {
+def has_uri_lines(text: str) -> bool:
+    """Whether lines of a text are ``word | URI``, also with a slip in the address. Then no other
+    character separates anything in it."""
+    lines = [line for line in text.splitlines() if line.strip()]
+    tails = [tail.strip() for _, bar, tail in (one.rpartition("|") for one in lines) if bar]
+    return any(map(_ADDRESS_LIKE.fullmatch, tails)) and not _names_columns(lines[0])
+
+
+def _names_columns(line: str) -> bool:
+    """Whether this is the head of a table with bars between its columns."""
+    names = {name.strip().casefold() for name in line.split("|")}
+    return len(names) > 1 and names <= {name for known in _COLUMNS.values() for name in known}
+
+
+def _lines_with_uris(file_name: str, content: bytes) -> list[dict[str, Any]] | None:
+    """The entries in a text with lines ``word | URI``; None if it is no such one.
+    `DefinitionError` with the numbers of the lines that have something else than an address."""
+    if PurePath(file_name).suffix.lower() != ".txt" or len(content) > MAX_FILE:
+        return None
+    try:
+        text = read_text(content)
+    except FileError:
+        return None  # which is said where it is read as a table
+    if not has_uri_lines(text):
+        return None
+    found: list[dict[str, Any]] = []
+    problems = []
+    for number, line in enumerate(text.splitlines()):
+        word, bar, uri = (one.strip() for one in line.rpartition("|"))
+        if not bar:
+            word, uri = uri, ""
+        if not word and not uri:
+            continue
+        if uri and not is_uri(uri):
+            problems.append(Problem(f"lines.{number}.uri", "no_uri"))
+        elif not word:
+            problems.append(Problem(f"lines.{number}.label", "missing"))
+        found.append({"value": uri or word, "label": {"de": word}})
+    refuse(problems)
+    return found
+
+
+def _named_places(columns: Sequence[str]) -> dict[str, int | None]:
+    names = [name.strip().casefold() for name in columns]
+    return {
         part: next((names.index(name) for name in known if name in names), None)
         for part, known in _COLUMNS.items()
     }
+
+
+def _rows(table: Table) -> Iterator[dict[str, Any]]:
+    names, places = table.columns, _named_places(table.columns)
     rows = table.rows
     if all(place is None for place in places.values()):
         # They were no names, or `read_table` has made them: A, B, C where a cell was empty.
@@ -1114,6 +1182,12 @@ def _rows(table: Table) -> Iterator[dict[str, Any]]:
         ]
         rows = [first, *rows] if any(first) else rows
         places = _places(rows, len(names))
+        if (at := places["uri"]) is not None:
+            refuse(
+                Problem(f"entries.{number}.uri", "no_uri")
+                for number, row in enumerate(rows)
+                if row[at] and not is_uri(row[at])
+            )
 
     def cell(row: Sequence[str], part: str) -> str:
         place = places[part]
@@ -1121,11 +1195,10 @@ def _rows(table: Table) -> Iterator[dict[str, Any]]:
 
     for row in rows:
         if len(names) == 1:
-            word, uri = _word_and_uri(row[0])
-            yield {"value": uri or word, "label": {"en" if places["en"] == 0 else "de": word}}
+            yield {"value": row[0], "label": {"en" if places["en"] == 0 else "de": row[0]}}
             continue
         uri = cell(row, "uri")
-        own = cell(row, "value") or uri or cell(row, "id")
+        own = cell(row, "value") or cell(row, "id") or uri
         value = own or cell(row, "de") or cell(row, "en")
         label = {"de": cell(row, "de"), "en": cell(row, "en")}
         synonyms = [one.strip() for one in cell(row, "synonyms").split("|") if one.strip()]
@@ -1139,11 +1212,12 @@ def _rows(table: Table) -> Iterator[dict[str, Any]]:
 
 def _places(rows: Sequence[Sequence[str]], width: int) -> dict[str, int | None]:
     """The columns of a table without their names, by what is in them. A first column with
-    addresses is that of the values, as it always was; another one has the URIs."""
+    addresses is that of the values, as it always was; another one has the URIs, also if some cells
+    are none, which is said then."""
 
     def has_uris(at: int) -> bool:
         cells = [row[at] for row in rows if row[at]]
-        return bool(cells) and all(map(is_uri, cells))
+        return bool(cells) and 2 * sum(map(is_uri, cells)) >= len(cells)
 
     uris = next((at for at in range(1, width) if has_uris(at)), None)
     rest = [at for at in range(width) if at != uris]
@@ -1151,9 +1225,3 @@ def _places(rows: Sequence[Sequence[str]], width: int) -> dict[str, int | None]:
     parts = ("de",) if uris is not None and len(rest) == 1 else ("value", "de", "en", "synonyms")
     places: dict[str, int | None] = dict.fromkeys(_COLUMNS)
     return places | dict(zip(parts, rest, strict=False)) | {"uri": uris}
-
-
-def _word_and_uri(line: str) -> tuple[str, str]:
-    """``Mathematik | https://...`` in its two parts; the second one is empty if there is none."""
-    word, _, uri = (one.strip() for one in line.rpartition("|"))
-    return (word, uri) if word and is_uri(uri) else (line, "")

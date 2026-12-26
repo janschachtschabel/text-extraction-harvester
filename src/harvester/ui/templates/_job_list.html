@@ -3,13 +3,32 @@
 {% from "_list.html" import rows_box %}
 {% from "_pager.html" import pager_bar %}
 {% if found.total %}
-<div class="card-head jobs-head">
-  <h2>{{ tn("jobs.open", found.open) if found.open else t("start.runs_none") }}</h2>
-  <div class="row">{{ stop_all(found.open, return_to, query.filter.source_id) }}{{ remove_ended(found, return_to, query.filter.source_id) }}</div>
-</div>
-{{ remove_hint(found) }}
 {{ pager_bar(t, num, pager, above=true) }}
-{% call rows_box(t, return_to) %}{{ job_table(jobs) }}{% endcall %}
+{% set open = jobs.rows | selectattr("job.finished_at", "none") | list %}
+{% set ended = jobs.rows | rejectattr("job.finished_at", "none") | list %}
+{#- Each with a box of its own, so that what is over, and how to delete it, is in sight however much
+    runs. -#}
+<div class="jobs-parts">
+  <section class="jobs-part">
+    {% set title = tn("jobs.open", found.open) if found.open else t("start.runs_none") %}
+    <div class="card-head jobs-head">
+      <h2>{{ title }}</h2>
+      {{ stop_all(found.open, return_to, query.filter.source_id) }}
+    </div>
+    {% if open %}{% call rows_box(t, return_to, "open-jobs", title) %}{{ job_table(jobs, open, title) }}{% endcall %}{% endif %}
+  </section>
+  {% if found.ended %}
+  <section class="jobs-part">
+    {% set title = tn("jobs.ended_count", found.ended) %}
+    <div class="card-head jobs-head">
+      <h2>{{ title }}</h2>
+      {{ remove_ended(found, return_to, query.filter.source_id) }}
+    </div>
+    {{ remove_hint(found) }}
+    {% if ended %}{% call rows_box(t, return_to, "ended-jobs", title) %}{{ job_table(jobs, ended, title) }}{% endcall %}{% endif %}
+  </section>
+  {% endif %}
+</div>
 {{ pager_bar(t, num, pager) }}
 {% else %}
 <p>{{ t("queue.empty") }}</p>

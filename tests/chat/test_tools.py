@@ -403,7 +403,12 @@ def test_an_admin_hears_how_to_switch_the_search_on(stage: Stage) -> None:
         (WorkerError("limited"), "busy or do not answer"),
         (NoWorkerError("no_ready_worker"), "busy or do not answer"),
         (NoWorkerError("no_search_worker"), "None of the connected workers"),
-        (WorkerError("refused"), "gave no answer"),
+        (WorkerError("unauthorized"), "does not accept the key"),
+        (WorkerError("forbidden"), "may not search"),
+        (WorkerError("refused"), "did not take the request"),
+        (WorkerError("invalid_answer"), "is no text-extraction service"),
+        (NoWorkerError("disk_full"), "storage of the harvester is full"),
+        (WorkerError("gone"), "gave no answer"),
         (None, "gave no answer"),
     ],
 )
@@ -423,6 +428,32 @@ def test_a_search_of_the_web_that_fails(
     assert told in live.results()[0]
     assert "6 pages of this website are known already" in live.results()[0]
     assert "If the wish is about the website" in live.results()[0]
+
+
+@pytest.mark.parametrize(
+    ("error", "way"),
+    [
+        (WorkerError("unauthorized"), 'the page "Worker"'),
+        (WorkerError("forbidden"), 'the page "Worker"'),
+        (WorkerError("refused"), 'The page "Worker"'),
+        (WorkerError("invalid_answer"), 'the page "Worker"'),
+        (NoWorkerError("disk_full"), "delete finished files and old backups"),
+    ],
+)
+@pytest.mark.parametrize("role", ["admin", "user"])
+def test_an_admin_hears_where_a_failed_search_is_mended(
+    live: LiveStage, monkeypatch: pytest.MonkeyPatch, error: Exception, way: str, role: str
+) -> None:
+    async def call(*_: object, **__: object) -> None:
+        raise error
+
+    monkeypatch.setattr(live.app.state.dispatcher, "call", call)
+    with live.database.write() as session:
+        session.get_one(User, BEN).role = role
+    live.talk(use("search_web", {"terms": "klima"}), say("Gut."))
+    told = live.results()[0]
+    assert (way in told) is (role == "admin")
+    assert ("The user is no admin and can ask one." in told) is (role == "user")
 
 
 def test_search_web(live: LiveStage) -> None:

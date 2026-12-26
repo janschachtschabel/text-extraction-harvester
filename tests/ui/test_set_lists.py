@@ -685,19 +685,19 @@ def test_the_uri_of_a_value_is_seen_and_changed(
     page = ben.get(f"/metadata/sets/{set_id}?at=-/a").text
     shown = [f'<p class="entry-uri"><a class="uri" href="{URI}{one}"' for one in "gb"]
     assert [page.count(one) for one in shown] == [1, 1]
-    # One input where the value is the URI, and else one for each.
-    assert text_of(page).count("Value in the file") == 2
+    assert text_of(page).count("Value in the file") == 3
     form = form_in(page, "/list?at")
-    assert (form["value"], form["uri"]) == (["r", "g", f"{URI}b"], ["", f"{URI}g", ""])
-    form["uri"][0], form["value"][2] = f"{URI}r", f"{URI}blue"
-    assert "Saved." in ben.post(path_of(set_id), data=form, headers=HTMX).text
+    assert (form["value"], form["uri"]) == (["r", "g", ""], ["", f"{URI}g", f"{URI}b"])
+    form["uri"][0], form["uri"][2] = f"{URI}r", f"{URI}blue"
+    page = text_of(ben.post(path_of(set_id), data=form, headers=HTMX).text)
+    assert "Saved. Pages that have the old value keep it until they are computed again." in page
     assert [(one.value, one.uri) for one in entries_of(app, list_id)] == [
         ("r", f"{URI}r"),
         ("g", f"{URI}g"),
         (f"{URI}blue", ""),
     ]
     # Without a word that comes back, a slip is none that is stored.
-    for name, number, slip in (("uri", 0, "a.example"), ("value", 2, "htps://a.example/b")):
+    for name, number, slip in (("uri", 0, "a.example"), ("uri", 2, "htps://a.example/b")):
         form = rows(ben, set_id)
         form[name][number] = slip
         page = ben.post(path_of(set_id), data=form, headers=HTMX).text
@@ -745,3 +745,45 @@ def test_words_and_their_uris_are_added(
     page = add(ben, set_id, text=f"Lila | {URI}l")
     assert "1 entry has a URI now." in text_of(page)
     assert "taken" not in text_of(page).partition("1 entry has a URI now.")[0][-40:]
+
+
+def test_a_code_for_an_entry_with_a_uri(
+    app: FastAPI, ben: TestClient, mapped: tuple[int, int]
+) -> None:
+    set_id, list_id = mapped
+    form = rows(ben, set_id)
+    form["value"][2] = "b"
+    assert "keep it until" in ben.post(path_of(set_id), data=form, headers=HTMX).text
+    assert [(one.value, one.uri) for one in entries_of(app, list_id)][2] == ("b", f"{URI}b")
+    form = rows(ben, set_id)
+    form["label"][2] = "Azur"
+    page = text_of(ben.post(path_of(set_id), data=form, headers=HTMX).text)
+    assert "Saved." in page
+    assert "keep it until" not in page
+    # The same URI at two entries is said where it is saved.
+    form = rows(ben, set_id)
+    form["uri"][0] = f"{URI}g"
+    page = text_of(ben.post(path_of(set_id), data=form, headers=HTMX).text)
+    assert "These entries have the same URI: Rot, Grün." in page
+
+
+def test_a_page_from_before_there_were_uris(
+    app: FastAPI, ben: TestClient, mapped: tuple[int, int]
+) -> None:
+    """Its rows have no input for them, and its marks do not count them."""
+    set_id, list_id = mapped
+    form = rows(ben, set_id)
+    del form["uri"]
+    form["value"][2] = f"{URI}b"
+    form["label"][0] = "Karmin"
+    form["seen"] = [
+        mark(*(form[name][at] for name in ("label", "other", "synonyms", "value")))
+        for at in range(3)
+    ]
+    before = entries_of(app, list_id)
+    answer = ben.post(path_of(set_id), data=form, headers=HTMX)
+    assert "Somebody has changed this entry" in text_of(answer.text)
+    assert "Saved." not in text_of(answer.text)
+    assert entries_of(app, list_id) == before
+    again = form_in(answer.text, "/list?at")
+    assert again["label"][0] == "Karmin"

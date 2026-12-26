@@ -7,8 +7,9 @@
 {% block heading %}{{ row.name }}{% endblock %}
 {% block content %}
 <p class="lead"><a href="/metadata/lists">{{ t("lists.back") }}</a></p>
-{% if news %}<p class="notice notice-good" role="status">{{ tn("lists.added", news.added) }}{% if news.mapped %} {{ tn("lists.mapped", news.mapped) }}{% endif %}{% if news.known %} {{ tn("lists.known", news.known) }}{% endif %}</p>{% endif %}
+{% if news %}<p class="notice notice-good" role="status">{{ news }}</p>{% endif %}
 {% if note %}<p class="notice notice-good" role="status">{{ t("lists.note." ~ note) }}</p>{% endif %}
+{% if same_uri %}<p class="notice notice-warn">{{ same_uri }}</p>{% endif %}
 {% if lost_levels %}<p class="notice">{{ t("lists.levels_lost") }}</p>{% endif %}
 <section class="card set-head" aria-label="{{ t('lists.head') }}">
   <div>

@@ -14,7 +14,7 @@ schema only to check the answer and do not show it to the model.
 import hashlib
 import json
 import re
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final, Literal
 
@@ -82,7 +82,7 @@ class Question:
     system: str
     schema: _Json  # strict; its properties are f1, f2, ... in the order of ``fields``
     fields: list[FieldDef]
-    hash_part: str  # another one whenever the model could answer something else
+    hash_part: str  # another one whenever the model could answer something else; see `build`
     language: Language
     text_tokens: int
     definition: SetDefinition
@@ -137,7 +137,41 @@ def build(
     small = [key for key in used if len(matchers[key].vocabulary.entries) <= MAX_LIST]
     renamed: dict[str, dict[str, str]] = {}
     lists = {key: _labels(matchers[key], language, renamed.setdefault(key, {})) for key in small}
+    rules, schema = _written(fields, lists, matchers, language)
+    # What the entries were called when the first answers were stored: they count as they are, or
+    # every page would be asked, and paid, again.
+    named = {key: _first_names(matchers[key], language) for key in small}
+    old = (rules, schema) if named == lists else _written(fields, named, matchers, language)
+    text = json.dumps(old[1], ensure_ascii=False, separators=(",", ":"))
+    parts = [old[0], text, [one.key for one in fields]]
+    if wish:
+        rules += _FIT.format(wish=_untagged(wish))
+        schema = _with_fit(schema)
+    return Question(
+        system=rules,
+        schema=schema,
+        fields=fields,
+        hash_part=_hash(parts),
+        language=language,
+        text_tokens=text_tokens,
+        definition=definition,
+        lists=lists,
+        renamed={key: names for key, names in renamed.items() if names},
+        matchers=matchers,
+        has_fit=bool(wish),
+    )
+
+
+def _written(
+    fields: Sequence[FieldDef],
+    lists: Mapping[str, list[str]],
+    matchers: Mapping[str, Matcher],
+    language: Language,
+) -> tuple[str, _Json]:
+    """The rules with the fields, and the schema. ``lists``: the names of the entries of those
+    vocabularies that are not too long."""
     in_schema = _fitting(lists)
+    used = {key for one in fields for key in _vocabularies(one)}
     sent = _Lists(
         in_schema={key: f"list{number}" for number, key in enumerate(in_schema, 1)},
         in_prompt={
@@ -159,25 +193,7 @@ def build(
     if sent.in_prompt:
         system += ["", "Lists, with | between two entries:"]
         system += [f"{name}: {' | '.join(lists[key])}" for key, name in sent.in_prompt.items()]
-    text = json.dumps(schema, ensure_ascii=False, separators=(",", ":"))
-    rules = "\n".join(system)
-    parts = [rules, text, [one.key for one in fields]]
-    if wish:
-        rules += _FIT.format(wish=_untagged(wish))
-        schema = _with_fit(schema)
-    return Question(
-        system=rules,
-        schema=schema,
-        fields=fields,
-        hash_part=_hash(parts),
-        language=language,
-        text_tokens=text_tokens,
-        definition=definition,
-        lists=lists,
-        renamed={key: names for key, names in renamed.items() if names},
-        matchers=matchers,
-        has_fit=bool(wish),
-    )
+    return "\n".join(system), schema
 
 
 def request_hash(question: Question, model: str, effort: str | None, text: str) -> str:
@@ -235,6 +251,16 @@ def _labels(matcher: Matcher, language: Language, renamed: dict[str, str]) -> li
             found, number = f"{label} ({number})", number + 1
         renamed[found] = entry.value
         return found
+
+    return [name(one) for one in matcher.vocabulary.entries]
+
+
+def _first_names(matcher: Matcher, language: Language) -> list[str]:
+    """As `_labels` once was, with the address in brackets; for ``hash_part`` alone."""
+
+    def name(entry: Entry) -> str:
+        label = " ".join(entry.label.get(language).split())
+        return label if matcher.match(label) is entry else f"{label} ({entry.value})"
 
     return [name(one) for one in matcher.vocabulary.entries]
 

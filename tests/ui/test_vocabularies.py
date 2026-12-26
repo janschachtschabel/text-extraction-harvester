@@ -9,7 +9,9 @@ from fastapi import FastAPI
 from starlette.testclient import TestClient
 
 from harvester.metadata.definition import Label, parse_definition
-from harvester.metadata.vocabulary import Entry, Vocabulary
+from harvester.metadata.service import read_entries
+from harvester.metadata.vocabulary import Entry, Vocabulary, vocabulary_problems
+from harvester.ui.routes_vocabularies import joined
 from metadata.test_skos import TREE
 from ui.conftest import error_at, sheet_of, text_of
 from ui.test_sets import form_in, service_of
@@ -369,13 +371,160 @@ def test_the_uri_of_an_entry(app: FastAPI, ben: TestClient) -> None:
     go(ben, ben.post(f"{base}/entry", data={"label_de": "Grün", "uri": f"{uri}2"}))
     assert values(app, list_id) == ["Rot", "Blau", f"{uri}2"]
     path = f"{base}/entry?{urlencode({'value': f'{uri}2'})}"
-    page = ben.get(path).text
-    assert "Value in the file" not in text_of(page)
-    form = form_in(page, "entry?value=https")
-    assert "uri" not in form
-    answer = ben.post(path, data=form | {"value": "green"})
-    assert "begins with http://" in error_at(answer.text, "value")
-    assert ben.post(path, data=form | {"value": f"{uri}3"}).status_code == 303
+    form = form_in(ben.get(path).text, "entry?value=https")
+    assert (form["value"], form["uri"]) == ([""], [f"{uri}2"])
+    answer = ben.post(path, data=form | {"uri": "green"})
+    assert "begins with http://" in error_at(answer.text, "uri")
+    page = go(ben, ben.post(path, data=form | {"uri": f"{uri}3"}))
+    assert "Pages that have the old value keep it until they are computed again." in text_of(page)
+    assert values(app, list_id) == ["Rot", "Blau", f"{uri}3"]
     page = go(ben, send(ben, f"{base}/upload", text=f"Blau | {uri}4", how="add"))
     assert "1 entry has a URI now." in text_of(page)
     assert vocabulary(app, list_id).entries[1].uri == f"{uri}4"
+
+
+URI = "https://a.example/"
+
+
+def entry(value: str, word: str, uri: str = "") -> Entry:
+    return Entry(value=value, label=Label(de=word), uri=uri)
+
+
+def lines(text: str) -> list[Entry]:
+    return read_entries("a.txt", text.encode())
+
+
+def shown(entries: Any) -> list[tuple[str, str, str]]:
+    return [(one.label.de, one.value, one.uri) for one in entries]
+
+
+M = entry("m", "Mathematik")
+
+
+@pytest.mark.parametrize(
+    ("old", "text", "expected", "counted"),
+    [
+        ([M], f"Mathematik | {URI}1", [("Mathematik", "m", f"{URI}1")], {"mapped": 1}),
+        # A corrected address takes the place of the old one.
+        (
+            [entry("m", "Mathematik", f"{URI}1")],
+            f"Mathematik | {URI}2",
+            [("Mathematik", "m", f"{URI}2")],
+            {"corrected": 1},
+        ),
+        (
+            [entry(f"{URI}1", "Mathematik")],
+            f"Mathematik | {URI}2",
+            [("Mathematik", f"{URI}2", "")],
+            {"corrected": 1, "values": 1},
+        ),
+        # The same address is the same thing, whatever it is called.
+        (
+            [entry("m", "Mathematik", f"{URI}1")],
+            f"Mathe | {URI}1",
+            [("Mathematik", "m", f"{URI}1")],
+            {"known": 1},
+        ),
+        ([M], "Mathematik", [("Mathematik", "m", "")], {"known": 1}),
+        # Two things with one name are two things.
+        (
+            [entry(f"{URI}1", "Bank")],
+            f"Bank | {URI}1\nBank | {URI}2",
+            [("Bank", f"{URI}1", ""), ("Bank", f"{URI}2", "")],
+            {"known": 1, "added": 1},
+        ),
+        (
+            [entry("a", "Bank"), entry("b", "Bank")],
+            f"Bank | {URI}1",
+            [("Bank", "a", ""), ("Bank", "b", ""), ("Bank", f"{URI}1", "")],
+            {"added": 1},
+        ),
+        # Not one that another entry has as its value.
+        (
+            [entry(f"{URI}1", "Musik"), entry(f"{URI}2", "Kunst")],
+            f"Kunst | {URI}1",
+            [("Musik", f"{URI}1", ""), ("Kunst", f"{URI}2", "")],
+            {"known": 1},
+        ),
+        ([], f"Rot\nRot | {URI}1", [("Rot", "Rot", f"{URI}1")], {"added": 1, "mapped": 1}),
+    ],
+)
+def test_the_same_lines_twice(
+    old: list[Entry], text: str, expected: list[tuple[str, str, str]], counted: dict[str, int]
+) -> None:
+    found, counts = joined(old, lines(text))
+    assert shown(found) == expected
+    assert {name: count for name, count in counts.items() if count} == counted
+    again, counts = joined(found, lines(text))
+    assert shown(again) == expected
+    assert counts["added"] == counts["mapped"] == counts["corrected"] == 0
+    assert not list(
+        vocabulary_problems(Vocabulary(key="v", name=Label(de="V"), entries=tuple(found)))
+    )
+
+
+def test_a_corrected_uri_is_said(app: FastAPI, ben: TestClient) -> None:
+    list_id = service_of(app).create_vocabulary(Label(de="Fächer"), [M])
+    base = f"/metadata/lists/{list_id}"
+    for text, said in (
+        (f"Mathematik | {URI}1", "1 entry has a URI now."),
+        (f"Mathematik | {URI}1", "1 was already there."),
+        (f"Mathematik | {URI}2", "1 entry has another URI now."),
+    ):
+        page = text_of(go(ben, send(ben, f"{base}/upload", text=text, how="add")))
+        assert said in page
+        assert "taken" not in page or "0 entries taken. 1 was" in page
+    assert shown(vocabulary(app, list_id).entries) == [("Mathematik", "m", f"{URI}2")]
+
+
+def test_a_bad_line_is_said_with_its_number(app: FastAPI, ben: TestClient) -> None:
+    list_id = add(app, "Rot")
+    text = f"Gelb | {URI}y\nBlau; hell | a.example/b"
+    answer = send(ben, f"/metadata/lists/{list_id}/upload", text=text, how="add")
+    assert answer.status_code == 422
+    said = error_at(answer.text, "text")
+    assert "Line 2, URI: This is no web address." in said
+    assert "Compare your file" not in said
+    assert values(app, list_id) == ["Rot"]
+
+
+def test_a_table_with_ids_changes_no_value_that_records_have(app: FastAPI, ben: TestClient) -> None:
+    """Until now such a table gave the URIs as the values."""
+    old = [entry(f"{URI}r", "Rot"), entry(f"{URI}b", "Blau")]
+    list_id = service_of(app).create_vocabulary(Label(de="Farben"), old)
+    base = f"/metadata/lists/{list_id}"
+    table = ("f.csv", f"id;label;uri\n1;Rot;{URI}r\n2;Blau;{URI}b\n3;Gelb;{URI}y".encode())
+    wanted = [("Rot", f"{URI}r", ""), ("Blau", f"{URI}b", ""), ("Gelb", "3", f"{URI}y")]
+    page = go(ben, send(ben, f"{base}/upload", table, how="add"))
+    assert "1 entry taken. 2 were already there." in text_of(page)
+    assert shown(vocabulary(app, list_id).entries) == wanted
+    page = go(
+        ben, send(ben, f"{base}/upload", table, how="replace", seen=seen(ben, base + "/upload"))
+    )
+    assert "2 entries keep their URI as the value" in text_of(page)
+    assert shown(vocabulary(app, list_id).entries) == wanted
+    # A value that is called so is wanted.
+    named = ("f.csv", f"value;label;uri\n1;Rot;{URI}r".encode())
+    go(ben, send(ben, f"{base}/upload", named, how="replace", seen=seen(ben, base + "/upload")))
+    assert shown(vocabulary(app, list_id).entries) == [("Rot", "1", f"{URI}r")]
+
+
+def test_an_entry_with_a_uri_gets_a_code(app: FastAPI, ben: TestClient) -> None:
+    list_id = service_of(app).create_vocabulary(Label(de="F"), [entry(f"{URI}g", "Grün")])
+    path = f"/metadata/lists/{list_id}/entry?{urlencode({'value': f'{URI}g'})}"
+    page = ben.get(path).text
+    assert "Value in the file" in text_of(page)
+    page = go(ben, ben.post(path, data=form_in(page, "entry?value=") | {"value": "g"}))
+    assert shown(vocabulary(app, list_id).entries) == [("Grün", "g", f"{URI}g")]
+    assert "Pages that have the old value keep it" in text_of(page)
+
+
+def test_two_entries_with_one_uri(app: FastAPI, ben: TestClient) -> None:
+    list_id = service_of(app).create_vocabulary(
+        Label(de="F"), [entry("g", "Grün", f"{URI}g"), entry("b", "Blau")]
+    )
+    base = f"/metadata/lists/{list_id}"
+    assert "have the same URI" not in text_of(ben.get(base).text)
+    form = form_in(ben.get(f"{base}/entry?value=b").text, "entry?value=b")
+    page = go(ben, ben.post(f"{base}/entry?value=b", data=form | {"uri": f"{URI}g/"}))
+    assert "These entries have the same URI: Grün, Blau." in text_of(page)

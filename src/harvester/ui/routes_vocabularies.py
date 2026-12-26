@@ -1,6 +1,6 @@
 """The lists of values ("Auswahllisten") that the fields of a metadata set choose from."""
 
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 from urllib.parse import urlencode
@@ -18,9 +18,10 @@ from harvester.metadata.errors import (
     MetadataFileError,
     VocabularyChangedError,
 )
-from harvester.metadata.errors import Problem as MistakeAt
 from harvester.metadata.service import (
     VocabularyView,
+    has_ids,
+    has_uri_lines,
     loses_levels,
     names_itself,
     read_entries,
@@ -46,8 +47,10 @@ from harvester.ui.metadata_words import (
     json_file,
     mark,
     metadata_of,
+    same_uri,
     sentences,
     some_names,
+    value_and_uri,
 )
 from harvester.ui.session import CurrentUser, language_of, see_other
 from harvester.ui.templating import render
@@ -56,7 +59,7 @@ router = APIRouter()
 
 _ATTEMPTS: Final = 5  # when others save at the same time
 _LIST_NOTES: Final = frozenset({"removed"})  # texts `lists.note.<key>`
-_NOTES: Final = frozenset({"copied", "created", "saved", "entry_removed"})
+_NOTES: Final = frozenset({"copied", "created", "saved", "saved_value", "entry_removed"})
 
 
 def _note(request: Request, known: frozenset[str]) -> str | None:
@@ -119,11 +122,12 @@ def lists(request: Request, _user: CurrentUser) -> Response:
 
 def pasted(text: str) -> tuple[str, bytes]:
     """Lines or JSON as a file with a name that says which. A comma separates nothing in lines,
-    since many names have one."""
+    since many names have one, nor does anything else where a line is ``word | URI``."""
     if text.lstrip()[:1] in ("{", "["):
         name = "pasted.json"
     else:
-        name = "pasted.csv" if "\t" in text or ";" in text else "pasted.txt"
+        is_table = ("\t" in text or ";" in text) and not has_uri_lines(text)
+        name = "pasted.csv" if is_table else "pasted.txt"
     return name, text.strip().encode("utf-8", "replace")
 
 
@@ -131,36 +135,132 @@ def file_in(upload: Upload) -> tuple[str, bytes]:
     return (upload.name, upload.content) if upload.name else pasted(upload.form["text"])
 
 
-def joined(old: Sequence[Entry], new: Sequence[Entry]) -> tuple[list[Entry], dict[str, int]]:
-    """The old entries, and behind them the new ones with a value that is not there yet, each
-    once. A new one that only says the URI of an old one gives it that: how else would somebody
-    who has the words get to the URIs? With the numbers of those that were ``added``, ``mapped``
-    to a URI, and ``known``."""
-    found = list(old)
-    places = {fold(one.value): at for at, one in enumerate(old)}
-    without: dict[str, set[int]] = {}
-    for at, one in enumerate(old):
-        for word in {fold(one.value), fold(one.label.de), fold(one.label.en)} - {""}:
-            if not one.address:
-                without.setdefault(word, set()).add(at)
-    counts = dict.fromkeys(("added", "known", "mapped"), 0)
-    for one in new:
-        here = places.get(fold(one.value))
-        if here is None and one.address == one.value:
-            same = set.union(
-                *(without.get(fold(word), set()) for word in (one.label.de, one.label.en))
-            )
-            here = same.pop() if len(same) == 1 else None
-        if here is None:
-            places[fold(one.value)] = len(found)
-            found.append(one)
-            counts["added"] += 1
-        elif one.address and not found[here].address:
-            found[here] = found[here].model_copy(update={"uri": one.address})
-            counts["mapped"] += 1
+type Counts = dict[str, int]
+_COUNTED: Final = ("added", "mapped", "corrected", "known", "kept", "values")
+
+
+def _words_of(entry: Entry) -> set[str]:
+    words = {entry.label.de, entry.label.en} | ({entry.value} if not is_uri(entry.value) else set())
+    return {fold(one) for one in words} - {""}
+
+
+class _Joining:
+    """A list that gets more entries, and what is known of it."""
+
+    def __init__(self, old: Sequence[Entry]) -> None:
+        self.entries = list(old)
+        self.counts: Counts = dict.fromkeys(_COUNTED, 0)
+        self._values: dict[str, int] = {}
+        self._addresses: dict[str, set[int]] = {}
+        self._words: dict[str, set[int]] = {}
+        for at, one in enumerate(old):
+            self._learn(at, one)
+
+    def _learn(self, at: int, entry: Entry) -> None:
+        self._values[fold(entry.value)] = at
+        if entry.address:
+            self._addresses.setdefault(fold(entry.address), set()).add(at)
+        for word in _words_of(entry):
+            self._words.setdefault(word, set()).add(at)
+
+    def place_of(self, new: Entry, *, is_named: bool, is_alone: bool) -> int | None:
+        """The entry that means the same. ``is_named``: the new one has a value of its own, so
+        another value is another entry; ``is_alone``: no other new one has its name with another
+        address."""
+        here = self._values.get(fold(new.value))
+        if here is not None:
+            return here
+        same = self._addresses.get(fold(new.address), set()) if new.address else set()
+        if is_named:
+            return next((one for one in same if is_uri(self.entries[one].value)), None)
+        called = set[int]().union(*(self._words.get(one, set()) for one in _words_of(new)))
+        if same & called:
+            return min(same & called)
+        if len(called) == 1 and (is_alone or not new.address):
+            return min(called)
+        return min(same, default=None)
+
+    def add(self, new: Entry) -> None:
+        self._learn(len(self.entries), new)
+        self.entries.append(new)
+        self.counts["added"] += 1
+
+    def meet(self, at: int, new: Entry) -> None:
+        """Give the entry the address of the new one, if that has another one."""
+        old = self.entries[at]
+        if not new.address or fold(new.address) == fold(old.address):
+            self.counts["known"] += 1
+            return
+        self.counts["corrected" if old.address else "mapped"] += 1
+        if old.address:
+            self._addresses[fold(old.address)].discard(at)
+        if old.address and old.address == old.value:
+            del self._values[fold(old.value)]
+            self.counts["values"] += 1
+            self.entries[at] = old.model_copy(update={"value": new.address})
         else:
-            counts["known"] += 1
+            self.entries[at] = old.model_copy(update={"uri": new.address})
+        self._learn(at, self.entries[at])
+
+
+def joined(
+    old: Sequence[Entry], new: Sequence[Entry], *, has_ids: bool = False
+) -> tuple[list[Entry], Counts]:
+    """The old entries with their values, and behind them the new ones that are not there yet, each
+    once. A new one that is known by its value, its address or, if nobody has given it a value, by
+    its name brings its address along: how else would somebody who has the words get to the URIs?
+    ``has_ids`` as the function of that name. With the numbers of those that were ``added``,
+    ``mapped`` to a URI, ``corrected`` to another one, and ``known``; ``values``: of those whose
+    value was the old URI."""
+    joining = _Joining(old)
+    addresses: dict[str, set[str]] = {}
+    for one in new:
+        for word in _words_of(one) if one.address else ():
+            addresses.setdefault(word, set()).add(fold(one.address))
+    for one in new:
+        is_word = fold(one.value) in {fold(one.label.de), fold(one.label.en)}
+        at = joining.place_of(
+            one,
+            is_named=not (has_ids or is_word or one.address == one.value),
+            is_alone=all(len(addresses.get(word, ())) < 2 for word in _words_of(one)),
+        )
+        if at is None:
+            joining.add(one)
+        else:
+            joining.meet(at, one)
+    return joining.entries, joining.counts
+
+
+def replaced(
+    old: Sequence[Entry], new: Sequence[Entry], *, has_ids: bool = False
+) -> tuple[list[Entry], Counts]:
+    """The new entries in the place of the old ones. ``has_ids``: one whose URI was the value
+    until now keeps it, or the records that have it would name something that is gone."""
+    counts = dict.fromkeys(_COUNTED, 0) | {"added": len(new)}
+    if not has_ids:
+        return list(new), counts
+    waiting = {fold(one.value): one.value for one in old if one.address == one.value}
+    found = []
+    for one in new:
+        value = waiting.pop(fold(one.address), None)
+        if value is not None and value != one.value:
+            counts["kept"] += 1
+            one = one.model_copy(update={"value": value, "uri": ""})
+        found.append(one)
     return found, counts
+
+
+def counted(language: Language, counts: Mapping[str, int]) -> str:
+    """What `joined` or `replaced` has done, in words."""
+    names = [one for one in _COUNTED if counts.get(one)]
+    if not names or names == ["known"]:
+        names.insert(0, "added")  # none, which is an answer, too
+    return " ".join(
+        translate(language, "lists.values_changed")
+        if one == "values"
+        else translate_count(language, f"lists.{one}", counts.get(one, 0))
+        for one in names
+    )
 
 
 def nothing_or_both(request: Request, upload: Upload) -> Problem | None:
@@ -268,10 +368,7 @@ def one_list(request: Request, _user: CurrentUser, list_id: RowId) -> Response:
         values = {"value": entry.value, "text": text, "page": sheet.page}
         return f"/metadata/lists/{list_id}/entry?{urlencode(values)}"
 
-    news = {
-        name: whole_number(request.query_params.get(name, "")) or 0
-        for name in ("added", "mapped", "known")
-    }
+    counts = {name: whole_number(request.query_params.get(name, "")) or 0 for name in _COUNTED}
     return render(
         request,
         "list.html",
@@ -287,7 +384,8 @@ def one_list(request: Request, _user: CurrentUser, list_id: RowId) -> Response:
         has_uris=any(one.address for one in view.vocabulary.entries),
         has_codes=any(one.address != one.value for one in view.vocabulary.entries),
         note=_note(request, _NOTES),
-        news=news if "added" in request.query_params else None,
+        news=counted(language, counts) if "added" in request.query_params else "",
+        same_uri="" if view.builtin else same_uri(language, view.vocabulary.entries),
         lost_levels=request.query_params.get("levels") == "lost",
         return_to=_address(list_id, text, sheet.page),
     )
@@ -445,7 +543,6 @@ def _entry_page(
         problem=problem,
         changed=changed,
         seen=mark(entry.model_dump()) if entry else "",
-        is_uri_the_value=entry is not None and entry.address == entry.value,
         action=f"{base}?{urlencode(values)}" if entry else base,
         remove_action=f"{base}/remove?{urlencode(values | place)}",
         back=_address(view.id, form["text"], page),
@@ -457,8 +554,7 @@ def _entry_form(entry: Entry) -> dict[str, str]:
     return {
         "label_de": entry.label.de,
         "label_en": entry.label.en,
-        "value": entry.value,
-        "uri": entry.uri,
+        **value_and_uri(entry),
         "synonyms": "\n".join(entry.synonyms),
     }
 
@@ -485,10 +581,8 @@ def _entry_problem(request: Request, error: DefinitionError, form: Form) -> Prob
         return Problem(422, text)
     has_label = bool(form["label_de"].strip() or form["label_en"].strip())
     if has_label and first.code in ("invalid", "too_long") and first.path.endswith(".uri"):
-        # The one input for both is called as what it changes.
-        name = "uri" if form["uri"].strip() else "value"
         key = "uri_invalid" if first.code == "invalid" else "too_long"
-        return Problem(422, translate(language, f"entry_form.{key}"), name)
+        return Problem(422, translate(language, f"entry_form.{key}"), "uri")
     if first.code == "missing" or not has_label:
         return Problem(422, translate(language, "entry_form.label_missing"), "label_de")
     if first.code == "twice":
@@ -505,7 +599,7 @@ def save_entry(request: Request, _user: CurrentUser, list_id: RowId, form: SentF
     word = label[language] or label["de"] or label["en"]
     value, uri = form["value"].strip(), form["uri"].strip()
     entry = Entry.model_construct(
-        value=value or uri or label["de"] or label["en"],
+        value=value or (uri if is_uri(uri) else label["de"] or label["en"]),
         uri=uri,
         label=Label.model_construct(de=label["de"], en=label["en"]),
         synonyms=tuple(
@@ -519,9 +613,6 @@ def save_entry(request: Request, _user: CurrentUser, list_id: RowId, form: SentF
         number = find_entry(entries, old_value)
         if form["seen"] != mark(entries[number].model_dump()):
             raise OtherwiseChangedError
-        old = entries[number]
-        if value and not uri and old.address == old.value and not is_uri(value):
-            raise DefinitionError([MistakeAt(f"entries.{number}.uri", "invalid")])
         return (*entries[:number], entry, *entries[number + 1 :])
 
     try:
@@ -541,7 +632,8 @@ def save_entry(request: Request, _user: CurrentUser, list_id: RowId, form: SentF
     if old_value is None:  # it stands at the end, perhaps on another page
         return see_other(_address(list_id, word, note="saved"))
     page = whole_number(form["page"]) or 1
-    return see_other(_address(list_id, form["text"], page, note="saved"))
+    note = "saved" if entry.value == old_value else "saved_value"
+    return see_other(_address(list_id, form["text"], page, note=note))
 
 
 @router.post("/metadata/lists/{list_id}/entry/remove")
@@ -614,12 +706,12 @@ def upload_entries(
         return _more_page(request, view, Form(form, how="add"), incomplete(request))
     if problem := nothing_or_both(request, upload):
         return _more_page(request, view, form, problem)
-    counts = {"added": 0, "known": 0, "mapped": 0}
+    counts: Counts = {}
 
     try:
         file = file_in(upload)
         entries = read_entries(*file)
-        levels = loses_levels(*file)
+        levels, ids = loses_levels(*file), has_ids(*file)
         if not entries:
             text = translate(language_of(request), "metadata_file.no_entries")
             return _more_page(
@@ -632,9 +724,9 @@ def upload_entries(
             if form["how"] == "replace":
                 if form["seen"] != str(view.edits):
                     raise OtherwiseChangedError
-                counts["added"] = len(entries)
-                return name, entries, closed
-            found, new = joined(old, entries)
+                found, new = replaced(old, entries, has_ids=ids)
+            else:
+                found, new = joined(old, entries, has_ids=ids)
             counts.update(new)
             return name, found, closed
 
@@ -649,5 +741,9 @@ def upload_entries(
     except (DefinitionError, MetadataFileError) as error:
         field = "file" if upload.name else "text"
         return _more_page(request, view, form, file_problem(request, error, field))
-    query = urlencode(counts | ({"levels": "lost"} if levels else {}))
+    query = urlencode(
+        {"added": 0}
+        | {name: one for name, one in counts.items() if one}
+        | ({"levels": "lost"} if levels else {})
+    )
     return see_other(f"/metadata/lists/{list_id}?{query}")

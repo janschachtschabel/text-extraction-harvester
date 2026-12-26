@@ -153,7 +153,17 @@ _NO_EXTENT: Final[Mapping[InputProblem, str]] = {  # why there is no card
     "terms_missing": "There is no card: a topic needs terms for the search.",
 }
 # Why nothing can search the internet, for the model to pass on; and how that changes.
-type NoSearch = Literal["no_worker", "no_search_worker", "busy", "failed"]
+type NoSearch = Literal[
+    "no_worker",
+    "no_search_worker",
+    "busy",
+    "failed",
+    "unauthorized",
+    "forbidden",
+    "refused",
+    "invalid_answer",
+    "disk_full",
+]
 _NO_SEARCH: Final[Mapping[NoSearch, str]] = {
     "no_worker": "No worker is connected and switched on, so nothing can search the internet.",
     "no_search_worker": "None of the connected workers can search the internet.",
@@ -161,12 +171,29 @@ _NO_SEARCH: Final[Mapping[NoSearch, str]] = {
     "work in a few minutes.",
     "failed": "A worker has tried to search the internet, but the search engines gave no answer "
     "this time. It may work later.",
+    "unauthorized": "The worker that can search the internet does not accept the key that is "
+    "stored here.",
+    "forbidden": "The key that is stored here for the worker may not search the internet.",
+    "refused": "The worker did not take the request to search the internet. Trying again does not "
+    "help.",
+    "invalid_answer": "What answers at the address of the worker is no text-extraction service, so "
+    "nothing can search the internet.",
+    "disk_full": "The storage of the harvester is full, so it gives no work to the workers.",
 }
 _SEARCH_FOR_ADMINS: Final[Mapping[NoSearch, str]] = {
     "no_worker": 'The user is an admin and can connect one on the page "Worker" ("Workers").',
     "no_search_worker": "The user is an admin and can change it: SEARCH_ENABLED=true in the .env "
     'of the worker, then deploy it again. The page "Worker" ("Workers") shows whether it '
     "can.",
+    "unauthorized": "The user is an admin and can enter the key of the worker again on the page "
+    '"Worker" ("Workers").',
+    "forbidden": "The user is an admin and can enter a key with more rights on the page "
+    '"Worker" ("Workers").',
+    "refused": 'The user is an admin. The page "Worker" ("Workers") shows the state and the '
+    "version of the worker; perhaps it is too old.",
+    "invalid_answer": "The user is an admin and can check the address of the worker on the page "
+    '"Worker" ("Workers"), also whether https:// or http:// is right.',
+    "disk_full": "The user is an admin and can make room: delete finished files and old backups.",
 }
 _BUSY_WORKER: Final = ("unreachable", "limited", "overloaded")
 _JOBS: Final[Mapping[JobKind, str]] = {
@@ -1081,9 +1108,12 @@ class Toolbox:
 
 def _no_search(error: NoWorkerError | WorkerError) -> NoSearch:
     if isinstance(error, WorkerError):
+        match error.kind:
+            case "unauthorized" | "forbidden" | "refused" | "invalid_answer":
+                return error.kind
         return "busy" if error.kind in _BUSY_WORKER else "failed"
     match error.reason:
-        case "no_worker" | "no_search_worker":
+        case "no_worker" | "no_search_worker" | "disk_full":
             return error.reason
     return "busy"
 

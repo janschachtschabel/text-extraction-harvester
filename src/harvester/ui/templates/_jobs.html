@@ -74,9 +74,10 @@
   {% elif job.can_stop %}{{ button(table, row, "stop", t("jobs.stop"), "secondary small", asks=row.asks) }}{% endif %}
 </div>
 {% endmacro %}
-{% macro job_table(table) %}
+{#- ``rows``: only these of its rows. -#}
+{% macro job_table(table, rows=none, label="") %}
 <div class="jobs">
-<table role="table" aria-label="{{ t('nav.jobs') }}"{% if not table.with_source %} class="of-source"{% endif %}>
+<table role="table" aria-label="{{ label or t('nav.jobs') }}"{% if not table.with_source %} class="of-source"{% endif %}>
   <thead role="rowgroup">
     <tr role="row">
       {% if table.with_source %}<th role="columnheader" scope="col">{{ t("sources.source") }}</th>{% endif %}
@@ -88,7 +89,7 @@
     </tr>
   </thead>
   <tbody role="rowgroup">
-    {% for row in table.rows %}{{ job_row(table, row) }}{% endfor %}
+    {% for row in (table.rows if rows is none else rows) %}{{ job_row(table, row) }}{% endfor %}
 
   </tbody>
 </table>

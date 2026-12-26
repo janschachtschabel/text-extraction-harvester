@@ -244,6 +244,39 @@ def test_jobs_that_are_over_are_deleted(chromium: Browser, busy: str, app: FastA
         assert app.state.jobs.list().total == 0
 
 
+@pytest.mark.parametrize("language", ["de", "en"])
+@pytest.mark.parametrize("size", [(1440, 900), (1920, 1080)])
+def test_what_deletes_is_in_sight_while_much_runs(
+    chromium: Browser, busy: str, app: FastAPI, size: tuple[int, int], language: Language
+) -> None:
+    """The owner did not want to open each job to delete it, nor to look for the way."""
+    names = ("Klexikon", "Serlo", "Planet Schule", "Umwelt im Unterricht", LONG, "Lehrer-Online")
+    for name in names * 2:
+        app.state.queue.cancel(app.state.queue.create_run(name, ["https://a.example/"], OPTIONS))
+    for name in names:
+        app.state.queue.create_run(name, ["https://a.example/1", "https://a.example/2"], OPTIONS)
+    width, height = size
+    with browsing(chromium, language, width) as page:
+        page.set_viewport_size({"width": width, "height": height})
+        enter(page, app, busy)
+        page.goto(f"{busy}/jobs")
+        look(page, "jobs-sight")
+        fits(page, ".jobs")
+        assert app.state.jobs.list(is_open=True).total >= 9
+        seen = page.evaluate(
+            """() => [...document.querySelectorAll(".job-remove button, #remove-ended")]
+              .filter((one) => {
+                const { left, right, top, bottom } = one.getBoundingClientRect();
+                return document.elementFromPoint((left + right) / 2, top + 2) === one
+                  && document.elementFromPoint((left + right) / 2, bottom - 2) === one;
+              }).map((one) => one.id)"""
+        )
+        assert "remove-ended" in seen
+        assert len(seen) > 3
+        # The rows of what runs can be reached in their own box.
+        assert page.locator(".job-stop button").count() >= 5
+
+
 def test_the_jobs_without_a_script(chromium: Browser, busy: str, app: FastAPI) -> None:
     with browsing(chromium, "de", java_script_enabled=False) as page:
         enter(page, app, busy)

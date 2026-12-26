@@ -34,6 +34,7 @@
   <button class="link" id="list-undo" name="undo" value="yes">{{ t("field_list.undo") }}</button>
 </form>
 {% endif %}
+{% if list_same_uri %}<p class="notice notice-warn" id="list-same-uri">{{ list_same_uri }}</p>{% endif %}
 {% if list_levels %}<p class="notice">{{ t("lists.levels_lost") }}</p>{% endif %}
 {% if editable and (list.builtin or list_shared.sets or list_shared.fields) %}
 <div class="notice list-shared">
@@ -66,11 +67,10 @@
         <div class="pair">
           <div class="field"><label for="{{ row.id }}-other">{{ t("field_form.label_" ~ ("en" if lang == "de" else "de")) }}</label>
             <input id="{{ row.id }}-other" name="other" type="text" value="{{ row.form["other"] }}" autocomplete="off" data-keep></div>
-          <div class="field"><label for="{{ row.id }}-value">{{ t("entry_form.uri") if row.is_uri_the_value else t("entry_form.value") }}</label>
-            <input id="{{ row.id }}-value" name="value" type="text" value="{{ row.form["value"] }}" autocomplete="off" autocapitalize="none" spellcheck="false" data-keep></div>
-          {% if row.is_uri_the_value %}<input type="hidden" name="uri" value="">
-          {% else %}<div class="field"><label for="{{ row.id }}-uri">{{ t("entry_form.uri") }}</label>
-            <input id="{{ row.id }}-uri" name="uri" type="text" inputmode="url" value="{{ row.form["uri"] }}" placeholder="https://" autocomplete="off" autocapitalize="none" spellcheck="false" data-keep></div>{% endif %}
+          <div class="field"><label for="{{ row.id }}-value">{{ t("entry_form.value") }}</label>
+            <input id="{{ row.id }}-value" name="value" type="text" value="{{ row.form["value"] }}"{% if row.form["uri"] and not row.form["value"] %} placeholder="{{ t("entry_form.value_same") }}"{% endif %} autocomplete="off" autocapitalize="none" spellcheck="false" data-keep></div>
+          <div class="field"><label for="{{ row.id }}-uri">{{ t("entry_form.uri") }}</label>
+            <input id="{{ row.id }}-uri" name="uri" type="text" inputmode="url" value="{{ row.form["uri"] }}" placeholder="https://" autocomplete="off" autocapitalize="none" spellcheck="false" data-keep></div>
         </div>
         <div class="field"><label for="{{ row.id }}-synonyms">{{ t("entry_form.synonyms") }}</label>
           <textarea id="{{ row.id }}-synonyms" name="synonyms" rows="2" aria-describedby="{{ row.id }}-hint" data-keep>{{ row.form["synonyms"] }}</textarea>

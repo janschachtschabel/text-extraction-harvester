@@ -232,7 +232,8 @@ def _url_column(
 # The formats
 
 
-def _text(content: bytes) -> str:
+def read_text(content: bytes) -> str:
+    """In the way that it was written; `FileError` if it is none."""
     try:
         # Excel writes its "Unicode Text" in UTF-16, always with a mark at the start.
         is_wide = content.startswith((BOM_UTF16_LE, BOM_UTF16_BE))
@@ -251,7 +252,7 @@ def _lines(text: str) -> Iterator[str]:
 
 def _text_of_table(content: bytes) -> str:
     """Without a line that would become a row of a million cells."""
-    text = _text(content)
+    text = read_text(content)
     longest = next((line for line in _lines(text) if len(line) > _MAX_LINE), None)
     if longest is not None:
         cuts = max(map(longest.count, _SEPARATORS))
@@ -313,7 +314,7 @@ def _tsv(content: bytes) -> Table:
 
 
 def _txt(content: bytes) -> Table:
-    text = _text(content)
+    text = read_text(content)
     # `splitlines` knows more ends of a line than files have.
     lines = (one for line in _lines(text) for one in line.splitlines())
     rows = ((number, [line]) for number, line in enumerate(lines, 1))
@@ -335,7 +336,7 @@ def _addresses(table: Table) -> int:
 
 
 def _json_text(content: bytes) -> str:
-    text = _text(content)
+    text = read_text(content)
     if text.count("{") + text.count("[") > MAX_NESTED:
         raise FileError("too_nested")
     return text

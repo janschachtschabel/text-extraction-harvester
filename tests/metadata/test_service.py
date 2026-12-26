@@ -632,7 +632,34 @@ URI = "https://a.example/"
             f"Name;Wert;URI\nRot;r;{URI}r\nBlau;b;\nGelb;;{URI}g\n",
             [("Rot", "r", f"{URI}r"), ("Blau", "b", ""), ("Gelb", f"{URI}g", "")],
         ),
-        ("a.csv", f"id;uri;name\n7;{URI}r;Rot\n", [("Rot", f"{URI}r", "")]),  # as always
+        (
+            "a.csv",
+            f"id;uri;name\n7;{URI}r;Rot\n;{URI}b;Blau",
+            [
+                ("Rot", "7", f"{URI}r"),
+                ("Blau", f"{URI}b", ""),
+            ],
+        ),
+        # Every line is cut at its last bar, whatever else is in it.
+        (
+            "a.txt",
+            f"Kunst | Musik | {URI}k\nRot\nBlau |",
+            [
+                ("Kunst | Musik", f"{URI}k", ""),
+                ("Rot", "Rot", ""),
+                ("Blau", "Blau", ""),
+            ],
+        ),
+        (
+            "a.txt",
+            f"Rot; hell | {URI}r;1\n\nBlau\t| {URI}b",
+            [
+                ("Rot; hell", f"{URI}r;1", ""),
+                ("Blau", f"{URI}b", ""),
+            ],
+        ),
+        ("a.txt", f"Wert | Name | URI\nr | Rot | {URI}r\n", [("Rot", "r", f"{URI}r")]),
+        ("a.csv", f"Wert|Name|URI\nr|Rot|{URI}r\n", [("Rot", "r", f"{URI}r")]),
         (
             "a.json",
             json.dumps([{"value": "r", "label": {"de": "Rot"}, "uri": f"{URI}r"}]),
@@ -648,6 +675,29 @@ URI = "https://a.example/"
 def test_lists_with_uris(name: str, content: str, expected: list[tuple[str, str, str]]) -> None:
     found = read_entries(name, content.encode())
     assert [(one.label.de, one.value, one.uri) for one in found] == expected
+
+
+@pytest.mark.parametrize(
+    ("content", "expected"),
+    [
+        (f"Rot | {URI}r\nBlau | a.example/b", {("lines.1.uri", "no_uri")}),
+        (
+            f"Rot | htps://a.example\n\nBlau | {URI}b\nGelb | https://a. example",
+            {("lines.0.uri", "no_uri"), ("lines.3.uri", "no_uri")},
+        ),
+        ("Rot | htps://a.example/r", {("lines.0.uri", "no_uri")}),
+        ("Rot | www.a.example", {("lines.0.uri", "no_uri")}),
+        (f"Rot\n| {URI}r", {("lines.1.label", "missing")}),
+    ],
+)
+def test_a_line_with_a_bad_address_is_said(content: str, expected: set[tuple[str, str]]) -> None:
+    assert codes(lambda: read_entries("a.txt", content.encode())) == expected
+
+
+def test_a_cell_with_a_bad_address_is_said() -> None:
+    """Without the names of the columns it is no word all the same."""
+    content = f"Rot;{URI}r\nBlau;a.example/b".encode()
+    assert codes(lambda: read_entries("a.csv", content)) == {("entries.1.uri", "no_uri")}
 
 
 def test_a_list_with_uris_leaves_and_comes_back(metadata: MetadataService) -> None:

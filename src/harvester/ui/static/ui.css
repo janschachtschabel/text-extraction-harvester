@@ -1234,6 +1234,43 @@ form:has([name="which"][value="all"]:checked) .worker-names {
   margin: 0 0 8px;
 }
 
+/* What runs, and below it what is over: each scrolls in its own box, and both are in sight. */
+.jobs-part + .jobs-part {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+@media (min-width: 720px) and (min-height: 600px) {
+  .jobs-parts {
+    display: flex;
+    flex-direction: column;
+    max-height: max(480px, 100vh - 316px);
+  }
+
+  .jobs-part {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  /* What is over gives way last, but leaves some rows of what runs. */
+  .jobs-part:not(:last-child):has(tbody tr:nth-child(4)) {
+    flex: 0 1000 auto;
+    min-height: max(210px, 45vh - 160px);
+  }
+
+  .jobs-part:last-child {
+    flex: 0 1 auto;
+    min-height: 0;
+  }
+
+  .jobs-part .list-rows {
+    max-height: none;
+  }
+}
+
 .source-jobs {
   margin-top: 12px;
   border-top: 1px solid var(--line);
@@ -1334,7 +1371,8 @@ form:has([name="which"][value="all"]:checked) .worker-names {
   }
 
   /* There is one row, or few, and each says what it is. */
-  .source-jobs .jobs thead th {
+  .source-jobs .jobs thead th,
+  .jobs-part:has(.jobs) + .jobs-part .jobs thead th {
     padding: 0;
     font-size: 0;
     line-height: 0;
