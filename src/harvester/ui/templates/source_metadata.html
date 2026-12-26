@@ -13,6 +13,7 @@
 <section class="card" aria-labelledby="set-title">
   <h2 id="set-title">{{ t("source_metadata.title") }}</h2>
   {% for one in sets if one.chosen %}<p><strong>{{ one.name }}</strong><br>{{ one.text }}</p>{% endfor %}
+  {% if source.rules_on %}<p><a href="/sources/{{ source.id }}/rules">{{ t("way.rules") }}</a></p>{% endif %}
   <p>{{ t("source_metadata.llm_on") if source.llm_enabled else t("source_metadata.llm_off") }}</p>
   {% include "_schedule_cost.html" %}
   <p class="notice notice-warn">{{ t("source_metadata.contract") }}</p>

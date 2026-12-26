@@ -17,6 +17,7 @@ from harvester.ui import (
     routes_proposals,
     routes_public,
     routes_results,
+    routes_rules,
     routes_selection,
     routes_selection_ai,
     routes_set_editor,
@@ -43,7 +44,7 @@ def add_ui(app: FastAPI) -> None:
         *(routes_selection_ai, routes_proposals, routes_chat),
         routes_updates,
         *(routes_source_metadata, routes_results, routes_previews, routes_feeds, routes_statistics),
-        *(routes_llm_jobs, routes_check),
+        *(routes_llm_jobs, routes_check, routes_rules),
         *(routes_sets, routes_set_import, routes_set_editor, routes_set_lists, routes_vocabularies),
     ):
         app.include_router(module.router)

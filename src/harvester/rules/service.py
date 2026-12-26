@@ -24,7 +24,7 @@ from functools import partial
 from typing import Any, Final, Literal, cast
 
 import structlog
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
 
 from harvester.accounts.models import User
@@ -35,10 +35,12 @@ from harvester.llm.client import ChatMessage, Usage
 from harvester.llm.errors import AskError, AskReason
 from harvester.logging import place_of
 from harvester.metadata.definition import FieldDef, SetDefinition
+from harvester.metadata.models import RecordMetadata
 from harvester.metadata.service import MetadataService
 from harvester.metadata.vocabulary import Matcher
 from harvester.queue.dispatcher import Dispatcher
 from harvester.queue.timing import Alarm, Clock, Sleep
+from harvester.records.models import Record
 from harvester.rules import assign, mapping
 from harvester.rules.candidates import (
     Candidate,
@@ -290,6 +292,13 @@ class RulesService:
     def news(self, source_ids: Sequence[int] | None = None) -> dict[int, RuleNews]:
         with self._database.read() as session:
             return news_of(session, source_ids)
+
+    def uncounted(self, source_id: int) -> int:
+        """The records that were computed before anybody noted which words they leave out."""
+        query = select(func.count()).select_from(RecordMetadata).join(Record)
+        query = query.where(Record.source_id == source_id, RecordMetadata.state == "done")
+        with self._database.read() as session:
+            return session.scalar(query.where(RecordMetadata.words.is_(None))) or 0
 
     def price_of_look(self, fields: int) -> Decimal | None:
         """About what the choice of places costs in USD; None: nobody knows."""

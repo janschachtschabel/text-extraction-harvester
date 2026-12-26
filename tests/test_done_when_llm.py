@@ -84,7 +84,7 @@ def test_a_hundred_pages(reader: Reader, fake: FakeWorker, llm: FakeLlm, tmp_pat
     seen = re.search(r'name="seen" value="(\w+)"', page)
     assert wlo
     assert seen
-    form = {"seen": seen[1], "set": wlo[1], "shown_set": wlo[1], "llm_shown": "1", "llm": "on"}
+    form = {"seen": seen[1], "set": wlo[1], "shown_set": wlo[1], "llm_shown": "1", "way": "ai"}
     page = reader.send(f"{source}/metadata", **form, llm_cap="5", action="save")
     offer = re.search(r"Costs about (0\.\d\d) USD for 100 pages, estimated", page)
     assert offer

@@ -36,6 +36,8 @@
         <span class="source-counts">{{ t("source.count.found", count=num(one.card.found)) }} · {{ t("source.count.selected", count=num(one.card.selected)) }} · {{ t("source.count.read", count=num(one.card.read)) }}{% if one.card.failed %} · <span class="count-failed">{{ t("source.count.failed", count=num(one.card.failed)) }}</span>{% endif %}</span>
         {% if one.undecided %}<span class="aside-line"><a id="{{ name }}-open" href="/sources/{{ source.id }}?show=news#pages">{{ tn("start_needs.undecided", one.undecided) }}</a></span>{% endif %}
         {% if one.update_failed %}<span class="aside-line"><a id="{{ name }}-failed" href="/sources/{{ source.id }}/runs">{{ t("start_needs.update_failed") }}</a></span>{% endif %}
+        {% if one.rule_news.broken %}<span class="aside-line"><a href="/sources/{{ source.id }}/rules#places">{{ tn("start_needs.broken", one.rule_news.broken[0][1]) }}</a></span>
+        {% elif one.rule_news.pages %}<span class="aside-line"><a href="/sources/{{ source.id }}/rules#words">{{ tn("start_needs.words", one.rule_news.pages) }}</a></span>{% endif %}
         {% endif %}
       </td>
       <td role="cell" class="on-desktop muted">{{ when(one.card.active_at) }}</td>

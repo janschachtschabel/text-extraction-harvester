@@ -18,7 +18,7 @@
 {% endif %}
 {% endmacro %}
 <input type="hidden" name="shown_set" value="{{ draft.chosen.id }}">
-{% include "_llm_choice.html" %}
+{% include "_way_choice.html" %}
 {% if extensions %}
 <div class="field">
   <label for="extension">{{ t("source_metadata.extension") }}</label>
@@ -55,56 +55,5 @@
   </div>
   {% endfor %}
   {{ adder("new_fixed", t("source_metadata.fixed_new"), fixed_free, "fixed", "add_fixed") }}
-</details>
-{% endif %}
-{% if rules or rules_free %}
-<details class="fold" id="selectors"{% if rules or opened == "selectors" %} open{% endif %}>
-  <summary><span><strong>{{ t("source_metadata.selectors") }}</strong>{% if rules %} <span class="fold-count">{{ num(rules | length) }}</span>{% endif %}<span class="aside-line">{{ t("source_metadata.selectors_text") }}</span></span></summary>
-  {% if wrong and wrong.field == "selectors" %}<p class="field-problem" role="alert">{{ wrong.text }}</p>{% endif %}
-  {% for row in rules %}
-  {% set css = "css/" ~ row.key %}
-  {% set is_wrong = wrong and wrong.field == css %}
-  <div class="entry-row selector-row" role="group" aria-labelledby="rule-{{ loop.index }}">
-    <p class="label" id="rule-{{ loop.index }}">{{ row.label }}</p>
-    <input type="hidden" name="selector_field" value="{{ row.key }}">
-    {% if row.beats_page %}<p class="hint">{{ t("selector.beats_page") }}</p>{% endif %}
-    <div class="pair">
-      <div class="field">
-        <label for="{{ css }}">{{ t("selector.css") }}</label>
-        <input id="{{ css }}" name="{{ css }}" type="text" class="code" value="{{ row.rule.css }}" placeholder=".author" autocapitalize="none" autocomplete="off" spellcheck="false"{% if is_wrong %} aria-invalid="true" autofocus aria-describedby="{{ css }}-problem"{% endif %}>
-        {% if is_wrong %}<p class="field-problem" id="{{ css }}-problem">{{ wrong.text }}</p>{% endif %}
-      </div>
-      <div class="field">
-        <label for="attr/{{ row.key }}">{{ t("selector.attr") }}</label>
-        <input id="attr/{{ row.key }}" name="attr/{{ row.key }}" type="text" class="code" value="{{ row.rule.attr }}" placeholder="href" autocapitalize="none" autocomplete="off" spellcheck="false">
-      </div>
-    </div>
-    <div class="choice">
-      <input type="checkbox" id="all/{{ row.key }}" name="all/{{ row.key }}" value="on"{% if row.rule.all %} checked{% endif %}>
-      <label for="all/{{ row.key }}">{{ t("selector.all") }}</label>
-    </div>
-    {% if row.found is not none %}
-    <div class="found{{ ' found-nothing' if not row.found }}">
-      {% if row.found %}
-      <p>{{ t("selector.found") }} {% for text in row.found[:5] %}<q>{{ text | truncate(200) }}</q>{{ " " }}{% endfor %}{% if row.found | length > 5 %}…{% endif %}</p>
-      {% if row.value %}<p>{{ t("selector.becomes", value=row.value | truncate(200)) }}</p>{% endif %}
-      {% if row.left %}<p>{{ t("selector.left", text=row.left) }}</p>{% endif %}
-      {% else %}<p>{{ t("selector.nothing") }}</p>{% endif %}
-    </div>
-    {% endif %}
-    {{ push("drop_selector:" ~ row.key, t("source_metadata.drop"), "selectors", row.label, "drop-selector-" ~ loop.index) }}
-  </div>
-  {% endfor %}
-  {{ adder("new_selector", t("source_metadata.selector_new"), rules_free, "selectors", "add_selector") }}
-  {% if rules %}
-  <div class="tester">
-    <div class="field">
-      <label for="test_url">{{ t("selector.test_url") }}</label>
-      <input id="test_url" name="test_url" type="text" value="{{ test_url }}" autocapitalize="none" autocomplete="off" spellcheck="false">
-    </div>
-    <button type="submit" class="secondary" name="action" value="test" id="test" formnovalidate formaction="{{ action }}#selectors" hx-post="{{ action }}" hx-request='{"timeout": 70000}' hx-disabled-elt="this">{{ t("selector.test") }}</button>
-    {% if tested and tested.problem %}<p class="notice notice-warn" role="status">{{ tested.problem }}</p>{% elif tested %}<p role="status">{{ t("selector.tested") }}</p>{% endif %}
-  </div>
-  {% endif %}
 </details>
 {% endif %}

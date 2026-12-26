@@ -25,7 +25,9 @@ _SET_UPLOADS: Final = "/metadata/upload"  # several files, or a ZIP file
 # The list of a field: thousands of new values, or a page of entries with all of their synonyms.
 _TYPED_LISTS: Final = re.compile(r"/metadata/sets/[0-9]+/(field|list)")
 MAX_TYPED_BYTES: Final = 2 * 1024 * 1024
-_LIST_UPLOADS: Final = re.compile(r"/metadata/(lists/([0-9]+/)?|sets/[0-9]+/list/)upload")
+_LIST_UPLOADS: Final = re.compile(
+    r"/metadata/(lists/([0-9]+/)?|sets/[0-9]+/list/)upload|/sources/[0-9]+/rules/upload"
+)
 # Seconds for a whole body. An open connection costs one of the files that the process may have
 # open, and nobody has to be logged in for one.
 BODY_SECONDS: Final = 30.0

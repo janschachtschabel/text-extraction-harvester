@@ -62,7 +62,7 @@ import time
 import uuid
 from collections import Counter
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Final, Self
@@ -663,11 +663,11 @@ class FakeWorker:
 
     def _outcome(self, url: str, plans: dict[str, list[Outcome]] | None = None) -> Outcome:
         """The next outcome of the address."""
-        planned = (self.outcomes if plans is None else plans).get(url)
-        if not planned:
-            html = self.pages.get(url)
-            return Outcome() if html is None or plans is not None else Outcome(html=html)
-        return planned.pop(0) if len(planned) > 1 else planned[0]
+        planned = (self.outcomes if plans is None else plans).get(url) or [Outcome()]
+        outcome = planned.pop(0) if len(planned) > 1 else planned[0]
+        if plans is None and outcome.html is None and url in self.pages:
+            outcome = replace(outcome, html=self.pages[url])
+        return outcome
 
     def _finish_pages(self) -> None:
         """Bring all jobs to the present; pages get done in this moment, not in a task."""

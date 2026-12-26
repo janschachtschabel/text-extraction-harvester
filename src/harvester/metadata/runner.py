@@ -105,6 +105,8 @@ class MetadataRunner:
             if source is None:
                 raise SourceNotFoundError
             stale = is_stale(self.metadata.recipe(session, source))
+        # Those of before there were rules do not know yet which words they have left out.
+        stale |= and_(RecordMetadata.state == "done", RecordMetadata.words.is_(None))
         query = select(RecordMetadata.record_id).join(Record)
         query = query.where(Record.source_id == source_id, stale)
         count = last = 0

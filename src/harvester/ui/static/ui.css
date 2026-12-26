@@ -4795,10 +4795,6 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
   margin-bottom: 12px;
 }
 
-.selector-row .choice {
-  margin-bottom: 12px;
-}
-
 .adder {
   align-items: center;
 }
@@ -4810,18 +4806,6 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 .adder select {
   flex: 0 1 320px;
   min-width: 0;
-}
-
-.tester {
-  margin-top: 20px;
-}
-
-.tester > .field {
-  margin-bottom: 12px;
-}
-
-.tester > p {
-  margin: 12px 0 0;
 }
 
 .code {
@@ -4837,22 +4821,6 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
   border: 1px solid var(--line);
   border-radius: var(--radius-field);
   font: 13px/1.5 var(--font-code);
-}
-
-.found {
-  margin: 4px 0 12px;
-  padding: 8px 12px;
-  border-radius: var(--radius-field);
-  background: var(--accent-wash);
-  overflow-wrap: anywhere;
-}
-
-.found-nothing {
-  background: var(--warn-wash);
-}
-
-.found p {
-  margin: 0;
 }
 
 .boxes {
@@ -5035,7 +5003,7 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 }
 
 /* The language model: the choice, its jobs, and what it has read */
-.llm-choice {
+.way-choice {
   margin-top: 24px;
   padding-top: 16px;
   border-top: 1px solid var(--line);
@@ -5043,37 +5011,25 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 
 /* There it is the first thing beside the sets. */
 @container page (min-width: 900px) {
-  .split .llm-choice {
+  .split .way-choice {
     margin-top: 0;
     padding-top: 10px;
     border-top: 0;
   }
 }
 
-.llm-choice > p,
-.llm-choice .more {
+.way-choice > p,
+.way-choice .more {
   margin-bottom: 0;
 }
 
 /* It is also there without the tick, as a search order can cost something, too. */
-.llm-choice > .live {
+.way-choice > .live {
   margin-top: 16px;
 }
 
-.llm-choice > .live > p {
+.way-choice > .live > p {
   margin-bottom: 16px;
-}
-
-.llm-choice .choice label {
-  font-weight: 600;
-}
-
-.llm-without {
-  margin: 0 0 16px 30px; /* below the words of the box */
-}
-
-.llm-choice:has(#llm:checked) .llm-without {
-  display: none;
 }
 
 .llm-more {
@@ -5086,7 +5042,7 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 }
 
 /* A browser that does not know :has() shows it all the time. */
-.llm-choice:has(#llm:not(:checked)) .llm-more {
+.way-choice:not(:has(#way-ai:checked, #way-rules:checked ~ .way-fill #llm:checked)) .llm-more {
   display: none;
 }
 
@@ -5803,5 +5759,196 @@ mark:target {
 
   .tabs a:not([aria-current]) {
     border-bottom-color: Canvas;
+  }
+}
+
+/* Rules: where the values of a source come from, and the page that settles it */
+.way-choice .choice > label {
+  font-weight: 600;
+}
+
+.way-fill {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 0 10px;
+  margin: 8px 0 0 32px;
+}
+
+.way-fill > .hint {
+  grid-column: 2;
+  margin: 0;
+}
+
+/* The tick belongs to the rules. A browser that does not know :has() shows it all the time. */
+.way-choice .choice:has(#way-rules:not(:checked)) .way-fill {
+  display: none;
+}
+
+.rules-back {
+  margin: 0 0 12px;
+}
+
+.rules-part {
+  margin-bottom: 20px;
+}
+
+.rules-look > button,
+.rules-look > .choice {
+  margin-top: 12px;
+}
+
+.rule-pages {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  margin: 12px 0;
+  font-size: 0.9em;
+}
+
+.rule-rows,
+.word-rows,
+.decided-words {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rule-row {
+  display: grid;
+  grid-template-columns: minmax(9rem, 1fr) minmax(0, 2fr) minmax(0, 2.6fr);
+  gap: 4px 20px;
+  align-items: start;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.rule-field {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  align-items: center;
+  min-height: var(--control);
+}
+
+.rule-field label {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.rule-where > select {
+  width: 100%;
+  max-width: none;
+}
+
+.rule-own {
+  margin: 2px 0 0;
+  font-size: 0.875em;
+}
+
+.rule-own code {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.rule-found {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.rule-samples {
+  margin: 0;
+  padding: 0 0 0 1.6em;
+  font-size: 0.9em;
+}
+
+.rule-samples li::marker,
+.rule-samples .is-empty {
+  color: var(--muted);
+}
+
+.rule-becomes {
+  margin: 4px 0 0;
+  font-size: 0.9em;
+}
+
+.rules-ask {
+  margin: 12px 0;
+}
+
+.word-field {
+  min-width: 0;
+  margin: 16px 0;
+  padding: 0;
+  border: 0;
+}
+
+.word-field > legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+.word-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.6fr) 6.5rem auto;
+  gap: 4px 16px;
+  align-items: center;
+  max-width: 1000px;
+  padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+
+.word-row > label {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.word-means > :is(select, input) {
+  width: 100%;
+}
+
+.word-row > .pill {
+  grid-column: 3;
+  justify-self: start;
+}
+
+.word-drop {
+  display: flex;
+  grid-column: 4;
+  gap: 8px;
+  align-items: center;
+}
+
+.word-drop label {
+  margin: 0;
+}
+
+/* What is left out needs no entry. */
+.word-row:has(.word-drop input:checked) .word-means {
+  opacity: 0.45;
+}
+
+.decided-words li {
+  padding: 4px 0;
+}
+
+.rules-file {
+  margin-top: 8px;
+}
+
+@container page (max-width: 760px) {
+  .rule-row,
+  .word-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .rule-field {
+    min-height: 0;
+  }
+
+  .word-row > .pill,
+  .word-drop {
+    grid-column: 1;
   }
 }

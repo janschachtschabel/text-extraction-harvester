@@ -1,15 +1,12 @@
 """Which metadata the pages of a source get, and from where: step 3 of a new source, later the tab
 "Metadata"."""
 
-import asyncio
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
-from typing import Any, Final
+from typing import Any, Final, Literal
 
-from anyio import from_thread
 from fastapi import APIRouter
-from pydantic import ValidationError
 from starlette.requests import Request
 from starlette.responses import Response
 
@@ -19,14 +16,11 @@ from harvester.llm.figures import Draft
 from harvester.metadata.definition import FieldDef, Origin, SetDefinition
 from harvester.metadata.errors import (
     ExtensionNotFoundError,
-    MetadataInputError,
     SetNotFoundError,
 )
 from harvester.metadata.models import PAGE_DATA
 from harvester.metadata.service import SetView, offered
-from harvester.metadata.values import normalize
 from harvester.metadata.vocabulary import Matcher, fold
-from harvester.queue.dispatcher import Dispatcher, Needs, NoWorkerError
 from harvester.sources.errors import (
     AdminNeededError,
     SourceBusyError,
@@ -44,7 +38,7 @@ from harvester.ui.forms import Form, Problem, RowId, SentForm, incomplete, whole
 from harvester.ui.i18n import translate, translate_count
 from harvester.ui.llm_words import USUAL_CAP, offer_for, read_cap, set_for_ai
 from harvester.ui.metadata_words import metadata_of, set_name
-from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other, visitor
+from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other
 from harvester.ui.source_page import (
     CHOOSE_PAGES,
     head_values,
@@ -53,17 +47,12 @@ from harvester.ui.source_page import (
     source_page,
     sources_of,
 )
-from harvester.ui.templating import cap_text, error_text, render, wait_text
+from harvester.ui.templating import cap_text, render
 from harvester.ui.update_words import ScheduleCost, schedule_cost
 from harvester.ui.value_inputs import ValueInput, checked, input_for, raw_of
 from harvester.workers.client import (
-    MAX_SELECTORS,
-    ExtractOptions,
-    PageResult,
     Selector,
-    WorkerClient,
 )
-from harvester.workers.errors import WorkerError
 
 router = APIRouter()
 
@@ -77,16 +66,9 @@ _MOST_SETS: Final = 6  # that are shown at once; of more only the first ones
 _FIRST_SETS: Final = 4
 
 
-@dataclass(frozen=True)
-class _Rule:
-    """A selector as it was entered."""
-
-    css: str = ""
-    attr: str = ""
-    all: bool = False
-
-    def selector(self) -> Selector:
-        return Selector(css=self.css, attr=self.attr or None, all=self.all)
+# Where the values come from: only from what the pages say of themselves, or from the rules for this
+# website, too, or from a model that reads every page.
+type _Way = Literal["page", "rules", "ai"]
 
 
 @dataclass(frozen=True)
@@ -104,9 +86,9 @@ class _Draft:
 
     chosen: SetView
     llm: _Llm
+    way: _Way = "page"
     extension: str | None = None
     fixed: Mapping[str, Any] = field(default_factory=dict)  # as `raw_of` gives them
-    rules: Mapping[str, _Rule] = field(default_factory=dict)
     columns: Mapping[str, str] = field(default_factory=dict)
 
     @property
@@ -155,22 +137,34 @@ def _stored_llm(request: Request, source: SourceView) -> _Llm:
     return _Llm(source.llm_enabled, source.llm_profile_id, cap_text(language_of(request), cap))
 
 
+def _stored_way(source: SourceView) -> _Way:
+    return "rules" if source.rules_on else "ai" if source.llm_enabled else "page"
+
+
 def _stored(request: Request, card: SourceCard, columns: Sequence[Column]) -> _Draft:
     source = card.source
     draft = _Draft(
         metadata_of(request).get_set(source.metadata_set_id),
         _stored_llm(request, source),
+        _stored_way(source),
         source.extension,
         source.fixed_values,
-        {
-            key: _Rule(one["css"], one.get("attr") or "", bool(one.get("all")))
-            for key, one in source.selectors.items()
-        },
         source.import_map,
     )
     if _is_new(card) and not source.import_map:
         draft = replace(draft, columns=_proposed(draft, columns))
     return draft
+
+
+def _way_in(form: Form) -> _Way | None:
+    ways: tuple[_Way, ...] = ("page", "rules", "ai")
+    return next((one for one in ways if one == form["way"]), None)
+
+
+def _llm_in(form: Form, way: _Way) -> _Llm:
+    """Beside rules the model only fills what these leave empty, and only with a tick."""
+    is_on = way == "ai" or (way == "rules" and form["llm"] == "on")
+    return _Llm(is_on, whole_number(form["llm_profile"]), form["llm_cap"].strip())
 
 
 def _sent(
@@ -187,11 +181,12 @@ def _sent(
         return None
     is_same = form["shown_set"] == form["set"]  # else the rest of the form is about another set
     extensions = {one.key for one in view.definition.extensions}
+    way = _way_in(form) or _stored_way(card.source)
     llm = _stored_llm(request, card.source)
     if form["llm_shown"]:  # else there was nothing to choose
-        llm = _Llm(form["llm"] == "on", whole_number(form["llm_profile"]), form["llm_cap"].strip())
-    draft = _Draft(view, llm, form["extension"] if form["extension"] in extensions else None)
-    fixed, rules = draft.fields("fixed"), draft.fields("selector")
+        llm = _llm_in(form, way)
+    draft = _Draft(view, llm, way, form["extension"] if form["extension"] in extensions else None)
+    fixed = draft.fields("fixed")
     given = dict(zip(form.all("column"), form.all("column_field"), strict=False))
     draft = replace(
         draft,
@@ -199,13 +194,6 @@ def _sent(
             key: raw_of(fixed[key], form, f"fixed/{key}")
             for key in form.all("fixed_field")
             if key in fixed
-        },
-        rules={
-            key: _Rule(
-                form[f"css/{key}"].strip(), form[f"attr/{key}"].strip(), form[f"all/{key}"] == "on"
-            )
-            for key in form.all("selector_field")
-            if key in rules
         },
         columns={name: key for name, key in given.items() if key in draft.fields("import")},
     )
@@ -260,63 +248,8 @@ def _folded(choices: Sequence[_SetChoice]) -> tuple[list[_SetChoice], list[_SetC
     return shown, [one for one in choices if one not in shown]
 
 
-@dataclass(frozen=True)
-class _RuleRow:
-    key: str
-    label: str
-    rule: _Rule
-    found: Sequence[str] | None  # by the last test; None: there was none
-    value: str = ""  # what becomes of it, where that is something else
-    left: str = ""  # what does not fit
-    beats_page: bool = False  # the page may say something here, too
-
-
-@dataclass(frozen=True)
-class _Tested:
-    """What a page has at the selectors, or why nobody knows."""
-
-    found: Mapping[str, Any] = field(default_factory=dict)
-    problem: str = ""
-    refused: bool = False  # the worker does not understand a selector
-
-
 def _names(language: Language, fields: Mapping[str, FieldDef]) -> list[tuple[str, str]]:
     return [(key, one.label.get(language)) for key, one in fields.items()]
-
-
-def _rule_rows(
-    language: Language, draft: _Draft, matchers: Mapping[str, Matcher], tested: _Tested | None
-) -> list[_RuleRow]:
-    rows, fields = [], draft.fields("selector")
-    for key, rule in draft.rules.items():
-        if key not in fields:
-            continue
-        one = fields[key]
-        beats_page = "page" in one.origins and bool(one.page_sources)
-        row = _RuleRow(key, one.label.get(language), rule, None, beats_page=beats_page)
-        if tested is not None and not tested.problem and rule.css:
-            raw = tested.found.get(key)
-            found = [str(text) for text in (raw if isinstance(raw, list) else [raw]) if text]
-            result = normalize(one, raw, matchers)
-            values = result.value if isinstance(result.value, list) else [result.value]
-            texts = [
-                _label_of(one, value, matchers, language) for value in values if value is not None
-            ]
-            value = ", ".join(texts) if texts != found else ""
-            row = replace(row, found=found, value=value, left=result.note or "")
-        rows.append(row)
-    return rows
-
-
-def _label_of(
-    field: FieldDef, value: Any, matchers: Mapping[str, Matcher], language: Language
-) -> str:
-    entry = matchers[field.vocabulary].match(value) if field.vocabulary else None
-    return (entry.label.get(language) if entry else "") or str(value)
-
-
-def _first_page(request: Request, source_id: int) -> str:
-    return sources_of(request).page_to_try(source_id) or ""
 
 
 def _form_values(
@@ -325,17 +258,15 @@ def _form_values(
     draft: _Draft,
     columns: Sequence[Column],
     *,
-    tested: _Tested | None = None,
-    test_url: str = "",
     opened: str = "",
 ) -> dict[str, Any]:
     """For the part of the form that depends on the set. ``opened``: the section that a button
     was in."""
     language = language_of(request)
-    fixed, rules = draft.fields("fixed"), draft.fields("selector")
-    shown = SetDefinition(fields=tuple({**fixed, **rules}.values()))
-    vocabularies = metadata_of(request).vocabularies_for(shown)
-    matchers = {key: Matcher(one) for key, one in vocabularies.items()}
+    fixed = draft.fields("fixed")
+    vocabularies = metadata_of(request).vocabularies_for(
+        SetDefinition(fields=tuple(fixed.values()))
+    )
     inputs: list[tuple[str, ValueInput]] = [
         (key, input_for(fixed[key], f"fixed/{key}", raw, vocabularies, language))
         for key, raw in draft.fixed.items()
@@ -348,7 +279,6 @@ def _form_values(
         card.selected,
     )
     other = set_for_ai(request, but=draft.chosen.id) if offer.state == "no_fields" else None
-    test_url = test_url or _first_page(request, card.source.id)
     chooser = next(
         (one for one in draft.definition.fields if one.key == draft.definition.type_field), None
     )
@@ -361,10 +291,8 @@ def _form_values(
         "column_fields": _names(language, draft.fields("import")),
         "fixed": inputs,
         "fixed_free": _names(language, {k: v for k, v in fixed.items() if k not in draft.fixed}),
-        "rules": _rule_rows(language, draft, matchers, tested),
-        "rules_free": _names(language, {k: v for k, v in rules.items() if k not in draft.rules}),
-        "tested": tested,
-        "test_url": test_url,
+        "takes_rules": bool(draft.fields("selector")),
+        "rule_count": len(card.source.selectors.keys() & draft.fields("selector").keys()),
         "opened": opened,
         "offer": offer,
         "rarely_stated": _rarely_stated(language, draft),
@@ -375,7 +303,7 @@ def _form_values(
 
 def _rarely_stated(language: Language, draft: _Draft) -> str:
     """The names of what mostly stays empty unless a model or a user says it."""
-    given = {*draft.fixed, *draft.rules, *draft.columns.values()}
+    given = {*draft.fixed, *draft.columns.values()}
     names = [
         one.label.get(language)
         for key, one in draft.fields("llm").items()
@@ -453,7 +381,7 @@ def schedule_cost_part(request: Request, _user: CurrentUser, source_id: RowId) -
     if not for_live_part(request):
         return see_other(f"/sources/{source_id}/metadata")
     source, asked = sources_of(request).get(source_id), Form(request.query_params)
-    llm = _Llm(asked["llm"] == "on", whole_number(asked["llm_profile"]), asked["llm_cap"].strip())
+    llm = _llm_in(asked, _way_in(asked) or _stored_way(source))
     cost = _schedule_cost(request, source, llm)
     return render(request, "_schedule_cost.html", source=source, schedule_cost=cost)
 
@@ -480,21 +408,6 @@ def change_metadata(
     if action == "drop_fixed":
         fixed = {key: raw for key, raw in draft.fixed.items() if key != about}
         return page(replace(draft, fixed=fixed), opened="fixed")
-    if action == "add_selector":
-        if form["new_selector"] in draft.fields("selector"):
-            draft = replace(draft, rules=dict(draft.rules) | {form["new_selector"]: _Rule()})
-        return page(draft, opened="selectors")
-    if action == "drop_selector":
-        rules = {key: rule for key, rule in draft.rules.items() if key != about}
-        return page(replace(draft, rules=rules), opened="selectors")
-    if action == "test":
-        tested = _test(request, card.source, draft, form["test_url"].strip())
-        more: dict[str, Any] = {
-            "tested": tested,
-            "test_url": form["test_url"].strip(),
-            "opened": "selectors",
-        }
-        return page(draft, **more)
     if action == "show" or (form["shown_set"] != form["set"] and not _is_new(card)):
         # Without a script the fields on the page are those of another set.
         return page(draft)
@@ -516,27 +429,13 @@ def _save(request: Request, card: SourceCard, draft: _Draft, by: int, seen: str)
             return page(draft, problem, opened="fixed")
         if value is not None:
             fixed[key] = value
-    selectors: dict[str, Selector] = {}
-    for key, rule in draft.rules.items():
-        if not rule.css:
-            continue
-        try:
-            selectors[key] = rule.selector()
-        except ValidationError:
-            problem = Problem(422, translate(language, "selector.too_long"), f"css/{key}")
-            return page(draft, problem, opened="selectors")
-    if selectors and {key: one.model_dump() for key, one in selectors.items()} != source.selectors:
-        # One that no worker understands would break the reading of every page.
-        tested = _test(request, source, draft, "", seconds=_CHECK_SECONDS)
-        if tested.refused:
-            problem = Problem(422, tested.problem, "selectors")
-            return page(draft, problem, opened="selectors")
     metadata = SourceMetadata(
         metadata_set_id=_set_id(draft),
         extension=draft.extension,
         fixed_values=fixed,
-        selectors=selectors,
+        selectors={key: Selector.model_validate(one) for key, one in source.selectors.items()},
         import_map=draft.columns,
+        rules_on=draft.way == "rules",
     )
     llm = draft.llm
     # A cap that nobody sees is none.
@@ -546,9 +445,6 @@ def _save(request: Request, card: SourceCard, draft: _Draft, by: int, seen: str)
     except SourceInputError as error:
         problem = Problem(422, translate(language, f"source_input.{error.problem}"), "llm_cap")
         return page(draft, problem)
-    except MetadataInputError as error:
-        problem = Problem(422, translate(language, f"metadata_input.{error.problem}"), "selectors")
-        return page(draft, problem, opened="selectors")
     except SourceChangedError:
         # Shown with a new mark: whoever has read this and saves again means it.
         problem = Problem(409, translate(language, "source_metadata.changed"))
@@ -562,77 +458,10 @@ def _save(request: Request, card: SourceCard, draft: _Draft, by: int, seen: str)
         ProfileNotFoundError,
     ):  # removed in this moment
         return _page(request, source.id, problem=incomplete(request))
+    if draft.way == "rules" and not source.selectors:  # where they are made
+        return see_other(f"/sources/{source.id}/rules")
     if _is_new(card):
         # The set may be chosen before the pages, which come next then.
         way = "/start" if card.selected else f"?note={CHOOSE_PAGES}"
         return see_other(f"/sources/{source.id}{way}")
     return see_other(f"/sources/{source.id}/metadata?saved=1")
-
-
-# Trying selectors at a page
-
-
-def _test(
-    request: Request, source: SourceView, draft: _Draft, url: str, *, seconds: float = _TEST_SECONDS
-) -> _Tested:
-    """Read one page of the source with all selectors of the form. Without an address it is the
-    first page, read the fast way."""
-    language = language_of(request)
-
-    def failed(key: str, *, refused: bool = False) -> _Tested:
-        return _Tested(problem=translate(language, key), refused=refused)
-
-    service = sources_of(request)
-    page = url or _first_page(request, source.id)
-    if not page or not service.has_page(source.id, page):  # no worker reads a foreign address
-        return failed("selector.page_unknown")
-    names = {f"f{number}": key for number, key in enumerate(draft.rules, 1) if draft.rules[key].css}
-    if not names:
-        return failed("selector.none")
-    if len(names) > MAX_SELECTORS:
-        return failed("metadata_input.too_many_selectors")
-    mode = source.mode if url else "fast"
-    try:
-        options = ExtractOptions(
-            mode=mode,
-            format=source.format,
-            contract=source.contract,
-            languages=tuple(source.languages),
-            selectors={name: draft.rules[key].selector() for name, key in names.items()},
-        )
-    except ValidationError:
-        return failed("selector.too_long")
-    dispatcher: Dispatcher = request.app.state.dispatcher
-    needs = Needs(
-        contract=source.contract,
-        browser=mode == "browser",
-        workers=source.workers,
-    )
-
-    async def read() -> PageResult:
-        chosen = dispatcher.pick(needs)
-
-        def call(client: WorkerClient) -> Any:
-            return client.extract(page, options, enforce=chosen.features.compliance_choice)
-
-        async with asyncio.timeout(seconds):
-            return await dispatcher.call(
-                call, worker_id=chosen.id, agreement=source.id if source.contract else None
-            )
-
-    try:
-        result = from_thread.run(read)
-    except NoWorkerError as error:
-        user = visitor(request)
-        is_admin = user is not None and user.role == "admin"
-        return _Tested(problem=wait_text(language, is_admin, error.reason))
-    except TimeoutError:
-        return failed("selector.too_slow")
-    except WorkerError as error:
-        if error.kind == "refused":
-            return failed("selector.refused", refused=True)
-        return failed("selector.no_answer")
-    if result.data is None or result.status == "failed":
-        return _Tested(problem=error_text(language, result.error_code or "unknown", "what"))
-    values = result.data.structured.values if result.data.structured else {}
-    return _Tested({key: values.get(name) for name, key in names.items()})

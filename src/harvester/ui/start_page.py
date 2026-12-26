@@ -13,7 +13,7 @@ from harvester.ui.i18n import translate, translate_count
 from harvester.ui.job_rows import job_table, jobs_service
 from harvester.ui.llm_words import paused_reasons
 from harvester.ui.session import language_of
-from harvester.ui.source_list import ListedSource, listed_sources
+from harvester.ui.source_list import GROUPS, ListedSource, listed_sources
 from harvester.ui.templating import error_text
 from harvester.ui.update_report import Report, report_of
 
@@ -77,6 +77,12 @@ def _needs(language: Language, listed: Sequence[ListedSource], reasons: Mapping[
             if one.undecided:
                 text = translate_count(language, "start_needs.undecided", one.undecided)
                 return 2, Line(source.name, f"{base}?show=news#pages", text)
+            if (news := one.rule_news) and one.stage not in GROUPS["needs"]:
+                key = "broken" if news.broken else "words"
+                count = max(pages for _, pages in news.broken) if news.broken else news.pages
+                text = translate_count(language, f"start_needs.{key}", count)
+                part = "places" if news.broken else "words"
+                return 4, Line(source.name, f"{base}/rules#{part}", text)
         is_broken = one.stage == "removal_broken"
         link = "/sources?state=needs" if is_broken else base
         text = translate(language, f"start_needs.{one.stage}")
