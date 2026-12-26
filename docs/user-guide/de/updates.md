@@ -22,19 +22,38 @@ sie. Was bis dahin gelesen ist, bleibt.
 
 ## Von selbst aktualisieren
 
-1. Drücke oben bei der Quelle auf „Mehr“ und dann auf „Zeitplan einrichten“.
-2. Wähle „Täglich“, „Wöchentlich“ oder „Monatlich“, dazu den Tag und die Uhrzeit.
+Eine neue Quelle fragt im letzten Schritt „Wie oft aktualisieren?“. Später änderst du es so:
+
+1. Drücke oben bei der Quelle auf „Aktueller Datensatz“ und dann auf „Ändern“.
+2. Wähle „Täglich“, „Wöchentlich“, „Monatlich“ oder „Jährlich“, dazu den Tag und die Uhrzeit.
 3. Darunter siehst du, wann es das nächste Mal so weit ist. Drücke „Zeitplan speichern“.
 
-Mit „Nie“ schaltest du den Zeitplan wieder ab. Jede Quelle beginnt mit „Nie“.
+Mit „Nie“ schaltest du den Zeitplan wieder ab. Jede Quelle beginnt mit „Nie“. Fehlt einem Monat der
+gewählte Tag, gilt sein letzter.
 
-Füllt KI die Felder der Quelle, steht dort auch, was das im Monat höchstens kostet. Die Grenze, die du
+Füllt KI die Felder der Quelle, steht dort auch, was das im Monat höchstens kostet, oder im Jahr, wenn sie jährlich
+aktualisiert wird. Die Grenze, die du
 bei den Metadaten gesetzt hast, gilt für jede Aktualisierung einzeln. Wählt die KI auch neue Treffer einer
 Suche aus, ist das in derselben Summe: höchstens 0,25 USD je Aktualisierung. Bei den Metadaten steht
 dasselbe. Fehlen die Preise des Modells, weiß niemand, was es kostet, und das steht an beiden Stellen.
 
 War der Server zur vereinbarten Zeit aus, holt der Harvester die Aktualisierung nach, sobald er wieder
 läuft, aber nur einmal. Hat eine Quelle eine Vereinbarung, ändern nur Admins ihren Zeitplan.
+
+## Immer der aktuelle Datensatz
+
+Unter „Aktueller Datensatz“ oben bei der Quelle steht das alles an einem Ort:
+
+- wann sie zuletzt aktualisiert wurde und wann es das nächste Mal so weit ist,
+- der Download von dem, was jetzt da ist,
+- „Festen Link erstellen“: eine Adresse, die immer die neuesten Daten liefert, zum Beispiel an ein Programm.
+
+## Aus einem Auftrag eine Quelle machen
+
+Ein [Auftrag](sources.md#einmal-oder-immer-wieder) wird einmal gelesen und hat kein „Aktualisieren“. Sollen seine Daten
+aktuell bleiben, drücke oben „Aktuell halten“ und wähle, wie oft. Ab dann steht er unter „Quellen“. Was gelesen ist,
+bleibt. „Nicht mehr aktuell halten“ in den Einstellungen der Quelle macht daraus wieder einen Auftrag. Dann endet ihr
+Zeitplan, und ihre festen Links ruhen.
 
 ## Was hat sich geändert?
 
@@ -73,8 +92,8 @@ keinen Haken bekommen haben, gelten nicht als neu.
 
 ## Die Startseite
 
-Oben steht ein Feld. Ist eine KI verbunden, schreib hinein, was du willst, und im [Chat](chat.md) geht es weiter. Ohne
-KI gibst du dort die Adresse einer Website ein.
+Oben steht ein Feld. Ist eine KI verbunden, schreib hinein, was du willst, und im [Chat](chat.md) geht es weiter.
+Daneben stehen zwei Wege ohne Chat: „Liste einmal lesen“ und „Quelle anlegen“. Ohne KI gibt es nur diese beiden.
 
 Darunter antwortet die Startseite auf vier Fragen: Was läuft gerade? Was braucht dich? Was hat sich geändert? Was
 kommt als Nächstes? Jeder Teil zeigt höchstens fünf Zeilen, auch bei sehr vielen Quellen. Was läuft, kannst du gleich

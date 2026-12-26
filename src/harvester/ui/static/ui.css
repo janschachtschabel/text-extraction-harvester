@@ -5783,23 +5783,39 @@ mark:target {
   border: 0;
 }
 
-.text-kind label {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 0;
-  font-weight: 400;
-}
-
-.text-kind input {
-  min-height: 0;
-  margin: 0;
-  accent-color: var(--accent);
-}
-
 .downloads {
   gap: 8px 12px;
   margin-bottom: 12px;
+}
+
+.download > .more:not([open]) {
+  margin-bottom: 0;
+}
+
+/* The heading above it asks the same already. */
+.start-form .schedule-fields legend {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+
+.start-form .schedule-fields .choices {
+  display: block;
+}
+
+#keep-form .row:last-child {
+  margin-top: 16px;
+}
+
+/* A page of which only the text is wanted: there is nothing at its left. */
+.record.texts-alone {
+  grid-template: auto / minmax(0, 1fr);
+}
+
+.texts-alone .record-read {
+  grid-area: auto;
 }
 
 #metadata-form:has(#wanted-no:checked) .with-metadata {
@@ -5808,6 +5824,12 @@ mark:target {
 
 .drop-items li > p {
   margin: 0 0 4px;
+}
+
+@container page (min-width: 860px) {
+  .record.texts-alone {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  }
 }
 
 @container page (min-width: 1100px) {

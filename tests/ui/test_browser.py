@@ -812,7 +812,7 @@ def test_from_an_address_to_a_file(
         connect(page, origin, school_worker)
         page.goto(origin)
         look(page, "start-ready")
-        page.click("main a[href='/sources/new']")
+        page.click("#door-source")
         look(page, "source-new")
         expect(page.locator("#start_url")).to_be_hidden()
         page.click("label[for=goal-whole]")

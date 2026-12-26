@@ -102,7 +102,10 @@
       </ul>
     </details>
     {% endif %}
-    {% if was_read and (not source.is_order or may_change or card.failed) %}
+    {% if was_read and source.is_order and may_change and not run %}
+    <a class="button secondary" id="to-keep" href="{{ base }}/keep">{{ t("keep.title") }}</a>
+    {% endif %}
+    {% if was_read and (not source.is_order or not run and (card.failed or source.kind == "list" and may_change)) %}
     <details class="drop-menu" id="source-more">
       <summary class="button secondary" id="source-more-summary">{{ t("source.more") }}</summary>
       <ul class="plain-list drop-items">
@@ -116,9 +119,6 @@
         {% elif source.kind == "list" and may_change %}
         <li><a class="button secondary small" id="source-list" href="{{ base }}/list">{{ t("source.new_list") }}</a> <span class="hint">{{ t("source.new_list_hint") }}</span></li>
         {% endif %}
-        {% endif %}
-        {% if source.is_order and may_change %}
-        <li><a class="button secondary small" id="to-keep" href="{{ base }}/keep">{{ t("keep.title") }}</a> <span class="hint">{{ t("keep.text") }}</span></li>
         {% endif %}
       </ul>
     </details>

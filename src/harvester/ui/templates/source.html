@@ -4,6 +4,7 @@
 {% from "fields.html" import form_problem %}
 {% if source.is_order %}{% set nav_at = "/orders/" ~ source.id %}{% endif %}
 {% block title %}{{ source.name }}{% endblock %}
+{% block reload %}{% if part == "source_results.html" and reading and not counts.total %}<noscript><meta http-equiv="refresh" content="5"></noscript>{% endif %}{% endblock %}
 {% block head %}{% if is_chat_page | default(false) %}<div class="page-head only-alone"><h1>{{ source.name }}</h1></div>{% endif %}{% endblock %}
 {% block content %}
 {% set starting = part == "source_start.html" %}

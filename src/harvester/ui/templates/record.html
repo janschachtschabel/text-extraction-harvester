@@ -42,7 +42,7 @@
 {% elif record.state == "partial" %}
 <p class="notice notice-warn">{{ t("record.partial") }}{% if record.error_code %} {{ error(record.error_code, "what") }}{% endif %}</p>
 {% endif %}
-<div class="record{{ '' if source.with_metadata else ' only-text' }}">
+<div class="record{{ '' if source.with_metadata else ' texts-alone' }}">
   {% if source.with_metadata %}
   <div class="live" id="live-metadata" tabindex="-1" data-live>
   {% include "_record_metadata.html" %}

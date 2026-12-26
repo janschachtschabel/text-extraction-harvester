@@ -138,7 +138,7 @@ def test_a_website_that_changes(
     reader.wait(source, lambda page: "Looking for pages" not in page)
     reader.send(f"{source}/decide", take="school.example/maths/")
     read(reader, source)
-    assert "Not updated by itself. Set up a schedule" in words(reader.get(source))
+    assert "Next update: Never, only by hand" in words(reader.get(source))
     page = reader.send(f"{source}/schedule", every="daily", at="06:00", weekday="0", monthday="1")
     assert "Next update" in words(page)
     batches = len(fake.batches)

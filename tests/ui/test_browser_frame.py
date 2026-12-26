@@ -20,7 +20,7 @@ from harvester.llm.profiles import CheckResult, ProfileData
 from harvester.metadata.definition import Label
 from harvester.records.models import Record, RecordText
 from harvester.sources.models import Source
-from harvester.sources.service import FoundPage
+from harvester.sources.service import FoundPage, SourceDraft
 from harvester.ui.chat_column import CHAT_COOKIE
 from ui.chatting import SET_CARD, add_card, add_message, chats_of, set_chat
 from ui.queue_data import fill
@@ -70,6 +70,11 @@ def full(app: FastAPI, database: Database, clock: Clock) -> Iterator[tuple[FastA
     add_records(database, clock, source_id, [one.url for one in pages if "personen" not in one.url])
     for n in range(12):
         add_website(app, database, [article(n)], name=f"Quelle {n}: Material für die Schule")
+    draft = SourceDraft("list", name="Leseliste Klasse 7: Brüche und Prozente", purpose="once")
+    order_id = sources.create(draft, 1)
+    wanted = [f"{SITE}aufgaben/klasse-7/{n}" for n in range(30)]
+    sources.replace_list(order_id, [FoundPage(url, "file") for url in wanted], 1)
+    add_records(database, clock, order_id, wanted)
 
     # A set and a list of its own, a model, a chat.
     metadata = app.state.metadata
@@ -116,6 +121,10 @@ def full(app: FastAPI, database: Database, clock: Clock) -> Iterator[tuple[FastA
         "sources": "/sources",
         "source-new": "/sources/new",
         "source": source,
+        "orders": "/orders",
+        "order-new": "/orders/new",
+        "order": f"/sources/{order_id}/results",
+        "order-keep": f"/sources/{order_id}/keep",
         "source-start": f"{source}/start",
         "source-metadata": f"{source}/metadata",
         "source-results": f"{source}/results",

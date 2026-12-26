@@ -7,6 +7,9 @@ shows how you say which ones you get, and how you check and improve them.
 
 ## Choose a set
 
+If you only need the texts, choose "Only the texts" under "What do you need?". Then there are no metadata, no set and no
+AI, and your files have no empty columns. You can change this later.
+
 A set is a collection of fields. You choose it in the third step of a new source, and later at the
 source under "Metadata". The harvester brings three templates; your own sets stand before them in the choice.
 

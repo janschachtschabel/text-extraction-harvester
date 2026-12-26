@@ -26,7 +26,7 @@ Reading also takes a [worker](workers.md). If something does not go on, look int
 6. When everything is read, the chat says so. Press "Show the results". There you find the texts and can
    download them as a file. Have you said before which file you want, such as "and then as a table for Excel"?
    Then it is made by itself, as soon as the AI has filled the fields, too, and you press "Download" on the card.
-   There are tables (CSV), data for programs (JSON) and one text file per page (ZIP), but no Word and no PDF.
+   There are tables (CSV), data for programs (JSON) one text file per page (ZIP) and all texts in one file, but no Word and no PDF.
 
 ![On the left the chat with the wish to get all recipes and a card with the button Use this selection, on the right the proposed pages as a tree with ticks and reasons](../images/en/chat.webp)
 
@@ -38,7 +38,7 @@ press of the button counts. "Discard" removes a suggestion.
 | Card | What the button does |
 |---|---|
 | Pages | It ticks what the card shows. Where you have decided by hand before, your choice stays |
-| New source | It creates the source and looks for its pages, as many as the card says. Nothing is read yet |
+| New source or new order | It creates the source or the [order](sources.md#once-or-again-and-again) and looks for its pages, as many as the card says. Nothing is read yet |
 | Metadata | It changes the set, the type of content or the limit for the AI |
 | New metadata set | It creates the set. After that you can change it in the chat or in the editor |
 | Change a metadata set | It adds, changes or removes the fields that the card names. The card says how many sources use the set. A template stays as it is, and you get a set of your own |
@@ -52,6 +52,12 @@ meantime, a card may be out of date. It then says so, and with some of them "Bri
 
 If a card says that the address did not come from you, look at it closely. The AI may have read it on some
 website.
+
+## Once or up to date
+
+If you write "I need the texts of www.example.org", the chat suggests an order, which is read once. If you write
+"always the newest" or "every week", it suggests a source. It asks only if it cannot tell. If you only want texts, say
+so; then there is no talk of metadata. If you have a list of addresses, go to "Orders" and press "New order".
 
 ## Examples
 

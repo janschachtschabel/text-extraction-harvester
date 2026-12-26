@@ -9,8 +9,8 @@
     {% if source.format == "markdown" %}
     <fieldset class="text-kind">
       <legend class="visually-hidden">{{ t("order_new.format") }}</legend>
-      <label for="as-markdown"><input type="radio" id="as-markdown" name="plain" value="" checked> {{ t("order_new.markdown") }}</label>
-      <label for="as-text"><input type="radio" id="as-text" name="plain" value="on"> {{ t("order_new.text") }}</label>
+      <div class="choice"><input type="radio" id="as-markdown" name="plain" value="" checked> <label for="as-markdown">{{ t("order_new.markdown") }}</label></div>
+      <div class="choice"><input type="radio" id="as-text" name="plain" value="on"> <label for="as-text">{{ t("order_new.text") }}</label></div>
     </fieldset>
     {% endif %}
     <div class="row downloads">

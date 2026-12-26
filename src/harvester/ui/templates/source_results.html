@@ -134,8 +134,6 @@
 <section class="card">
   <h2>{{ t("records.none_title") }}</h2>
   <p>{{ t("records.reading") if reading else t("records.none_text") }}</p>
-  {% if reading %}<p class="muted" data-without-script>{{ t("statistics.reload") }}</p>
-  {% endif %}
 </section>
 {% if reading %}
 </div>

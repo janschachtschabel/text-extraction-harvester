@@ -13,6 +13,39 @@ have is a list of addresses, you get there just as well. If an AI is connected, 
 - At least one worker is connected. That is the service that opens and reads the pages. Only an
   admin can connect it, under "Workers". How that works is in [Workers](workers.md).
 
+## Once or again and again?
+
+- **An order** is read once. You download the texts, and that is all. You find orders under "Orders".
+- **A source** is a website or a list that you read again and again and [keep up to date](updates.md). You find it
+  under "Sources".
+
+You need not be sure. An order becomes a source later with "Keep up to date". In the settings of a source you make an
+order of it again.
+
+## Read a list once
+
+You have a file with addresses and want the texts of these pages.
+
+1. On the start page press "Read a list once".
+2. Choose the file: Excel (xlsx), CSV, TXT or JSON. Or paste the addresses, one per line.
+3. Press "Read". The Harvester finds the column with the addresses by itself, and asks only if it cannot know.
+4. Under "Download" press what you want. You can already do this while pages are still being read.
+
+| Button | What you get |
+|---|---|
+| One file per page (ZIP) | A folder with one text file for each page |
+| All in one file | All texts one below the other |
+| Table (CSV) | A table for Excel, one row per page, with the text |
+| JSON | The same for programs |
+
+Before you read, you choose between Markdown, which keeps headings, lists and links, and only text. If you have read
+Markdown, you can still download only text. "Only the texts" is chosen already. If you also want details such as
+the title, the author or the licence, take "Metadata, too"; then you [choose a set](metadata.md#choose-a-set) before the
+reading begins.
+
+A whole website or an area can be read once, too: at "New order" press the link below the form, and go on as in
+[Read a website](#read-a-website).
+
 ## Find a source again
 
 Under "Sources", those that need you come first, for example because you still have to choose pages.
@@ -256,6 +289,8 @@ the screenshots themselves.
 ## Read a list
 
 If you already have the addresses, you need no search.
+
+This makes a source that you can update later. For a single time take [Read a list once](#read-a-list-once).
 
 1. Open "Sources", press "New source" and choose "I have the addresses".
 2. Paste the addresses, one per line, or rows that you have copied from Excel. Or choose a file:
