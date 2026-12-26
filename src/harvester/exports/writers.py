@@ -55,6 +55,10 @@ class ExportOptions:
     # column of their own. Without it a file is as it was before there were any, which the programs
     # at the older stable links count on.
     uris: bool = False
+    # Without it nothing says anything about metadata: for a source of which only the texts are
+    # wanted. `RecordFiles` sets it.
+    metadata: bool = True
+    plain: bool = False  # texts without the signs of Markdown
     # Of a CSV file for people: what its columns ("column.url") and the states in them
     # ("status.new", "origin.page") are called. Empty: all columns, as programs know them.
     words: Mapping[str, str] = field(default_factory=dict)
@@ -67,7 +71,7 @@ class ExportHead:
 
     source: str
     run: int | None  # the newest one
-    set: str  # the metadata set of the source, with its version
+    set: str | None  # the metadata set of the source, with its version; None: only the texts
     exported_at: datetime
     count: int
     fields: Sequence[str]
@@ -118,11 +122,15 @@ DOCUMENT_END: Final = b"\n]}\n"
 
 
 def _own_fields(options: ExportOptions) -> list[str]:
-    return [name for name in OWN_FIELDS if options.content or name != "content"]
+    left_out = set() if options.content else {"content"}
+    left_out |= set() if options.metadata else {"metadata_set"}
+    return [name for name in OWN_FIELDS if name not in left_out]
 
 
 def _as_dict(record: ExportRecord, fields: Iterable[str], options: ExportOptions) -> dict[str, Any]:
     entry = {name: getattr(record, name) for name in fields}
+    if not options.metadata:
+        return entry | ({"import": record.imported} if record.imported else {})
     values = {key: one for key, one in record.metadata.items() if one.value is not None}
     entry["metadata"] = {key: one.value for key, one in values.items()}
     if options.origins:
@@ -158,7 +166,7 @@ def document_start(values: Mapping[str, Any]) -> bytes:
 def _write_document(
     records: Iterable[dict[str, Any]], head: ExportHead, target: BinaryIO | gzip.GzipFile
 ) -> None:
-    start = {"source": head.source, "run": head.run, "set": head.set}
+    start = {"source": head.source, "run": head.run} | ({"set": head.set} if head.set else {})
     start |= {"exported_at": moment_text(head.exported_at)}
     start |= {"since": moment_text(head.since)} if head.since else {}
     target.write(document_start(start | {"count": head.count}))
@@ -196,12 +204,13 @@ def write_csv(
 
 def _columns(head: ExportHead, options: ExportOptions) -> list[_Column]:
     fields = _own_fields(options)
+    of_page = PAGE_FIELDS if options.metadata else ()
     # The fields have names of the users, so these give way: first to ours, then to each other.
-    after = [f"page.{name}" for name in PAGE_FIELDS] + [f"import.{one}" for one in head.columns]
+    after = [f"page.{name}" for name in of_page] + [f"import.{one}" for one in head.columns]
     return [
         *((name, attrgetter(name)) for name in fields),
         *_columns_of_fields(head, options, {*fields, *after}),
-        *((f"page.{name}", partial(_of_page, name)) for name in PAGE_FIELDS),
+        *((f"page.{name}", partial(_of_page, name)) for name in of_page),
         *((f"import.{name}", partial(_of_file, name)) for name in head.columns),
     ]
 
@@ -212,6 +221,7 @@ def _columns_for_people(head: ExportHead, options: ExportOptions) -> list[_Colum
     words = options.words
     left_out = {"title"} if head.has_title else set()
     left_out |= set() if options.content else {"content", "content_format"}
+    left_out |= set() if options.metadata else {"metadata_set"}
     own: dict[str, _Column] = {
         name: (words.get(f"column.{name}", name), partial(_own_in_words, words, name))
         for name in OWN_FIELDS
@@ -320,19 +330,37 @@ def _cell(value: Any) -> str | int | float | None:
 def write_zip(
     records: Iterable[ExportRecord], head: ExportHead, target: BinaryIO, options: ExportOptions
 ) -> None:
-    """One file per page and one per screenshot, and ``metadata.json`` with everything else. An
+    """One file per page and one per screenshot, and ``metadata.json`` with everything else, or
+    ``index.json`` where nobody wants metadata: which file belongs to which page. An
     archive takes one file after the other, so the metadata waits, compressed, until these are
     written."""
     waiting = io.BytesIO()
+    rest = "metadata.json" if options.metadata else "index.json"
     with zipfile.ZipFile(target, "w", zipfile.ZIP_DEFLATED) as archive:
         with gzip.GzipFile(fileobj=waiting, mode="wb", compresslevel=1) as metadata:
             _write_document(_with_files(records, archive, options), head, metadata)
         waiting.seek(0)
         with (
             gzip.GzipFile(fileobj=waiting) as metadata,
-            archive.open("metadata.json", "w", force_zip64=True) as entry,
+            archive.open(rest, "w", force_zip64=True) as entry,
         ):
             shutil.copyfileobj(metadata, entry)
+
+
+def write_text(
+    records: Iterable[ExportRecord], head: ExportHead, target: BinaryIO, options: ExportOptions
+) -> None:
+    """All texts one after the other, each below the address of its page."""
+    is_first = True
+    for record in records:
+        if not record.content:
+            continue
+        if not is_first:
+            rule = "---" if record.content_format == "markdown" else "=" * 72
+            target.write(f"\n\n{rule}\n\n".encode())
+        target.write(f"{record.url}\n\n{record.content.strip()}".encode("utf-8", "replace"))
+        is_first = False
+    target.write(b"\n")
 
 
 def _with_files(

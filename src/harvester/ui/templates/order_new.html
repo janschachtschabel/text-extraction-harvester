@@ -1,0 +1,31 @@
+{#- A list that is read once: hand it in, and it is read. Nothing else is asked. -#}
+{% extends "frame.html" %}
+{% from "fields.html" import radios, form_problem %}
+{% block title %}{{ t("orders.new") }}{% endblock %}
+{% block heading %}{{ t("orders.new") }}{% endblock %}
+{% block content %}
+<p class="lead">{{ t("order_new.intro") }}</p>
+{{ form_problem(problem) }}
+<section class="card" aria-label="{{ t('orders.new') }}">
+  <form id="order-form" method="post" action="/orders" enctype="multipart/form-data">
+    <input type="hidden" name="mark" value="{{ mark }}">
+    <div class="order-parts">
+      <div>
+        {% include "_list_fields.html" %}
+      </div>
+      <div>
+        {{ radios("format", t("order_new.format"), [
+          ("markdown", t("order_new.markdown"), t("order_new.markdown_hint")),
+          ("text", t("order_new.text"), t("order_new.text_hint")),
+        ], form["format"] or "markdown") }}
+        {{ radios("metadata", t("order_new.what"), [
+          ("no", t("only_texts.title"), ""),
+          ("yes", t("only_texts.not"), t("only_texts.not_hint")),
+        ], form["metadata"] or "no") }}
+      </div>
+    </div>
+    <button id="order-submit">{{ t("order_new.submit") }}</button>
+  </form>
+</section>
+<p>{{ t("order_new.no_list") }} <a id="to-website" href="/sources/new?purpose=once">{{ t("order_new.website") }}</a></p>
+{% endblock %}

@@ -7,6 +7,9 @@ Anleitung zeigt, wie du festlegst, welche du bekommst, und wie du sie prüfst un
 
 ## Ein Set wählen
 
+Brauchst du nur die Texte, wähle unter „Was brauchst du?“ „Nur die Texte“. Dann gibt es keine Metadaten, kein Set und
+keine KI, und deine Dateien haben keine leeren Spalten. Das kannst du später ändern.
+
 Ein Set ist eine Sammlung von Feldern. Du wählst es im dritten Schritt einer neuen Quelle und später
 bei der Quelle unter „Metadaten“. Der Harvester bringt drei Vorlagen mit; deine eigenen Sets stehen in der
 Auswahl davor.

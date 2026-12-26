@@ -745,7 +745,7 @@ def test_the_start_page(full: None, anna: TestClient, ben: TestClient) -> None:
     assert 'action="/jobs/reading/3/stop"' in page
     assert 'name="next" value="/"' in page
     # What to open up, what runs, and then the rest.
-    assert page.index('id="begin"') < page.index('id="running"') < page.index('id="needs"')
+    assert page.index('id="doors"') < page.index('id="running"') < page.index('id="needs"')
     page = ben.get("/").text
     assert "worker" not in text_of(page)
     assert "21 of 35 pages finished" in run_row(page, 3)
@@ -759,7 +759,8 @@ def test_the_start_page_without_a_job(app: FastAPI, ben: TestClient, queue: Queu
     page = ben.get("/").text
     assert 'id="running"' not in page
     assert 'hx-get="/jobs/now"' in page
-    assert re.search(r'<form class="begin" method="get" action="/sources/new">', page)
+    assert re.search(r'id="door-order" href="/orders/new"', page)
+    assert re.search(r'id="door-source" href="/sources/new"', page)
 
 
 def test_the_start_page_marks_what_is_broken(full: None, anna: TestClient, ben: TestClient) -> None:

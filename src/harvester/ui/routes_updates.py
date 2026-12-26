@@ -5,7 +5,7 @@ from starlette.exceptions import HTTPException
 from starlette.requests import Request
 from starlette.responses import Response
 
-from harvester.sources.errors import AdminNeededError, SourceBusyError
+from harvester.sources.errors import AdminNeededError, OneTimeError, SourceBusyError
 from harvester.ui.forms import Form, Problem, RowId, SecondId, SentForm
 from harvester.ui.i18n import translate
 from harvester.ui.lists import place_of
@@ -24,6 +24,7 @@ from harvester.ui.update_words import (
     schedule_of,
     schedule_problem,
     schedule_values,
+    set_schedule,
     update_card,
     update_values,
 )
@@ -52,6 +53,8 @@ def begin_update(request: Request, user: CurrentUser, source_id: RowId, form: Se
         updates_of(request).begin(source_id, user.id, read_all=form["read_all"] == "on")
     except UpdateOpenError:  # the second one of two clicks, or the schedule was quicker
         pass
+    except OneTimeError:  # a page from before it became an order
+        return see_other(f"/sources/{source_id}/keep")
     except SourceBusyError:
         text = translate(language_of(request), "problem.source_in_use")
         return pages_page(request, source_id, Problem(409, text))
@@ -100,10 +103,12 @@ def change_schedule(
     language = language_of(request)
     try:
         wanted = schedule_of(form)
-        updates_of(request).set_schedule(source_id, wanted.every, wanted.at, wanted.day, user.id)
+        set_schedule(request, user, source_id, wanted)
     except ScheduleInputError as error:
         problem = schedule_problem(language, form, error)
         return settings_page(request, source_id, problem=problem, schedule=form)
+    except OneTimeError:
+        return see_other(f"/sources/{source_id}/keep")
     except SourceBusyError:
         text = translate(language, "problem.source_in_use")
         return settings_page(request, source_id, problem=Problem(409, text), schedule=form)

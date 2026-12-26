@@ -3,12 +3,12 @@
 {% from "_list.html" import rows_box %}
 {% from "_pager.html" import pager_bar %}
 {% if sources %}
-<p class="muted found-count">{{ tn("sources.found", found) }}</p>
+<p class="muted found-count">{{ tn("orders.found", found) if is_orders else tn("sources.found", found) }}</p>
 {{ pager_bar(t, num, pager, above=true) }}
 {% call rows_box(t, return_to) %}
-<table class="users sources" role="table" aria-label="{{ t('nav.sources') }}">
+<table class="users sources" role="table" aria-label="{{ t('nav.orders') if is_orders else t('nav.sources') }}">
   <thead role="rowgroup"><tr role="row">
-    <th role="columnheader" scope="col">{{ t("sources.source") }}</th>
+    <th role="columnheader" scope="col">{{ t("orders.order") if is_orders else t("sources.source") }}</th>
     <th role="columnheader" scope="col">{{ t("users.state") }}</th>
     <th role="columnheader" scope="col">{{ t("source_tab.pages") }}</th>
     <th role="columnheader" scope="col">{{ t("sources.active") }}</th>
@@ -48,8 +48,8 @@
 {% endcall %}
 {{ pager_bar(t, num, pager) }}
 {% elif any_source %}
-<p>{{ t("sources.none_found") }}</p>
+<p>{{ t("orders.none_found") if is_orders else t("sources.none_found") }}</p>
 {% else %}
-<h2>{{ t("sources.none_title") }}</h2>
-<p>{{ t("sources.none_text") }}</p>
+<h2>{{ t("orders.none_title") if is_orders else t("sources.none_title") }}</h2>
+<p>{{ t("orders.none_text") if is_orders else t("sources.none_text") }}</p>
 {% endif %}

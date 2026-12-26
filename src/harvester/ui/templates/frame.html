@@ -18,6 +18,8 @@
       Harvester
     </a>
     {% set entries = navigation() %}
+    {# A page may belong to another entry than its address says: `nav_at`. #}
+    {% set at_entry = nav_at | default(here) %}
     {% if entries %}
     {# On a phone it folds away what follows it. #}
     <details class="menu">
@@ -25,7 +27,7 @@
     </details>
     <nav class="navigation" aria-label="{{ t('page.navigation') }}">
       {% for item in entries %}
-      <a{% if item.is_apart %} class="apart"{% endif %} href="{{ item.path }}"{% if here == item.path %} aria-current="page"{% elif here.startswith(item.path ~ "/") %} aria-current="true"{% endif %}>{{ t("nav." ~ item.key) }}</a>
+      <a{% if item.is_apart %} class="apart"{% endif %} href="{{ item.path }}"{% if at_entry == item.path %} aria-current="page"{% elif at_entry.startswith(item.path ~ "/") %} aria-current="true"{% endif %}>{{ t("nav." ~ item.key) }}</a>
       {% endfor %}
     </nav>
     {% endif %}

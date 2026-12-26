@@ -690,6 +690,7 @@ def test_from_the_wish_to_the_new_source(app: FastAPI, llm: FakeLlm, german: Tes
             {
                 **{"kind": "website", "address": "neu.example", "extent": "whole"},
                 **{"terms": None, "wish": "alle Artikel"},
+                **{"purpose": "keep", "texts_only": False},
             },
         ),
         say("Hier ist die Karte."),

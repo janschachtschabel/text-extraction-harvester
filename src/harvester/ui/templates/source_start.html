@@ -17,6 +17,10 @@
     {% else %}
     <p class="notice notice-warn">{{ t("start_run.contract") }}</p>
     {% endif %}
+    {% if schedule is defined and may_change %}
+    <h2>{{ t("start_run.how_often") }}</h2>
+    {% with form_id = "start-form" %}{% include "_schedule_fields.html" %}{% endwith %}
+    {% endif %}
   </section>
   <div class="card start-side">
     <div class="live" id="live-estimate" hx-get="/sources/{{ source.id }}/start" hx-trigger="change from:#start-form" hx-include="#start-form" hx-swap="innerHTML">

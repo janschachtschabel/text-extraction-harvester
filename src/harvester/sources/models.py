@@ -20,7 +20,10 @@ class Source(Base):
         CheckConstraint(
             "preview IN ('page_or_screenshot', 'screenshot', 'page', 'none')", name="preview"
         ),
-        CheckConstraint("schedule IN ('never', 'daily', 'weekly', 'monthly')", name="schedule"),
+        CheckConstraint(
+            "schedule IN ('never', 'daily', 'weekly', 'monthly', 'yearly')", name="schedule"
+        ),
+        CheckConstraint("purpose IN ('once', 'keep')", name="purpose"),
         # The id of a removed row is never used again, so an old tab cannot reach another source.
         {"sqlite_autoincrement": True},
     )
@@ -84,6 +87,12 @@ class Source(Base):
     # The ids of the workers that may work for it, in their order. None: all. A removed worker
     # leaves the list, and an empty one is none, not all.
     worker_ids: Mapped[list[int] | None] = mapped_column(JSON(none_as_null=True))
+    # "once": an order, which is read and done; it has no updates, no schedule and no stable links.
+    # "keep": a source, which is kept up to date.
+    purpose: Mapped[str] = mapped_column(String, default="keep", server_default="keep")
+    # False: only the texts are wanted. The metadata settings stay for whoever wants them later.
+    with_metadata: Mapped[bool] = mapped_column(default=True, server_default="1")
+    schedule_month: Mapped[int | None]  # with "yearly"
 
 
 class Page(Base):

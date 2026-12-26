@@ -10,6 +10,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- "Orders" in the menu, for pages that are read once: hand in a file or paste addresses, press "Read", and download the
+  texts as one file per page (ZIP), all in one file, a table or JSON. The column with the addresses is found by itself.
+  A whole website or an area can be an order, too. "Keep up to date" makes a source of an order, and the settings of a
+  source lead back. All sources that exist stay sources, and no address changes.
+- "Only the texts" at a source or an order: no metadata, no set and no AI, and no empty columns in the results, the files
+  and the statistics. `.txt` files hold plain text, also of pages that were read as Markdown.
+- Sources can be updated yearly, too. A new source asks how often in its last step.
+- "Current data" at the top of a source: when it was updated and when it will be next, the download, and a stable link
+  with one click.
+- The start page has two ways beside the chat: "Read a list once" and "Create a source". The chat knows the difference
+  between an order and a source, and can make files with all texts in one.
 - "Jobs" in the menu, in place of the queue: every search for pages, reading, update and work of the AI, of all
   sources, in one table with "Pause", "Go on" and "Stop". "Stop all" ends everything after a question. The start
   page, the source and the chat show the same rows with the same buttons. "Pause" at a reading holds the AI that

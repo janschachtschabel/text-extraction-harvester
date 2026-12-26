@@ -33,7 +33,13 @@ from harvester.ui.proposal_words import (
     title_of,
 )
 from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other
-from harvester.ui.source_page import head_values, source_page, sources_of, to_confirm
+from harvester.ui.source_page import (
+    head_values,
+    list_news_in,
+    source_page,
+    sources_of,
+    to_confirm,
+)
 from harvester.ui.templating import render
 from harvester.ui.tree_rows import Tick, Tree, TreeRow, id_of
 
@@ -426,20 +432,9 @@ def _view_of(request: Request, source_id: int, form: Form) -> View:
     return View.of(request, source_id, form)
 
 
-_COUNTS: Final = ("added", "known", "invalid", "over")
-NAMED_ROWS: Final = 10  # of those that were left out of a list
-
-
 @router.get("/sources/{source_id}")
 def source_pages(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
-    query = request.query_params
-    list_news = None
-    if query.get("list") in ("new", "again"):  # an upload has just been taken in
-        counts = {name: whole_number(query.get(name, "")) or 0 for name in _COUNTS}
-        named = [whole_number(one) for one in query.get("rows", "").split(",")[:NAMED_ROWS]]
-        rows = [str(one) for one in named if one]
-        list_news = counts | {"again": query["list"] == "again", "rows": rows}
-    return pages_page(request, source_id, list_news=list_news)
+    return pages_page(request, source_id, list_news=list_news_in(request))
 
 
 @router.post("/sources/{source_id}/view")

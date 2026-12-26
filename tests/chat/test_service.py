@@ -141,7 +141,7 @@ def test_two_ways(stage: Stage) -> None:
 
 def _settings(**values: Any) -> dict[str, Any]:
     names = ("name", "format", "mode", "preview", "languages", "pages_per_minute")
-    return dict.fromkeys((*names, "every", "at", "day")) | values
+    return dict.fromkeys((*names, "purpose", "every", "at", "day", "month")) | values
 
 
 @pytest.mark.parametrize("names_it", [True, False])

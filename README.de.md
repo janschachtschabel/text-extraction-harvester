@@ -9,6 +9,10 @@ Worker.
 
 ## Funktionen
 
+- **Von der Liste zu den Texten in vier Schritten.** Gib eine Datei mit Adressen ab, drücke „Lesen“ und lade je Seite eine
+  Markdown- oder Textdatei herunter, alles in einer Datei, eine Tabelle oder JSON. Ohne KI, ohne Metadaten, ohne Chat.
+- **Einmal lesen oder aktuell halten.** Ein Auftrag wird einmal gelesen. Eine Quelle wird immer wieder gelesen, und aus
+  einem Auftrag wird mit einem Klick eine.
 - **Erst das Ziel, dann die Suche.** Nimm eine ganze Website, einen Bereich davon, einzelne Seiten zu einem Thema oder
   eine Liste mit Adressen (Excel, CSV, TXT, JSON). Der Harvester liest nur so viel, wie dafür nötig ist. Auch im ganzen
   Netz kann er suchen.
@@ -24,7 +28,7 @@ Worker.
   Lizenz und einen Autor muss die KI die Seite zitieren.
 - **Jede KI mit einer Schnittstelle wie der von OpenAI.** Adresse und Modell sind frei, voreingestellt ist `gpt-6-luna`.
   Du siehst vor dem Start die geschätzten Kosten und setzt eine Grenze. Ohne KI geht alles andere trotzdem.
-- **Immer aktuell.** Lies eine Quelle neu, per Klick, täglich, wöchentlich oder monatlich. Du siehst, was neu, geändert oder
+- **Immer aktuell.** Lies eine Quelle neu, per Klick, täglich, wöchentlich, monatlich oder jährlich. Du siehst, was neu, geändert oder
   verschwunden ist. Suchaufträge sammeln neue Seiten zu einem Thema aus dem ganzen Web.
 - **Daten für Menschen und Programme.** Eine Tabelle für Excel, JSON, JSONL oder ein ZIP mit einer Text- oder Markdown-Datei
   je Seite. Feste Links liefern immer die neuesten Daten.

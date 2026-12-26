@@ -1,0 +1,4 @@
+{#- How much of an order the files have now, a live part while it is read. -#}
+{% if run %}
+<p class="notice" role="status">{{ t("download.reading", done=num(run.total - run.open), total=num(run.total)) }}</p>
+{% endif %}

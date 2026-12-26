@@ -1,10 +1,11 @@
 {% extends "frame.html" %}
 {% from "fields.html" import field, checkbox, form_problem %}
 {% from "_steps.html" import steps %}
+{% if waiting.order %}{% set nav_at = "/orders/new" %}{% endif %}
 {% block title %}{{ t("source_columns.title") }}{% endblock %}
 {% block heading %}{{ t("source_columns.title") }}{% endblock %}
 {% block content %}
-{% if waiting.source_id is none %}{{ steps(t, 1) }}{% endif %}
+{% if waiting.source_id is none and not waiting.order %}{{ steps(t, 1) }}{% endif %}
 {{ form_problem(problem) }}
 <div class="form-grid">
 <section class="card">
@@ -24,7 +25,7 @@
 <section class="card">
   <form method="post" action="/sources/upload/{{ waiting.token }}">
     {% if waiting.source_id is none %}
-    {{ field("name", t("source_columns.name"), problem, value=form["name"], hint=t("source_columns.name_hint"), required=false) }}
+    {{ field("name", t("source_columns.order_name") if waiting.order else t("source_columns.name"), problem, value=form["name"], hint=t("source_columns.name_hint"), required=false) }}
     {% endif %}
     {% set wrong = problem is not none and problem.field == "url_column" %}
     {% if waiting.columns | length > 1 or wrong %}
@@ -54,8 +55,8 @@
     {{ checkbox("others", t("source_columns.others"), form["others"] == "on", t("source_columns.others_hint")) }}
     {% endif %}
     <div class="row">
-      <button>{{ t("source_columns.submit") }}</button>
-      <a class="button secondary" href="{{ '/sources/new' if waiting.source_id is none else '/sources/' ~ waiting.source_id ~ '/list' }}">{{ t("confirm.no") }}</a>
+      <button>{{ t("source_columns.submit") if not waiting.order else t("source_metadata.next") if waiting.order.with_metadata else t("order_new.submit") }}</button>
+      <a class="button secondary" href="{{ '/orders/new' if waiting.order else '/sources/new' if waiting.source_id is none else '/sources/' ~ waiting.source_id ~ '/list' }}">{{ t("confirm.no") }}</a>
     </div>
   </form>
 </section>

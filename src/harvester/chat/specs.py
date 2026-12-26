@@ -18,6 +18,7 @@ from harvester.metadata.definition import PageSource
 from harvester.previews.paths import PreviewMode
 from harvester.proposals.kinds import Among
 from harvester.sources.extent import Extent
+from harvester.sources.service import Purpose
 from harvester.updates.schedule import Every
 from harvester.workers.client import Format, Mode
 
@@ -48,7 +49,7 @@ schedule, last run, and why pages have failed, with what to do."""
 
 
 class ListSources(Arguments):
-    """The sources of the harvester, 20 at most, numbered."""
+    """The sources and orders of the harvester, 20 at most, numbered."""
 
     text: str | None = Field(description="Only those with this in their name or address")
 
@@ -102,8 +103,16 @@ with the right pages. Also for weeding out: with "selected" the wish says what d
 
 
 class SuggestSource(Arguments):
-    """A card for a new source. After the click the harvester looks for its pages."""
+    """A card for a new source or a new order. After the click the harvester looks for its pages."""
 
+    purpose: Purpose = Field(
+        description="once: an order, whose pages are read a single time, as for a collection of "
+        "texts that somebody needs now. keep: a source, which is read again and again and kept "
+        "up to date"
+    )
+    texts_only: bool = Field(
+        description="true: the user wants the texts and no metadata. Usual for an order"
+    )
     kind: Literal["website", "search"] = Field(
         description="search: a standing order to search engines, for pages from anywhere"
     )
@@ -141,9 +150,14 @@ class SuggestSettings(Arguments):
     preview: PreviewMode | None = Field(description="Where preview images come from")
     languages: list[str] | None = Field(description='Of the pages, such as "de"')
     pages_per_minute: int | None = Field(description="From one website")
+    purpose: Purpose | None = Field(
+        description="keep: make a source of an order, so that it can be updated. once: make an "
+        "order of a source, which is never updated again"
+    )
     every: Every | None = Field(description="How often the source is updated by itself")
     at: str | None = Field(description='With every: the time, such as "03:00"')
-    day: int | None = Field(description="weekly: 0 (Monday) to 6; monthly: 1 to 31")
+    day: int | None = Field(description="weekly: 0 (Monday) to 6; monthly and yearly: 1 to 31")
+    month: int | None = Field(description="yearly: 1 to 12")
 
 
 class DraftField(Arguments):
@@ -185,7 +199,7 @@ class SuggestReading(Arguments):
     file: ExportFormat | None = Field(
         description="The kind of file that the user has named, made by itself at the end. csv: "
         "a table, as for Excel; json, or jsonl with one line per page: for programs; zip: one text "
-        "file per page. null: none was named"
+        "file per page; text: all texts in one file. null: none was named"
     )
 
 
@@ -239,7 +253,7 @@ this chat."""
 
     format: ExportFormat = Field(
         description="csv: a table, as for Excel; json, or jsonl with one line per page: for "
-        "programs; zip: one text file per page"
+        "programs; zip: one text file per page; text: all texts in one file"
     )
 
 

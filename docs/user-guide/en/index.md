@@ -2,7 +2,7 @@
 
 Deutsch: [Anleitung](../de/index.md)
 
-The Harvester opens a website, reads the pages that you choose and turns them into a table. You work
+The Harvester opens a website, reads the pages that you choose and gives you their texts or a table. You work
 in your browser. Only the installation takes place on a server.
 
 ![The start page: a field for the chat at the top, below it Running now with a job and its buttons, and three boxes named Needs you, Has changed and Comes next](../images/en/start.webp)
@@ -16,6 +16,7 @@ Are you new here? Then begin with the first three, from top to bottom.
 | Put the Harvester on a server, update it or back it up | [Install the harvester](install.md) |
 | Get from the installation to a finished table in an hour | [The first hour](first-hour.md) |
 | Connect the service that reads the pages | [Workers](workers.md) |
+| Get the texts of a list of addresses, once | [Read a list once](sources.md#read-a-list-once) |
 | Read a website, a part of it, a list or the results of a web search | [Harvest websites](sources.md) |
 | Decide what you learn about every page | [Metadata](metadata.md) |
 | Have empty fields filled in | [Fill empty fields with AI](llm.md) |
@@ -28,9 +29,10 @@ Are you new here? Then begin with the first three, from top to bottom.
 
 | Word | What it means |
 |---|---|
-| Source | A website, a list of addresses or a search of the web, together with everything read from it |
+| Order | Pages that are read once, so that you can download their texts |
+| Source | A website, a list of addresses or a search of the web that you read again and again and keep up to date |
 | Worker | The service that opens pages and gives back their text; its name is text-extraction |
-| Job | Something that the Harvester does for a source: find pages, read them, update, have AI choose pages or fill fields |
+| Job | Something that the Harvester does for a source or an order: find pages, read them, update, have AI choose pages or fill fields |
 | Field | One detail about a page, such as the title; in the table it is a column |
 | Set | The collection of fields that you get for every page of a source |
 | Origin | Where a value comes from: the page, your list, the AI or a person |

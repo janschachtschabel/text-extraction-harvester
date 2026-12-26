@@ -101,6 +101,8 @@ from harvester.workers.client import (
 from harvester.workers.models import Worker
 
 type SourceKind = Literal["website", "list", "search"]
+# An order is read once, and a source is kept up to date.
+type Purpose = Literal["once", "keep"]
 type ReadState = Literal["success", "partial", "failed"]
 
 MAX_PAGES: Final = 200_000  # of a source
@@ -145,6 +147,9 @@ class SourceDraft:
     preview: PreviewMode = "page_or_screenshot"
     preview_public: bool = True  # screenshots, without a login
     search: SearchOrder | None = None  # what a search order needs, and nothing else has
+    # Both only count when it is made. An order is there for the texts, unless this says otherwise.
+    purpose: Purpose = "keep"
+    with_metadata: bool | None = None
 
 
 @dataclass(frozen=True)
@@ -181,15 +186,24 @@ class SourceView:
     llm_enabled: bool  # the next three: as in `SourceLlm`
     llm_profile_id: int | None
     llm_cap: Decimal | None
-    schedule: Literal["never", "daily", "weekly", "monthly"]  # as in `updates.schedule.Schedule`
+    # As in `updates.schedule.Schedule`:
+    schedule: Literal["never", "daily", "weekly", "monthly", "yearly"]
     schedule_at: str | None
     schedule_day: int | None
+    schedule_month: int | None
     next_update_at: datetime | None  # None: it has no schedule
     wish: str | None  # which pages a user wants, in own words
     # Whether the language model says of each page that is read if it fits; None: nobody has
     # chosen yet, so it does not.
     check_fit: bool | None
     worker_ids: Sequence[int] | None  # that may work for it; None: all
+    purpose: Purpose
+    with_metadata: bool  # False: only the texts are wanted, whatever the metadata settings say
+
+    @property
+    def is_order(self) -> bool:
+        """Whether it is read once, and nobody keeps it up to date."""
+        return self.purpose == "once"
 
     @property
     def workers(self) -> frozenset[int] | None:
@@ -483,6 +497,7 @@ def _metadata_of(source: Source) -> str:
         list(source.import_map.items()),
         *(source.rules_on, source.value_map, source.llm_enabled, source.llm_profile_id),
         None if source.llm_cap is None else str(source.llm_cap.normalize()),
+        *([] if source.with_metadata else ["only texts"]),
     ]
     return json.dumps(settings, sort_keys=True)
 
@@ -526,7 +541,10 @@ def settings_mark(session: Session, source_id: int) -> str:
     """Another one whenever one of the settings is that ``change_settings`` or a schedule sets."""
     source = _source(session, source_id)
     names = (*SETTINGS, "schedule", "schedule_at", "schedule_day")
-    text = json.dumps([getattr(source, name) for name in names])
+    values = [getattr(source, name) for name in names]
+    if source.schedule_month is not None or source.purpose != "keep":
+        values += [source.schedule_month, source.purpose]
+    text = json.dumps(values)
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
@@ -710,6 +728,9 @@ class SourceService:
         language model switched off. A name that nobody has typed gets a number if there is one like
         it."""
         values, now = _checked(draft), self._now()
+        with_metadata = draft.with_metadata
+        if with_metadata is None:
+            with_metadata = draft.purpose == "keep"
         with self._database.write() as session:
             if draft.contract:
                 _require_admin(session, by)
@@ -720,13 +741,19 @@ class SourceService:
                 metadata_set_id=session.scalar(
                     select(MetadataSet.id).where(MetadataSet.is_default)
                 ),
+                purpose=draft.purpose,
+                with_metadata=with_metadata,
                 wish=wish or None,
                 created_by=by,
                 created_at=now,
                 updated_at=now,
             )
             session.add(source)
-        _log.info("source_created", source_id=source.id, kind=draft.kind, contract=draft.contract)
+        _log.info(
+            "source_created",
+            **{"source_id": source.id, "kind": draft.kind, "purpose": draft.purpose},
+            contract=draft.contract,
+        )
         return source.id
 
     def with_address(self, start_url: str) -> list[SourceView]:
@@ -888,7 +915,9 @@ class SourceService:
         llm: SourceLlm | None = None,
         seen: str | None = None,
     ) -> None:
-        """What the records say already stays until they are computed again, and the LLM is asked
+        """From now on metadata are wanted, if only the texts were before.
+
+        What the records say already stays until they are computed again, and the LLM is asked
         about them only by a job. ``llm`` None: as it is; `ProfileNotFoundError`, and
         `SourceInputError` with a cap that makes no sense. `SetNotFoundError`,
         `ExtensionNotFoundError`, `MetadataInputError` with too many selectors, and the rights
@@ -923,6 +952,7 @@ class SourceService:
                 source.rules_on = bool(selectors)
             source.selectors = selectors
             source.import_map = dict(metadata.import_map)
+            source.with_metadata = True
             if llm is not None:
                 if llm.profile_id is not None and not session.get(LlmProfile, llm.profile_id):
                     raise ProfileNotFoundError
@@ -963,6 +993,22 @@ class SourceService:
                 raise SourceChangedError  # which takes all of this back
             source.updated_at = self._now()
         _log.info("source_rules_changed", source_id=source_id)
+
+    def want_only_texts(self, source_id: int, by: int, *, seen: str | None = None) -> None:
+        """Nobody wants metadata, and no language model is asked. The settings for them stay as they
+        are, so that `change_metadata` can take them up again. Refuses as that does."""
+        with self._database.write() as session:
+            self.refuse_changing(session, source_id)
+            source = _source(session, source_id)
+            if source.contract:
+                _require_admin(session, by)
+            if not source.with_metadata:
+                return
+            if seen is not None and seen != _metadata_mark(session, source):
+                raise SourceChangedError
+            source.with_metadata, source.llm_enabled = False, False
+            source.updated_at = self._now()
+        _log.info("source_wants_only_texts", source_id=source_id)
 
     def columns(self, source_id: int) -> list[Column]:
         """The columns of the pages that are not gone, about in the order of the file: a page

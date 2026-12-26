@@ -55,9 +55,14 @@ from harvester.queue.store import RunNotFoundError
 from harvester.queue.timing import Alarm, Clock, Sleep
 from harvester.selection.models import Judgement
 from harvester.sources.discovery import DiscoveryService
-from harvester.sources.errors import AdminNeededError, SourceBusyError, SourceNotFoundError
+from harvester.sources.errors import (
+    AdminNeededError,
+    OneTimeError,
+    SourceBusyError,
+    SourceNotFoundError,
+)
 from harvester.sources.models import Discovery, Source
-from harvester.sources.service import SourceService, is_running
+from harvester.sources.service import Purpose, SourceService, is_running
 from harvester.updates.cleaning import clean_some
 from harvester.updates.models import Change, Update
 from harvester.updates.report import Figures, figures
@@ -240,11 +245,13 @@ class UpdateService:
     def begin(self, source_id: int, by: int, *, read_all: bool = False) -> int:
         """Update a source now, or as soon as nothing else is done with it. ``read_all``: also the
         pages that say that they have not changed. `UpdateOpenError` while another one is open,
-        and `SourceBusyError` while the source is being removed."""
+        `SourceBusyError` while the source is being removed, and `OneTimeError` for an order."""
         with self._database.write() as session:
             source = session.get(Source, source_id)
             if source is None:
                 raise SourceNotFoundError
+            if source.purpose == "once":
+                raise OneTimeError
             if source.removing_at is not None:
                 raise SourceBusyError
             is_open = select(Update.id).where(Update.source_id == source_id, _IS_OPEN)
@@ -302,21 +309,42 @@ class UpdateService:
         self.wake()
 
     def set_schedule(
-        self, source_id: int, schedule: Every, at: str | None, day: int | None, by: int
+        self,
+        source_id: int,
+        schedule: Every,
+        at: str | None,
+        day: int | None,
+        by: int,
+        *,
+        month: int | None = None,
+        purpose: Purpose | None = None,
     ) -> None:
         """When the source is updated by itself: ``at`` as "HH:MM", ``day`` 0 (Monday) to 6 or 1
-        to 31. `ScheduleInputError`; `AdminNeededError` for a source with contract mode, and
-        `SourceBusyError` while it is being removed."""
-        wanted = Schedule.checked(schedule, at, day)
+        to 31, ``month`` 1 to 12. ``purpose``: "keep" makes a source of an order, "once" an order of
+        a source, which has no schedule. `ScheduleInputError`; `AdminNeededError` for a source with
+        contract mode, `SourceBusyError` while it is being removed, or updated when it is to become
+        an order, and `OneTimeError` for the schedule of an order."""
+        wanted = Schedule.checked(schedule, at, day, month)
         with self._database.write() as session:
             source = session.get(Source, source_id)
             if source is None:
                 raise SourceNotFoundError
-            self.change_schedule(session, source, wanted, by)
-        _log.info("source_schedule_changed", source_id=source_id, schedule=wanted.every)
+            self.change_schedule(session, source, wanted, by, purpose=purpose)
+        _log.info(
+            "source_schedule_changed",
+            **{"source_id": source_id, "schedule": wanted.every, "purpose": purpose},
+        )
         self.wake()
 
-    def change_schedule(self, session: Session, source: Source, wanted: Schedule, by: int) -> None:
+    def change_schedule(
+        self,
+        session: Session,
+        source: Source,
+        wanted: Schedule,
+        by: int,
+        *,
+        purpose: Purpose | None = None,
+    ) -> None:
         """The same in the transaction of the caller, who calls ``wake`` after it."""
         if source.removing_at is not None:
             raise SourceBusyError
@@ -324,8 +352,16 @@ class UpdateService:
             user = session.get(User, by)
             if user is None or user.role != "admin":
                 raise AdminNeededError
+        purpose = purpose or cast(Purpose, source.purpose)
+        if purpose == "once" and wanted.every != "never":
+            raise OneTimeError
+        if purpose != source.purpose:
+            is_open = exists().where(Update.source_id == source.id, _IS_OPEN)
+            if purpose == "once" and session.scalar(select(is_open)):
+                raise SourceBusyError
+            source.purpose, source.updated_at = purpose, self._now()
         source.schedule, source.schedule_at = wanted.every, wanted.at
-        source.schedule_day = wanted.day
+        source.schedule_day, source.schedule_month = wanted.day, wanted.month
         source.next_update_at = next_after(wanted, self._now(), self._zone)
         source.schedule_by = None if wanted.every == "never" else by
 
@@ -763,7 +799,10 @@ _VIEW: Final = (
     .join(Source, Source.id == Update.source_id)
     .outerjoin(Judgement, Judgement.id == Update.judgement_id)
 )
-_SCHEDULE: Final = (Source.schedule, Source.schedule_at, Source.schedule_day)
+_SCHEDULE: Final = (
+    *(Source.schedule, Source.schedule_at),
+    *(Source.schedule_day, Source.schedule_month),
+)
 _TABLE: Final = Source.__table__.c
 _SET_NEXT: Final = (
     update(Source)
@@ -772,16 +811,16 @@ _SET_NEXT: Final = (
 )
 
 
-def _schedule(every: str, at: str | None, day: int | None) -> Schedule:
-    return Schedule(cast(Every, every), at, day)
+def _schedule(every: str, at: str | None, day: int | None, month: int | None) -> Schedule:
+    return Schedule(cast(Every, every), at, day, month)
 
 
 def _scheduled(session: Session) -> list[tuple[int, Schedule, datetime | None]]:
     query = select(Source.id, Source.next_update_at, *_SCHEDULE)
     query = query.where(Source.schedule != "never", Source.removing_at.is_(None))
     return [
-        (source_id, _schedule(every, at, day), due)
-        for source_id, due, every, at, day in session.execute(query.order_by(Source.id))
+        (source_id, _schedule(every, at, day, month), due)
+        for source_id, due, every, at, day, month in session.execute(query.order_by(Source.id))
     ]
 
 

@@ -123,7 +123,7 @@ def test_there_is_a_limit(ben: TestClient, feeds: FeedService, school: int) -> N
     for _ in range(MAX_FEEDS):
         new_link(ben, school)
     page = ben.get(f"/sources/{school}/feeds").text
-    assert 'name="format"' not in page
+    assert 'id="format"' not in page
     answer = ben.post(f"/sources/{school}/feeds", data={"name": "A", "format": "csv"})
     assert answer.status_code == 409
     assert "Switch one off" in text_of(answer.text)
@@ -151,7 +151,7 @@ def test_a_contract_source(
         session.execute(update(Source).values(contract=True, contract_note="x"))
     path = f"/sources/{school}/feeds"
     page = ben.get(path).text
-    assert 'name="format"' not in page
+    assert 'id="format"' not in page
     assert "Switch off" not in text_of(page)
     assert "Only admins" in text_of(page)
     assert ben.post(path, data={"name": "A", "format": "csv"}).status_code == 403

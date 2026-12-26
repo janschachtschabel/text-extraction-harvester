@@ -127,7 +127,13 @@ def test_the_whole_way_without_leaving_the_chat(
         number = sent.number("WLO Basis")
         return {"set": number, "extension": None, "with_ai": None, "cap": None}
 
-    whole = {"kind": "website", "address": "school.example", "extent": "whole", "terms": None}
+    whole: dict[str, Any] = {
+        "kind": "website",
+        "address": "school.example",
+        "extent": "whole",
+        "terms": None,
+    }
+    whole |= {"purpose": "keep", "texts_only": False}
     held = Held(
         llm,
         say("Die ganze Website, einen Bereich oder ein Thema?"),

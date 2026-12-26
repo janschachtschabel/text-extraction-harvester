@@ -63,6 +63,7 @@ class NavigationItem:
 NAVIGATION: Final = (
     NavigationItem("start", "/"),
     NavigationItem("chats", "/chats"),
+    NavigationItem("orders", "/orders"),
     NavigationItem("sources", "/sources"),
     NavigationItem("jobs", "/jobs"),
     NavigationItem("metadata", "/metadata"),

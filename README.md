@@ -9,6 +9,10 @@ calls workers.
 
 ## Features
 
+- **From a list to the texts in four steps.** Hand in a file with addresses, press "Read", and download one Markdown or
+  text file per page, all in one file, a table or JSON. No AI, no metadata and no chat needed.
+- **Read once or keep up to date.** An order is read once. A source is read again and again, and an order becomes one
+  with a click.
 - **First what you want, then the search.** Take a whole website, one area of it, single pages on a topic, or a
   list of addresses (Excel, CSV, TXT, JSON). The Harvester reads only as much as that needs. The whole web
   can be searched, too.
@@ -24,7 +28,7 @@ calls workers.
   licence and an author the AI has to quote the page.
 - **Any AI with an interface like OpenAI's.** The address and the model are free, `gpt-6-luna` is the
   preset. You see the estimated cost before the start and set a limit. Without an AI everything else works.
-- **Always up to date.** Read a source again by a click, daily, weekly or monthly. You see what is new, changed
+- **Always up to date.** Read a source again by a click, daily, weekly, monthly or yearly. You see what is new, changed
   or gone. Search orders collect new pages on a subject from the whole web.
 - **Data for people and programs.** A table for Excel, JSON, JSONL or a ZIP with a text or Markdown file for
   each page. Stable links always deliver the newest data.

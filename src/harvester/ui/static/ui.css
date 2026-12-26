@@ -1548,24 +1548,6 @@ form:has([name="which"][value="all"]:checked) .worker-names {
 
 }
 
-/* The start: an address in one line */
-#begin h2 label {
-  margin: 0;
-  font: inherit;
-}
-
-.begin {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: end;
-  gap: var(--space-2);
-}
-
-.begin .field {
-  flex: 0 1 var(--field);
-  margin: 0;
-}
-
 .confirm-choice,
 #confirm-choice {
   margin-bottom: var(--space-3);
@@ -5363,7 +5345,7 @@ mark:target {
 }
 
 @media (min-width: 720px) {
-  #schedule-form .choice {
+  .schedule-fields .choice {
     display: inline-grid;
     margin-right: var(--space-5);
   }
@@ -5377,9 +5359,10 @@ mark:target {
 }
 
 /* As with a kind of field: without :has() everything is there all the time. */
-#schedule-form:has(#every-never:checked) .schedule-when,
-#schedule-form:has([name="every"]:checked:not(#every-weekly)) .only-weekly,
-#schedule-form:has([name="every"]:checked:not(#every-monthly)) .only-monthly {
+.schedule-fields:has(#every-never:checked) .schedule-when,
+.schedule-fields:has([name="every"]:checked:not(#every-weekly)) .only-weekly,
+.schedule-fields:has(#every-daily:checked, #every-weekly:checked) .only-monthly,
+.schedule-fields:has([name="every"]:checked:not(#every-yearly)) .only-yearly {
   display: none;
 }
 
@@ -5896,6 +5879,119 @@ mark:target {
   .task-extras summary,
   .task-extras button {
     font-size: var(--text-tiny) !important;
+  }
+}
+
+/* Orders and sources: the two doors of the start page, a new order, and the files with one click. */
+.start-ways {
+  display: grid;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.start-ways > .card {
+  margin: 0;
+}
+
+.doors {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+  gap: 16px;
+}
+
+.door {
+  display: grid;
+  align-content: center;
+  gap: 2px;
+  padding: 16px 20px;
+  border: 1px solid var(--field-line);
+  border-radius: var(--radius-card);
+  background: var(--paper);
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.door strong {
+  color: var(--accent);
+}
+
+.door:hover {
+  border-color: var(--accent);
+  background: var(--accent-wash);
+  color: var(--ink);
+}
+
+.order-parts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
+  gap: 0 40px;
+}
+
+.text-kind {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin: 0 0 12px;
+  padding: 0;
+  border: 0;
+}
+
+.downloads {
+  gap: 8px 12px;
+  margin-bottom: 12px;
+}
+
+.download > .more:not([open]) {
+  margin-bottom: 0;
+}
+
+/* The heading above it asks the same already. */
+.start-form .schedule-fields legend {
+  position: absolute;
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+}
+
+.start-form .schedule-fields .choices {
+  display: block;
+}
+
+#keep-form .row:last-child {
+  margin-top: 16px;
+}
+
+/* A page of which only the text is wanted: there is nothing at its left. */
+.record.texts-alone {
+  grid-template: auto / minmax(0, 1fr);
+}
+
+.texts-alone .record-read {
+  grid-area: auto;
+}
+
+#metadata-form:has(#wanted-no:checked) .with-metadata {
+  display: none;
+}
+
+.drop-items li > p {
+  margin: 0 0 4px;
+}
+
+@container page (min-width: 860px) {
+  .record.texts-alone {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  }
+}
+
+@container page (min-width: 1100px) {
+  .start-ways:has(> .card) {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  }
+
+  .start-ways:has(> .card) > .doors {
+    grid-template-columns: 1fr;
   }
 }
 

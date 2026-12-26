@@ -14,7 +14,7 @@ class Export(Base):
 
     __tablename__ = "exports"
     __table_args__ = (
-        CheckConstraint("format IN ('json', 'jsonl', 'csv', 'zip')", name="format"),
+        CheckConstraint("format IN ('json', 'jsonl', 'csv', 'zip', 'text')", name="format"),
         CheckConstraint("state IN ('waiting', 'running', 'ready', 'failed')", name="state"),
         # The id of a removed row is never used again, so an old link leads to no other file.
         {"sqlite_autoincrement": True},

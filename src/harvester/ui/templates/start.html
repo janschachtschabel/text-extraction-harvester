@@ -16,8 +16,10 @@
 {% block title %}{{ t("nav.start") }}{% endblock %}
 {% block heading %}{{ t("nav.start") }}{% endblock %}
 {% block actions %}
-{% if source_count %}
-<p class="row page-actions"><a class="button{{ '' if has_worker else ' secondary' }}" href="/sources/new">{{ t("sources.new") }}</a> <a href="/sources">{{ tn("start.sources", source_count) }}</a>{% if asks_for_model and not talk %} <a id="chat-setup" href="/chats">{{ t("chat.set_up") }}</a>{% endif %}</p>
+{% if source_count or order_count %}
+<p class="row page-actions">{% if order_count %}<a href="/orders">{{ tn("start.orders", order_count) }}</a>{% endif %}
+{% if source_count %} <a href="/sources">{{ tn("start.sources", source_count) }}</a>{% endif %}
+{% if asks_for_model and not talk %} <a id="chat-setup" href="/chats">{{ t("chat.set_up") }}</a>{% endif %}</p>
 {% endif %}
 {% endblock %}
 {% block content %}
@@ -37,6 +39,7 @@
   {% endif %}
 </section>
 {% endif %}
+<div class="start-ways">
 {% if talk %}
 {% if not open_chat() %}{# else its field stands beside this #}
 <section class="card chat-new" id="chat-end" aria-label="{{ t('chat.title') }}">
@@ -45,34 +48,29 @@
   {{ cost(t, talk) }}
 </section>
 {% endif %}
-{% elif asks_for_model and not source_count %}
+{% elif asks_for_model and not source_count and not order_count %}
 <section class="card" id="chat-setup">
   <h2>{{ t("chat.set_up") }}</h2>
   <p>{{ t("chat.what_it_is") }} {{ t("chat.needs_ai") }}</p>
   <p class="card-action"><a class="button secondary" href="/llm">{{ t("suggest.set_up_link") }}</a></p>
 </section>
 {% endif %}
-{% if not talk and has_worker %}
-<section class="card" id="begin" aria-labelledby="begin-title">
-  <h2 id="begin-title"><label for="begin-address">{{ t("chat.ask") }}</label></h2>
-  <form class="begin" method="get" action="/sources/new">
-    <div class="field">
-      <input id="begin-address" placeholder="{{ t('source_new.address') }}" name="start_url" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false">
-    </div>
-    <button id="begin-submit">{{ t("start.begin") }}</button>
-  </form>
-</section>
-{% endif %}
+<nav class="doors" id="doors" aria-label="{{ t('start.doors') }}">
+  {# Without the chat these are the way in, and beside it the one without a talk. #}
+  <a class="door" id="door-order" href="/orders/new"><strong>{{ t("start.once") }}</strong> <span>{{ t("start.once_text") }}</span></a>
+  <a class="door" id="door-source" href="/sources/new"><strong>{{ t("start.keep") }}</strong> <span>{{ t("start.keep_text") }}</span></a>
+</nav>
+</div>
 {# There also when nothing runs, so that a job that begins shows up. #}
 <div class="live" id="live-jobs" tabindex="-1" data-live hx-get="/jobs/now" hx-trigger="every 5s, refresh, jobs-changed from:body" hx-swap="innerHTML">
 {% include "_start_jobs.html" %}
 </div>
-<div class="tiles{{ ' overview' if source_count }}">
-  {% if source_count or workers_down or failed %}
+<div class="tiles{{ ' overview' if source_count or order_count }}">
+  {% if source_count or order_count or workers_down or failed %}
   <section class="card" id="needs" aria-labelledby="needs-title">
     <h2 id="needs-title">{{ t("start.attention") }}</h2>
     {% if workers_down %}<p>{{ problem_pill() }}<a href="/workers">{{ tn("start.workers_down", workers_down) }}</a></p>{% endif %}
-    {% if needs.lines %}{{ lines(needs, "/sources?state=needs") }}
+    {% if needs.lines %}{{ lines(needs, needs.link) }}
     {% elif not workers_down and not failed %}<p>{{ t("start.needs_nothing") }}</p>{% endif %}
     {% if failed %}<p><a href="/jobs?state=failed">{{ tn("start.failed", failed) }}</a></p>{% endif %}
   </section>
@@ -99,12 +97,7 @@
     {% else %}<p>{{ t("start.no_schedule") }}</p>{% endif %}
   </section>
   {% endif %}
-  {% if not source_count %}
-  <section class="card">
-    <h2>{{ t("nav.sources") }}</h2>
-    <p>{{ t("start.sources_text") }}</p>
-    <p class="card-action"><a class="button{{ '' if has_worker else ' secondary' }}" href="/sources/new">{{ t("sources.new") }}</a></p>
-  </section>
+  {% if not source_count and not order_count %}
   {% if user.role == "admin" %}
   <section class="card">
     <h2>{{ t("start.users_title") }}</h2>

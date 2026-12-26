@@ -39,7 +39,13 @@ ALL_PAGES = {"group": None, "show": "all", "text": None, "part": 1}
 
 
 def source(address: str | None, wish: str = "alle Artikel", **more: Any) -> Step:
-    usual = {"kind": "website", "address": address, "extent": "whole", "terms": None}
+    usual: dict[str, Any] = {
+        "kind": "website",
+        "address": address,
+        "extent": "whole",
+        "terms": None,
+    }
+    usual |= {"purpose": "keep", "texts_only": False}
     return use("suggest_source", usual | {"wish": wish} | more)
 
 
@@ -285,6 +291,36 @@ def test_a_group_of_another_source(stage: Stage) -> None:
     assert [("of another source" in one) for one in stage.results()][-2:] == [True, True]
     assert stage.view().source_name == "Zwei"
     assert messages[-1].text == "Gut."
+
+
+def test_orders_and_sources(stage: Stage) -> None:
+    """The model knows which is which, and an order is not updated before it is a source."""
+    stage.app.state.updates.set_schedule(stage.source_id, "never", None, None, BEN, purpose="once")
+    stage.app.state.sources.want_only_texts(stage.source_id, BEN)
+    stage.talk(
+        use("show_source"),
+        use("list_sources", {"text": None}),
+        use("suggest_reading", {"what": "update", "file": None}),
+        use("suggest_settings", _settings(purpose="once", every="daily", at="03:00")),
+        use(
+            "suggest_settings",
+            _settings(every="yearly", at="03:00", day=29, month=2),
+        ),
+        source("neu.example", purpose="once", texts_only=True),
+        say("Gut."),
+    )
+    shown, listed, reading, both, _, new = stage.results()
+    assert "order, read once" in shown
+    assert "only the texts are wanted" in shown
+    assert "Metadata set" not in shown
+    assert "| order, read once, website |" in listed
+    assert "suggest_settings with purpose keep" in reading
+    assert "never updated by itself" in both
+    assert "a card for the new order" in new
+    settings, order = (one.payload for one in stage.cards())
+    assert (settings.purpose, settings.before.purpose) == ("keep", "once")
+    assert (settings.schedule.every, settings.schedule.month) == ("yearly", 2)
+    assert (order.purpose, order.with_metadata) == ("once", False)
 
 
 def test_read_page(live: LiveStage) -> None:

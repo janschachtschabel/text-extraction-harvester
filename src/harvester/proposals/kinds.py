@@ -15,7 +15,7 @@ from harvester.metadata.definition import FieldDef, SetDefinition, Strict, parse
 from harvester.previews.paths import PreviewMode
 from harvester.sources.extent import Extent, draft_for
 from harvester.sources.search import Period, SearchOrder
-from harvester.sources.service import MAX_CAP, MAX_CHOICES, SETTINGS, SourceDraft
+from harvester.sources.service import MAX_CAP, MAX_CHOICES, SETTINGS, Purpose, SourceDraft
 from harvester.updates.schedule import Every, Schedule
 from harvester.workers.client import MAX_URL_LENGTH, Format, Mode, Scope
 
@@ -125,9 +125,11 @@ class Search(Strict):
 
 class NewSource(Strict):
     """``address`` and ``words`` belong to a website: the user can still switch between all of it,
-    an area and the pages on a topic, see ``about``."""
+    an area and the pages on a topic, see ``about``. ``purpose``: "once" is an order."""
 
     kind: Literal["website", "search"]
+    purpose: Purpose = "keep"
+    with_metadata: bool | None = None  # None: as is usual for the purpose
     name: str = ""
     start_url: str | None = None
     scope: Scope = "host"
@@ -209,9 +211,10 @@ class ScheduleValues(Strict):
     every: Every
     at: str | None = None
     day: int | None = None
+    month: int | None = None
 
     def checked(self) -> Schedule:
-        return Schedule.checked(self.every, self.at, self.day)
+        return Schedule.checked(self.every, self.at, self.day, self.month)
 
 
 class SettingsValues(Strict):
@@ -224,6 +227,7 @@ class SettingsValues(Strict):
     languages: tuple[str, ...] | None = None
     pages_per_minute: int | None = None
     schedule: ScheduleValues | None = None
+    purpose: Purpose | None = None  # "once" ends the schedule, too
 
     def changes(self) -> dict[str, Any]:
         """For `SourceService.change_settings`."""
@@ -236,7 +240,7 @@ class SettingsChange(SettingsValues):
 
     @model_validator(mode="after")
     def _says_something(self) -> Self:
-        if not self.changes() and self.schedule is None:
+        if not self.changes() and self.schedule is None and self.purpose is None:
             raise ValueError("no setting is named")
         return self
 

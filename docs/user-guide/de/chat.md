@@ -29,7 +29,7 @@ Zum Lesen braucht er auch einen [Worker](workers.md). Geht etwas nicht weiter, s
 6. Ist alles gelesen, sagt es der Chat. Drücke „Ergebnisse ansehen“. Dort findest du die Texte und kannst sie als
    Datei herunterladen. Hast du vorher gesagt, welche Datei du willst, etwa „und danach als Tabelle für Excel“?
    Dann entsteht sie von selbst, sobald auch die KI die Felder gefüllt hat, und du drückst auf der Karte
-   „Herunterladen“. Es gibt Tabellen (CSV), Daten für Programme (JSON) und eine Textdatei pro Seite (ZIP), aber kein
+   „Herunterladen“. Es gibt Tabellen (CSV), Daten für Programme (JSON), eine Textdatei pro Seite (ZIP) und alle Texte in einer Datei, aber kein
    Word und kein PDF.
 
 ![Links der Chat mit dem Wunsch nach allen Rezepten und einer Karte mit dem Knopf Auswahl übernehmen, rechts die vorgeschlagenen Seiten als Baum mit Haken und Gründen](../images/de/chat.webp)
@@ -42,7 +42,7 @@ auf den Knopf zählt. „Verwerfen“ nimmt einen Vorschlag weg.
 | Karte | Was der Knopf macht |
 |---|---|
 | Seiten | Er setzt die Haken so, wie die Karte sie zeigt. Was du vorher von Hand entschieden hast, bleibt |
-| Neue Quelle | Er legt die Quelle an und sucht ihre Seiten, so viel, wie auf der Karte steht. Gelesen wird noch nichts |
+| Neue Quelle oder neuer Auftrag | Er legt die Quelle oder den [Auftrag](sources.md#einmal-oder-immer-wieder) an und sucht ihre Seiten, so viel, wie auf der Karte steht. Gelesen wird noch nichts |
 | Metadaten | Er ändert das Set, die Inhaltsart oder die Grenze für die KI |
 | Neues Metadaten-Set | Er legt das Set an. Danach kannst du es im Chat oder im Editor anpassen |
 | Metadaten-Set ändern | Er fügt die Felder hinzu, die auf der Karte stehen, ändert oder entfernt sie. Auf der Karte steht, wie viele Quellen das Set benutzen. Eine Vorlage bleibt, wie sie ist, und du bekommst ein eigenes Set |
@@ -57,6 +57,13 @@ Zwischenzeit etwas geändert, kann eine Karte veraltet sein. Dann steht das da, 
 
 Steht auf einer Karte, dass die Adresse nicht von dir kommt, sieh sie dir genau an. Vielleicht hat die KI
 sie auf irgendeiner Website gelesen.
+
+## Einmal oder aktuell
+
+Schreibst du „Ich brauche die Texte von www.example.org“, schlägt der Chat einen Auftrag vor, der einmal gelesen wird.
+Schreibst du „immer das Neueste“ oder „jede Woche“, schlägt er eine Quelle vor. Er fragt nur, wenn er es nicht erkennen
+kann. Willst du nur Texte, sag es; dann geht es nicht um Metadaten. Hast du eine Liste mit Adressen, öffne „Aufträge“
+und drücke „Neuer Auftrag“.
 
 ## Beispiele
 

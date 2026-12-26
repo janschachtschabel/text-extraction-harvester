@@ -80,7 +80,7 @@
 <table role="table" aria-label="{{ label or t('nav.jobs') }}"{% if not table.with_source %} class="of-source"{% endif %}>
   <thead role="rowgroup">
     <tr role="row">
-      {% if table.with_source %}<th role="columnheader" scope="col">{{ t("sources.source") }}</th>{% endif %}
+      {% if table.with_source %}<th role="columnheader" scope="col">{{ t("sources.source_or_order") }}</th>{% endif %}
       <th role="columnheader" scope="col">{{ t("jobs.what") }}</th>
       <th role="columnheader" scope="col">{{ t("users.state") }}</th>
       {% if table.with_workers %}<th role="columnheader" scope="col">{{ t("queue.worker") }}</th>{% endif %}

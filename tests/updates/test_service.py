@@ -18,6 +18,7 @@ from harvester.secrets import SecretBox
 from harvester.sources.errors import (
     AdminNeededError,
     NothingToReadError,
+    OneTimeError,
     SourceBusyError,
     SourceNotFoundError,
 )
@@ -701,6 +702,31 @@ def test_who_sets_a_schedule_and_when_it_comes(tools: Updates) -> None:
     tools.set_source(source_id, removing_at=tools.time())
     with pytest.raises(SourceBusyError):
         tools.updates.set_schedule(source_id, "daily", "06:00", None, 1)
+
+
+def test_an_order_becomes_a_source_and_an_order_again(tools: Updates) -> None:
+    order = tools.sources.create(SourceDraft("list", "Einmal", purpose="once"), 2)
+    assert tools.sources.get(order).is_order
+    with pytest.raises(OneTimeError):
+        tools.updates.begin(order, by=2)
+    with pytest.raises(OneTimeError):
+        tools.updates.set_schedule(order, "daily", "06:00", None, 2)
+
+    tools.updates.set_schedule(order, "yearly", "06:00", 29, 2, month=2, purpose="keep")
+    source = tools.sources.get(order)
+    assert (source.purpose, source.schedule, source.schedule_month) == ("keep", "yearly", 2)
+    assert source.next_update_at is not None
+    begun = tools.updates.begin(order, by=2)
+    with pytest.raises(SourceBusyError):
+        tools.updates.set_schedule(order, "never", None, None, 2, purpose="once")
+    tools.updates.cancel(begun)
+
+    tools.updates.set_schedule(order, "never", None, None, 2, purpose="once")
+    source = tools.sources.get(order)
+    assert (source.purpose, source.schedule, source.next_update_at) == ("once", "never", None)
+    tools.set_source(order, contract=True)
+    with pytest.raises(AdminNeededError):
+        tools.updates.set_schedule(order, "never", None, None, 2, purpose="keep")
 
 
 def test_a_week_on_a_schedule(tools: Updates, fake: FakeWorker) -> None:

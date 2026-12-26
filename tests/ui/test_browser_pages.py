@@ -71,7 +71,7 @@ def test_a_label_ticks_its_own_box(chromium: Browser, school: tuple[FastAPI, str
         page.click("#to-files")
         for kind, name in (("csv", "table_content"), ("json", "content")):  # each has its own box
             page.select_option("#format", kind)
-            box = page.locator(f"input[name={name}]")
+            box = page.locator(f"#files-panel input[name={name}]")
             was = box.is_checked()
             page.locator(f"label[for={name}]").click()
             expect(box).to_be_checked(checked=not was)
