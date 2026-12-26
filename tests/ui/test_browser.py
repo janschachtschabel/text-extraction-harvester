@@ -158,6 +158,7 @@ def browsing(
 
 def look(page: Page, name: str) -> None:
     """Check the page as it is: nothing sticks out, and axe finds nothing. Keep a picture."""
+    page.wait_for_load_state()  # after a click the page may still be without its style sheet
     size = page.viewport_size
     assert size
     language = page.locator("html").get_attribute("lang")

@@ -266,12 +266,18 @@ def test_an_open_card_is_corrected_while_the_next_answer_comes(
 
 
 def is_above_the_field(page: Page) -> bool:
-    """The last message, which the field could hide on a narrow screen."""
-    message, end = page.locator(".message").last.bounding_box(), page.locator("#chat-end")
-    field = end.bounding_box()
-    assert message
-    assert field
-    return message["y"] + message["height"] <= field["y"] + 1
+    """The last message, which the field could hide on a narrow screen.
+
+    Both places are asked for at once: a page that comes beside the chat moves them.
+    """
+    above: bool = page.evaluate(
+        """() => {
+          const message = [...document.querySelectorAll(".message")].at(-1);
+          const field = document.getElementById("chat-end");
+          return message.getBoundingClientRect().bottom <= field.getBoundingClientRect().top + 1;
+        }"""
+    )
+    return above
 
 
 @pytest.mark.parametrize("width", [1440, 390])
