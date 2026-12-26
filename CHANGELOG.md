@@ -158,12 +158,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   columns like the fields, or by technical names for other programs. A file waits until the
   metadata are computed, at most 10 minutes, and says so.
 - A [guide](docs/user-guide/en/metadata.md) to the metadata, in English and German.
+- Rules for a website, as a way to metadata without the cost of an AI for every page: the harvester looks at some
+  sample pages, finds the places where something stands and suggests one for each field, with what is there. An AI can match
+  them once, or you choose from a menu. After reading, the words that are in none of your lists are shown with the
+  number of their pages, and you or the AI say which entry each one means. Updates use both without AI, and the source
+  and the start page say when new words turn up or a rule finds nothing any more. Rules can be saved as a file and taken over
+  at another source.
 
 ### Changed
 
 - The interface is denser: smaller letters, fields and buttons, less empty space, and lists that use the height of the
   window, so that up to twice as many rows are in sight. Buttons in the rows of a list are light. With a finger
   everything stays large, and the letters follow the size that is set in the browser.
+- The metadata of a source ask where the information comes from: only from the pages, by rules for this website, or
+  from an AI that reads every page. With rules the AI can fill what stays empty. CSS selectors are now on the page with
+  the rules, in place of "Advanced"; those of existing sources stay.
 - A source has one slim head on all of its pages, with the same buttons everywhere: what is next, "Update", "More"
   and "Chat". Until the first reading the four steps lead through it. The tree of the pages begins near the top of
   the window, and the suggestion of the AI is one line until you open it. "Unsure" has a sign of its own.

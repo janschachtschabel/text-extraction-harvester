@@ -101,7 +101,8 @@ was das höchstens kostet und an welche Adresse die Titel gehen.
 1. Drücke „Weiter mit … Seiten“.
 2. Wähle ein Set. Es legt fest, was du über jede Seite erfährst. Das mit der Marke „Standard“ ist
    schon gewählt und reicht für den Anfang.
-3. Drücke „Weiter“. Alles Übrige auf dieser Seite kannst du auslassen und später nachholen.
+3. Wähle, woher die Angaben kommen: nur von den Seiten, über Regeln für diese Website oder von einer KI.
+4. Drücke „Weiter“. Alles Übrige auf dieser Seite kannst du auslassen und später nachholen.
 
 Mehr dazu steht in der Anleitung [Metadaten](metadata.md).
 

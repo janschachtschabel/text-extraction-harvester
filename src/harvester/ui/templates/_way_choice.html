@@ -1,0 +1,70 @@
+{#- Where the values of a source come from: the pages themselves, rules for this website, or AI with
+    what it costs and a cap. -#}
+{% from "_llm_offer.html" import llm_cost, llm_help %}
+{% set llm = draft.llm %}
+{% set wrong_cap = wrong and wrong.field == "llm_cap" %}
+{% set has_ai = offer.state != "no_fields" and (offer.state != "no_profile" or llm.enabled or offer.profiles) %}
+{% macro ai_cost() %}{% if offer.profile %}{{ llm_cost(t, tn, num, about, offer, user) }} {{ t("llm_offer.goes_to", host=offer.profile.host) }}{% else %}{{ t("llm_pause.no_profile") }} {{ llm_help(t, user) }}{% endif %}{% endmacro %}
+<div class="way-choice" id="ai">
+  {% if has_ai %}<input type="hidden" name="llm_shown" value="1">{% endif %}
+  <fieldset class="field" id="way">
+    <legend class="label">{{ t("way.title") }}</legend>
+    <div class="choice">
+      <input type="radio" id="way-page" name="way" value="page"{% if draft.way == "page" or draft.way == "ai" and not has_ai %} checked{% endif %} aria-describedby="way-page-hint">
+      <label for="way-page">{{ t("way.page") }}</label>
+      <p class="hint" id="way-page-hint">{{ t("way.page_hint") }}{% if rarely_stated and draft.way == "page" %} <span id="llm-without">{{ t("way.without", fields=rarely_stated) }}</span>{% endif %}</p>
+    </div>
+    {% if takes_rules %}
+    <div class="choice">
+      <input type="radio" id="way-rules" name="way" value="rules"{% if draft.way == "rules" %} checked{% endif %} aria-describedby="way-rules-hint">
+      <label for="way-rules">{{ t("way.rules") }}</label>
+      <p class="hint" id="way-rules-hint">{{ t("way.rules_hint") }}{% if rule_count %} <a id="to-rules" href="/sources/{{ source.id }}/rules">{{ tn("way.rules_set", rule_count) }}</a>{% endif %}</p>
+      {% if has_ai %}
+      <div class="way-fill">
+        <input type="checkbox" id="llm" name="llm" value="on"{% if draft.way == "rules" and llm.enabled %} checked{% endif %} aria-describedby="llm-hint">
+        <label for="llm">{{ t("way.fill") }}</label>
+        <p class="hint" id="llm-hint">{{ ai_cost() }}</p>
+      </div>
+      {% endif %}
+    </div>
+    {% endif %}
+    {% if has_ai %}
+    <div class="choice">
+      <input type="radio" id="way-ai" name="way" value="ai"{% if draft.way == "ai" %} checked{% endif %} aria-describedby="way-ai-hint">
+      <label for="way-ai">{{ t("way.ai") }}</label>
+      <p class="hint" id="way-ai-hint">{{ t("way.ai_hint") }} {{ ai_cost() }}</p>
+    </div>
+    {% endif %}
+  </fieldset>
+  {% if offer.state == "no_fields" %}
+  {% if set_for_ai %}<p class="muted">{{ t("llm_choice.no_fields", name=set_for_ai) }}</p>{% endif %}
+  {% elif not has_ai %}
+  <p class="muted">{{ t("llm_choice.not_connected") }} {% if user.role == "admin" %}<a id="llm-connect" href="/llm/new">{{ t("llm.add") }}</a>{% else %}{{ t("llm_choice.admins_connect") }}{% endif %}</p>
+  {% else %}
+  <div class="llm-more">
+    <div class="field">
+      <label for="llm_cap">{{ t("llm_choice.cap") }}</label>
+      <input id="llm_cap" name="llm_cap" type="text" inputmode="decimal" class="amount" value="{{ llm.cap }}" autocomplete="off"{% if wrong_cap %} aria-invalid="true" autofocus{% endif %} aria-describedby="llm_cap-{{ 'problem' if wrong_cap else 'hint' }}">
+      {% if wrong_cap %}<p class="field-problem" id="llm_cap-problem">{{ wrong.text }}</p>
+      {% else %}<p class="hint" id="llm_cap-hint">{{ t("llm_choice.cap_hint") }} {{ t("llm_choice.cap_empty") }}</p>{% endif %}
+    </div>
+    {% if offer.profiles | length > 1 or not offer.profile and offer.profiles or llm.profile_id %}
+    <details class="more" id="llm-more"{% if not offer.profile %} open{% endif %}>
+      <summary>{{ t("worker_form.more") }}</summary>
+      <div class="field">
+        <label for="llm_profile">{{ t("llm_choice.profile") }}</label>
+        <select id="llm_profile" name="llm_profile" hx-post="/sources/{{ source.id }}/metadata" hx-trigger="change" hx-vals='{"action": "show"}'>
+          <option value="">{{ t("llm_choice.usual") }}</option>
+          {% for one in offer.profiles %}<option value="{{ one.id }}"{% if one.id == llm.profile_id %} selected{% endif %}>{{ one.name }} ({{ one.model }})</option>{% endfor %}
+        </select>
+      </div>
+    </details>
+    {% endif %}
+  </div>
+  {% endif %}
+  {% if source.schedule != "never" %}
+  <div class="live" id="live-cost" hx-get="/sources/{{ source.id }}/metadata/cost" hx-trigger="change from:#way, change from:#llm_cap" hx-include="#way, #llm_cap, [name=llm_profile]" hx-target="this" hx-swap="innerHTML" hx-sync="this:replace">
+  {% include "_schedule_cost.html" %}
+  </div>
+  {% endif %}
+</div>

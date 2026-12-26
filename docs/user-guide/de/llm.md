@@ -32,7 +32,8 @@ War die KI schon vor dem Chat verbunden, benutzt er sie erst, wenn du „Für Ch
 
 1. Wähle bei der Quelle unter „Metadaten“ ein Set mit Feldern für die KI, zum Beispiel „WLO Basis“ oder
    ein eigenes. „Nur Seitendaten“ hat keine.
-2. Setze den Haken bei „Leere Felder mit KI füllen“. Daneben steht, was es etwa kostet und an welche
+2. Wähle „KI liest jede Seite“. Oder wähle „Regeln für diese Website“ und setze den Haken „KI füllt, was leer bleibt“:
+   Dann füllt die KI nur, was die [Regeln](metadata.md#regeln-für-eine-website) nicht finden. Daneben steht, was es etwa kostet und an welche
    Adresse die Texte der Seiten gehen.
 3. Trage ein, was du höchstens ausgeben willst. Vorgegeben sind 5 USD. Ein leeres Feld heißt: Es gibt
    keine Grenze.
@@ -100,6 +101,9 @@ Vorher siehst du, wie viele Anfragen es sind und was sie etwa kosten. Für eine 
 beim Ergebnis „Mit KI neu lesen“.
 
 ## Datenschutz
+
+Hilft dir KI bei den [Regeln](metadata.md#regeln-für-eine-website), geht nur das an sie, was auf den Beispielseiten an den Stellen stand,
+oder die Wörter und deine Liste. Beim Füllen der Felder ist es mehr:
 
 Der Text und die Angaben jeder Seite gehen an die Adresse, die beim Haken steht, und nirgends sonst
 hin. Schalte KI nicht ein, wenn die Seiten nicht dorthin dürfen, etwa weil sie persönliche Daten

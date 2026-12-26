@@ -19,8 +19,17 @@ source under "Metadata". The harvester brings three templates; your own sets sta
 A new source has the default set already, and you can choose another one. At first the default is "WLO
 Basic". An admin [can change that](#what-admins-decide).
 
-What a page does not say stays empty. AI can fill such fields; you switch it on at the source. How that
-works and what it costs is in [Fill empty fields with AI](llm.md).
+## Where the information comes from
+
+Below the set you choose one of three ways. You can change it at any time.
+
+| Way | What it is good for | What it costs |
+|---|---|---|
+| Only from the pages themselves | What websites say of themselves, such as title, author and date. What a page does not say stays empty | Nothing |
+| Rules for this website | Websites on which every page looks alike. You settle once where something is | Nothing. Only if AI helps you to set them up, that costs a little once |
+| AI reads every page | Fields that no page states, such as the subject | Something for every page, for updates too: [Fill empty fields with AI](llm.md) |
+
+With rules you can also tick "AI fills what stays empty". It is off at first.
 
 ## Fill more fields
 
@@ -30,28 +39,55 @@ All of this is optional. You find it at the source under "Metadata".
   If a column is called like a field, for example "Title", it is assigned already.
 - **The same for all pages:** a value that is right for every page of the source, such as the
   publisher.
-- **Places on the page:** for advanced users, see below.
 
 With "WLO Basic with extensions" you also choose the type of content. If all pages are events, choose
 that. Otherwise the field for the type of content of each page decides.
 
-### A place on the page
+## Rules for a website
 
-When something is at the same place on all pages, the Harvester can take it from there. You describe
-the place with a CSS selector. Your browser helps you: click on the text with the right mouse button
-and then on "Inspect".
+Rules say where something is on the pages of a website, and what the words there mean. You settle that once.
+After that every reading and every update works by itself, without AI. Choose "Rules for this website" and save;
+the page with the rules opens.
 
-1. Under "Advanced" choose a field and press "Add".
-2. Enter the selector, for example `.author` or `h1 + p`. If you want an attribute and not the text,
-   enter it beside that, for example `href`.
-3. Press "Test at this page". You see what is there and what becomes of it.
-4. Save.
+### Where is what?
 
-What the selector finds counts before what the page says itself. So you can also replace a wrong value
-of the page, such as the title. Where it finds nothing, the value of the page counts. Your list and
-values that are the same for all pages go before the selector.
+1. Press "Find places". The Harvester looks at some pages of the source. If you want others, enter them under
+   "sample pages". If an AI is connected, it matches the places to the fields; take the tick away if you do not want
+   that. You can leave the page and come back later.
+2. Look through the table. Every row has a field, the place, what is there on the sample pages, and what becomes of it.
+3. If something is wrong, choose another place from the menu. It shows what is there. "No place" leaves the field to what
+   the page says of itself.
+4. Look under "fields without a place" whether one of them is worth it, too.
+5. Press "Save places", and then read the pages.
 
-Pages that have been read already do not have this value yet. Press "Read again" to get it.
+What a rule finds goes before what the page says of itself. So you can also replace a wrong value of the page, such as
+the title. Where it finds nothing, the value of the page counts. Your list and values that are the same for all pages go
+before the rules.
+
+If pages have been read already, they do not have these values yet. Press "Read again" to get them.
+
+If you know CSS selectors, open the small line below a place and enter your own, for example `.author` or `h1 + p`.
+For an attribute instead of the text write it behind that: `a.license @href`.
+
+### Which words mean what?
+
+Websites have words of their own: "Maths advanced" where your list says "Mathematics". Which ones, the Harvester only knows
+after reading. Then they are on the same page below, the most frequent ones first.
+
+1. Choose an entry of the list for each word. "Let AI make suggestions" fills in what it finds; it only gets the words
+   and your list, and never the pages. You see before what it costs.
+2. Tick "leave out" at words that mean nothing to you.
+3. Press "Save". "Save and leave out the rest" also ends the question for all words that are still open here.
+
+The results are computed again for that, without reading the pages. The meanings count for this source, for updates
+too. Values of the AI and what you have entered by hand stay as they are.
+
+### When the website changes
+
+If an update brings new words, you see that at the source and on the start page under "Needs you". It says so, too, when a
+rule finds nothing any more on many pages. Then the website has probably changed: press "Search for places again".
+
+"Rules as a file" at the bottom saves the places and the meanings. You can take the file over at another source of the same kind.
 
 ## Where a value comes from
 
@@ -62,12 +98,12 @@ Open a page under "Results". Every value says its origin:
 | from your list | A column of the list that you have uploaded |
 | the same for all | A value that counts for all pages of the source |
 | from the page | The page says so itself, mostly invisible, for search engines |
-| place on the page | A selector has found it |
+| place on the page | A rule has found it |
 | AI | Artificial intelligence has read it in the text |
 | by hand | Somebody has entered or corrected it |
 
 If there are several values, the first one in this order counts. In a set of your own you can change
-the order for every field. One exception: if you have entered a selector for a field at the source, it
+the order for every field. One exception: if a rule of the source has a place for a field, it
 always goes before what the page says. What was entered by hand always counts.
 
 Beside a value from a list you see its URI, small and shortened: the fixed web address that means exactly this value,
@@ -75,7 +111,8 @@ in every language and for every program. A Creative Commons licence has one as s
 whose URI nobody has entered have none; the Harvester does not make one up.
 
 The Harvester does not guess. If a page has a word that the list does not know, the field stays empty,
-and you read: "Found: 'Mathe LK'. The list does not know this." Nor does it use a licence that may
+and you read: "Found: 'Mathe LK'. The list does not know this." If more pages have the word,
+say once [what it means](#which-words-mean-what). Nor does it use a licence that may
 belong to a picture only; it tells you about it.
 
 ## Correct a value

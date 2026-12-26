@@ -1,0 +1,85 @@
+{#- What the words mean that were found on the pages and are in no list. -#}
+{% from "_rules_progress.html" import rules_progress %}
+{% set base = "/sources/" ~ source.id ~ "/rules" %}
+<h2 id="words-title">{{ t("rules.words") }}</h2>
+{% if computing and is_read %}<div hidden data-poll hx-get="{{ base }}/words/live" hx-target="#live-words" hx-trigger="every 3s, refresh"></div>{% endif %}
+{% if words_job %}
+{{ rules_progress(t, source, words_job, t("rules.words")) }}
+{% else %}
+{% if words_failed %}<p class="notice notice-error" data-finished="{{ words_failed }}" id="words-failed">{{ words_failed }}</p>{% endif %}
+{% if words_problem %}<p class="notice notice-warn">{{ t("rules.ai_stopped") }} {{ words_problem }}</p>{% endif %}
+{% if not is_read %}
+<p class="muted">{{ t("rules.words_later") }}</p>
+{% elif computing %}
+<p class="muted">{{ tn("rules.computing", computing) }}</p>
+{% elif not open_count %}
+<p class="muted">{{ t("rules.words_none") }}</p>
+{% else %}
+<p class="muted">{{ t("rules.words_text") }}</p>
+{% endif %}
+{% if uncounted and may_change and not computing %}
+<form class="row" method="post" action="{{ base }}/collect"><span>{{ tn("rules.uncounted", uncounted) }}</span><button class="secondary small" id="collect">{{ t("rules.collect") }}</button></form>
+{% endif %}
+{% if ai_host and can_ask and may_change %}
+<form class="rules-ask" method="post" action="{{ base }}/ask-words">
+  <button id="ask-words"{% if was_asked %} class="secondary"{% endif %}>{{ t("rules.ask_words") }}</button>
+  <p class="hint">{{ t("rules.cost", amount=words_price, cap=ai_cap) if words_price else t("rules.cost_unknown") }} {{ t("rules.goes_to", host=ai_host) }}</p>
+</form>
+{% endif %}
+{% if suggested %}<p class="notice" id="words-draft" data-finished="{{ t('rules.words_draft') }}">{{ t("rules.words_draft") }}</p>{% endif %}
+{% if open_count %}
+<form method="post" action="{{ base }}/words" id="words-form">
+  <button name="action" value="save" hidden></button>
+  <input type="hidden" name="seen" value="{{ rules_seen }}">
+  {% for one in word_fields if one.rows %}
+  {% set field_no = loop.index %}
+  <fieldset class="word-field"{% if not may_change %} disabled{% endif %}>
+    <legend>{{ one.label }}</legend>
+    <input type="hidden" name="word_field" value="{{ one.key }}">
+    <ul class="word-rows">
+      {% for row in one.rows %}
+      {% set id = "word-" ~ field_no ~ "-" ~ loop.index %}
+      <li class="word-row">
+        <label for="{{ id }}"><q>{{ row.text }}</q> <span class="muted">{{ tn("rules.on_pages", row.pages) }}</span></label>
+        <input type="hidden" name="word/{{ one.key }}" value="{{ row.key }}">
+        <div class="word-means">
+        {% if one.is_menu %}
+        <select id="{{ id }}" name="entry/{{ one.key }}">
+          <option value="">{{ t("rules.no_meaning") }}</option>
+          {% for value, label in one.entries %}<option value="{{ value }}"{% if value == row.meaning %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+        {% else %}
+        <input id="{{ id }}" name="entry/{{ one.key }}" type="text" value="{{ row.meaning }}" list="entries-{{ field_no }}" placeholder="{{ t('rules.no_meaning') }}" autocomplete="off" spellcheck="false"{% if row.is_wrong %} aria-invalid="true" aria-describedby="{{ id }}-problem"{% endif %}>
+        {% endif %}
+        {% if row.is_wrong %}<p class="field-problem" id="{{ id }}-problem">{{ t("rules.no_entry") }}</p>{% endif %}
+        </div>
+        {% if row.is_suggested %}<span class="pill">{{ t("rules.suggested") }}</span>{% endif %}
+        <span class="word-drop"><input type="checkbox" id="{{ id }}-drop" name="drop/{{ one.key }}" value="{{ row.key }}"{% if row.dropped %} checked{% endif %}><label for="{{ id }}-drop">{{ t("rules.drop") }}<span class="visually-hidden"> {{ row.text }}</span></label></span>
+      </li>
+      {% endfor %}
+    </ul>
+    {% if one.more %}<p class="muted">{{ tn("rules.more_words", one.more) }}</p>{% endif %}
+    {% if not one.is_menu %}<datalist id="entries-{{ field_no }}">{% for value, label in one.entries %}<option value="{{ value }}">{% if value != label %}{{ label }}{% endif %}</option>{% endfor %}</datalist>{% endif %}
+  </fieldset>
+  {% endfor %}
+  {% if may_change %}
+  <div class="row form-end">
+    <button id="words-save" name="action" value="save">{{ t("rules.save_words") }}</button>
+    <button class="secondary" id="words-drop-rest" name="action" value="drop_rest">{{ t("rules.drop_rest") }}</button>
+  </div>
+  {% endif %}
+</form>
+{% endif %}
+{% for one in word_fields if one.decided %}
+<details class="more" id="decided-{{ loop.index }}">
+  <summary>{{ tn("rules.decided", one.decided | length + one.more_decided, field=one.label) }}</summary>
+  <form method="post" action="{{ base }}/words">
+    <input type="hidden" name="seen" value="{{ rules_seen }}">
+    <ul class="decided-words">
+      {% for each in one.decided %}<li><span><q>{{ each.word }}</q> → {{ each.meaning or t("rules.dropped") }}</span>{% if may_change %} <button class="link" name="forget" value="{{ one.key }} {{ each.word }}">{{ t("source_metadata.drop") }}<span class="visually-hidden"> {{ each.word }}</span></button>{% endif %}</li>{% endfor %}
+    </ul>
+    {% if one.more_decided %}<p class="muted">{{ tn("rules.more_decided", one.more_decided) }}</p>{% endif %}
+  </form>
+</details>
+{% endfor %}
+{% endif %}

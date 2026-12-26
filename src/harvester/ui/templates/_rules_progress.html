@@ -1,0 +1,10 @@
+{#- A job for rules at work. The user may leave the page meanwhile. -#}
+{% macro rules_progress(t, source, job, label) %}
+<div hidden data-poll hx-get="/sources/{{ source.id }}/rules/{{ job.kind }}/live" hx-target="#live-{{ job.kind }}" hx-trigger="every 2s, refresh"></div>
+<div class="source-news" id="{{ job.kind }}-progress">
+  <progress aria-label="{{ label }}"{% if job.total %} max="{{ job.total }}" value="{{ job.done }}"{% endif %}></progress>
+  <p>{{ job.text }} <span class="muted">{{ t("rules.may_leave") }}</span></p>
+  <form method="post" action="/sources/{{ source.id }}/rules/cancel"><input type="hidden" name="kind" value="{{ job.kind }}"><button class="secondary small" id="{{ job.kind }}-cancel">{{ t("jobs.stop") }}</button></form>
+</div>
+<p data-without-script><a href="/sources/{{ source.id }}/rules#{{ job.kind }}">{{ t("rules.look_again") }}</a></p>
+{% endmacro %}

@@ -39,7 +39,8 @@ once the cause is gone, and what has been read stays.
 | What you see | What helps |
 |---|---|
 | Many fields are empty | The page does not say more. Fill them [with AI](llm.md) or [by hand](metadata.md#correct-a-value) |
-| "The list does not know this" | Add the word to the list: [Lists of your own](metadata.md#lists-of-your-own) |
+| "The list does not know this" | Say once for the source what the word means: [Which words mean what?](metadata.md#which-words-mean-what) Or add it to the list for all sources: [Lists of your own](metadata.md#lists-of-your-own) |
+| "A rule finds nothing any more" | The website has probably changed: [When the website changes](metadata.md#when-the-website-changes) |
 | You have changed a set, and the results are the old ones | Press "Compute again": [When something changes](metadata.md#when-something-changes) |
 | The AI has stopped | It says why at the source: [When AI stops](llm.md#when-ai-stops) |
 | The chat does not answer | [When something does not work](chat.md#when-something-does-not-work) in the guide to the chat |

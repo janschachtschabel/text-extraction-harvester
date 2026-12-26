@@ -6,7 +6,7 @@ from typing import Any
 import pytest
 
 from harvester.metadata import page_values
-from harvester.metadata.definition import SetDefinition, parse_definition
+from harvester.metadata.definition import FieldDef, Label, SetDefinition, parse_definition
 from harvester.metadata.engine import (
     Computed,
     Value,
@@ -18,7 +18,7 @@ from harvester.metadata.engine import (
 )
 from harvester.metadata.page_values import Facts
 from harvester.metadata.service import _package
-from harvester.metadata.vocabulary import Matcher, parse_vocabulary
+from harvester.metadata.vocabulary import Entry, Matcher, Vocabulary, parse_vocabulary
 
 LABEL = {"de": "Feld"}
 CC = "https://creativecommons.org"
@@ -137,9 +137,9 @@ def test_a_value_of_a_list_has_labels() -> None:
 def test_what_is_not_used_becomes_a_note() -> None:
     one = field("l", "vocabulary", vocabulary="levels", page_sources=["educational_level"])
     unknown = {"page_data": {"lrmi": {"educationalLevel": "Klasse 5"}}}
-    assert computed(one, **unknown) == Computed({}, {"l": "Klasse 5"})
+    assert computed(one, **unknown) == Computed({}, {"l": "Klasse 5"}, {"l": ["Klasse 5"]})
     both = computed(one, **unknown, selected={"l": "Sek 9"})
-    assert both == Computed({}, {"l": "Sek 9 | Klasse 5"})
+    assert both == Computed({}, {"l": "Sek 9 | Klasse 5"}, {"l": ["Sek 9", "Klasse 5"]})
     # Another origin has the value, so nobody misses anything.
     found = computed(one, **unknown, selected={"l": "Primary"})
     assert (found.values["l"].origin, found.notes) == ("selector", {})
@@ -518,7 +518,7 @@ def test_an_object_is_found_by_its_address_too() -> None:
     assert found.values["l"].value == LEVELS_SEK
     unknown = {"@id": "https://v.example/x", "name": "Klasse 5"}
     found = computed(wanted, page_data={"lrmi": {"educationalLevel": [unknown]}})
-    assert found == Computed({}, {"l": "Klasse 5"})
+    assert found == Computed({}, {"l": "Klasse 5"}, {"l": ["Klasse 5"]})
     words = field("t", page_sources=["educational_level"])
     found = computed(words, page_data={"lrmi": {"educationalLevel": unknown}})
     assert found.values["t"].value == "Klasse 5"
@@ -835,3 +835,74 @@ def test_the_version_that_a_user_has_corrected() -> None:
     found = compute(wanted_, None, known, {"v": "3.0"}, {"cc": Matcher(list_)})
     uri = uris_of(wanted_.fields, found.values, found.notes)["k"]
     assert uri == f"{CC}/licenses/by-sa/3.0/"
+
+
+# What found words mean
+
+
+SUBJECTS = {
+    "subject": Matcher(
+        Vocabulary(
+            key="subject",
+            name=Label(de="Fach"),
+            entries=(
+                Entry(value="s/380", label=Label(de="Mathematik")),
+                Entry(value="s/460", label=Label(de="Physik")),
+                Entry(value="s/1", label=Label(de="Methode, Konzept")),
+            ),
+        )
+    )
+}
+
+
+def in_list(facts: Facts, **changes: Any) -> tuple[Any, Any, Any]:
+    """The value, the note and the open words of a field with a list."""
+    about = {"key": "fach", "label": Label(de="Fach"), "type": "vocabulary", "multiple": True}
+    about |= {"vocabulary": "subject", "page_sources": ("keywords",)}
+    one = FieldDef.model_validate(about | changes)
+    found = compute(SetDefinition(fields=(one,)), None, facts, {}, SUBJECTS)
+    value = found.values.get("fach")
+    return value and value.value, found.notes.get("fach"), found.words.get("fach")
+
+
+def test_words_that_are_not_in_the_list_are_listed() -> None:
+    page = {"keywords": ["Mathe LK", "Physik", "Mathe  lk"]}
+    note = "Mathe LK | Mathe lk"
+    assert in_list(Facts("u", page_data=page)) == (["s/460"], note, ["Mathe LK"])
+    # What a user has said about it counts, however the word is written.
+    said = {"fach": {"mathe lk": "s/380"}}
+    facts = Facts("u", page_data=page, value_map=said)
+    assert in_list(facts) == (["s/380", "s/460"], None, None)
+    left_out = Facts("u", page_data=page, value_map={"fach": {"mathe lk": None}})
+    assert in_list(left_out) == (["s/460"], None, None)
+    # An entry that has left the list decides nothing any more.
+    gone = Facts("u", page_data=page, value_map={"fach": {"mathe lk": "s/999"}})
+    assert in_list(gone) == (["s/460"], note, ["Mathe LK"])
+
+
+def test_a_place_with_several_words_in_one_text() -> None:
+    facts = Facts("u", selected={"fach": ["Mathematik, Physik; Werken", "Methode, Konzept"]})
+    assert in_list(facts) == (["s/380", "s/460", "s/1"], "Werken", ["Werken"])
+    whole = Facts("u", selected=facts.selected, value_map={"fach": {"werken": "s/460"}})
+    assert in_list(whole)[0] == ["s/380", "s/460", "s/1"]
+    # The whole text, if a user has decided about it.
+    text = Facts("u", selected={"fach": ["Bruch, Dezimal"]}, value_map={"fach": {}})
+    assert in_list(text)[2] == ["Bruch", "Dezimal"]
+    text = Facts(
+        "u", selected={"fach": ["Bruch, Dezimal"]}, value_map={"fach": {"bruch, dezimal": "s/380"}}
+    )
+    assert in_list(text) == (["s/380"], None, None)
+    single = Facts("u", selected={"fach": "Mathe"}, value_map={"fach": {"mathe": "s/380"}})
+    assert in_list(single, multiple=False) == ("s/380", None, None)
+
+
+def test_only_words_that_could_have_been_the_value_are_listed() -> None:
+    page = {"keywords": ["Werken"]}
+    done = Facts("u", page_data=page, imported={"fach": {"Fach": "Physik"}})
+    assert in_list(done) == (["s/460"], None, None)
+    assert in_list(Facts("u", page_data=page, fixed={"fach": "Physik"}))[2] is None
+    assert in_list(Facts("u", page_data={"keywords": ["x" * 201]}))[2] is None  # a text
+    # Neither the answers of a model nor corrections go through the map.
+    said = {"base": {"fach": {"value": ["Werken"], "model": "m"}}}
+    facts = Facts("u", answers=said, value_map={"fach": {"werken": "s/380"}})
+    assert in_list(facts) == (None, "Werken", None)

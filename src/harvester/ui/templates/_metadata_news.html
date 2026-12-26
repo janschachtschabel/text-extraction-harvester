@@ -1,5 +1,5 @@
 {#- That the source asks for other metadata by now than the records have (`MetadataNews`). -#}
-{% macro metadata_news(t, tn, source, news, saved=false) %}
+{% macro metadata_news(t, tn, source, news, saved=false, rules=true) %}
 {% if news.stale %}
 <div class="notice notice-warn" id="stale">
   <p>{% if saved %}{{ t("saved.title") }} {% endif %}{{ tn("metadata_news.stale", news.stale) }}</p>
@@ -11,5 +11,11 @@
 <div class="notice notice-warn" id="read-again">
   <p>{{ tn("metadata_news.unread", news.unread) }} <a href="/sources/{{ source.id }}/start?which=all">{{ t("metadata_news.read") }}</a></p>
 </div>
+{% endif %}
+{% if news.broken and rules %}
+<div class="notice notice-warn" id="rules-broken"><p>{{ t("metadata_news.broken", fields=news.broken | join(", ")) }} <a href="/sources/{{ source.id }}/rules#places">{{ t("metadata_news.look") }}</a></p></div>
+{% endif %}
+{% if news.rules.pages and rules %}
+<div class="notice" id="rules-words"><p>{{ tn("metadata_news.words", news.rules.pages) }} <a href="/sources/{{ source.id }}/rules#words">{{ t("metadata_news.match") }}</a></p></div>
 {% endif %}
 {% endmacro %}

@@ -26,6 +26,7 @@ from harvester.proposals.service import ProposalService
 from harvester.queue.dispatcher import Dispatcher
 from harvester.queue.store import QueueStore
 from harvester.records.service import RecordService, store_result
+from harvester.rules.service import RulesService
 from harvester.secrets import SecretBox
 from harvester.selection.service import SelectionService
 from harvester.settings import Settings
@@ -70,9 +71,9 @@ def create_public_app(
     workers = app.state.workers = WorkerService(database, secrets, now)
     has_room = disk.room_in(settings.data_dir)
     queue = app.state.queue = QueueStore(database, now, has_room=has_room)
-    # The server starts and stops the dispatcher, the discoveries, the judgements, the chats, the
-    # updates, the exports, the stable links, and the runners of the metadata, of the language
-    # models and of the previews. Where they do not run, work only waits.
+    # The server starts and stops the dispatcher, the discoveries, the judgements, the jobs for
+    # rules, the chats, the updates, the exports, the stable links, and the runners of the metadata,
+    # of the language models and of the previews. Where they do not run, work only waits.
     dispatcher = app.state.dispatcher = Dispatcher(
         database, workers, queue, store_result, now=now, has_room=has_room
     )
@@ -140,6 +141,7 @@ def create_public_app(
     judgements = updates.judges = app.state.judgements = SelectionService(
         *(database, sources, dispatcher, caller, proposals, now)
     )
+    app.state.rules = RulesService(database, sources, metadata, dispatcher, caller, now)
     app.state.jobs = JobsService(
         *(database, queue, discoveries, updates, judgements, llm_jobs), on_runs=dispatcher.wake
     )

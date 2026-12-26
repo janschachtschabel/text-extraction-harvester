@@ -54,6 +54,9 @@ Bei jeder Seite steht unter „Verlauf“, was sich wann geändert hat, mit dem 
 „Ergebnisse“ findest du bei „Weitere Filter“ alles, was sich seit einem Tag geändert hat. Werte, die du selbst korrigiert hast,
 überschreibt keine Aktualisierung.
 
+Die [Regeln](metadata.md#regeln-für-eine-website) einer Quelle gelten auch bei Aktualisierungen, ohne KI. Tauchen neue Wörter auf,
+die in keiner Liste sind, oder findet eine Regel nichts mehr, steht das bei der Quelle.
+
 ## Neue Seiten, bei denen du entscheidest
 
 Findet der Harvester neue Seiten in einem Bereich mit Haken, liest er sie gleich mit. Passt eine neue Seite

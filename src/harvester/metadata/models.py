@@ -12,6 +12,7 @@ from sqlalchemy import (
     Select,
     String,
     case,
+    text,
     update,
 )
 from sqlalchemy.orm import Mapped, Session, mapped_column
@@ -20,6 +21,7 @@ from harvester.db import Base, UtcDateTime
 from harvester.sources.models import Source
 
 PAGE_DATA: Final = "page_data"  # the template of the sources without a set
+HAS_WORDS: Final = "words <> '{}'"  # the condition of an index, which a query repeats
 
 
 class VocabularyRow(Base):
@@ -83,6 +85,7 @@ class RecordMetadata(Base):
     __table_args__ = (
         CheckConstraint("state IN ('due', 'done')", name="state"),
         Index(None, "set_id", "set_version"),  # tells which versions of a set are in use
+        Index("ix_record_metadata_words", "record_id", sqlite_where=text(HAS_WORDS)),
     )
 
     record_id: Mapped[int] = mapped_column(
@@ -96,6 +99,8 @@ class RecordMetadata(Base):
     fingerprint: Mapped[str | None] = mapped_column(String)  # `Recipe.fingerprint`
     values: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)  # `Value.dump` by key
     notes: Mapped[dict[str, str]] = mapped_column(JSON, default=dict)
+    # `Computed.words`. None: computed before there was this column.
+    words: Mapped[dict[str, list[str]] | None] = mapped_column(JSON(none_as_null=True))
     computed_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
     # With ``due``: it is computed with the version that it has and not with the newest one, after
     # a correction that brings other fields.

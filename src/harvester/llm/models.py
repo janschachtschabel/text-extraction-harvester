@@ -10,6 +10,7 @@ from sqlalchemy.orm import Mapped, mapped_column
 # Their rows are named here, so their tables are known wherever this one is.
 from harvester.chat import models as _chat  # noqa: F401
 from harvester.db import Base, Usd, UtcDateTime
+from harvester.rules import models as _rules  # noqa: F401
 from harvester.selection import models as _selection  # noqa: F401
 
 
@@ -149,12 +150,12 @@ class LlmTask(Base):
 
 
 class LlmUsage(Base):
-    """One paid call for a chat or a selection. It stays when what it was for is removed, since
-    it has cost all the same."""
+    """One paid call for a chat, a selection or rules. It stays when what it was for is
+    removed, since it has cost all the same."""
 
     __tablename__ = "llm_usage"
     __table_args__ = (
-        CheckConstraint("purpose IN ('chat', 'selection')", name="purpose"),
+        CheckConstraint("purpose IN ('chat', 'selection', 'rules')", name="purpose"),
         # As for the profiles.
         {"sqlite_autoincrement": True},
     )
@@ -169,6 +170,9 @@ class LlmUsage(Base):
     )
     judgement_id: Mapped[int | None] = mapped_column(
         ForeignKey("judgements.id", ondelete="SET NULL"), index=True
+    )
+    rule_job_id: Mapped[int | None] = mapped_column(
+        ForeignKey("rule_jobs.id", ondelete="SET NULL"), index=True
     )
     source_id: Mapped[int | None] = mapped_column(
         ForeignKey("sources.id", ondelete="SET NULL"), index=True
