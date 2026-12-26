@@ -391,10 +391,10 @@ def test_the_cost_of_judging_stands_at_the_metadata_too(
     source_id = _takes_fitting(app, database)
     updates_of(app).set_schedule(source_id, "daily", "06:00", None, 1)
     cost = f"/sources/{source_id}/metadata/cost"
-    for query, most in (("llm_cap=2", "7.75"), ("llm=on&llm_cap=2", "69.75")):
+    for query, most in (("way=page&llm_cap=2", "7.75"), ("way=ai&llm_cap=2", "69.75")):
         part = text_of(ben.get(f"{cost}?{query}", headers=HTMX).text)
         assert f"at most {most} USD a month" in part
-    assert text_of(ben.get(f"{cost}?llm=on&llm_cap=x", headers=HTMX).text) == ""
+    assert text_of(ben.get(f"{cost}?way=ai&llm_cap=x", headers=HTMX).text) == ""
 
 
 @pytest.mark.parametrize("note", ["cap", "no_answer", "cancelled", "server"])
@@ -427,12 +427,12 @@ def test_what_the_schedule_costs_stands_at_the_metadata_too(
     # What the form says counts, before it is saved.
     cost = f"{path}/cost"
     assert "at most 10 USD a month" in text_of(
-        ben.get(f"{cost}?llm=on&llm_cap=2", headers=HTMX).text
+        ben.get(f"{cost}?way=ai&llm_cap=2", headers=HTMX).text
     )
-    assert "no limit" in text_of(ben.get(f"{cost}?llm=on&llm_cap=", headers=HTMX).text)
-    for query in ("llm_cap=2", "llm=on&llm_cap=x"):
+    assert "no limit" in text_of(ben.get(f"{cost}?way=ai&llm_cap=", headers=HTMX).text)
+    for query in ("way=page&llm_cap=2", "way=ai&llm_cap=x"):
         assert text_of(ben.get(f"{cost}?{query}", headers=HTMX).text) == ""
-    assert ben.get(f"{cost}?llm=on").headers["location"] == path
+    assert ben.get(f"{cost}?way=ai").headers["location"] == path
 
     with database.write() as session:
         session.execute(update(Source).values(llm_cap=None))
