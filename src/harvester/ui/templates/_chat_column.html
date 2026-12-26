@@ -14,9 +14,9 @@
     <a class="chat-all" id="chat-all" href="/chats">{{ t("chat.all") }}</a>
     <div class="chat-tools">
       {% if talk.chat %}
-      <details class="chat-menu" id="chat-menu">
+      <details class="drop-menu" id="chat-menu">
         <summary id="chat-menu-summary"><span aria-hidden="true">⋯</span><span class="visually-hidden">{{ t("chat.more") }}</span></summary>
-        <div class="chat-menu-items">
+        <div class="drop-items menu-list">
           {% if talk.source_id %}<form method="post" action="/chats/new">{{ here() }}<input type="hidden" name="source_id" value="{{ talk.source_id }}"><button class="plain" id="chat-new-here">{{ t("chat.new_here") }}</button></form>{% endif %}
 
           {{ remove_chat(t, tn, talk.chat, remove_running, "chat-remove", in_column=true) }}

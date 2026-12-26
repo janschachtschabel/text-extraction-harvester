@@ -139,7 +139,7 @@
             <span class="row doubt-choice"><button type="submit" form="decide" class="secondary small" id="page-{{ page.id }}-take" name="take" value="{{ page.id }}">{{ t("proposal_choice.take") }}<span class="visually-hidden"> {{ title }}</span></button>
               <button type="submit" form="decide" class="secondary small" id="page-{{ page.id }}-leave" name="leave" value="{{ page.id }}">{{ t("proposal_choice.leave") }}<span class="visually-hidden"> {{ title }}</span></button></span>
             {% endif %}</th>
-          <td>{% if page.gone_at %}<span class="pill">{{ t("pages_shown.gone") }}</span>{% elif page.read_state %}<span class="pill {{ pills[page.read_state] }}">{{ t("read_state." ~ page.read_state) }}</span>{% elif page.is_news %}<span class="pill pill-warn">{{ t("pages.new") }}</span>{% endif %}</td>
+          <td>{% if page.gone_at %}<span class="pill">{{ t("pages_shown.gone") }}</span>{% elif page.read_state %}<span class="pill {{ pills[page.read_state] }}">{{ t("read_state." ~ page.read_state) }}</span>{% elif page.is_news %}<span class="pill pill-good">{{ t("pages.new") }}</span>{% endif %}</td>
         </tr>
         {% endfor %}
       </tbody>

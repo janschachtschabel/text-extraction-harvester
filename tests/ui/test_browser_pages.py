@@ -29,6 +29,7 @@ pytestmark = pytest.mark.browser
 
 @pytest.mark.parametrize("width", [390, 320])
 def test_the_menu_of_a_phone(chromium: Browser, still: tuple[FastAPI, str], width: int) -> None:
+    """What folds away are the pages; the menu of the user stands beside it."""
     app, origin = still
     with browsing(chromium, "de", width, java_script_enabled=False) as page:
         enter(page, app, origin)
@@ -42,7 +43,8 @@ def test_the_menu_of_a_phone(chromium: Browser, still: tuple[FastAPI, str], widt
         assert heading["y"] < 110  # the page itself begins at the top
         menu.focus()
         page.keyboard.press("Enter")
-        expect(page.get_by_role("button", name="Abmelden")).to_be_visible()
+        expect(nav).to_be_visible()
+        expect(page.locator("#user-menu > summary")).to_be_visible()
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         nav.get_by_role("link", name="Nutzer").click()
         expect(page.locator("h1")).to_have_text("Nutzer")

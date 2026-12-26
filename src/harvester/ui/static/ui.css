@@ -4,7 +4,9 @@
 :root {
   --page: #f3f4f6;
   --paper: #ffffff;
-  --line: #dde1e6; /* card borders: decorative */
+  --line: rgb(31 35 40 / 10%); /* hairlines: decorative */
+  --layer: rgb(31 35 40 / 8%); /* on any surface: a button, a part of a card, what the mouse is over */
+  --layer-strong: rgb(31 35 40 / 12%);
   --field-line: #808993; /* fields: 3:1 on --page and --paper */
   --ink: #1f2328;
   --muted: #59636e;
@@ -12,19 +14,16 @@
   --accent-strong: #155a56;
   --accent-wash: #e6f2f0;
   --accent-ink: #ffffff;
-  --neutral-wash: #eef0f3;
   --warn: #7a4d00;
   --warn-wash: #fdf3d7;
   --error: #a3222b;
   --error-wash: #fde8ea;
   --font-ui: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-code: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --button-line: #c0c7cf; /* its words say what a button is, so its border may be calm */
 
-  /* The size of the text of the browser counts, so in rem: 14, 13, 12, and 20, 16, 14 px. */
+  /* The size of the text of the browser counts, so in rem: 14, 12, and 20, 16, 14 px. */
   --text: 0.875rem;
-  --text-small: 0.8125rem;
-  --text-tiny: 0.75rem;
+  --text-small: 0.75rem;
   --h1: 1.25rem;
   --h2: 1rem;
   --h3: 0.875rem;
@@ -44,9 +43,10 @@
   --space-4: 16px;
   --space-5: 20px;
   --space-6: 24px;
-  --radius-card: 8px;
-  --radius-field: 6px;
+  --radius-card: 12px;
+  --radius-field: 8px;
   --radius-small: 4px;
+  --raised: 0 0 0 1px var(--line), 0 8px 24px rgb(31 35 40 / 16%); /* menus and questions */
   --header: 48px;
   --gutter: 24px;
   --frame: 2560px; /* the header, the content and the footer grow with the window up to here */
@@ -74,6 +74,7 @@
 body {
   margin: 0;
   font: var(--text) / 1.45 var(--font-ui);
+  font-variant-numeric: tabular-nums;
   color: var(--ink);
   background: var(--page);
 }
@@ -84,11 +85,26 @@ body {
 }
 
 a {
-  color: var(--accent);
+  color: var(--accent-strong);
+  text-decoration: none;
+  text-underline-offset: 3px;
 }
 
-a:hover {
-  color: var(--accent-strong);
+/* Underlined only in running text. A name in a list is ink, an address muted. */
+a:where(:hover, :focus-visible),
+:where(h2, p:not(.row, .page-actions), .source-address, .footer, .facts dd, .start-lines) a:where(:not(.button)) {
+  text-decoration: underline;
+}
+
+tbody th a,
+.chat-list a {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+strong,
+th {
+  font-weight: 500;
 }
 
 :focus-visible {
@@ -142,11 +158,6 @@ main:focus {
   font-size: var(--text);
 }
 
-.masthead form {
-  display: flex;
-  margin: 0;
-}
-
 .brand {
   display: flex;
   align-items: center;
@@ -155,7 +166,6 @@ main:focus {
   font-size: var(--h2);
   font-weight: 600;
   color: var(--ink);
-  text-decoration: none;
 }
 
 .logo {
@@ -170,25 +180,25 @@ main:focus {
 }
 
 .navigation,
-.user-menu {
+.language {
   display: flex;
   align-items: center;
   gap: 2px;
   min-width: 0;
 }
 
-.language {
-  margin-left: auto !important;
+.masthead form {
+  margin: 0;
 }
 
-.brand:last-child,
-.masthead-inner > .brand + .user-menu,
-.navigation + .user-menu {
+/* The menu behind the name of the user, or the languages for who has none yet. */
+.masthead-inner > .language,
+.user-menu {
   margin-left: auto;
 }
 
 .navigation a,
-.user-menu a,
+.user-menu :is(a, summary),
 button.plain {
   display: inline-flex;
   align-items: center;
@@ -199,16 +209,16 @@ button.plain {
   background: none;
   color: var(--ink);
   font: inherit;
-  text-decoration: none;
   white-space: nowrap;
   cursor: pointer;
 }
 
 .navigation a:hover,
-.user-menu a:hover,
+.user-menu :is(a, summary):hover,
 button.plain:hover {
-  background: var(--neutral-wash);
+  background: var(--layer);
   color: var(--ink);
+  text-decoration: none;
 }
 
 /* The current page or language: bold and underlined, so not by colour alone. */
@@ -216,7 +226,7 @@ button.plain:hover {
 .user-menu a[aria-current],
 button.plain[aria-current] {
   color: var(--accent-strong);
-  font-weight: 600;
+  font-weight: 500;
   text-decoration: underline;
   text-decoration-thickness: 2px;
   text-underline-offset: 5px;
@@ -238,16 +248,23 @@ button.plain[aria-current] {
 }
 
 .user-menu {
-  padding-left: var(--space-2);
-  border-left: 1px solid var(--line);
+  min-width: 0;
+}
+
+.user-menu > summary {
+  max-width: 100%;
 }
 
 .user-name {
   max-width: 12rem;
   overflow: hidden;
-  color: var(--muted);
   text-overflow: ellipsis;
-  white-space: nowrap;
+}
+
+.user-menu .language {
+  margin-bottom: var(--space-1);
+  padding-bottom: var(--space-1);
+  border-bottom: 1px solid var(--line);
 }
 
 /* Only a phone folds the menu away. It stands before what it folds, so this needs neither a script
@@ -364,7 +381,7 @@ button.plain[aria-current] {
 
 .footer {
   margin-top: var(--space-3);
-  font-size: var(--text-tiny);
+  font-size: var(--text-small);
   text-align: right;
   color: var(--muted);
 }
@@ -439,6 +456,11 @@ button.plain[aria-current] {
   align-items: start;
 }
 
+/* Few of them stand together, each as wide as a field. */
+.form-columns:not(:has(> :nth-child(3))) {
+  max-width: calc(2 * var(--field) + var(--space-6));
+}
+
 h1 {
   margin: 0 0 var(--space-3);
   font-size: var(--h1);
@@ -452,7 +474,7 @@ h2 {
   font-size: var(--h2);
   line-height: 1.35;
   overflow-wrap: anywhere;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 p {
@@ -489,6 +511,20 @@ h2 + form {
   margin-bottom: 0;
 }
 
+/* A part of a card is a step darker and has no border. */
+.now-stored,
+.group-form,
+.group-new form,
+.field-new > .new-field,
+.entry-row,
+.report,
+.job-line,
+.secret code,
+.suggestion .proposal-side {
+  border-radius: var(--radius-field);
+  background: var(--layer);
+}
+
 .card-action {
   align-items: center;
   margin-top: var(--space-4);
@@ -521,24 +557,50 @@ h2 + form {
   margin-top: auto;
 }
 
+/* What there is to know: a surface, a sign, the words, and at their end what can be done. */
 .notice {
+  --sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M12 11v5M12 8v.01'/%3E%3C/svg%3E");
+
+  position: relative;
   max-width: none;
-  padding: var(--space-2) max(var(--space-3), 100% - var(--measure)) var(--space-2) var(--space-3); /* the box is wide, its lines are not */
-  border-left: 3px solid;
+  padding: var(--space-2) max(var(--space-3), 100% - var(--measure)) var(--space-2) 36px; /* the box is wide, its lines are not */
   border-radius: var(--radius-field);
+  background: var(--layer);
+}
+
+.notice::before {
+  content: "";
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-3);
+  width: 16px;
+  height: 1.45em;
+  background: currentcolor;
+  mask: var(--sign) center / 16px no-repeat;
+}
+
+.notice a {
+  color: inherit;
+  font-weight: 500;
 }
 
 .notice-good {
+  --sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M8 12.5l3 3l5-6'/%3E%3C/svg%3E");
+
   background: var(--accent-wash);
   color: var(--accent-strong);
 }
 
 .notice-warn {
+  --sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 4L2.5 20h19zM12 10v4M12 17v.01'/%3E%3C/svg%3E");
+
   background: var(--warn-wash);
   color: var(--warn);
 }
 
 .notice-error {
+  --sign: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 12a9 9 0 1 0 18 0a9 9 0 1 0-18 0M12 7.5v5M12 16v.01'/%3E%3C/svg%3E");
+
   background: var(--error-wash);
   color: var(--error);
 }
@@ -553,7 +615,7 @@ label,
   display: block;
   margin: 0 0 var(--space-1);
   font-size: var(--text-small);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 input,
@@ -593,7 +655,7 @@ form > .hint {
 
 .field-problem {
   color: var(--error);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 button,
@@ -603,7 +665,7 @@ button,
   justify-content: center;
   min-height: var(--control);
   padding: var(--space-1) var(--space-3);
-  border: 1px solid var(--accent);
+  border: 1px solid transparent; /* high contrast shows it */
   border-radius: var(--radius-field);
   background: var(--accent);
   color: var(--accent-ink);
@@ -616,9 +678,7 @@ button,
 
 button:hover,
 .button:hover {
-  border-color: var(--accent-strong);
   background: var(--accent-strong);
-  color: var(--accent-ink);
 }
 
 button.wide {
@@ -627,56 +687,48 @@ button.wide {
 
 button.secondary,
 .button.secondary {
-  border-color: var(--button-line);
-  background: var(--paper);
+  background: var(--layer);
   color: var(--ink);
 }
 
 button.secondary:hover,
 .button.secondary:hover {
-  border-color: var(--field-line);
-  background: var(--neutral-wash);
+  background: var(--layer-strong);
 }
 
 button.secondary[aria-current] {
-  border: 2px solid var(--accent);
   background: var(--accent-wash);
   color: var(--accent-strong);
 }
 
-/* In a row of a list there are many: they are light, and lead nobody away from the words. */
+/* In a row of a list there are many: only words, but for the one that goes on. */
 :is(.users, .jobs, .files, .chat-list, .set-templates) :is(button, .button):not(.link, .danger) {
   min-height: var(--control-small);
   padding: 0 var(--space-2);
-  border-color: transparent;
   background: var(--accent-wash);
   color: var(--accent-strong);
   font-size: var(--text-small);
 }
 
-:is(.users, .jobs, .files, .chat-list, .set-templates) :is(button, .button).secondary {
-  background: var(--neutral-wash);
-  color: var(--ink);
+:is(.users, .jobs, .files, .chat-list, .set-templates) :is(button, .button).secondary:not(:hover) {
+  background: none;
 }
 
 :is(.users, .jobs, .files, .chat-list, .set-templates) :is(button, .button):not(.link, .danger):hover {
-  border-color: currentcolor;
+  background: var(--layer);
 }
 
 button.danger {
-  border-color: var(--error);
   background: var(--error);
 }
 
 button.danger:hover {
-  border-color: var(--ink);
   background: var(--ink);
 }
 
 button:disabled,
 button:disabled:hover {
-  border-color: var(--line);
-  background: var(--line);
+  background: var(--layer);
   color: var(--muted);
   cursor: default;
 }
@@ -704,10 +756,7 @@ button:disabled:hover {
 
 .secret code {
   padding: var(--space-2) var(--space-3);
-  border: 1px dashed var(--field-line);
-  border-radius: var(--radius-field);
-  background: var(--neutral-wash);
-  font: 600 var(--h1) / 1.4 var(--font-code);
+  font: 500 var(--h1) / 1.4 var(--font-code);
   user-select: all;
 }
 
@@ -733,8 +782,8 @@ button:disabled:hover {
 
 .users thead th {
   border-top: 0;
-  font-size: var(--text-tiny);
-  font-weight: 600;
+  font-size: var(--text-small);
+  font-weight: 500;
   color: var(--muted);
 }
 
@@ -747,19 +796,35 @@ button:disabled:hover {
   padding-right: 0;
 }
 
+/* A state: the usual one is a dot and quiet words, only what needs somebody is filled. */
 .pill {
   display: inline-block;
-  padding: 1px var(--space-2);
-  border-radius: var(--radius-small);
-  background: var(--neutral-wash);
-  font-size: var(--text-tiny);
-  font-weight: 600;
+  font-size: var(--text-small);
+  font-weight: 400;
+  color: var(--muted);
   white-space: nowrap;
 }
 
-.pill-good {
-  background: var(--accent-wash);
-  color: var(--accent-strong);
+.pill::before {
+  content: "";
+  display: inline-block;
+  margin-right: 6px;
+  vertical-align: 2px;
+  border: 3px solid var(--field-line);
+  border-radius: 50%;
+}
+
+.pill-good::before {
+  border-color: var(--accent);
+}
+
+.pill-warn,
+.pill-off {
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-small);
+  background: var(--warn-wash);
+  color: var(--warn);
+  font-weight: 500;
 }
 
 .pill-off {
@@ -767,10 +832,15 @@ button:disabled:hover {
   color: var(--error);
 }
 
+.pill-warn::before,
+.pill-off::before {
+  content: none;
+}
+
 .pending {
   display: block;
   margin-top: var(--space-1);
-  font-size: var(--text-tiny);
+  font-size: var(--text-small);
   color: var(--muted);
 }
 
@@ -808,10 +878,7 @@ details.card:not([open]),
 dialog {
   width: min(420px, calc(100% - 2 * var(--gutter)));
   padding: var(--space-5);
-  border: 0;
-  border-radius: var(--radius-card);
   color: var(--ink);
-  box-shadow: 0 12px 40px rgb(0 0 0 / 30%);
 }
 
 dialog::backdrop {
@@ -824,16 +891,11 @@ h3 {
   font-size: var(--h3);
   line-height: 1.4;
   overflow-wrap: anywhere;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .muted {
   color: var(--muted);
-}
-
-.pill-warn {
-  background: var(--warn-wash);
-  color: var(--warn);
 }
 
 .first-step {
@@ -895,22 +957,6 @@ section + .card {
   color: var(--muted);
 }
 
-.state .pill {
-  color: var(--ink);
-}
-
-.state .pill-good {
-  color: var(--accent-strong);
-}
-
-.state .pill-warn {
-  color: var(--warn);
-}
-
-.state .pill-off {
-  color: var(--error);
-}
-
 .aside-line {
   display: block;
   margin-top: 0;
@@ -933,7 +979,7 @@ section + .card {
 .figures dd {
   margin: 0;
   font-size: var(--h2);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .facts {
@@ -965,7 +1011,7 @@ section + .card {
 .tags li {
   padding: 0 var(--space-2);
   border-radius: 999px;
-  background: var(--neutral-wash);
+  background: var(--layer);
   font-size: var(--text-small);
 }
 
@@ -986,7 +1032,7 @@ progress {
 }
 
 progress::-webkit-progress-bar {
-  background: var(--line);
+  background: none;
 }
 
 progress::-webkit-progress-value {
@@ -1018,24 +1064,34 @@ summary {
   display: inline-flex;
   align-items: center;
   min-height: var(--control);
-  color: var(--accent-strong);
-  text-decoration: underline;
-  text-underline-offset: 3px;
   cursor: pointer;
 }
 
-summary::before {
+summary:hover {
+  color: var(--accent-strong);
+}
+
+/* What folds has an arrow before its words, what opens a menu one behind them. */
+summary::before,
+.opener::before,
+:is(.drop-menu, .menu) > summary::after {
   content: "";
   flex: none;
   width: 6px;
   height: 6px;
   margin: 0 var(--space-2) 0 2px;
   border: solid currentcolor;
-  border-width: 0 2px 2px 0;
+  border-width: 0 1.5px 1.5px 0;
   transform: rotate(-45deg);
 }
 
-details[open] > summary::before {
+details[open] > summary::before,
+.opener[aria-expanded="true"]::before {
+  transform: rotate(45deg);
+}
+
+:is(.drop-menu, .menu) > summary::after {
+  margin: -3px 2px 0 var(--space-2);
   transform: rotate(45deg);
 }
 
@@ -1144,9 +1200,10 @@ button.link {
   border: 0;
   background: none;
   color: var(--accent-strong);
-  font-weight: 400;
+}
+
+button.link:hover {
   text-decoration: underline;
-  text-underline-offset: 3px;
 }
 
 .task-extras summary,
@@ -1202,7 +1259,7 @@ button.link {
 .jobs .job > .job-source,
 .jobs .of-source .job-kind {
   font-size: var(--text);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .jobs .job-kind,
@@ -1273,6 +1330,7 @@ button.link {
 
 .job-details {
   padding: var(--space-1);
+  font-weight: 500;
   font-size: var(--text-small);
 }
 
@@ -1496,7 +1554,7 @@ form:has([name="which"][value="all"]:checked) .worker-names {
     padding-top: 0;
     border-top: 0;
     font-size: var(--text-small);
-    font-weight: 600;
+    font-weight: 500;
     color: var(--muted);
   }
 
@@ -1627,13 +1685,12 @@ form:has([name="which"][value="all"]:checked) .worker-names {
 }
 
 .pager-rows a:hover {
-  background: var(--neutral-wash);
+  background: var(--layer);
 }
 
 .pager-rows [aria-current] {
   color: var(--accent-strong);
-  font-weight: 600;
-  text-decoration: none;
+  font-weight: 500;
 }
 
 .found-count {
@@ -1823,7 +1880,7 @@ input[type="file"]::file-selector-button {
   padding: 0 var(--space-2);
   border: 0;
   border-radius: var(--radius-small);
-  background: var(--neutral-wash);
+  background: var(--layer);
   color: var(--ink);
   font: inherit;
   cursor: pointer;
@@ -1882,7 +1939,7 @@ summary h2 {
 .goal-choices legend {
   margin-bottom: var(--space-2);
   font-size: var(--h2);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .goal-row {
@@ -1997,7 +2054,7 @@ summary h2 {
 
 .steps [aria-current] {
   color: var(--ink);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .step-number {
@@ -2008,7 +2065,7 @@ summary h2 {
   border: 1px solid var(--field-line);
   border-radius: 50%;
   background: var(--paper);
-  font-size: var(--text-tiny);
+  font-size: var(--text-small);
 }
 
 .steps [aria-current] .step-number {
@@ -2058,7 +2115,7 @@ summary h2 {
 }
 
 .preview th {
-  background: var(--neutral-wash);
+  background: var(--layer);
 }
 
 /* A source */
@@ -2173,7 +2230,7 @@ summary h2 {
   position: relative;
 }
 
-.drop-menu > summary::before {
+:is(.drop-menu, .menu) > summary::before {
   content: none;
 }
 
@@ -2185,10 +2242,25 @@ summary h2 {
   width: max-content;
   max-width: min(440px, 100vw - 2 * var(--gutter));
   padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--field-line);
-  border-radius: var(--radius-field);
+}
+
+.drop-items,
+dialog {
+  border: 1px solid transparent; /* high contrast shows it */
+  border-radius: var(--radius-card);
   background: var(--paper);
-  box-shadow: 0 4px 16px rgb(31 35 40 / 16%);
+  box-shadow: var(--raised);
+}
+
+/* A menu of short words, each as wide as the menu. */
+.menu-list {
+  min-width: 180px;
+  padding: var(--space-1);
+}
+
+.menu-list :is(a, button.plain) {
+  width: 100%;
+  justify-content: flex-start;
 }
 
 /* The files of the results: a whole form, its button below what it is about. */
@@ -2290,6 +2362,12 @@ summary h2 {
   overflow-x: auto;
 }
 
+.tabs a,
+.door,
+.brand {
+  text-decoration: none;
+}
+
 .tabs a {
   display: inline-flex;
   align-items: center;
@@ -2297,12 +2375,11 @@ summary h2 {
   padding: 0 var(--space-3);
   border-bottom: 3px solid transparent;
   color: var(--ink);
-  text-decoration: none;
   white-space: nowrap;
 }
 
 .tabs a:hover {
-  background: var(--neutral-wash);
+  background: var(--layer);
 }
 
 .tabs a:focus-visible {
@@ -2312,7 +2389,7 @@ summary h2 {
 .tabs [aria-current] {
   border-color: var(--accent);
   color: var(--accent-strong);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 #live-head {
@@ -2454,7 +2531,7 @@ details.suggestion > summary {
 }
 
 .reason strong {
-  font-weight: 600;
+  font-weight: 500;
   color: var(--warn);
 }
 
@@ -2504,28 +2581,22 @@ details.suggestion > summary {
 
 .extent,
 .extent-asks > summary {
-  min-height: var(--control);
-  padding: 0 var(--space-2);
-  border: 1px solid var(--field-line);
+  padding: 0 var(--space-3);
   border-radius: var(--radius-field);
-  background: var(--paper);
+  background: var(--layer);
   color: var(--ink);
   font-size: var(--text-small);
-  font-weight: 400;
-  text-decoration: none;
 }
 
 .extent:hover,
-.extent-asks > summary:hover,
-.extent[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: var(--accent-wash);
-  color: var(--ink);
+.extent-asks > summary:hover {
+  background: var(--layer-strong);
 }
 
+/* The ring shows it as well as the colour does. */
 .extent[aria-pressed="true"] {
   box-shadow: inset 0 0 0 1px var(--accent);
-  font-weight: 600;
+  background: var(--accent-wash);
 }
 
 .extent[aria-pressed="true"]::before {
@@ -2576,7 +2647,7 @@ details.suggestion > summary {
 }
 
 .set-fields .muted {
-  font-size: var(--text-tiny);
+  font-size: var(--text-small);
 }
 
 .proposal-facts {
@@ -2666,40 +2737,14 @@ details.suggestion > summary {
   border-radius: var(--radius-field);
   color: var(--ink);
   font-size: var(--h2);
-  text-decoration: none;
 }
 
 .chat-tools > * > :is(summary, button):hover {
-  background: var(--neutral-wash);
+  background: var(--layer);
 }
 
-.chat-menu {
-  position: relative;
-}
-
-.chat-menu > summary::before {
-  content: none;
-}
-
-.chat-menu-items {
-  position: absolute;
-  top: 100%;
-  right: 0;
-  z-index: 2;
-  width: max-content;
-  max-width: 300px;
-  padding: var(--space-1);
-  border: 1px solid var(--field-line);
-  border-radius: var(--radius-field);
-  background: var(--paper);
-  box-shadow: 0 4px 16px rgb(31 35 40 / 16%);
-}
-
-.chat-menu-items button.plain {
-  width: 100%;
-  justify-content: flex-start;
-  padding: 0 var(--space-2);
-  font-size: var(--text);
+#chat-menu > summary::after {
+  content: none; /* its sign says it */
 }
 
 .chat-title {
@@ -2784,7 +2829,7 @@ details.suggestion > summary {
 }
 
 #chat-cost {
-  font-size: var(--text-tiny);
+  font-size: var(--text-small);
 }
 
 .message {
@@ -2814,9 +2859,11 @@ details.suggestion > summary {
 }
 
 .message-card > .live {
+  --paper: var(--page); /* a part of a card has no border, and its lists fade into it */
+
   padding: var(--space-3);
-  border: 1px solid var(--button-line);
   border-radius: var(--radius-card);
+  background: var(--paper);
 }
 
 .message-card .proposal-over .proposal-heading {
@@ -2866,8 +2913,6 @@ details.suggestion > summary {
   gap: var(--space-2);
   margin-bottom: var(--space-2);
   padding: var(--space-1) var(--space-2);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-field);
 }
 
 .job-line > p {
@@ -3060,7 +3105,7 @@ form:has(#take-all:checked) .only-fitting {
 }
 
 .tree-chosen {
-  font-weight: 600;
+  font-weight: 500;
 }
 
 /* To find a branch, and to take or leave all of them, in one line where there is room. */
@@ -3116,8 +3161,6 @@ form:has(#take-all:checked) .only-fitting {
   .suggestion .proposal-side {
     margin-top: var(--space-2);
     padding: var(--space-3) var(--space-4);
-    border: 1px solid var(--line);
-    border-radius: var(--radius-card);
   }
 
   .suggestion .proposal-side > .proposal-more:first-child {
@@ -3201,7 +3244,7 @@ form:has(#take-all:checked) .only-fitting {
 }
 
 .tick:hover {
-  background: var(--neutral-wash);
+  background: var(--layer);
 }
 
 .tick::before {
@@ -3240,7 +3283,6 @@ form:has(#take-all:checked) .only-fitting {
   align-items: flex-start;
   min-height: var(--row);
   padding: calc((var(--row) - 1.45em) / 2) 12rem var(--space-1) var(--space-1); /* the button and the number stand there */
-  text-decoration: none;
 }
 
 .node summary::before {
@@ -3263,7 +3305,7 @@ form:has(#take-all:checked) .only-fitting {
 .samples {
   display: block;
   overflow: hidden;
-  font-size: var(--text-tiny);
+  font-size: var(--text-small);
   color: var(--muted);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -3286,28 +3328,27 @@ form:has(#take-all:checked) .only-fitting {
   min-height: var(--row);
   padding: 0 var(--space-2);
   font-size: var(--text-small);
+  color: var(--muted);
   text-align: right;
 }
 
 .node-only {
   min-height: var(--control-tiny);
   padding: 0 var(--space-2);
-  border-color: transparent;
   font-size: var(--text-small);
   font-weight: 400;
-  color: var(--accent-strong);
+  color: var(--muted);
   background: none;
   white-space: nowrap;
 }
 
 .node-only:hover {
-  border-color: var(--accent);
   color: var(--accent-strong);
-  background: var(--accent-wash);
+  background: var(--layer);
 }
 
 .node-chosen > .node-side > .node-count {
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .node-chosen > .leaf,
@@ -3491,15 +3532,18 @@ form:has(#take-all:checked) .only-fitting {
   line-clamp: 3;
 }
 
-.page-table th a {
+/* Its address */
+.page-table th a:not(.hit-title) {
   display: block;
   overflow: hidden;
-  font-size: var(--text-tiny);
+  font-size: var(--text-small);
+  font-weight: 400;
+  color: var(--muted);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.page-table th .one-line a {
+.page-table th .one-line > a {
   display: inline;
 }
 
@@ -3507,15 +3551,10 @@ form:has(#take-all:checked) .only-fitting {
   line-height: 24px; /* a link right below another one */
 }
 
-.page-table th .hit-title {
-  font-size: inherit;
-  white-space: normal;
-}
-
 .snippet {
   display: -webkit-box;
   overflow: hidden;
-  font-size: var(--text-tiny);
+  font-size: var(--text-small);
   color: var(--muted);
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
@@ -3532,15 +3571,10 @@ form:has(#take-all:checked) .only-fitting {
 
 .with-text {
   align-items: flex-start; /* the arrow stands beside the title, not between the lines */
-  text-decoration: none;
 }
 
 .with-text::before {
   margin-top: var(--space-1);
-}
-
-.with-text h2 {
-  text-decoration: underline;
 }
 
 .with-text + * {
@@ -3564,7 +3598,7 @@ form:has(#take-all:checked) .only-fitting {
 
 .page-error {
   display: block;
-  font-size: var(--text-tiny);
+  font-size: var(--text-small);
   color: var(--error);
 }
 
@@ -3733,7 +3767,6 @@ form:has(#take-all:checked) .only-fitting {
 
 .records .number {
   text-align: right;
-  font-variant-numeric: tabular-nums;
 }
 
 #live-previews form {
@@ -4046,14 +4079,17 @@ div.template-note {
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2) var(--space-4);
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--line);
-  background: var(--paper);
+  padding-right: var(--space-2);
+}
+
+div.template-note::before {
+  bottom: var(--space-2);
+  height: auto; /* in the middle, as the words beside the button */
 }
 
 .saved {
   color: var(--accent-strong);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .saved::before {
@@ -4104,12 +4140,11 @@ div.template-note {
 }
 
 .field-row:hover {
-  background: var(--neutral-wash);
+  background: var(--layer);
 }
 
 .field-row.is-current {
   background: var(--accent-wash);
-  box-shadow: inset 3px 0 var(--accent);
 }
 
 .field-row .tick {
@@ -4127,17 +4162,10 @@ div.template-note {
   padding: var(--space-1) var(--space-2);
   overflow-wrap: anywhere;
   color: var(--ink);
-  text-decoration: none;
-}
-
-.field-text:hover .field-name,
-.is-current .field-name {
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 
 .field-name {
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .field-text .aside-line {
@@ -4259,17 +4287,6 @@ div.template-note {
   margin-right: var(--space-2);
 }
 
-.opener::before {
-  content: "";
-  flex: none;
-  width: 7px;
-  height: 7px;
-  margin: 0 var(--space-2) 0 3px;
-  border: solid currentcolor;
-  border-width: 0 2px 2px 0;
-  transform: rotate(-45deg);
-}
-
 .opener[aria-expanded="true"]::before {
   transform: rotate(45deg);
 }
@@ -4389,19 +4406,20 @@ button.remove-link {
   margin: 0;
   padding: 0 var(--space-3);
   border-bottom: 3px solid transparent;
+  font-size: var(--text);
   font-weight: 400;
   white-space: nowrap;
   cursor: pointer;
 }
 
 .field-tabs label:hover {
-  background: var(--neutral-wash);
+  background: var(--layer);
 }
 
 .field-tabs input:checked + label {
   border-color: var(--accent);
   color: var(--accent-strong);
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .field-tabs input:focus-visible + label {
@@ -4438,8 +4456,6 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 .now-stored {
   margin-bottom: var(--space-4);
   padding: var(--space-3);
-  border-radius: var(--radius-field);
-  background: var(--neutral-wash);
 }
 
 .ranks {
@@ -4520,7 +4536,6 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
   gap: var(--space-2);
   min-height: var(--control);
   color: var(--muted);
-  text-decoration: none;
 }
 
 .group-edit > summary::before {
@@ -4546,8 +4561,6 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
 .group-new form {
   margin: var(--space-1) 0 var(--space-2);
   padding: var(--space-2);
-  border-radius: var(--radius-field);
-  background: var(--neutral-wash);
 }
 
 .group-form .field,
@@ -4572,13 +4585,6 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
   gap: var(--space-2);
   color: var(--accent-strong);
   font-size: var(--text-small);
-  text-decoration: none;
-}
-
-.field-new > summary:hover,
-.group-new > summary:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 
 .field-new > summary::before,
@@ -4590,8 +4596,6 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
   margin-bottom: var(--space-2);
   padding: var(--space-2);
   border: 0;
-  border-radius: var(--radius-field);
-  background: var(--neutral-wash);
 }
 
 .set-list-end {
@@ -4682,10 +4686,24 @@ html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #sav
   grid-column: 1 / -1;
 }
 
+/* The row under the mouse, a step darker up to the edge of the list. */
+@media (hover: hover) {
+  .list-rows .users tbody tr:hover,
+  .page-table tbody tr:hover,
+  .jobs .job:hover {
+    box-shadow: -8px 0 var(--layer), 8px 0 var(--layer);
+    background: var(--layer);
+  }
+
+  .node summary:hover {
+    background: var(--layer);
+  }
+}
+
 /* A URI: small, beside or below the word that it stands for */
 .uri {
   display: inline-block; /* goes to the next line as a whole */
-  font-size: var(--text-tiny);
+  font-size: var(--text-small);
   color: var(--muted);
   overflow-wrap: anywhere;
 }
@@ -4838,7 +4856,6 @@ a.uri {
 .chart .number {
   width: 6rem;
   text-align: right;
-  font-variant-numeric: tabular-nums;
 }
 
 .field-values {
@@ -4849,7 +4866,6 @@ a.uri {
   display: flex;
   align-items: flex-start;
   padding: var(--space-1) 0;
-  text-decoration: none;
 }
 
 .field-values > summary::before {
@@ -4859,10 +4875,6 @@ a.uri {
 .field-values > summary > span {
   min-width: 0;
   overflow-wrap: anywhere;
-}
-
-.field-values > summary strong {
-  text-decoration: underline;
 }
 
 .field-values[open] > summary .aside-line {
@@ -4916,7 +4928,7 @@ a.uri {
 }
 
 .set-choices .choice label {
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .fold {
@@ -4927,16 +4939,10 @@ a.uri {
 .fold > summary {
   align-items: flex-start;
   padding: var(--space-2) 0;
-  text-decoration: none;
 }
 
 .fold > summary::before {
   margin-top: 7px;
-}
-
-.fold > summary strong {
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 
 .fold[open] {
@@ -4948,7 +4954,7 @@ a.uri {
   margin-left: var(--space-2);
   padding: 0 var(--space-2);
   border-radius: 999px;
-  background: var(--neutral-wash);
+  background: var(--layer);
   font-size: var(--text-small);
   font-weight: 400;
 }
@@ -4977,8 +4983,6 @@ a.uri {
 .entry-row {
   margin-bottom: var(--space-3);
   padding: var(--space-2) var(--space-3) var(--space-3);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-field);
 }
 
 .entry-row > .field {
@@ -5008,8 +5012,6 @@ a.uri {
   margin: var(--space-3) 0 0;
   padding: var(--space-2) var(--space-3);
   overflow: auto;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-field);
   font: var(--text-small) / 1.5 var(--font-code);
 }
 
@@ -5221,11 +5223,6 @@ a.uri {
 
 .llm-more {
   margin: var(--space-2) 0 0 var(--space-6);
-}
-
-.card > form > .worker-names + button,
-.job-worker .worker-names + button {
-  margin-top: var(--space-2);
 }
 
 /* A browser that does not know :has() shows it all the time. */
@@ -5463,52 +5460,18 @@ mark:target {
   }
 }
 
-/* Too narrow for one row in the header. */
-@media (max-width: 1119.98px) {
+/* Too narrow for one row in the header: the pages stand below the name. */
+@media (max-width: 999.98px) {
   .masthead-inner {
     flex-wrap: wrap;
     padding-block: var(--space-1);
   }
 
-  .brand {
-    flex: 1 0 calc(100% - 12rem); /* with the languages it fills the first row */
-  }
-
-  .masthead form.language {
-    order: 1;
-  }
-
-  .menu ~ .language {
-    order: 1;
-  }
-
-  .language ~ .user-menu,
   .navigation {
-    order: 2;
-  }
-
-  .navigation {
+    flex: 1 0 100%;
     flex-wrap: wrap;
-  }
-
-  .navigation {
+    order: 1;
     margin-left: calc(-1 * var(--space-2));
-  }
-
-  .user-menu {
-    margin-left: auto;
-    padding-left: 0;
-    border-left: 0;
-  }
-
-  .user-name {
-    display: none;
-  }
-
-  .navigation a,
-  .user-menu a,
-  button.plain {
-    padding: 0 var(--space-2);
   }
 }
 
@@ -5532,35 +5495,25 @@ mark:target {
 
   .menu {
     display: block;
-    margin-left: auto;
+    margin-left: var(--space-2);
   }
 
-  .masthead-inner > .brand:not(:last-child) {
-    flex: 0 1 auto;
-  }
-
-  .menu:not([open]) ~ * {
+  .menu:not([open]) ~ .navigation {
     display: none;
   }
 
-  .menu ~ .navigation {
-    flex: 1 0 100%;
-    order: 0;
-    margin: 0 0 var(--space-1);
+  .navigation {
+    margin: 0;
     padding: var(--space-1) 0;
-    border-block: 1px solid var(--line);
+    border-top: 1px solid var(--line);
   }
 
-  .menu ~ .navigation a {
+  .navigation a {
     flex: 1 0 40%;
   }
 
-  .menu ~ .language {
-    margin-left: calc(-1 * var(--space-2)) !important;
-  }
-
-  h1 {
-    font-size: var(--h1);
+  .user-name {
+    max-width: 7rem;
   }
 
   .card {
@@ -5888,13 +5841,6 @@ mark:target {
   }
 }
 
-@media (max-width: 359.98px) {
-  .task-extras summary,
-  .task-extras button {
-    font-size: var(--text-tiny) !important;
-  }
-}
-
 /* Orders and sources: the two doors of the start page, a new order, and the files with one click. */
 .start-ways {
   display: grid;
@@ -5921,7 +5867,6 @@ mark:target {
   border-radius: var(--radius-card);
   background: var(--paper);
   color: var(--muted);
-  text-decoration: none;
 }
 
 .door strong {
@@ -6019,10 +5964,13 @@ mark:target {
   a,
   button,
   input,
-  select {
+  select,
+  summary,
+  tr {
     transition:
-      background-color 120ms,
-      border-color 120ms;
+      color 140ms,
+      background-color 140ms,
+      border-color 140ms;
   }
 }
 
@@ -6077,7 +6025,7 @@ mark:target {
 
 /* Rules: where the values of a source come from, and the page that settles it */
 .way-choice .choice > label {
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .way-fill {
@@ -6147,7 +6095,7 @@ mark:target {
 
 .rule-field label {
   margin: 0;
-  font-weight: 600;
+  font-weight: 500;
   overflow-wrap: anywhere;
 }
 
@@ -6219,7 +6167,7 @@ mark:target {
 
 .word-field > legend {
   padding: 0;
-  font-weight: 600;
+  font-weight: 500;
 }
 
 .word-row {

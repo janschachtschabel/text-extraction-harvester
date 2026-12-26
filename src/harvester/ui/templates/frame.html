@@ -31,6 +31,7 @@
       {% endfor %}
     </nav>
     {% endif %}
+    {% set language_form %}
     {% block language %}
     <form class="language" method="post" action="{{ '/account/language' if user else '/language' }}" aria-label="{{ t('page.language') }}">
       <input type="hidden" name="next" value="{{ return_to | default(here) }}">
@@ -39,12 +40,18 @@
       {% endfor %}
     </form>
     {% endblock %}
+    {% endset %}
     {% if user %}
-    <div class="user-menu" role="group" aria-label="{{ t('page.user_menu') }}">
-      <span class="user-name">{{ user.name }}</span>
-      <a href="/account"{% if here == "/account" %} aria-current="page"{% endif %}>{{ t("nav.account") }}</a>
-      <form method="post" action="/logout"><button class="plain">{{ t("nav.logout") }}</button></form>
-    </div>
+    <details class="drop-menu user-menu" id="user-menu">
+      <summary><span class="visually-hidden">{{ t("page.user_menu") }}: </span><span class="user-name">{{ user.name }}</span></summary>
+      <div class="drop-items menu-list">
+        {{ language_form }}
+        <a href="/account"{% if here == "/account" %} aria-current="page"{% endif %}>{{ t("nav.account") }}</a>
+        <form method="post" action="/logout"><button class="plain" id="logout">{{ t("nav.logout") }}</button></form>
+      </div>
+    </details>
+    {% else %}
+    {{ language_form }}
     {% endif %}
   </div>
 </header>

@@ -228,6 +228,38 @@ def test_every_page_fills_the_same_frame(
     assert width - right <= GUTTER
 
 
+@pytest.mark.parametrize("width", [1440, 390, 320])
+@pytest.mark.parametrize("has_script", [True, False])
+def test_the_menu_of_the_user(
+    chromium: Browser, full: tuple[FastAPI, str, Paths], width: int, has_script: bool
+) -> None:
+    """The languages, the account and the way out are behind the name, also by keyboard."""
+    app, origin, _ = full
+    with browsing(chromium, "de", width, java_script_enabled=has_script) as page:
+        enter(page, app, origin)
+        page.goto(f"{origin}/sources")
+        expect(page.locator(".masthead [aria-current]:visible")).to_have_count(int(width > 720))
+        expect(page.locator("#logout")).to_be_hidden()
+        page.locator("#user-menu > summary").focus()
+        page.keyboard.press("Enter")
+        expect(page.locator("#logout")).to_be_in_viewport(ratio=1)
+        if has_script:
+            look(page, "header-menu")
+            page.keyboard.press("Escape")
+            expect(page.locator("#logout")).to_be_hidden()
+            page.locator("#user-menu > summary").click()
+        page.get_by_role("button", name="English").click()
+        expect(page.locator("h1")).to_have_text("Sources")
+        expect(page).to_have_url(f"{origin}/sources")
+        page.locator("#user-menu > summary").click()
+        page.get_by_role("link", name="My account").click()
+        expect(page).to_have_url(f"{origin}/account")
+        page.locator("#user-menu > summary").click()
+        page.click("#logout")
+        expect(page).to_have_url(f"{origin}/login")
+        expect(page.get_by_role("button", name="Deutsch")).to_be_visible()
+
+
 def test_a_very_wide_window_stops_growing(
     chromium: Browser, full: tuple[FastAPI, str, Paths]
 ) -> None:

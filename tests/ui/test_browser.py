@@ -187,10 +187,8 @@ def log_in(page: Page, name: str, password: str) -> None:
 
 
 def open_menu(page: Page) -> None:
-    """On a phone the menu is folded."""
-    menu = page.locator(".menu > summary")
-    if menu.is_visible():
-        menu.click()
+    """What belongs to the user is behind the name."""
+    page.locator("#user-menu > summary").click()
 
 
 def open_actions(row: Locator) -> None:
@@ -297,7 +295,7 @@ def test_mistakes_and_error_pages(chromium: Browser, port: str, width: int) -> N
         page.goto(f"{origin}/nirgends")
         look(page, "not-found")
         open_menu(page)
-        page.locator(".user-menu button").click()
+        page.locator("#logout").click()
         log_in(page, "jan", "falsch")
         expect(page.locator("[role=alert]")).to_be_visible()
         look(page, "login-mistake")
@@ -413,7 +411,7 @@ def test_plain_http_by_address(chromium: Browser, port: str) -> None:
         expect(page.locator("[data-copy]")).to_have_text("Copied")
         start = page.locator("#start-password").inner_text()
         open_menu(page)
-        page.locator(".user-menu button").click()
+        page.locator("#logout").click()
         page.focus("#password")
         page.keyboard.press("ControlOrMeta+v")
         expect(page.locator("#password")).to_have_value(start)
@@ -434,11 +432,12 @@ def test_everything_works_without_a_script(chromium: Browser, port: str) -> None
         expect(row).to_contain_text("Deactivated")
         open_actions(row)
         row.get_by_role("button", name="Activate").click()
+        open_menu(page)
         page.get_by_role("button", name="Deutsch").click()
         expect(page).to_have_url(f"{origin}/users")
         expect(page.locator("h1")).to_have_text("Nutzer")
         open_menu(page)
-        page.locator(".user-menu button").click()
+        page.locator("#logout").click()
         log_in(page, "anna", start)
         expect(page).to_have_url(re.compile("/account$"))
 

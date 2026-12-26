@@ -18,7 +18,6 @@ from ui.test_browser import (
     connect,
     log_in,
     look,
-    open_menu,
     port,
     set_up,
 )
@@ -96,7 +95,8 @@ def test_an_order_and_the_way_to_a_source(
         set_up(page, origin)
         connect(page, origin, worker)
         page.goto(origin)
-        open_menu(page)
+        if width < 720:
+            page.locator(".menu > summary").click()
         page.click("nav a[href='/orders']")
         look(page, "orders-empty")
         page.click("main a[href='/orders/new']")
