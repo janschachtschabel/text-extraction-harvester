@@ -39,7 +39,8 @@ weiter, sobald die Ursache weg ist, und was gelesen ist, bleibt.
 | Was du siehst | Was hilft |
 |---|---|
 | Viele Felder sind leer | Mehr sagt die Seite nicht. Fülle sie [mit KI](llm.md) oder [von Hand](metadata.md#einen-wert-korrigieren) |
-| „Das kennt die Liste nicht“ | Nimm das Wort in die Liste auf: [Eigene Listen](metadata.md#eigene-listen) |
+| „Das kennt die Liste nicht“ | Sag einmal für die Quelle, was das Wort bedeutet: [Welche Wörter bedeuten was?](metadata.md#welche-wörter-bedeuten-was) Oder nimm es für alle Quellen in die Liste auf: [Eigene Listen](metadata.md#eigene-listen) |
+| „Eine Regel findet nichts mehr“ | Die Website hat sich wohl geändert: [Wenn sich die Website ändert](metadata.md#wenn-sich-die-website-ändert) |
 | Du hast ein Set geändert, und die Ergebnisse sind die alten | Drücke „Neu berechnen“: [Wenn sich etwas ändert](metadata.md#wenn-sich-etwas-ändert) |
 | Die KI hat angehalten | Bei der Quelle steht der Grund: [Wenn die KI anhält](llm.md#wenn-die-ki-anhält) |
 | Der Chat antwortet nicht | [Wenn etwas nicht klappt](chat.md#wenn-etwas-nicht-klappt) in der Anleitung zum Chat |

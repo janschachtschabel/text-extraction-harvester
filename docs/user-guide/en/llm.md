@@ -34,7 +34,8 @@ selection".
 
 1. At the source, under "Metadata", choose a set with fields for the AI, such as "WLO Basic" or one
    of your own. "Page data only" has none.
-2. Tick "Fill empty fields with AI". Beside it you see what it costs, more or less, and to which
+2. Choose "AI reads every page". Or choose "Rules for this website" and tick "AI fills what stays empty": then the AI
+   only fills what the [rules](metadata.md#rules-for-a-website) do not find. Beside it you see what it costs, more or less, and to which
    address the texts of the pages are sent.
 3. Enter the most that you want to spend. 5 USD are suggested. An empty field means that there is no
    limit.
@@ -101,6 +102,9 @@ You first see how many requests there are and what they cost, more or less. For 
 "Read again with AI" at the result.
 
 ## Privacy
+
+If AI helps you with [rules](metadata.md#rules-for-a-website), only what was found at the places on the sample pages is sent, or the
+words and your list. For filling fields it is more:
 
 The text and the details of each page are sent to the address beside the tick, and nowhere else. Do not
 switch AI on if the pages must not go there, for example since they have personal data. The key is

@@ -54,6 +54,9 @@ Every page has a "History" of what has changed and when, with the value before a
 "More filters" finds everything that has changed since a certain day. No update overwrites values that you have corrected
 yourself.
 
+The [rules](metadata.md#rules-for-a-website) of a source count for updates, too, without AI. If new words turn up that are in no
+list, or a rule finds nothing any more, the source says so.
+
 ## New pages that you decide about
 
 If the Harvester finds new pages in a part with a tick, it reads them at once. If a new page fits none of

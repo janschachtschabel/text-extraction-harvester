@@ -5,12 +5,14 @@ from collections.abc import Iterator
 import pytest
 from fastapi import FastAPI
 from playwright.sync_api import Browser, expect
+from sqlalchemy import update
 
 from conftest import Clock
 from fakes import websites
 from fakes.llm import FakeLlm
 from harvester.accounts.service import Language
 from harvester.db import Database
+from harvester.records.models import Record
 from harvester.sources.service import SourceMetadata
 from rules.setting import assigning, meaning
 from ui.conftest import PASSWORD
@@ -108,8 +110,15 @@ def test_from_the_choice_to_the_words(
         look(page, "rules-5-saved")
 
         has_read(app, database, clock, source_id, PAGES)
-        add_run(database, clock, source_id)
+        rules_then = {
+            key: dict(one) for key, one in sources_of(app).get(source_id).selectors.items()
+        }
+        used = {"selectors": rules_then, "selector_keys": {key: key for key in rules_then}}
+        run_id = add_run(database, clock, source_id, options={"format": "markdown"} | used)
+        with database.write() as session:
+            session.execute(update(Record).values(run_id=run_id))
         page.goto(f"{rules}#words")
+        expect(page.locator("#read-again")).to_have_count(0)
         look(page, "rules-6-words")
         names = {"de": ("Mathematik", "Biologie"), "en": ("Mathematics", "Biology")}[language]
         meaning(llm, {"Mathe LK": names[0], "Powi": None})
