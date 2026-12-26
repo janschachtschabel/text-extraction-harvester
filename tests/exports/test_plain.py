@@ -30,6 +30,29 @@ from harvester.exports.plain import to_plain
         (r"3 \* 4 \_x\_", "3 * 4 _x_"),
         ("a\n\n---\n\nb", "a\n\nb"),
         ("~~weg~~", "weg"),
+        # Formulas, as the worker writes them, and in the short form of some pages.
+        (r"Es gilt $$\{x_1\} *a* \_ b_2$$ **immer**", r"Es gilt $$\{x_1\} *a* \_ b_2$$ immer"),
+        (
+            "$$\n\\begin{array}\n# a \\\\ *b*\n- \\{c\\}\n$$\n*x*",
+            "$$\n\\begin{array}\n# a \\\\ *b*\n- \\{c\\}\n$$\nx",
+        ),
+        ("Also $$a \\{\n\\_ b$$ und *c*", "Also $$a \\{\n\\_ b$$ und c"),
+        (r"Mit $\{a*b*c\}$ und *so*", r"Mit $\{a*b*c\}$ und so"),
+        (r"$5 oder \*6\* $, *nie* $7 und $8", "$5 oder *6* $, nie $7 und $8"),
+        (r"\$x \* y\$", "$x * y$"),
+        ("Italien $$ *gut*\n\nSpanien $$ *teuer*", "Italien $$ gut\n\nSpanien $$ teuer"),
+        ("# Einführung in C#", "Einführung in C#"),
+        ("# C# lernen ##  ", "C# lernen"),
+        ("###", ""),
+        (r"| a \| b | `x|y` | `p \| q` |", "a | b | x|y | p | q"),
+        (r"| $$|x|$$ | *b* \|", r"$$|x|$$ | b |"),
+        ("- so:\n\n    ```python\n    a = *b*\n    ```\n- *zwei*", "- so:\n\n    a = *b*\n- zwei"),
+        ("1. ```\n   *x*\n   ```\n2. *y*", "   *x*\n2. y"),
+        ("Text\n\n        ```\n*x*", "Text\n\n        ```\nx"),
+        ("``a `b` *c*`` und *d*", "a `b` *c* und d"),
+        ("`` `x` ``", "`x`"),
+        ("```a *b*``` *c*", "a *b* c"),
+        (r"\`*a*\`", "`a`"),
         ("", ""),
     ],
 )
@@ -37,7 +60,35 @@ def test_only_the_words_are_left(markdown: str, plain: str) -> None:
     assert to_plain(markdown) == plain
 
 
-@pytest.mark.parametrize("sign", ["*", "_", "[", "![", "`", "[a](", "**a ", "\\", ">", "| ", "~~a"])
+@pytest.mark.parametrize(
+    "sign",
+    [
+        "*",
+        "_",
+        "[",
+        "![",
+        "`",
+        "[a](",
+        "**a ",
+        "\\",
+        ">",
+        "| ",
+        "~~a",
+        "$",
+        "$$ ",
+        "$a",
+        "$$a\n",
+        "$\\",
+        "$$a$",
+        "` ``",
+        "``a`",
+        "# ",
+        " #",
+        "```\n",
+        "- ```\n",
+        "\n$$\n\n",
+    ],
+)
 def test_a_long_line_of_signs_takes_no_time(sign: str) -> None:
     began = time.monotonic()
     to_plain(sign * 40_000)
