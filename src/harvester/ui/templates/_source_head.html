@@ -16,7 +16,7 @@
 {% set starting = starting | default(false) %}
 {% set step = none if not is_new else 4 if starting else {"pages": 2, "metadata": 3}.get(tab, 0) %}
 {% set was_read = card.read > 0 %}
-{% set results_first = was_read and not fresh and (source.is_order or not has_file) and tab != "results" %}
+{% set is_broken = last_update and last_update.update.state == "failed" %}
 {% set can_read = card.unread and not run and (fresh or not was_read) %}
 {# In step 3 and 4 the form has the button that goes on. #}
 {% set in_form = starting or is_new and tab == "metadata" %}
@@ -55,11 +55,9 @@
     {% if can_read %}
     <a class="button" id="source-start" href="{{ base }}/{{ 'metadata' if is_new and fresh else 'start' }}">{{ tn("source.next", fresh) if is_new and fresh else tn("source.start", fresh) if fresh else tn("source.start_again", card.unread) }}</a>
     {% endif %}
-    {% if results_first and not keeping %}<a class="button" id="source-results" href="{{ base }}/results">{{ t("source.to_results") }}</a>{% endif %}
-
     {% if was_read and source.is_order %}
     {% elif was_read and not run and not searching %}
-    <form method="post" action="{{ base }}/update">{{ came_from() }}<button id="source-update"{% if results_first or can_read or tab in ("metadata", "results", "settings") %} class="secondary"{% endif %}>{{ t("update.begin") }}</button></form>
+    <form method="post" action="{{ base }}/update">{{ came_from() }}<button id="source-update"{% if not is_broken or can_read or tab in ("metadata", "results", "settings") %} class="secondary"{% endif %}>{{ t("update.begin") }}</button></form>
     {% elif not was_read and source.kind != "list" and not searching %}
     <form method="post" action="{{ base }}/discover"><button id="source-search"{% if card.found %} class="secondary"{% endif %}>{{ t("source.search_again") if search else t("source.search") }}</button></form>
     {% elif not was_read and source.kind == "list" and not run and may_change %}

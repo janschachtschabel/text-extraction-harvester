@@ -342,7 +342,7 @@ def test_a_source_that_was_read(
     source_id = add_list(app, urls)
     add_records(database, clock, source_id, urls)
     page = ben.get(f"/sources/{source_id}").text
-    assert 'id="source-results"' in page
+    assert f'id="tab-results" href="/sources/{source_id}/results"' in page
     assert 'id="source-start"' not in page
     with database.write() as session:
         session.execute(update(Page).where(Page.url == urls[0]).values(read_state="failed"))

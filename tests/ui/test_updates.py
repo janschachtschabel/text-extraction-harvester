@@ -15,7 +15,6 @@ from starlette.testclient import TestClient
 from conftest import Clock
 from harvester.accounts.service import Language
 from harvester.db import Database
-from harvester.exports.models import Export
 from harvester.llm.errors import PauseReason
 from harvester.llm.profiles import ProfileData
 from harvester.records.models import Record
@@ -107,16 +106,9 @@ def test_the_main_button_follows_the_state(
     add_records(database, clock, source_id, [page.url for page in PAGES if "articles" in page.url])
     add_run(database, clock, source_id)
     page = ben.get(path).text
-    # The results come first until somebody has made a file of them.
-    assert main_buttons(page) == ["Show the results"]
-    assert page.index('id="source-results"') < page.index('id="source-update"')
-    assert page.count('id="source-results"') == 1
-    with database.write() as session:
-        file = Export(source_id=source_id, format="csv", state="ready", created_at=clock())
-        file.options = {"content": False}
-        session.add(file)
-    page = ben.get(path).text
-    assert main_buttons(page) == ["Update"]
+    # Nothing has to be done: the results have their tab, and an update can wait.
+    assert main_buttons(page) == []
+    assert 'id="source-update"' in page
     assert "Next update: Never, only by hand · Change" in text_of(page)
     assert f'href="{path}/settings#schedule"' in page
 
@@ -126,6 +118,9 @@ def test_the_main_button_follows_the_state(
     page = ben.get(path).text
     assert main_buttons(page) == ["Start reading: 1 page"]
     assert 'id="source-update"' in page
+    sources_of(app).decide_pages(source_id, [ids[SITE]], False)
+    add_update(database, clock, source_id, state="failed", reason="timeout")
+    assert main_buttons(ben.get(path).text) == ["Update"]
 
 
 def test_a_click_begins_an_update(app: FastAPI, ben: TestClient, school: int) -> None:
