@@ -149,7 +149,8 @@ class Recipe:
     extension: str | None  # as in `Source`, as are the next two
     fixed_values: Mapping[str, Any]
     import_map: Mapping[str, str]
-    selected: Collection[str]  # the fields that have a selector
+    selected: Collection[str]  # the fields that have a selector, if these are on
+    value_map: Mapping[str, Mapping[str, str | None]]  # as in `Source`
     preview: PreviewMode  # as in `Source`
     fingerprint: str  # another one whenever the same page could get other values
 
@@ -451,12 +452,15 @@ class MetadataService:
         for column, key in source.import_map.items():
             columns.setdefault(key, []).append(column)  # the first one that is filled counts
         # The address of a selector does not count: only another reading brings other values.
-        parts = [
+        selected = sorted(source.selectors) if source.rules_on else []
+        parts: list[Any] = [
             *(_RULES, set_id, version, tools.fingerprints, source.extension),
-            *(source.fixed_values, columns, sorted(source.selectors)),
+            *(source.fixed_values, columns, selected),
         ]
         if source.preview != "page":  # what all sources had when there was no choice
             parts.append(source.preview)
+        if source.value_map:  # so that it changes nothing for the sources without one
+            parts.append({"words": source.value_map})
         text = json.dumps(parts, sort_keys=True)
         return Recipe(
             set_id,
@@ -465,7 +469,8 @@ class MetadataService:
             source.extension,
             source.fixed_values,
             source.import_map,
-            source.selectors.keys(),
+            selected,
+            source.value_map,
             cast(PreviewMode, source.preview),
             hashlib.sha256(text.encode()).hexdigest(),
         )

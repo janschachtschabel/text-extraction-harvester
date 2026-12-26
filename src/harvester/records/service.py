@@ -209,7 +209,7 @@ def _store(
     known = session.execute(
         select(
             *(Record.id, Record.content_hash, Record.final_url, Record.title, Record.word_count),
-            *(Record.page_data, Record.selected_values),
+            *(Record.page_data, Record.selected_values, Record.lost),
         ).where(Record.page_id == page.id)
     ).one_or_none()
     options = session.scalars(select(Run.options).where(Run.id == run_id)).one()
@@ -227,6 +227,7 @@ def _store(
         "page_data": page_data,
         "own_image": own_image(page_data) is not None,
         "selected_values": selected,
+        "lost": _lost(known, selected, data.warnings),
         "last_checked_at": now,
         "text_hash": texts[1],
         "replaced_hash": None if texts[0] == texts[1] else texts[0],
@@ -267,6 +268,23 @@ def _store(
     want_preview(session, known.id, now)
     if not is_same:
         add_for_run(session, page.source_id, run_id, known.id, now)
+
+
+# Why a worker says nothing about the places, though they may be there.
+_NOT_LOOKED: Final = frozenset(
+    {"selectors_timed_out", "selectors_failed", "selectors_skipped_large_page"}
+)
+
+
+def _lost(known: Any, selected: Mapping[str, Any], warnings: Sequence[str]) -> list[str] | None:
+    """`Record.lost` after another reading. ``known``: the row of before, or None."""
+    if known is None:
+        return None
+    before = set(known.lost or ())
+    if _NOT_LOOKED.isdisjoint(warnings):
+        before |= {key for key, value in known.selected_values.items() if value}
+        before = {key for key in before if not selected.get(key)}
+    return [key for key in selected if key in before] or None
 
 
 def _note_changes(

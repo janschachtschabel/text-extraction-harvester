@@ -49,6 +49,7 @@ module-root = "src"
 
 [dependency-groups]
 dev = [
+    "beautifulsoup4>=4.13",
     "jsonschema>=4.26.0",
     "mypy",
     "playwright>=1.64",

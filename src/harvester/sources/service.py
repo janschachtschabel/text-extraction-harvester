@@ -168,11 +168,13 @@ class SourceView:
     created_at: datetime
     updated_at: datetime
     removing_at: datetime | None  # not None: `remove` has begun, and all else is refused
-    metadata_set_id: int | None  # the next five: as in `SourceMetadata`
+    metadata_set_id: int | None  # the next six: as in `SourceMetadata`
     extension: str | None
     fixed_values: Mapping[str, Any]
     selectors: Mapping[str, Mapping[str, Any]]
     import_map: Mapping[str, str]
+    rules_on: bool  # else the selectors are only kept
+    value_map: Mapping[str, Mapping[str, str | None]]  # as in `Source`
     preview: PreviewMode
     preview_public: bool
     search: SearchOrder | None  # only of a search order
@@ -215,6 +217,7 @@ class SourceMetadata:
     selectors: Mapping[str, Selector] = field(default_factory=dict)
     import_map: Mapping[str, str] = field(default_factory=dict)  # a column of the file to a key;
     # of several columns for one key, the first one that is filled counts
+    rules_on: bool | None = None  # whether the selectors are used; None: as it is, but new ones are
 
 
 @dataclass(frozen=True)
@@ -478,7 +481,7 @@ def _metadata_of(source: Source) -> str:
     settings = [
         *(source.metadata_set_id, source.extension, source.fixed_values, source.selectors),
         list(source.import_map.items()),
-        *(source.llm_enabled, source.llm_profile_id),
+        *(source.rules_on, source.value_map, source.llm_enabled, source.llm_profile_id),
         None if source.llm_cap is None else str(source.llm_cap.normalize()),
     ]
     return json.dumps(settings, sort_keys=True)
@@ -913,9 +916,12 @@ class SourceService:
             before = _metadata_of(source)
             source.metadata_set_id, source.extension = set_id, extension
             source.fixed_values = dict(metadata.fixed_values)
-            source.selectors = {
-                key: selector.model_dump() for key, selector in metadata.selectors.items()
-            }
+            selectors = {key: one.model_dump() for key, one in metadata.selectors.items()}
+            if metadata.rules_on is not None:
+                source.rules_on = metadata.rules_on
+            elif selectors != source.selectors:
+                source.rules_on = bool(selectors)
+            source.selectors = selectors
             source.import_map = dict(metadata.import_map)
             if llm is not None:
                 if llm.profile_id is not None and not session.get(LlmProfile, llm.profile_id):
@@ -927,6 +933,36 @@ class SourceService:
             flag_modified(source, "import_map")  # another order alone would not be stored
             source.updated_at = self._now()
         _log.info("source_metadata_changed", source_id=source_id, set_id=set_id)
+
+    def change_rules(
+        self,
+        source_id: int,
+        by: int,
+        *,
+        selectors: Mapping[str, Selector] | None = None,
+        value_map: Mapping[str, Mapping[str, str | None]] | None = None,
+        seen: str | None = None,
+    ) -> None:
+        """The places of values on the pages, and what found words mean; None: as it is. With
+        places they are switched on. Refuses as ``change_metadata`` does."""
+        if selectors is not None and len(selectors) > MAX_SELECTORS:
+            raise MetadataInputError("too_many_selectors")
+        with self._database.write() as session:
+            self.refuse_changing(session, source_id)
+            source = _source(session, source_id)
+            if source.contract:
+                _require_admin(session, by)
+            has_changed = seen is not None and seen != _metadata_mark(session, source)
+            before = _metadata_of(source)
+            if selectors is not None:
+                source.selectors = {key: one.model_dump() for key, one in selectors.items()}
+                source.rules_on = source.rules_on or bool(selectors)
+            if value_map is not None:
+                source.value_map = {key: dict(one) for key, one in value_map.items() if one}
+            if has_changed and _metadata_of(source) != before:
+                raise SourceChangedError  # which takes all of this back
+            source.updated_at = self._now()
+        _log.info("source_rules_changed", source_id=source_id)
 
     def columns(self, source_id: int) -> list[Column]:
         """The columns of the pages that are not gone, about in the order of the file: a page
@@ -947,8 +983,9 @@ class SourceService:
         """The records that were read without one of the selectors as it is now. Only another
         reading brings its values."""
         with self._database.read() as session:
-            wanted = _source(session, source_id).selectors
-            if not wanted:
+            source = _source(session, source_id)
+            wanted = source.selectors
+            if not (source.rules_on and wanted):
                 return 0
             query = select(Record.run_id, func.count()).where(Record.source_id == source_id)
             counts = {run_id: count for run_id, count in session.execute(query.group_by("run_id"))}
@@ -1536,7 +1573,7 @@ class SourceService:
         return self._queue.create_run(
             source.name,
             [url for url, _ in pages],
-            _options(source, source.selectors),
+            _options(source, source.selectors if source.rules_on else None),
             contract=source.contract,
             pages_per_minute=source.pages_per_minute,
             pages_at_once=source.pages_at_once,

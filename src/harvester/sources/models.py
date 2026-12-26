@@ -53,6 +53,13 @@ class Source(Base):
     selectors: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, server_default="{}")
     # The column of an uploaded file to the key of the field that it fills.
     import_map: Mapped[dict[str, str]] = mapped_column(JSON, default=dict, server_default="{}")
+    # Whether the selectors are used; else they are only kept.
+    rules_on: Mapped[bool] = mapped_column(default=False, server_default="0")
+    # What found words mean, by the keys of fields: the folded word to the value of an entry, or to
+    # None if it is to be left out.
+    value_map: Mapped[dict[str, dict[str, str | None]]] = mapped_column(
+        JSON, default=dict, server_default="{}"
+    )
     # Whether a language model fills what stays empty. None as the profile: the one for metadata.
     llm_enabled: Mapped[bool] = mapped_column(default=False, server_default="0")
     llm_profile_id: Mapped[int | None] = mapped_column(ForeignKey("llm_profiles.id"))

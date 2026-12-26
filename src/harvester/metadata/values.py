@@ -13,7 +13,7 @@ from typing import Any, Final, Self
 from harvester.metadata.definition import FieldDef
 from harvester.metadata.licenses import read_license
 from harvester.metadata.patterns import fits
-from harvester.metadata.vocabulary import Matcher
+from harvester.metadata.vocabulary import Entry, Matcher
 from harvester.sources.urls import clean_url
 
 _MAX_NOTE: Final = 500
@@ -74,7 +74,7 @@ def normalize(
     values: list[Any] = []
     seen = set()
     left: list[str] = []
-    for part in _parts(field, raw, matchers, imported=imported):
+    for part in parts_of(field, raw, matchers, imported=imported):
         value, unused = _one(field, part, matchers)
         same = json.dumps(value, sort_keys=True) if isinstance(value, dict) else value
         if value is not None and same not in seen:
@@ -94,9 +94,10 @@ def as_note(left: Iterable[str]) -> str | None:
     return (note if len(note) <= _MAX_NOTE else note[: _MAX_NOTE - 1] + "…") or None
 
 
-def _parts(
-    field: FieldDef, raw: object, matchers: Mapping[str, Matcher], *, imported: bool
+def parts_of(
+    field: FieldDef, raw: object, matchers: Mapping[str, Matcher], *, imported: bool = False
 ) -> list[Any]:
+    """The single values in ``raw``, as `normalize` tells them apart."""
     if field.type == "object" and isinstance(raw, str):
         raw = _from_json(raw)  # an object in a cell, as the exports write it
     if isinstance(raw, list | tuple):
@@ -157,13 +158,7 @@ def _one(field: FieldDef, raw: Any, matchers: Mapping[str, Matcher]) -> tuple[An
         text = _clean(str(raw)).strip()
         if field.vocabulary:
             matcher = matchers[field.vocabulary]
-            others = raw.others if isinstance(raw, Word) else ()
-            # The key of a licence is that of our templates; other lists have it as people write it.
-            if (known := read_license(text)) and known.key == text:
-                others = (*others, known.name)
-            # An address says more than a name, which another list may have, too.
-            words = sorted((text, *others), key=lambda one: not one.startswith("http"))
-            entry = next(filter(None, map(matcher.match, words)), None)
+            entry = entry_for(matcher, raw)
             value = entry.value if entry else None
             if value is None and not matcher.vocabulary.closed:
                 value = " ".join(text.split())
@@ -175,6 +170,22 @@ def _one(field: FieldDef, raw: Any, matchers: Mapping[str, Matcher]) -> tuple[An
             text = " ".join(text.split())
             value = _fitting(field, text) if field.type == "text" else _READERS[field.type](text)
     return value, "" if value is not None else _shown(raw)
+
+
+def words_of(raw: str | float) -> tuple[str, ...]:
+    """The text of a single value, then the other names for the same."""
+    return _clean(str(raw)).strip(), *(raw.others if isinstance(raw, Word) else ())
+
+
+def entry_for(matcher: Matcher, raw: str | float) -> Entry | None:
+    """The entry of the list that a single value means."""
+    text, *others = words_of(raw)
+    # The key of a licence is that of our templates; other lists have it as people write it.
+    if (known := read_license(text)) and known.key == text:
+        others.append(known.name)
+    # An address says more than a name, which another list may have, too.
+    words = sorted((text, *others), key=lambda one: not one.startswith("http"))
+    return next(filter(None, map(matcher.match, words)), None)
 
 
 def _object(field: FieldDef, raw: Any, matchers: Mapping[str, Matcher]) -> tuple[Any, str]:

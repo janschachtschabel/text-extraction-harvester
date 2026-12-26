@@ -3,6 +3,7 @@ vocabularies always give the same values."""
 
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
+from dataclasses import field as by_default
 from typing import Any, Final, Literal, Self
 
 from harvester.metadata.definition import FieldDef, Origin, PageSource, SetDefinition
@@ -16,7 +17,15 @@ from harvester.metadata.licenses import (
     read_version,
 )
 from harvester.metadata.page_values import Facts, declared_license, doubt, port, read
-from harvester.metadata.values import ScreenshotPath, as_note, is_address, normalize
+from harvester.metadata.values import (
+    ScreenshotPath,
+    as_note,
+    entry_for,
+    is_address,
+    normalize,
+    parts_of,
+    words_of,
+)
 from harvester.metadata.vocabulary import Matcher, fold, is_uri
 from harvester.previews.paths import is_path
 
@@ -81,10 +90,13 @@ class _Model:
 
 @dataclass(frozen=True)
 class Computed:
-    """Both by the keys of the fields. ``notes``: what stood somewhere and was left out."""
+    """All by the keys of the fields. ``notes``: what stood somewhere and was left out;
+    ``words``: those that are not in the list of their field and that no user has decided about,
+    each once."""
 
     values: dict[str, Value]
     notes: dict[str, str]
+    words: dict[str, list[str]] = by_default(default_factory=dict)
 
 
 def compute(
@@ -105,7 +117,14 @@ def compute(
     values, _ = _filled(kind, facts, manual, matchers)
     fields = definition.fields_for(extension_of(definition, extension, values))
     values, notes = _filled(fields, facts, manual, matchers)
-    return Computed(settled(fields, values, manual, matchers), notes)
+    words = {
+        one.key: found
+        for one in fields
+        if one.vocabulary
+        and one.key not in manual
+        and (found := _open_words(one, facts, matchers[one.vocabulary], matchers))
+    }
+    return Computed(settled(fields, values, manual, matchers), notes, words)
 
 
 def asked(definition: SetDefinition, stage: Stage, extension: str | None) -> list[FieldDef]:
@@ -229,7 +248,7 @@ def _compute(field: FieldDef, facts: Facts, matchers: Mapping[str, Matcher]) -> 
     all of them had."""
     left: list[str] = []
     for origin in field.origins:
-        value, notes = _first(field, origin, _candidates(origin, field, facts), matchers)
+        value, notes = _first(field, origin, _candidates(origin, field, facts, matchers), matchers)
         if value is not None:
             return value, as_note(notes)
         left += notes
@@ -262,7 +281,20 @@ def _doubts(field: FieldDef, facts: Facts) -> list[str]:
     return [one for name in field.page_sources if (one := doubt(name, facts))]
 
 
-def _candidates(origin: Origin, field: FieldDef, facts: Facts) -> Iterator[_Candidate]:
+def _candidates(
+    origin: Origin, field: FieldDef, facts: Facts, matchers: Mapping[str, Matcher]
+) -> Iterator[_Candidate]:
+    """The raw values, with the entries that a user has named in the place of found words."""
+    found = _raw(origin, field, facts)
+    if field.vocabulary and origin in _FOUND:
+        matcher = matchers[field.vocabulary]
+        for raw, detail in found:
+            yield _meant(field, origin, raw, facts, matcher, matchers), detail
+    else:
+        yield from found
+
+
+def _raw(origin: Origin, field: FieldDef, facts: Facts) -> Iterator[_Candidate]:
     if origin == "import":
         cells = facts.imported.get(field.key, {})
         if field.multiple and cells:
@@ -277,6 +309,97 @@ def _candidates(origin: Origin, field: FieldDef, facts: Facts) -> Iterator[_Cand
         yield from filter(None, (read(name, facts) for name in field.page_sources))
     elif role_of(field) not in LICENSE_PARTS and (answer := _answer(field, facts)):
         yield answer  # the parts of a licence are read together in `_said_by_model`
+
+
+# Words of people or of the page. An answer of a model already has the entries of the list.
+_FOUND: Final[tuple[Origin, ...]] = ("import", "selector", "page")
+_MOST_WORDS: Final = 50  # of a field of one page that are listed
+_LONGEST_WORD: Final = 200  # characters; more is a text, and no word for an entry
+
+
+def _single(
+    field: FieldDef, origin: Origin, raw: Any, facts: Facts, matchers: Mapping[str, Matcher]
+) -> list[Any]:
+    """The single values in the raw one. A place on the page often has all in one text, as a
+    column of a file does: "Mathematik, Physik". A word that a user has decided about stays
+    whole."""
+    if origin != "selector" or not field.multiple:
+        return parts_of(field, raw, matchers, imported=origin == "import")
+    known = facts.value_map.get(field.key, {})
+    found: list[Any] = []
+    for one in raw if isinstance(raw, list) else [raw]:
+        if isinstance(one, str) and fold(one) not in known:
+            found += parts_of(field, one, matchers, imported=True)
+        elif one is not None:
+            found.append(one)
+    return found
+
+
+def _meant(
+    field: FieldDef,
+    origin: Origin,
+    raw: Any,
+    facts: Facts,
+    matcher: Matcher,
+    matchers: Mapping[str, Matcher],
+) -> Any:
+    """The raw value with the entries that a user has named; without them, as it was."""
+    known = facts.value_map.get(field.key, {})
+    if not known and origin != "selector":
+        return raw
+    parts, found = _single(field, origin, raw, facts, matchers), []
+    for part in parts:
+        word = _decided(part, known, matcher)
+        if word is None:
+            found.append(part)
+        elif known[word] is not None:
+            found.append(known[word])
+    return raw if found == parts and origin != "selector" else found
+
+
+def _decided(part: Any, known: Mapping[str, str | None], matcher: Matcher) -> str | None:
+    """The folded word for this value about which a user has decided. An entry that has left the
+    list decides nothing any more."""
+    if not isinstance(part, str | int | float) or isinstance(part, bool):
+        return None
+    for name in map(fold, words_of(part)):
+        if name in known and ((entry := known[name]) is None or matcher.match(entry)):
+            return name
+    return None
+
+
+def _open_words(
+    field: FieldDef, facts: Facts, matcher: Matcher, matchers: Mapping[str, Matcher]
+) -> list[str]:
+    """The words that are not in the list, from where the value would come from: what a later
+    origin says does not matter once an earlier one has a value."""
+    known = facts.value_map.get(field.key, {})
+    found: dict[str, str] = {}
+    origins = _selector_first(field).origins if facts.selected.get(field.key) else field.origins
+    for origin in origins:
+        if origin == "fixed" and facts.fixed.get(field.key) is not None:
+            break
+        if origin not in _FOUND:
+            continue
+        for raw, _ in _raw(origin, field, facts):
+            has_value = False
+            for part in _single(field, origin, raw, facts, matchers):
+                if not isinstance(part, str | int | float) or isinstance(part, bool):
+                    continue
+                if (word := _decided(part, known, matcher)) is not None:
+                    has_value = has_value or known[word] is not None
+                    continue
+                text = " ".join(words_of(part)[0].split())
+                is_license = role_of(field) == "license" and read_license(text) is not None
+                if is_license or entry_for(matcher, part) is not None:
+                    has_value = True
+                    continue
+                has_value = has_value or not matcher.vocabulary.closed
+                if text and len(text) <= _LONGEST_WORD:
+                    found.setdefault(fold(text), text)
+            if has_value:
+                return list(found.values())[:_MOST_WORDS]
+    return list(found.values())[:_MOST_WORDS]
 
 
 def _answer(field: FieldDef, facts: Facts) -> tuple[Any, _Model] | None:
@@ -408,7 +531,10 @@ def _said(
     if sources is IMAGE_PARTS:
         by_role = _by_role(members)
         image, place = by_role.get("image"), by_role.get("image_origin")
-        if not image or not _first(image, origin, _candidates(origin, image, facts), matchers)[0]:
+        if (
+            not image
+            or not _first(image, origin, _candidates(origin, image, facts, matchers), matchers)[0]
+        ):
             return {}
         # Most lists of origins know only that of the page.
         fits = place is not None and normalize(place, origin, matchers).value is not None
@@ -417,7 +543,7 @@ def _said(
     for field in members:
         if role_of(field) != "license":
             continue
-        for raw, detail in _candidates(origin, field, facts):
+        for raw, detail in _candidates(origin, field, facts, matchers):
             text = _text_of(raw)
             license_ = read_license(text) if text else None
             if text and license_:
@@ -500,7 +626,7 @@ def _in_group(
         license_, texts = declared
         yield _as_field_has_it(field, texts, license_, matchers), found[1] if found else None
         return
-    for raw, detail in _candidates(origin, field, facts):
+    for raw, detail in _candidates(origin, field, facts, matchers):
         text = _text_of(raw) if role == "license_version" else None
         yield (read_version(text) or raw if text else raw), detail
     if origin != "page" and role in said:

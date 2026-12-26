@@ -42,6 +42,8 @@ class Facts:
     screenshot: str | None = None  # its address on this server
     # As in `Source`: which of the page's own image and the screenshot counts.
     preview: PreviewMode = "page"
+    # As in `Source`: what found words mean, by the keys of the fields.
+    value_map: Mapping[str, Mapping[str, str | None]] = field(default_factory=dict)
 
 
 def read(source_name: PageSource, facts: Facts) -> tuple[Any, str] | None:

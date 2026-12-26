@@ -25,6 +25,8 @@ jobs, 404 for an unknown job.
   found it is done;
 - ``sites``: the websites by host, each a `FakeSite`; one without an entry has only its start
   page. ``site_max_depth`` and ``site_max_pages``: over them the service answers 422;
+- ``pages``: the HTML of pages by address, as in ``fakes.websites``. Selectors are really applied
+  to it, and one that the service refuses for a key without admin rights is a 422;
 - ``delays``: seconds by address that an item of a site structure takes longer, while the later ones
   go on. Only for one that finds nothing: the service adds what an item finds at the end;
 - ``shot_outcomes``: as ``outcomes``, for screenshots; ``pictures``: the bytes of the picture by
@@ -73,7 +75,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 from starlette.types import Receive, Scope, Send
 
-from fakes import contract
+from fakes import contract, websites
 from fakes.site import FakePage, FakeSite, crawl
 from speed import WAIT
 
@@ -112,6 +114,7 @@ class Outcome:
     status: str = "success"
     error: dict[str, Any] | None = None
     data: dict[str, Any] = field(default_factory=dict)
+    html: str | None = None  # of the page, for the selectors
 
 
 def done(**data: Any) -> Outcome:
@@ -252,6 +255,7 @@ class FakeWorker:
         self._free_at: dict[str, float] = {}  # when a website may be visited again
         self.outcomes: dict[str, list[Outcome]] = {}
         self.sites: dict[str, FakeSite] = {}
+        self.pages: dict[str, str] = {}
         self.site_max_depth = 5
         self.site_max_pages = 1000
         self.page_items: int | None = None
@@ -495,6 +499,9 @@ class FakeWorker:
             raise _RefusedError(422, "invalid_request", "The request is invalid.", details=details)
         assert isinstance(body, dict)
         self._check_compliance(body.get("compliance"))
+        rules = (body.get("structured") or {}).get("selectors", {})
+        if self.pages and websites.refuses(rules):
+            raise _RefusedError(422, "invalid_request", "The request is invalid.")
         return body
 
     def _extract(self, raw: bytes) -> dict[str, Any]:
@@ -658,7 +665,8 @@ class FakeWorker:
         """The next outcome of the address."""
         planned = (self.outcomes if plans is None else plans).get(url)
         if not planned:
-            return Outcome()
+            html = self.pages.get(url)
+            return Outcome() if html is None or plans is not None else Outcome(html=html)
         return planned.pop(0) if len(planned) > 1 else planned[0]
 
     def _finish_pages(self) -> None:
@@ -751,6 +759,9 @@ def _page_data(page: _Page, body: dict[str, Any]) -> dict[str, Any]:
     title = f"Title of {page.url}"
     spent = round((page.ready_at - page.started_at) * 1000)
     fields = (body.get("structured") or {}).get("selectors", {})
+    values = {name: f"{name} of {page.url}" for name in fields}
+    if page.outcome.html is not None:
+        values = websites.select(page.outcome.html, fields)
     return {
         "url": page.url,
         "final_url": page.url,
@@ -772,7 +783,7 @@ def _page_data(page: _Page, body: dict[str, Any]) -> dict[str, Any]:
         "cache": "miss",
         "warnings": [],
         "structured": {
-            "values": {name: f"{name} of {page.url}" for name in fields},
+            "values": values,
             "sources": dict.fromkeys(fields, "selectors"),
             "stage": "done",
         }
