@@ -184,6 +184,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The metadata of a source ask where the information comes from: only from the pages, by rules for this website, or
   from an AI that reads every page. With rules the AI can fill what stays empty. CSS selectors are now on the page with
   the rules, in place of "Advanced"; those of existing sources stay.
+- What a CSS selector finds for a field with several values is now cut at `;` and `,`, as a column of a file is:
+  "Mathematics, Physics" in one place are two values. Entries of a list with a comma in their name stay whole. Results
+  that are there keep their values until they are read or computed again.
 - A source has one slim head on all of its pages, with the same buttons everywhere: what is next, "Update", "More"
   and "Chat". Until the first reading the four steps lead through it. The tree of the pages begins near the top of
   the window, and the suggestion of the AI is one line until you open it. "Unsure" has a sign of its own.
