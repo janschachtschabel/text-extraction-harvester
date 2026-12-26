@@ -323,6 +323,17 @@ def test_orders_and_sources(stage: Stage) -> None:
     assert (order.purpose, order.with_metadata) == ("once", False)
 
 
+def test_a_source_with_rules(stage: Stage) -> None:
+    """The model knows why no AI is asked, and does not offer to change the places."""
+    values = {"rules_on": True, "selectors": {"title": {"css": "h1", "attr": None, "all": False}}}
+    with stage.app.state.database.write() as session:
+        session.execute(
+            update(Source).where(Source.id == stage.source_id).values(**values, with_metadata=True)
+        )
+    stage.talk(use("show_source"), say("Gut."))
+    assert "Rules for this website, used without AI: places for 1 fields" in stage.results()[0]
+
+
 def test_read_page(live: LiveStage) -> None:
     def read(number: int) -> Step:
         return use("read_page", lambda sent: {"page": sent.number(f"/blog/{number}")})

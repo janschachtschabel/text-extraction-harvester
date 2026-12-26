@@ -520,6 +520,11 @@ class Toolbox:
                 f"Metadata set: {line(chosen.name)}. Type of content for all pages: "
                 f"{line(source.extension or 'as each page says')}. AI for empty fields: {ai}"
             )
+            if source.rules_on:
+                lines.add(
+                    f"Rules for this website, used without AI: places for {len(source.selectors)} "
+                    "fields. Only the page of the source for its rules changes them"
+                )
         else:
             lines.add("Metadata: none, only the texts are wanted")
         lines.add(

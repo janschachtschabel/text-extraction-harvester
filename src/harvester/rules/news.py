@@ -75,7 +75,10 @@ def open_words(session: Session, source: Source) -> dict[str, list[OpenWord]]:
 def news_of(session: Session, source_ids: Collection[int] | None = None) -> dict[int, RuleNews]:
     """By the numbers of the sources, only of those with rules or a map that have some.
     ``source_ids``: None for all."""
-    uses = [or_(Source.rules_on, Source.value_map != {}), Source.removing_at.is_(None)]
+    uses = [
+        *(or_(Source.rules_on, Source.value_map != {}), Source.with_metadata.is_(True)),
+        Source.removing_at.is_(None),
+    ]
     if source_ids is not None:
         uses.append(Source.id.in_(source_ids))
     query = (

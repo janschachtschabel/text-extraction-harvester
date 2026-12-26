@@ -5,16 +5,20 @@ from collections.abc import Awaitable, Callable, Iterator
 from typing import Any, cast
 
 import pytest
+from sqlalchemy import select, update
 
 from fakes import websites
 from fakes.llm import FakeLlm, Reply
 from fakes.worker import FakeWorker
 from harvester.db import Database
 from harvester.metadata.vocabulary import Vocabulary, parse_vocabulary
+from harvester.queue.models import Run
 from harvester.rules.candidates import Place
 from harvester.rules.news import RuleNews
 from harvester.secrets import SecretBox
 from harvester.sources.errors import SourceBusyError
+from harvester.sources.models import Source
+from harvester.sources.service import SourceMetadata
 from harvester.workers.client import Selector
 from rules.setting import ANNA, Rules, asked, assigning, meaning
 from speed import WHOLE
@@ -304,5 +308,66 @@ def test_an_answer_that_nobody_can_read_costs_only_its_own_words(
             view = await tools.over_with(portal, "words")
             assert view.words.said["subject"] == {"mathe": MATH}
             assert (view.done, view.total) == (3, 3)
+
+    run(test)
+
+
+def test_only_the_texts_leaves_rules_alone_until_they_are_wanted_again(
+    tools: Rules, fake: FakeWorker, portal: int
+) -> None:
+    sources = tools.sources
+    rules = {"subject": Selector(css=OF_SUBJECT, all=True)}
+
+    async def test() -> None:
+        sources.change_rules(portal, ANNA, selectors=rules, value_map={"subject": {"mathe": MATH}})
+        async with tools.running():
+            await tools.read_all(portal)
+            assert tools.rules.news() == {portal: RuleNews(pages=2)}
+            sources.want_only_texts(portal, ANNA)
+            assert (tools.rules.news(), sources.read_before_selectors(portal)) == ({}, 0)
+            fake.pages[FIRST] = fake.pages[FIRST].replace("Mathe</a>", "Rechnen</a>")
+            await tools.read_all(portal)
+            with tools.database.read() as session:
+                options = session.scalars(select(Run.options).order_by(Run.id)).all()
+            assert [bool(one.get("selectors")) for one in options] == [True, False]
+            assert tools.rules.news() == {}
+
+            # What was kept counts again, and only another reading brings the values.
+            source = sources.get(portal)
+            places = {key: Selector.model_validate(one) for key, one in source.selectors.items()}
+            metadata = SourceMetadata(source.metadata_set_id, selectors=places)
+            sources.change_metadata(portal, metadata, ANNA)
+            assert sources.read_before_selectors(portal) == 4
+            await tools.read_all(portal)
+            assert tools.values(portal, "subject")[3] == [MATH]
+            assert tools.rules.news() == {portal: RuleNews(pages=3)}
+
+    run(test)
+
+
+def test_an_order_with_rules_that_is_kept_up_to_date(
+    tools: Rules, fake: FakeWorker, llm: FakeLlm, portal: int
+) -> None:
+    """Its updates use both without a model."""
+    rules = {"subject": Selector(css=OF_SUBJECT, all=True)}
+
+    async def test() -> None:
+        with tools.database.write() as session:
+            session.execute(update(Source).values(purpose="once"))
+        tools.sources.change_rules(
+            portal, ANNA, selectors=rules, value_map={"subject": {"mathe": MATH}}
+        )
+        async with tools.running():
+            await tools.read_all(portal)
+            assert tools.values(portal, "subject")[0] == [MATH]
+            tools.updates.set_schedule(portal, "daily", "06:00", None, ANNA, purpose="keep")
+            source = tools.sources.get(portal)
+            assert (source.is_order, source.rules_on, len(source.selectors)) == (False, True, 1)
+            fake.pages[FIRST] = fake.pages[FIRST].replace("Mathe</a>", "Physik</a>")
+            tools.updates.begin(portal, ANNA)
+            await tools.sees(lambda: tools.updates.list(portal)[0].state == "done")
+            tools.compute()
+            assert tools.values(portal, "subject")[0] == [PHYSICS]
+            assert llm.bodies == []
 
     run(test)

@@ -270,6 +270,11 @@ class SourceCard:
     ai_paused: bool  # the LLM waits until somebody does something about it
     ai_active: bool  # it works, or will as soon as there are records
 
+    @property
+    def is_new(self) -> bool:
+        """Whether it is on the way to its first reading."""
+        return self.last_run is None and not self.read
+
 
 @dataclass(frozen=True)
 class FoundPage:
@@ -1030,8 +1035,8 @@ class SourceService:
         reading brings its values."""
         with self._database.read() as session:
             source = _source(session, source_id)
-            wanted = source.selectors
-            if not (source.rules_on and wanted):
+            wanted = source.rules
+            if not wanted:
                 return 0
             query = select(Record.run_id, func.count()).where(Record.source_id == source_id)
             counts = {run_id: count for run_id, count in session.execute(query.group_by("run_id"))}
@@ -1609,7 +1614,7 @@ class SourceService:
         return self._queue.create_run(
             source.name,
             [url for url, _ in pages],
-            _options(source, source.selectors if source.rules_on else None),
+            _options(source, source.rules),
             contract=source.contract,
             pages_per_minute=source.pages_per_minute,
             pages_at_once=source.pages_at_once,

@@ -94,6 +94,11 @@ class Source(Base):
     with_metadata: Mapped[bool] = mapped_column(default=True, server_default="1")
     schedule_month: Mapped[int | None]  # with "yearly"
 
+    @property
+    def rules(self) -> dict[str, Any]:
+        """The selectors that a reading uses: none if they are off, or if only texts are wanted."""
+        return self.selectors if self.rules_on and self.with_metadata else {}
+
 
 class Page(Base):
     """An address of a source. ``decision`` always agrees with the rules, unless a user has
