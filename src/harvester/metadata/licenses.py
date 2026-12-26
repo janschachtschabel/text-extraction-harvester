@@ -4,7 +4,7 @@ guessed: `read_license` takes a text that says anything else beside the licence 
 
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from itertools import chain
 from typing import Final
 
@@ -58,6 +58,9 @@ _FILLERS: Final = frozenset(
     )
 )
 _ONLY_VERSION: Final = re.compile(r"(?:version |v\.? ?)?(\d)(\.\d)?")
+_MARK: Final = re.compile(
+    r"(?:cc[ _-]*)?(?:pdm|public[ _-]domain[ _-]mark)(?:[ _-]*(?P<version>1\.0))?"
+)
 _NO_ANSWERS: Final = frozenset(
     (
         *("keine", "keine angabe", "nein", "nicht angegeben", "no", "none", "not specified"),
@@ -100,6 +103,22 @@ def read_license(text: str) -> License | None:
     if license_ and license_.key == "CC_0":
         rest = rest.replace("public domain dedication", " ")
     return license_ if set(re.findall(r"\w+", rest)) <= _FILLERS else None
+
+
+def license_address(text: str, version: str | None) -> str | None:
+    """The page at Creative Commons of a licence and the version that another field has. None if
+    the version is not known, or if there is no such licence in that version for all countries."""
+    if mark := _MARK.fullmatch(fold(text)):
+        is_known = (mark["version"] or version) == "1.0"
+        return "https://creativecommons.org/publicdomain/mark/1.0/" if is_known else None
+    named = read_license(text)
+    if named is None or named.is_port:
+        return None
+    # Read once more, since a licence has only some of the versions.
+    whole = read_license(f"{replace(named, version=None).name} {named.version or version or ''}")
+    # 2.1 is there for single countries only, and that of 1.0 has its parts in another order.
+    is_odd = whole and (whole.version == "2.1" or whole.name == "CC BY-NC-ND 1.0")
+    return whole.address if whole and not is_odd else None
 
 
 def license_in(text: str) -> License | None:

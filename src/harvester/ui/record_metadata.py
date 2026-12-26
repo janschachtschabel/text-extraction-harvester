@@ -11,7 +11,7 @@ from starlette.requests import Request
 
 from harvester.accounts.service import Language
 from harvester.metadata.definition import FieldDef, SetDefinition
-from harvester.metadata.engine import Value, role_of
+from harvester.metadata.engine import Value, role_of, uris_of
 from harvester.metadata.values import number_text
 from harvester.metadata.vocabulary import Matcher
 from harvester.previews.paths import is_path
@@ -68,6 +68,27 @@ def value_texts(
     return texts
 
 
+def _uris_beside(texts: Sequence[str], uris: Any) -> list[list[str]]:
+    """``uris``: those of a value, as in `uris_of`."""
+
+    def every(one: Any) -> list[str]:
+        if isinstance(one, dict | list):
+            return [
+                uri
+                for part in (one.values() if isinstance(one, dict) else one)
+                for uri in every(part)
+            ]
+        return [one] if one else []
+
+    each = uris if isinstance(uris, list) else [uris]
+    if len(each) != len(texts):
+        return [[] for _ in texts]
+    return [
+        [uri for uri in dict.fromkeys(every(one)) if uri != text]
+        for text, one in zip(texts, each, strict=True)
+    ]
+
+
 @dataclass(frozen=True)
 class ShownField:
     key: str
@@ -89,6 +110,7 @@ class ShownField:
     chooses: bool = False  # the other fields depend on it
     evidence: str = ""  # the words of the page that the model quotes
     evidence_at: str = ""  # the anchor of its place in the text below
+    uris: Sequence[Sequence[str]] = ()  # of each text, unless it is one itself
 
     @property
     def is_empty(self) -> bool:
@@ -204,6 +226,12 @@ def shown_metadata(
     titles = {one.id: one.label.get(language) for one in set_.definition.groups}
     chooser = set_.definition.type_field
 
+    uris = uris_of(
+        [one.field for one in metadata.fields],
+        {one.field.key: one.value for one in metadata.fields if one.value},
+        {one.field.key: one.note for one in metadata.fields if one.note},
+    )
+
     def shown(one: FieldView) -> ShownField:
         field, value, manual = one.field, one.value, one.manual
         computed = value.computed if value else None
@@ -214,11 +242,14 @@ def shown_metadata(
             kind = "misfit"
         elif field.vocabulary and "license" not in field.page_sources:
             kind = "not_in_list"
+        texts = value_texts(
+            language, field, value.value if value else None, matchers, pictures=True
+        )
         return ShownField(
             field.key,
             field.label.get(language),
             field.required,
-            value_texts(language, field, value.value if value else None, matchers, pictures=True),
+            texts,
             field.multiple,
             field.type == "long_text",
             value.origin if value else None,
@@ -234,6 +265,7 @@ def shown_metadata(
             field.key == chooser,
             quote,
             (places or {}).get(quote, ""),
+            _uris_beside(texts, uris.get(field.key)),
         )
 
     values = [one.value for one in metadata.fields if one.value]

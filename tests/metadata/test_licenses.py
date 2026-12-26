@@ -5,6 +5,7 @@ import pytest
 from harvester.metadata.licenses import (
     License,
     is_statement,
+    license_address,
     license_in,
     read_license,
     read_version,
@@ -129,3 +130,29 @@ def test_a_long_text_takes_no_time() -> None:
     for text in ("cc by" + "-nc" * 100_000, "namensnennung " * 50_000, " -" * 200_000):
         assert read_license(text) is None
         assert cost_of(lambda text=text: read_license(text), 1) < 1  # type: ignore[misc]
+
+
+@pytest.mark.parametrize(
+    ("text", "version", "path"),
+    [
+        ("CC_BY_SA", "4.0", "licenses/by-sa/4.0/"),
+        ("CC BY-NC-ND", "3.0", "licenses/by-nc-nd/3.0/"),
+        ("CC BY 2.0", None, "licenses/by/2.0/"),
+        ("CC BY 2.0", "4.0", "licenses/by/2.0/"),  # what it says itself counts more
+        ("CC_0", "1.0", "publicdomain/zero/1.0/"),
+        ("PDM", "1.0", "publicdomain/mark/1.0/"),
+        ("Public Domain Mark 1.0", None, "publicdomain/mark/1.0/"),
+        ("CC_BY_SA", None, None),
+        ("CC_0", None, None),
+        ("PDM", None, None),
+        ("CC_0", "4.0", None),
+        ("CC_BY", "4", None),
+        ("CC_BY", "2.1", None),  # only for single countries
+        ("CC BY 3.0 DE", None, None),
+        ("COPYRIGHT_FREE", "1.0", None),
+        ("", "4.0", None),
+    ],
+)
+def test_the_address_of_a_licence(text: str, version: str | None, path: str | None) -> None:
+    expected = path and f"https://creativecommons.org/{path}"
+    assert license_address(text, version) == expected

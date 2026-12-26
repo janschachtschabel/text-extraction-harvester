@@ -34,11 +34,13 @@
   <button class="link" id="list-undo" name="undo" value="yes">{{ t("field_list.undo") }}</button>
 </form>
 {% endif %}
+{% if list_same_uri %}<p class="notice notice-warn" id="list-same-uri">{{ list_same_uri }}</p>{% endif %}
 {% if list_levels %}<p class="notice">{{ t("lists.levels_lost") }}</p>{% endif %}
+{% if list_bars %}<p class="notice notice-warn">{{ t("lists.only_bars") }}</p>{% endif %}
 {% if editable and (list.builtin or list_shared.sets or list_shared.fields) %}
 <div class="notice list-shared">
   <p>{% if list.builtin %}{{ t("field_list.builtin") }}{% else %}{% if list_shared.sets %}{{ t("field_list.sets", names=list_shared.sets) }} {% endif %}{% if list_shared.fields %}{{ t("field_list.fields", names=list_shared.fields) }} {% endif %}{{ t("field_list.for_all") }}{% endif %}</p>
-  <form method="post" action="{{ base }}/copy?{{ asked }}" hx-post="{{ base }}/copy?{{ asked }}" hx-include="#field-seen">{{ which() }}<input type="hidden" name="text" value="{{ list_text }}"><input type="hidden" name="page" value="{{ list_page }}"><button class="secondary small" id="list-copy">{{ t("field_list.copy") }}</button></form>
+  <form method="post" action="{{ base }}/copy?{{ asked }}" hx-post="{{ base }}/copy?{{ asked }}" hx-include="#field-seen, #field-whole">{{ which() }}<input type="hidden" name="text" value="{{ list_text }}"><input type="hidden" name="page" value="{{ list_page }}"><button class="secondary small" id="list-copy">{{ t("field_list.copy") }}</button></form>
 </div>
 {% endif %}
 {% if list_problem %}<p class="notice notice-error" role="alert">{{ list_problem.text }}</p>{% endif %}
@@ -60,13 +62,16 @@
         {% if not row.last %}<button class="arrow arrow-down" id="{{ row.id }}-down" name="down" value="{{ row.old }}"><span aria-hidden="true">↓</span><span class="visually-hidden">{{ t("sets.down", name=word) }}</span></button>{% endif %}
       </div>
       <button class="arrow entry-remove" id="{{ row.id }}-remove" name="{{ 'drop' if row.is_new else 'remove' }}" value="{{ row.old }}" title="{{ t('sets.remove') }}"><span aria-hidden="true">✕</span><span class="visually-hidden">{{ t("field_list.remove", name=word) }}</span></button>
+      {% if row.uri %}<p class="entry-uri">{{ uri(row.uri) }}</p>{% endif %}
       <details class="entry-more" id="{{ row.id }}-more"{% if row.now or row.is_new %} open{% endif %}>
         <summary><span class="entry-more-word">{{ t("sets.more") }}<span class="visually-hidden"> {{ word }}</span></span></summary>
         <div class="pair">
           <div class="field"><label for="{{ row.id }}-other">{{ t("field_form.label_" ~ ("en" if lang == "de" else "de")) }}</label>
             <input id="{{ row.id }}-other" name="other" type="text" value="{{ row.form["other"] }}" autocomplete="off" data-keep></div>
           <div class="field"><label for="{{ row.id }}-value">{{ t("entry_form.value") }}</label>
-            <input id="{{ row.id }}-value" name="value" type="text" value="{{ row.form["value"] }}" autocomplete="off" autocapitalize="none" spellcheck="false" data-keep></div>
+            <input id="{{ row.id }}-value" name="value" type="text" value="{{ row.form["value"] }}"{% if row.form["uri"] and not row.form["value"] %} placeholder="{{ t("entry_form.value_same") }}"{% endif %} autocomplete="off" autocapitalize="none" spellcheck="false" data-keep></div>
+          <div class="field"><label for="{{ row.id }}-uri">{{ t("entry_form.uri") }}</label>
+            <input id="{{ row.id }}-uri" name="uri" type="text" inputmode="url" value="{{ row.form["uri"] }}" placeholder="https://" autocomplete="off" autocapitalize="none" spellcheck="false" data-keep></div>
         </div>
         <div class="field"><label for="{{ row.id }}-synonyms">{{ t("entry_form.synonyms") }}</label>
           <textarea id="{{ row.id }}-synonyms" name="synonyms" rows="2" aria-describedby="{{ row.id }}-hint" data-keep>{{ row.form["synonyms"] }}</textarea>
@@ -100,7 +105,7 @@
 </form>
 {% endif %}
 <ul class="entry-words">
-  {% for row in list_rows %}<li>{{ row.form["label"] }}</li>{% else %}<li class="muted">{{ t("lists.none_found") if list_text else t("lists.empty") }}</li>{% endfor %}
+  {% for row in list_rows %}<li>{{ row.form["label"] }}{% if row.uri %}<span class="entry-uri">{{ uri(row.uri) }}</span>{% endif %}</li>{% else %}<li class="muted">{{ t("lists.none_found") if list_text else t("lists.empty") }}</li>{% endfor %}
 </ul>
 {{ turns(false) }}
 {% endif %}
@@ -112,3 +117,4 @@
 </div>
 {% endif %}
 {% endif %}
+{% include "_field_marks.html" %}

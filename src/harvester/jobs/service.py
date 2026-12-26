@@ -16,6 +16,7 @@ import contextlib
 from collections import defaultdict
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Final
 
 import structlog
@@ -30,6 +31,7 @@ from sqlalchemy import (
     select,
     text,
     union_all,
+    update,
 )
 from sqlalchemy.orm import Session
 
@@ -219,6 +221,35 @@ class JobsService:
         with self._database.read() as session:
             return session.scalar(query.where(*wanted).limit(1))
 
+    # Out of the list, for everybody. The rows stay, with all that hangs on them.
+
+    def hide(self, kind: JobKind, id: int) -> None:
+        """Take a job that is over out of the list. Without effect on one that is not, or that
+        has begun again, and on one that is gone."""
+        with self._database.write() as session:
+            table = _TABLES[kind]
+            wanted = _wanted(table, None, is_open=False)
+            _hide(session, table, table.model.id == id, *wanted)
+            if kind == "update":
+                _hide_parts(session, Update.id == id)
+
+    def hide_ended(self, until: datetime, *, source_id: int | None = None) -> int:
+        """The same for all, or for those of a source, that had ended ``until`` then. Returns how
+        many entries that were."""
+        with self._database.write() as session:
+            count = 0
+            for table in _TABLES.values():
+                wanted = _wanted(table, source_id, is_open=False)
+                count += _hide(session, table, table.model.finished_at <= until, *wanted)
+            _hide_parts(session)
+        _log.info("jobs_hidden", source_id=source_id, jobs=count)
+        return count
+
+    def ended(self, until: datetime, *, source_id: int | None = None) -> int:
+        """How many entries `hide_ended` would take."""
+        with self._database.read() as session:
+            return _count(session, source_id, is_open=False, until=until)
+
     # Views
 
     def get(self, kind: JobKind, id: int) -> Job | None:
@@ -344,7 +375,7 @@ class JobsService:
         """One page of the jobs of a source, or of all: first those that are not over, the newest
         of them first, then the others, the last that ended first. ``is_open`` True: only the
         first ones; False: only the others. A ``page`` has as many as ``rows``; one beyond the last
-        is the last."""
+        is the last. What `hide` has taken out is not there."""
         with self._database.read() as session:
             counts = [
                 0 if is_open is (not wanted) else _count(session, source_id, is_open=wanted)
@@ -354,6 +385,10 @@ class JobsService:
             pages = max((total + rows - 1) // rows, 1)
             page = min(max(page, 1), pages)
             first = (page - 1) * rows
+            ended_until = None
+            if is_open is None and counts[1]:
+                newest = _ordered(source_id, is_open=False).limit(1)
+                ended_until = session.execute(newest).one().moment
             keys: list[_Key] = []
             if first < counts[0]:
                 query = _ordered(source_id, is_open=True).limit(rows).offset(first)
@@ -363,7 +398,7 @@ class JobsService:
                 query = _ordered(source_id, is_open=False).limit(room)
                 query = query.offset(max(first - counts[0], 0))
                 keys += [(row.kind, row.id) for row in session.execute(query)]
-        return JobPage(self._jobs(keys), total, page, pages, open=counts[0])
+        return JobPage(self._jobs(keys), total, page, pages, counts[0], ended_until)
 
 
 def _rows(source_id: int | None, *, is_open: bool) -> list[Select[Any]]:
@@ -383,6 +418,8 @@ def _wanted(table: _Table, source_id: int | None, *, is_open: bool) -> list[Colu
     wanted = [state.in_(table.open) if is_open else state.not_in(table.open)]
     if source_id is not None:
         wanted.append(table.model.source_id == source_id)
+    if not is_open:
+        wanted.append(_is_shown(table))
     if table.of_update is not None:
         part = exists().where(table.of_update).correlate(table.model)
         # What has ended after its update was a row of its own by then, and stays one.
@@ -391,19 +428,48 @@ def _wanted(table: _Table, source_id: int | None, *, is_open: bool) -> list[Colu
     return wanted
 
 
+def _is_shown(table: _Table) -> ColumnElement[bool]:
+    hidden_at = table.model.hidden_at
+    return or_(hidden_at.is_(None), hidden_at != table.model.finished_at)
+
+
+def _hide(session: Session, table: _Table, *wanted: ColumnElement[bool]) -> int:
+    """In one statement, so none of them can begin again in between."""
+    query = update(table.model).where(*wanted).values(hidden_at=table.model.finished_at)
+    found = session.scalars(
+        query.returning(table.model.id), execution_options={"synchronize_session": False}
+    )
+    return len(found.all())
+
+
+def _hide_parts(session: Session, *wanted: ColumnElement[bool]) -> None:
+    """Those of hidden updates: a reading outlives its source, and without its update it would be
+    an entry of its own."""
+    for table in _TABLES.values():
+        if table.of_update is None:
+            continue
+        gone = exists().where(
+            *(table.of_update, Update.hidden_at == Update.finished_at, *wanted),
+            Update.finished_at >= table.model.finished_at,
+        )
+        is_over = table.model.state.not_in(table.open)
+        _hide(session, table, is_over, _is_shown(table), gone.correlate(table.model))
+
+
 def _ordered(source_id: int | None, *, is_open: bool) -> CompoundSelect[Any]:
     # By an index of each table, so that SQLite looks only at the rows of this page and before it.
     return union_all(*_rows(source_id, is_open=is_open)).order_by(text("moment DESC, id DESC"))
 
 
-def _count(session: Session, source_id: int | None, *, is_open: bool) -> int:
+def _count(
+    session: Session, source_id: int | None, *, is_open: bool, until: datetime | None = None
+) -> int:
+    def wanted(table: _Table) -> list[ColumnElement[bool]]:
+        found = _wanted(table, source_id, is_open=is_open)
+        return found if until is None else [*found, table.model.finished_at <= until]
+
     return sum(
-        session.scalar(
-            select(func.count())
-            .select_from(table.model)
-            .where(*_wanted(table, source_id, is_open=is_open))
-        )
-        or 0
+        session.scalar(select(func.count()).select_from(table.model).where(*wanted(table))) or 0
         for table in _TABLES.values()
     )
 

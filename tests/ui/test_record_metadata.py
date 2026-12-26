@@ -11,6 +11,8 @@ from starlette.testclient import TestClient
 
 from conftest import Clock
 from harvester.db import Database
+from harvester.metadata.definition import Label, parse_definition
+from harvester.metadata.vocabulary import Entry
 from harvester.records.models import Record
 from harvester.sources.models import Page, Source
 from harvester.sources.service import SourceMetadata
@@ -21,6 +23,7 @@ from ui.source_data import HTMX, SITE, add_records, add_website, compute, source
 
 URLS = [f"{SITE}articles/{n}" for n in range(1, 4)]
 MATHS = "http://w3id.org/openeduhub/vocabs/discipline/380"
+SHOWN = "w3id.org/…/vocabs/discipline/380"
 PAGE = {
     "description": "What it is about",
     "keywords": ["maths", "school"],
@@ -82,11 +85,11 @@ def test_every_value_says_where_it_comes_from(app: FastAPI, ben: TestClient, sch
     assert 'id="field-hv:image_license"' in empty
 
     page = ben.get(f"/sources/{school}/results/2").text
-    assert "Mathematics from your list Column: Fach" in field(page, "ccm:taxonid")
+    assert f"Mathematics {SHOWN} from your list Column: Fach" in field(page, "ccm:taxonid")
 
     german = browse(app, language="de", token=ben.cookies["harvester_session"])
     words = field(german.get(f"/sources/{school}/results/2").text, "ccm:taxonid")
-    assert "Mathematik aus deiner Liste Spalte: Fach" in words
+    assert f"Mathematik {SHOWN} aus deiner Liste Spalte: Fach" in words
 
 
 def test_a_correction(app: FastAPI, ben: TestClient, school: int) -> None:
@@ -107,7 +110,7 @@ def test_a_correction(app: FastAPI, ben: TestClient, school: int) -> None:
     answer = ben.post(f"{path}/correct", data={"key": "ccm:taxonid", "value": "Mathematics"})
     assert answer.headers["location"] == f"{path}#field-ccm%3Ataxonid"
     subject = field(ben.get(path).text, "ccm:taxonid")
-    assert "Mathematics by hand Ben," in subject
+    assert f"Mathematics {SHOWN} by hand Ben," in subject
     assert "There was nothing here before." in subject
 
     ben.post(
@@ -256,3 +259,58 @@ def test_a_new_place_needs_another_reading(
     assert "3 pages have to be read again" in text_of(page)
     page = ben.get(f"/sources/{school}/start?which=all").text
     assert re.search(r'value="all" checked', page)
+
+
+LICENCE = "https://creativecommons.org/licenses/by/4.0/"
+
+
+def links(page: str, key: str) -> list[tuple[str, str]]:
+    """The addresses and the words of the small links at a field."""
+    found = re.search(rf'<div id="field-{re.escape(key)}">.*?</dd>', page, re.DOTALL)
+    small = re.findall(r'<a class="uri" href="([^"]*)" title="([^"]*)"([^>]*)>([^<]*)<', found[0])  # type: ignore[index]
+    assert all(href == title for href, title, *_ in small)
+    assert all('target="_blank" rel="noopener noreferrer"' in more for *_, more, _ in small)
+    return [(href, text) for href, *_, text in small]
+
+
+def test_the_uri_beside_a_word(app: FastAPI, ben: TestClient, school: int) -> None:
+    path = f"/sources/{school}/results/2"
+    page = ben.get(path).text
+    assert links(page, "ccm:taxonid") == [(MATHS, SHOWN)]
+    assert links(page, "ccm:commonlicense_key") == [
+        (LICENCE, "creativecommons.org/licenses/by/4.0")
+    ]
+    assert links(page, "cclom:general_language") == []  # its codes have no URI
+    kinds = links(page, "ccm:oeh_lrt")
+    assert len(kinds) == 1
+    assert re.fullmatch(r"w3id\.org/…/[0-9a-f-]+…[0-9a-f]{12}", kinds[0][1])
+    # Several values have one each. Whoever knows a URI may enter it.
+    physics = MATHS.replace("380", "460")
+    entered = {"key": "ccm:taxonid", "value": f"{physics}\r\nMathematics"}
+    assert ben.post(f"{path}/correct", data=entered).status_code == 303
+    page = ben.get(path).text
+    assert [one for one, _ in links(page, "ccm:taxonid")] == [physics, MATHS]
+    assert "Physics" in field(page, "ccm:taxonid")
+    # Without a version nobody knows which licence it is.
+    ben.post(f"{path}/correct", data={"key": "ccm:commonlicense_key", "value": "CC BY-SA"})
+    assert links(ben.get(path).text, "ccm:commonlicense_key") == []
+
+
+def test_the_uris_in_a_group_of_values(app: FastAPI, ben: TestClient, school: int) -> None:
+    metadata = app.state.metadata
+    entries = [
+        Entry(value="k", label=Label(de="Kunst"), uri="https://a.example/art"),
+        Entry(value="s", label=Label(de="Sport")),
+    ]
+    key = metadata.get_vocabulary(metadata.create_vocabulary(Label(de="K"), entries)).vocabulary.key
+    subject = {"key": "s", "label": {"en": "Kind"}, "type": "vocabulary", "vocabulary": key}
+    place = {"key": "p", "label": {"en": "Place"}, "type": "object", "fields": [subject]}
+    set_id = metadata.create(parse_definition({"fields": [place]}), "Set", "", 1)
+    known = sources_of(app).get(school)
+    fixed = SourceMetadata(set_id, fixed_values={"p": {"s": "Kunst"}})
+    sources_of(app).change_metadata(known.id, fixed, 1)
+    app.state.metadata_runner.recompute(school)
+    compute(app)
+    page = ben.get(f"/sources/{school}/results/1").text
+    assert "Place Kind: Kunst a.example/art" in field(page, "p")
+    assert links(page, "p") == [("https://a.example/art", "a.example/art")]

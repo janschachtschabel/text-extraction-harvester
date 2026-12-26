@@ -16,7 +16,8 @@ Zum Lesen braucht er auch einen [Worker](workers.md). Geht etwas nicht weiter, s
 1. Schreib auf der Startseite, was du willst, zum Beispiel „Erschließe alle Artikel von www.example.org“.
 2. Eine Karte mit der Adresse erscheint. Darauf steht auch, wie viel von der Website du bekommst: alles, einen
    Bereich oder einzelne Seiten zu einem Thema. Das kannst du auf der Karte ändern. Hast du nur eine Adresse
-   genannt, fragt dich die KI einmal, was du möchtest. Stimmt alles? Dann drücke „Quelle anlegen“.
+   genannt, fragt dich die KI einmal, was du möchtest. Der Knopf macht nur eine Liste der Adressen, gelesen wird noch
+   nichts. Stimmt alles? Dann drücke „Quelle anlegen“.
 3. Der Harvester sucht die Seiten, und die KI prüft, welche davon passen. Das kann ein paar Minuten dauern.
    Du musst nicht warten: Es geht auch weiter, wenn du die Seite verlässt. Seiten zu einem Thema sind gleich
    ausgewählt, dann fällt Schritt 4 weg.
@@ -99,6 +100,10 @@ Steht die Seite dieser Quelle neben dem Chat, reicht dort eine Zeile.
 „Weiter chatten, Suche läuft weiter“ ist etwas anderes: Nur der Chat wartet dann nicht mehr, die Suche geht weiter. Alle Vorgänge
 stehen im Menü unter „Vorgänge“: [Vorgänge ansehen, anhalten und stoppen](sources.md#vorgänge-ansehen-anhalten-und-stoppen).
 
+Du musst nicht warten, bis die Suche fertig ist. Schreib schon jetzt, welche Seiten du willst: Die KI prüft sie, sobald
+die Suche zu Ende ist. Das geht auch, wenn kein Worker im Internet suchen kann. Brauchst du die Suche im Internet doch,
+sagt dir der Chat, woran es liegt, und Admins, [wie man sie einschaltet](workers.md#im-netz-suchen).
+
 ## Was der Chat nicht kann
 
 - Er löscht keine Quellen, Sets oder Ergebnisse und setzt nichts zurück.
@@ -169,5 +174,5 @@ LLM_KEY=... uv run python scripts/evaluate_selection.py --base-url https://api.o
 ```
 
 Der erste Befehl lässt das Modell Seiten von erfundenen Websites auswählen und sagt, wie viele davon richtig
-waren. Der zweite sagt dem Chat dreizehn Sätze, auf Deutsch und auf Englisch, und zeigt, ob aus jedem die richtige
+waren. Der zweite sagt dem Chat vierzehn Sätze, auf Deutsch und auf Englisch, und zeigt, ob aus jedem die richtige
 Karte wurde. Beide schicken nur erfundene Texte, aber der Anbieter berechnet sie.

@@ -51,6 +51,10 @@ class ExportOptions:
     # Also the pages that are not there any more, with this status; with ``since`` those, too, that
     # were left out ("deselected").
     gone: bool = False
+    # With the URIs of what the values stand for: in JSON beside the labels, in a CSV file in a
+    # column of their own. Without it a file is as it was before there were any, which the programs
+    # at the older stable links count on.
+    uris: bool = False
     # Of a CSV file for people: what its columns ("column.url") and the states in them
     # ("status.new", "origin.page") are called. Empty: all columns, as programs know them.
     words: Mapping[str, str] = field(default_factory=dict)
@@ -72,6 +76,7 @@ class ExportHead:
     quoted: Collection[str] = ()  # the fields that may have evidence
     since: datetime | None = None  # there is only what has changed since then
     has_title: bool = False  # one of the fields is the title of the page
+    with_uris: Collection[str] = ()  # the fields that may have a URI beside their value
 
 
 @dataclass(frozen=True)
@@ -100,6 +105,7 @@ class ExportRecord:
     # metadata, or that it went, came back, was left out or selected again.
     first_read_at: datetime | None = None
     changed_at: datetime | None = None
+    uris: Mapping[str, Any] = field(default_factory=dict)  # `engine.uris_of`
 
 
 _ALL: Final = tuple(ExportRecord.__dataclass_fields__)
@@ -128,6 +134,8 @@ def _as_dict(record: ExportRecord, fields: Iterable[str], options: ExportOptions
         quotes = {key: one.evidence for key, one in values.items() if one.evidence}
         entry["evidence"] = quotes
     entry["labels"] = {key: one.shown(options.language) for key, one in values.items() if one.label}
+    if options.uris:
+        entry["uris"] = {key: one for key, one in record.uris.items() if key in values}
     return entry | {"page": record.page, "import": record.imported}
 
 
@@ -225,16 +233,21 @@ def _columns_of_fields(
     if options.headings == "names":
         labels = (head.names.get(key, Label()).get(options.language) or key for key in head.fields)
         names = [_free(" ".join(label.split()), taken, " ") for label in labels]
+        uris = [f"{name} (URI)" for name in names]
         origins = [f"{name} ({options.origin_word})" for name in names]
         evidence = [f"{name} ({options.evidence_word})" for name in names]
         between = " "
     else:
         names = [_free(key, taken) for key in head.fields]
+        uris = [f"{name}__uri" for name in names]
         origins = [f"{name}__origin" for name in names]
         evidence = [f"{name}__evidence" for name in names]
         between = "_"
-    for key, name, origin, quote in zip(head.fields, names, origins, evidence, strict=True):
+    every = zip(head.fields, names, uris, origins, evidence, strict=True)
+    for key, name, uri, origin, quote in every:
         yield name, partial(_value, key, options)
+        if options.uris and key in head.with_uris:
+            yield _free(uri, taken, between), partial(_uri, key)
         if options.origins:
             yield _free(origin, taken, between), partial(_origin, key, options)
         if _is_quoted(key, head, options):
@@ -246,6 +259,12 @@ def _value(key: str, options: ExportOptions, record: ExportRecord) -> Any:
     if one is None:
         return None
     return one.shown(options.language) if options.vocabulary == "labels" else one.value
+
+
+def _uri(key: str, record: ExportRecord) -> Any:
+    """Those of several values in the order of the values, with nothing for one without."""
+    found = record.uris.get(key)
+    return [one or "" for one in found] if isinstance(found, list) else found
 
 
 def _origin(key: str, options: ExportOptions, record: ExportRecord) -> str | None:

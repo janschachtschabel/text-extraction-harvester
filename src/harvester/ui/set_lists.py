@@ -11,14 +11,14 @@ from harvester.accounts.service import Language
 from harvester.metadata.definition import FieldDef
 from harvester.metadata.editing import Place
 from harvester.metadata.service import SetView, VocabularyView
-from harvester.metadata.vocabulary import Entry, fold
+from harvester.metadata.vocabulary import Entry, fold, is_uri
 from harvester.ui.forms import Form
 from harvester.ui.i18n import translate
-from harvester.ui.metadata_words import mark, metadata_of, some_names
+from harvester.ui.metadata_words import mark, metadata_of, same_uri, some_names, value_and_uri
 
 ROWS: Final = 25
 OTHER: Final[Mapping[Language, Language]] = {"de": "en", "en": "de"}
-INPUTS: Final = ("label", "other", "synonyms", "value")  # of a row
+INPUTS: Final = ("label", "other", "synonyms", "value", "uri")  # of a row
 NEW_LIST: Final = "+new"  # no key of a list begins with a plus
 NOT_YET: Final = "new"  # the mark of a row that is in the form and not in the list
 type Typed = Mapping[str, str]  # one row of the form, by the names of its inputs
@@ -40,6 +40,12 @@ class EntryRow:
         return self.seen == NOT_YET
 
     @property
+    def uri(self) -> str:
+        """The address that its inputs name."""
+        value, uri = self.form["value"].strip(), self.form["uri"].strip()
+        return uri or (value if is_uri(value) else "")
+
+    @property
     def is_unsaved(self) -> bool:
         return is_typed({**self.form, "seen": self.seen})
 
@@ -53,7 +59,7 @@ def entry_form(entry: Entry, language: Language) -> dict[str, str]:
         "label": shown,
         "other": other if other != shown else "",
         "synonyms": "\n".join(entry.synonyms),
-        "value": entry.value,
+        **value_and_uri(entry),
     }
 
 
@@ -74,6 +80,7 @@ def _differs(row: Typed, now: Typed, language: Language) -> str:
         "other": f"field_form.label_{OTHER[language]}",
         "synonyms": "entry_form.synonyms",
         "value": "entry_form.value",
+        "uri": "entry_form.uri",
     }
     return "; ".join(
         f"{translate(language, names[one])}: {', '.join(now[one].splitlines()) or '-'}"
@@ -91,7 +98,7 @@ class ListPlace:
 
 
 def _matches(entry: Entry, wanted: str) -> bool:
-    words = (entry.label.de, entry.label.en, entry.value, *entry.synonyms)
+    words = (entry.label.de, entry.label.en, entry.value, entry.uri, *entry.synonyms)
     return any(wanted in fold(one) for one in words)
 
 
@@ -150,13 +157,16 @@ def list_values(
         "list_editable": view.builtin_key is None and not found.builtin,
         "list_shared": shared_with(view, place, found, language),
         "list_edits": found.edits,
+        "list_same_uri": "" if found.builtin else same_uri(language, every),
         "list_note": "",
         "list_problem": None,
         "list_add_problem": None,
         "list_form": Form(),
         "list_undo": None,
         "list_levels": False,
+        "list_bars": request.query_params.get("bars") == "only",
         "copied": False,
+        "marks": None,
     }
 
 

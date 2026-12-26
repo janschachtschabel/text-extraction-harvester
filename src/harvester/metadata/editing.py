@@ -10,6 +10,7 @@ from collections.abc import Callable, Sequence
 from typing import Final
 
 from harvester.metadata.definition import FieldDef, Group, Label, SetDefinition, make_key
+from harvester.metadata.engine import IMAGE_PARTS, LICENSE_PARTS
 from harvester.metadata.errors import MetadataError
 
 BASE: Final = "-"  # no key begins with it
@@ -126,6 +127,21 @@ def remove_field(definition: SetDefinition, place: Place) -> SetDefinition:
     return _changed(definition, place[:-1], change)
 
 
+def copy_field(definition: SetDefinition, place: Place, label: Label) -> tuple[SetDefinition, str]:
+    """With the key of the copy, which stands behind the original. That stays the only one for the
+    licence or the image of a page."""
+    old = field_at(definition, place)
+    key = make_key(label.de or label.en, taken_keys(definition, place[:-1]))
+    parts = LICENSE_PARTS + IMAGE_PARTS
+    sources = tuple(one for one in old.page_sources if one not in parts)
+    copy = old.model_copy(update={"key": key, "label": label, "page_sources": sources})
+
+    def change(fields: _Fields) -> _Fields:
+        return _with(fields, _index([one.key for one in fields], old.key), old, copy)
+
+    return _changed(definition, place[:-1], change), key
+
+
 def switch_field(definition: SetDefinition, place: Place, active: bool) -> SetDefinition:
     field = field_at(definition, place)
     return replace_field(definition, place, field.model_copy(update={"active": active}))
@@ -212,12 +228,28 @@ def remove_group(definition: SetDefinition, id_: str) -> SetDefinition:
     )
 
 
-def put_in_group(definition: SetDefinition, place: Place, id_: str) -> SetDefinition:
-    """``id_``: empty for none."""
-    if id_:
-        _group_at(definition, id_)
-    field = field_at(definition, place)
-    return replace_field(definition, place, field.model_copy(update={"group": id_}))
+def place_field(
+    definition: SetDefinition, place: Place, group: str, before: str = ""
+) -> SetDefinition:
+    """Put a field into a ``group`` (empty: none), before the field with this key or behind the
+    last one there. Alone in its group it stays where it is."""
+    if group:
+        _group_at(definition, group)
+    moved = field_at(definition, place).model_copy(update={"group": group})
+    if before == moved.key:
+        before = ""  # its own place
+
+    def change(fields: _Fields) -> _Fields:
+        old = _index([one.key for one in fields], moved.key)
+        others = [one for one in fields if one.key != moved.key]
+        if before:
+            number = _index([one.key for one in others], before)
+        else:
+            beside = [at for at, one in enumerate(others) if one.group == group]
+            number = beside[-1] + 1 if beside else old
+        return (*others[:number], moved, *others[number:])
+
+    return _changed(definition, place[:-1], change)
 
 
 def remove_extension(definition: SetDefinition, key: str) -> SetDefinition:

@@ -69,10 +69,10 @@ def test_without_a_worker_that_searches(app: FastAPI, anna: TestClient, ben: Tes
     ready_worker(workers_of(app))
     for client, words in ((anna, "SEARCH_ENABLED"), (ben, "Tell an admin")):
         page = client.get("/sources/new").text
-        assert "no worker can search the web" in text_of(page)
+        assert "no connected worker can search the internet" in text_of(page)
         assert words in text_of(page)
         assert 'action="/sources/search"' not in page  # nobody fills it in for nothing
-    assert "SEARCH_ENABLED" not in ben.get("/sources/new").text
+    assert "SEARCH_ENABLED=true" not in ben.get("/sources/new").text
 
 
 def test_a_search_begins_at_once(app: FastAPI, ben: TestClient) -> None:

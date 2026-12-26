@@ -54,6 +54,7 @@ class Update(Base):
     created_at: Mapped[datetime] = mapped_column(UtcDateTime)
     started_at: Mapped[datetime | None] = mapped_column(UtcDateTime)  # None: it still waits
     finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime, index=True)
+    hidden_at: Mapped[datetime | None] = mapped_column(UtcDateTime)  # as in `queue.models.Run`
 
 
 class Change(Base):

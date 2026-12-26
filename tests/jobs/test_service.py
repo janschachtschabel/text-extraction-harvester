@@ -544,3 +544,119 @@ def test_everything_of_a_source_is_stopped(jobs: Jobs) -> None:
     assert jobs.service.list(is_open=True).total == 0
     with jobs.database.read() as session:
         assert session.scalars(select(Update.id)).all() == []
+
+
+# Out of the list
+
+
+def test_what_is_over_leaves_the_list_and_nothing_else_goes(jobs: Jobs) -> None:
+    source_id = jobs.list_of("a")
+    makers: dict[JobKind, Callable[[], int]] = {
+        "search": lambda: jobs.search(source_id, "finished", found=3),
+        "reading": lambda: jobs.run(source_id, "cancelled"),
+        "choosing": lambda: jobs.judgement(source_id, "failed", reason="no_profile"),
+        "describing": lambda: jobs.ai_job(source_id, "done"),
+        "update": lambda: jobs.update_row(source_id, "done"),
+    }
+    service = jobs.service
+    for kind, make in makers.items():
+        gone, stays = make(), make()
+        service.hide(kind, gone)
+        assert keys(service.list()) == [(kind, stays)], kind
+        assert service.get(kind, gone) is not None  # only the entry is gone
+        service.hide(kind, gone)  # twice is no error
+        service.hide(kind, 99)
+        service.hide(kind, stays)
+        page = service.list()
+        assert (page.total, page.items, page.ended_until) == (0, [], None)
+
+
+def test_what_is_open_stays_in_the_list(jobs: Jobs) -> None:
+    source_id = jobs.list_of("a")
+    rows: list[tuple[JobKind, int]] = [
+        ("search", jobs.search(source_id)),
+        ("reading", jobs.run(source_id, "paused")),
+        ("choosing", jobs.judgement(source_id, "waiting")),
+        ("describing", jobs.ai_job(source_id, "paused", reason="cap")),
+        ("update", jobs.update_row(source_id, "waiting")),
+    ]
+    service = jobs.service
+    for kind, id in rows:
+        service.hide(kind, id)
+    assert service.hide_ended(jobs.time() + timedelta(days=9)) == 0
+    assert set(keys(service.list())) == set(rows)
+
+
+def test_one_that_goes_on_is_there_again(jobs: Jobs) -> None:
+    """Its failed pages are asked for once more, whatever the clock of the server says then."""
+    run_id = jobs.run(jobs.list_of("a"), "finished")
+    service = jobs.service
+    service.hide("reading", run_id)
+    assert service.list().total == 0
+
+    def move(**values: Any) -> None:
+        with jobs.database.write() as session:
+            row = session.get_one(Run, run_id)
+            for name, value in values.items():
+                setattr(row, name, value)
+
+    move(state="active", finished_at=None)
+    service.hide("reading", run_id)
+    assert keys(service.list()) == [("reading", run_id)]
+    move(state="finished", finished_at=jobs.time() - timedelta(hours=1))
+    assert keys(service.list()) == [("reading", run_id)]
+    service.hide("reading", run_id)
+    assert service.list().total == 0
+
+
+def test_only_what_was_over_then_goes(jobs: Jobs) -> None:
+    first, second = jobs.list_of("a", name="A"), jobs.list_of("a", name="B")
+    old = [jobs.run(first, "finished"), jobs.run(second, "finished"), jobs.run(None, "finished")]
+    running = jobs.search(first)
+    service = jobs.service
+    page = service.list()
+    assert page.ended == 3
+    assert page.ended_until == page.items[1].finished_at
+    until = page.ended_until
+    assert until is not None
+    new = jobs.run(first, "finished")  # after the page was made
+    assert service.ended(until) == 3
+    assert service.ended(until, source_id=first) == 1
+
+    assert service.hide_ended(until, source_id=first) == 1
+    assert keys(service.list(source_id=first)) == [("search", running), ("reading", new)]
+    assert service.list(source_id=second).total == 1
+    assert service.hide_ended(until) == 2
+    assert keys(service.list()) == [("search", running), ("reading", new)]
+    assert service.hide_ended(until) == 0
+    with jobs.database.read() as session:
+        assert len(session.scalars(select(Run.id).where(Run.id.in_(old))).all()) == 3
+
+
+@pytest.mark.parametrize("one_by_one", [True, False])
+def test_an_update_goes_with_its_parts(jobs: Jobs, one_by_one: bool) -> None:
+    source_id = jobs.list_of("a")
+    search = jobs.search(source_id, "finished")
+    run_id = jobs.run(source_id, "finished")
+    ai_job = jobs.ai_job(source_id, "done", run_id=run_id)
+    parts = {"discovery_id": search, "run_id": run_id, "llm_job_id": ai_job}
+    open_id = jobs.update_row(source_id, "describing", **parts)
+    service = jobs.service
+
+    # While it goes on, its parts are no entries that could go.
+    service.hide("reading", run_id)
+    assert service.hide_ended(jobs.time()) == 0
+    with jobs.database.write() as session:
+        jobs.jump(seconds=1)
+        row = session.get_one(Update, open_id)
+        row.state, row.finished_at = "done", jobs.time()
+        assert session.get_one(Run, run_id).hidden_at is None
+    if one_by_one:
+        service.hide("update", open_id)
+    else:
+        assert service.hide_ended(jobs.time()) == 1
+    assert service.list().total == 0
+    # The reading outlives its source, and is no entry for the first time then.
+    with jobs.database.write() as session:
+        session.delete(session.get_one(Update, open_id))
+    assert service.list().total == 0

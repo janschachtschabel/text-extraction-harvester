@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 
 from harvester.metadata.definition import MAX_LABEL, Label, validated
-from harvester.metadata.vocabulary import MAX_ENTRIES, Entry, fold
+from harvester.metadata.vocabulary import MAX_ENTRIES, Entry, fold, is_uri
 
 _PREFIXES: Final = ("", "skos:", "http://www.w3.org/2004/02/skos/core#", "dct:", "dcterms:")
 _LANGUAGES: Final = ("de", "en")
@@ -156,10 +156,17 @@ def _entry(key: str, item: _Json) -> Entry:
         for texts in words(part(item, name)).values()
         for text in texts
     ]
-    return entry(key, label or {"de": key.rpartition("/")[2] or key}, others)
+    # An id that is a code may have the address beside it.
+    uri = part(item, "uri")
+    return entry(key, label or {"de": key.rpartition("/")[2] or key}, others, uri=uri)
 
 
-def entry(value: str, label: Mapping[str, str], synonyms: Sequence[str]) -> Entry:
+def entry(
+    value: str, label: Mapping[str, str], synonyms: Sequence[str], *, uri: object = None
+) -> Entry:
+    """``uri``: left out if it is no web address."""
     known = {fold(one) for one in label.values()}
     others = [one for one in dict.fromkeys(synonyms) if fold(one) not in known]
-    return validated(Entry, {"value": value, "label": label, "synonyms": others[:_SYNONYMS]})
+    known_uri = uri.strip() if isinstance(uri, str) and is_uri(uri.strip()) else ""
+    data = {"value": value, "label": label, "synonyms": others[:_SYNONYMS], "uri": known_uri}
+    return validated(Entry, data)

@@ -16,7 +16,7 @@ Reading also takes a [worker](workers.md). If something does not go on, look int
 1. Write on the start page what you want, for example "Get all articles of www.example.org".
 2. A card with the address appears. It also says how much of the website you get: all of it, one area, or single
    pages on a topic. You can change that on the card. If you have named only an address, the AI asks you once what
-   you want. Is all of it right? Then press "Create the source".
+   you want. The button only makes a list of the addresses, and nothing is read yet. Is all of it right? Then press "Create the source".
 3. The harvester looks for the pages, and the AI checks which of them fit. This can take a few minutes.
    You need not wait: it goes on when you leave the page. Pages on a topic are selected at once, so step 4 is left out.
 4. A card says how many pages fit. Beside the chat you see them as a tree with ticks and reasons, and what is
@@ -94,6 +94,10 @@ progress. If the page of this source is beside the chat, one line is enough. "St
 "Go on chatting, the search goes on" is something else: only the chat stops waiting, and the search goes on. You find all jobs under
 "Jobs" in the menu: [See, pause and stop jobs](sources.md#see-pause-and-stop-jobs).
 
+You need not wait until the search is over. Write now which pages you want: the AI checks them as soon as the search has
+ended. This also works if no worker can search the internet. If you do need a search of the internet, the chat tells you
+what is missing, and tells admins [how to switch it on](workers.md#search-the-web).
+
 ## What the chat cannot do
 
 - It deletes no sources, sets or results, and resets nothing.
@@ -163,5 +167,5 @@ LLM_KEY=... uv run python scripts/evaluate_selection.py --base-url https://api.o
 ```
 
 The first command has the model choose pages of made-up websites, and says how many of them were right. The
-second one says thirteen sentences to the chat, in German and in English, and shows whether the right card came of
+second one says fourteen sentences to the chat, in German and in English, and shows whether the right card came of
 each. Both send only made-up texts, but the endpoint charges for them.

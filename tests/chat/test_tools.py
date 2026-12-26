@@ -11,6 +11,7 @@ from chat.conftest import BEN, HOME, SITE, LiveStage, Stage, run
 from chat.test_service import _has, _settings
 from fakes.chat import Sent, Step, say, together, use
 from fakes.worker import done, failed
+from harvester.accounts.models import User
 from harvester.chat.models import ChatMessage
 from harvester.chat.specs import SPECS
 from harvester.chat.tools import MAX_RESULT, READS, SEARCHES
@@ -18,9 +19,14 @@ from harvester.metadata.definition import SetDefinition
 from harvester.metadata.engine import compute
 from harvester.metadata.page_values import Facts
 from harvester.proposals.kinds import Search
+from harvester.queue.dispatcher import NoWorkerError
 from harvester.records.models import Record
 from harvester.sources.models import Page, Source
 from harvester.sources.service import SourceDraft
+from harvester.workers.client import WorkerFeatures, WorkerInfo, WorkerLimits
+from harvester.workers.errors import WorkerError
+from harvester.workers.service import CheckResult
+from queue_tools import ready_worker
 from ui.test_search import add_searcher
 
 NAMES = {
@@ -325,7 +331,129 @@ def test_read_page_without_a_worker(stage: Stage) -> None:
         together(use("read_page", {"page": 1}), use("search_web", {"terms": "klima"})),
         say("Gut."),
     )
-    assert ["No worker can" in one for one in stage.results()] == [False, True, True]
+    results = stage.results()
+    assert ["No worker can" in one for one in results] == [False, True, False]
+    assert "do not answer right now" in results[-1]  # the dispatcher is not at work
+
+
+# When nothing can search the internet
+
+
+def add_worker(stage: Stage) -> int:
+    workers = stage.app.state.workers
+    view = ready_worker(workers)
+    info = WorkerInfo(
+        version="1",
+        role="admin",
+        features=WorkerFeatures(jobs=True),
+        limits=WorkerLimits(),
+    )
+    workers.record_check(view.id, CheckResult(info=info, address="192.0.2.1"))
+    return int(view.id)
+
+
+def topic(address: str) -> Step:
+    return source(address, "Bildungsmaterialien", extent="topic", terms=["Bildung"])
+
+
+def test_a_wish_while_nobody_can_search(stage: Stage) -> None:
+    """The pages of the source of the chat are known, so its wish needs no search."""
+    add_worker(stage)
+    wish = {"wish": "Bildungsmaterialien von Site", "among": "all"}
+    stage.talk(
+        topic("https://www.e.example/"),
+        use("suggest_selection", wish),
+        say("Hier ist die Auswahl."),
+    )
+    refusal = stage.results()[0]
+    for text in (
+        "None of the connected workers can search the internet",
+        "The user is no admin and can ask one",
+        "6 pages of this website are known already",
+        "Call suggest_selection now",
+    ):
+        assert text in refusal, text
+    assert "SEARCH_ENABLED" not in refusal
+    assert [one.kind for one in stage.cards()] == ["selection"]
+
+
+def test_a_wish_while_the_pages_are_looked_for(stage: Stage) -> None:
+    add_worker(stage)
+    stage.app.state.discoveries.begin(stage.source_id, BEN)
+    stage.talk(topic("example.net"), topic("sub.e.example"), topic("other.example"), say("Gut."))
+    _, same, other = stage.results()
+    assert "is looking for the pages of this website already" in same
+    assert "suggest_source with the extent whole" in other
+    assert "is looking for" not in other
+
+
+def test_an_admin_hears_how_to_switch_the_search_on(stage: Stage) -> None:
+    add_worker(stage)
+    with stage.database.write() as session:
+        session.get_one(User, BEN).role = "admin"
+    stage.talk(topic("other.example"), say("Gut."))
+    assert "SEARCH_ENABLED=true" in stage.results()[0]
+    assert '"Worker"' in stage.results()[0]
+
+
+@pytest.mark.parametrize(
+    ("error", "told"),
+    [
+        (WorkerError("unreachable"), "busy or do not answer"),
+        (WorkerError("limited"), "busy or do not answer"),
+        (NoWorkerError("no_ready_worker"), "busy or do not answer"),
+        (NoWorkerError("no_search_worker"), "None of the connected workers"),
+        (WorkerError("unauthorized"), "does not accept the key"),
+        (WorkerError("forbidden"), "may not search"),
+        (WorkerError("refused"), "did not take the request"),
+        (WorkerError("invalid_answer"), "is no text-extraction service"),
+        (NoWorkerError("disk_full"), "storage of the harvester is full"),
+        (WorkerError("gone"), "gave no answer"),
+        (None, "gave no answer"),
+    ],
+)
+def test_a_search_of_the_web_that_fails(
+    live: LiveStage, monkeypatch: pytest.MonkeyPatch, error: Exception | None, told: str
+) -> None:
+    live.worker.search_errors["klima"] = {
+        **{"code": "internal_error", "message": "x", "retryable": True},
+    }
+    if error is not None:
+
+        async def call(*_: object, **__: object) -> None:
+            raise error
+
+        monkeypatch.setattr(live.app.state.dispatcher, "call", call)
+    live.talk(use("search_web", {"terms": "klima"}), say("Gut."))
+    assert told in live.results()[0]
+    assert "6 pages of this website are known already" in live.results()[0]
+    assert "If the wish is about the website" in live.results()[0]
+
+
+@pytest.mark.parametrize(
+    ("error", "way"),
+    [
+        (WorkerError("unauthorized"), 'the page "Worker"'),
+        (WorkerError("forbidden"), 'the page "Worker"'),
+        (WorkerError("refused"), 'The page "Worker"'),
+        (WorkerError("invalid_answer"), 'the page "Worker"'),
+        (NoWorkerError("disk_full"), "delete finished files and old backups"),
+    ],
+)
+@pytest.mark.parametrize("role", ["admin", "user"])
+def test_an_admin_hears_where_a_failed_search_is_mended(
+    live: LiveStage, monkeypatch: pytest.MonkeyPatch, error: Exception, way: str, role: str
+) -> None:
+    async def call(*_: object, **__: object) -> None:
+        raise error
+
+    monkeypatch.setattr(live.app.state.dispatcher, "call", call)
+    with live.database.write() as session:
+        session.get_one(User, BEN).role = role
+    live.talk(use("search_web", {"terms": "klima"}), say("Gut."))
+    told = live.results()[0]
+    assert (way in told) is (role == "admin")
+    assert ("The user is no admin and can ask one." in told) is (role == "user")
 
 
 def test_search_web(live: LiveStage) -> None:
@@ -441,7 +569,7 @@ def test_the_same_call_again(stage: Stage) -> None:
         (source(None), "no address"),
         (source("a.example", extent=None), "how much of the website"),
         (source("a.example", extent="area"), "no area"),
-        (source("a.example", extent="topic", terms=["Optik"]), "No worker can search"),
+        (source("a.example", extent="topic", terms=["Optik"]), "No worker is connected"),
         (
             source(None, "", kind="search", extent=None, terms=[]),
             "does not fit",

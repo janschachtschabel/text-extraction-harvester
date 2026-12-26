@@ -14,8 +14,8 @@ schema only to check the answer and do not show it to the model.
 import hashlib
 import json
 import re
-from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any, Final, Literal
 
 from harvester.llm.text import fit
@@ -82,12 +82,13 @@ class Question:
     system: str
     schema: _Json  # strict; its properties are f1, f2, ... in the order of ``fields``
     fields: list[FieldDef]
-    hash_part: str  # another one whenever the model could answer something else
+    hash_part: str  # another one whenever the model could answer something else; see `build`
     language: Language
     text_tokens: int
     definition: SetDefinition
     lists: Mapping[str, list[str]]  # what the model reads of the vocabularies, by their keys
     renamed: Mapping[str, Mapping[str, str]]  # entries of `lists` that are no label: their values
+    matchers: Mapping[str, Matcher] = field(default_factory=dict)  # for the words of known values
     has_fit: bool = False  # it also asks whether the page fits a wish
 
     def messages(
@@ -101,9 +102,9 @@ class Question:
         Where the schema cannot be sent as such, the client puts it behind the rules."""
         done = closed(self.definition, known)
         lines = [
-            f"f{number}: {_shown(known.get(field.key), self.language)}"
-            for number, field in enumerate(self.fields, 1)
-            if field.key in done
+            f"f{number}: {_shown(one, known.get(one.key), self.language, self.matchers)}"
+            for number, one in enumerate(self.fields, 1)
+            if one.key in done
         ]
         page = [f"Address: {_line(address)}"]
         page += [f"Title: {_line(title)}"] if title and title.strip() else []
@@ -136,7 +137,41 @@ def build(
     small = [key for key in used if len(matchers[key].vocabulary.entries) <= MAX_LIST]
     renamed: dict[str, dict[str, str]] = {}
     lists = {key: _labels(matchers[key], language, renamed.setdefault(key, {})) for key in small}
+    rules, schema = _written(fields, lists, matchers, language)
+    # What the entries were called when the first answers were stored: they count as they are, or
+    # every page would be asked, and paid, again.
+    named = {key: _first_names(matchers[key], language) for key in small}
+    old = (rules, schema) if named == lists else _written(fields, named, matchers, language)
+    text = json.dumps(old[1], ensure_ascii=False, separators=(",", ":"))
+    parts = [old[0], text, [one.key for one in fields]]
+    if wish:
+        rules += _FIT.format(wish=_untagged(wish))
+        schema = _with_fit(schema)
+    return Question(
+        system=rules,
+        schema=schema,
+        fields=fields,
+        hash_part=_hash(parts),
+        language=language,
+        text_tokens=text_tokens,
+        definition=definition,
+        lists=lists,
+        renamed={key: names for key, names in renamed.items() if names},
+        matchers=matchers,
+        has_fit=bool(wish),
+    )
+
+
+def _written(
+    fields: Sequence[FieldDef],
+    lists: Mapping[str, list[str]],
+    matchers: Mapping[str, Matcher],
+    language: Language,
+) -> tuple[str, _Json]:
+    """The rules with the fields, and the schema. ``lists``: the names of the entries of those
+    vocabularies that are not too long."""
     in_schema = _fitting(lists)
+    used = {key for one in fields for key in _vocabularies(one)}
     sent = _Lists(
         in_schema={key: f"list{number}" for number, key in enumerate(in_schema, 1)},
         in_prompt={
@@ -158,24 +193,7 @@ def build(
     if sent.in_prompt:
         system += ["", "Lists, with | between two entries:"]
         system += [f"{name}: {' | '.join(lists[key])}" for key, name in sent.in_prompt.items()]
-    text = json.dumps(schema, ensure_ascii=False, separators=(",", ":"))
-    rules = "\n".join(system)
-    parts = [rules, text, [one.key for one in fields]]
-    if wish:
-        rules += _FIT.format(wish=_untagged(wish))
-        schema = _with_fit(schema)
-    return Question(
-        system=rules,
-        schema=schema,
-        fields=fields,
-        hash_part=_hash(parts),
-        language=language,
-        text_tokens=text_tokens,
-        definition=definition,
-        lists=lists,
-        renamed={key: names for key, names in renamed.items() if names},
-        has_fit=bool(wish),
-    )
+    return "\n".join(system), schema
 
 
 def request_hash(question: Question, model: str, effort: str | None, text: str) -> str:
@@ -219,14 +237,30 @@ def _vocabularies(field: FieldDef) -> Iterable[str]:
 
 def _labels(matcher: Matcher, language: Language, renamed: dict[str, str]) -> list[str]:
     """The entries as the model reads them. A label that does not lead back to its entry, since
-    another one has the same, gets its value in brackets."""
+    another one has the same, gets its value in brackets, or a number where that is an
+    address: those say nothing to a model, which would only try to make some up."""
 
     def name(entry: Entry) -> str:
         label = " ".join(entry.label.get(language).split())
         if matcher.match(label) is entry:
             return label
-        renamed[f"{label} ({entry.value})"] = entry.value
-        return f"{label} ({entry.value})"
+        found, number = f"{label} ({entry.value})", 1
+        while entry.address == entry.value and (
+            number == 1 or found in renamed or matcher.match(found)
+        ):
+            found, number = f"{label} ({number})", number + 1
+        renamed[found] = entry.value
+        return found
+
+    return [name(one) for one in matcher.vocabulary.entries]
+
+
+def _first_names(matcher: Matcher, language: Language) -> list[str]:
+    """As `_labels` once was, with the address in brackets; for ``hash_part`` alone."""
+
+    def name(entry: Entry) -> str:
+        label = " ".join(entry.label.get(language).split())
+        return label if matcher.match(label) is entry else f"{label} ({entry.value})"
 
     return [name(one) for one in matcher.vocabulary.entries]
 
@@ -325,15 +359,37 @@ def _described(field: FieldDef, lists: _Lists, *, is_inner: bool = False) -> str
 # The message
 
 
-def _shown(value: Value | None, language: Language) -> str:
+def _shown(
+    field: FieldDef, value: Value | None, language: Language, matchers: Mapping[str, Matcher]
+) -> str:
     if value is None or value.value is None:
         return "(stays empty)"
-    shown = value.shown(language)
+    is_object = field.type == "object"
+    shown = (
+        _in_words(field, value.value, language, matchers) if is_object else value.shown(language)
+    )
     texts = [
         one if isinstance(one, str) else json.dumps(one, ensure_ascii=False)
         for one in (shown if isinstance(shown, list) else [shown])
     ]
     return _line(", ".join(texts))
+
+
+def _in_words(
+    field: FieldDef, value: Any, language: Language, matchers: Mapping[str, Matcher]
+) -> Any:
+    """The value with the labels of its entries in their place, also within an object."""
+    if isinstance(value, list):
+        return [_in_words(field, one, language, matchers) for one in value]
+    if isinstance(value, dict):
+        parts = {one.key: one for one in field.fields}
+        return {
+            key: _in_words(parts[key], one, language, matchers) if key in parts else one
+            for key, one in value.items()
+        }
+    matcher = matchers.get(field.vocabulary or "")
+    entry = matcher.match(str(value)) if matcher else None
+    return entry.label.get(language) if entry else value
 
 
 def _line(text: str) -> str:

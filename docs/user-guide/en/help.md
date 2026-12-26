@@ -23,6 +23,7 @@ once the cause is gone, and what has been read stays.
 | "No worker is ready", or there is none | An admin opens "Workers" and [reads the card](workers.md#what-the-card-says) |
 | "The website has asked for a break" | Nothing, it goes on by itself. "Jobs" names the page where it happened. If this happens often, [lower the pace](workers.md#how-long-1000-pages-take) |
 | "Paused" | Somebody has pressed "Pause". Press "Go on" |
+| The list of jobs is full | Press "Delete ended ones". Pages that were read stay |
 | You want to end something | Press "Stop" under "Jobs": [See, pause and stop jobs](sources.md#see-pause-and-stop-jobs) |
 | "None of the workers that were chosen for this source can do this now" | An admin [chooses others](sources.md#choose-the-workers) or repairs the chosen one |
 | It takes very long | That is mostly the pace for the website: [How long 1,000 pages take](workers.md#how-long-1000-pages-take) |

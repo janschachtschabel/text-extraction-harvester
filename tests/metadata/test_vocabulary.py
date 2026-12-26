@@ -88,3 +88,52 @@ def test_the_fingerprint_changes_with_the_entries_and_not_with_the_name() -> Non
     assert vocabulary(name={"de": "Fächer"}).fingerprint == first.fingerprint
     assert vocabulary(closed=False).fingerprint != first.fingerprint
     assert vocabulary(SUBJECTS[1:]).fingerprint != first.fingerprint
+
+
+SA = "https://creativecommons.org/licenses/by-sa/4.0/"
+
+
+def test_a_code_has_its_uri_beside_it() -> None:
+    entries: list[dict[str, Any]] = [
+        {"value": "sa", "label": {"de": "Teilen"}, "uri": SA},
+        {"value": MATHS, "label": {"de": "Mathematik"}},
+        {"value": "oeh:x", "label": {"de": "X"}},
+        # Another entry has this as its value, which counts more.
+        {"value": "m", "label": {"de": "M"}, "uri": MATHS},
+        {"value": "one", "label": {"de": "A"}, "uri": "https://a.example/two"},
+        {"value": "two", "label": {"de": "B"}, "uri": "https://a.example/two"},
+    ]
+    found = vocabulary(entries)
+    assert [one.address for one in found.entries[:3]] == [SA, MATHS, ""]
+    matcher = Matcher(found)
+    for raw in (SA, SA.replace("https", "HTTP").rstrip("/"), "sa", "Teilen"):
+        assert matcher.match(raw) is found.entries[0]
+    assert matcher.match(MATHS) is found.entries[1]
+    assert matcher.match("https://a.example/two") is None  # nobody knows which of them
+
+
+def test_a_uri_that_says_nothing_is_not_kept() -> None:
+    """So a list from before there were URIs has the same fingerprint, and the same file."""
+    old = vocabulary([{"value": "a", "label": {"de": "A"}}, {"value": MATHS, "label": {"de": "M"}}])
+    new = vocabulary(
+        [
+            {"value": "a", "label": {"de": "A"}, "uri": " "},
+            {"value": MATHS, "label": {"de": "M"}, "uri": f"{MATHS}/"},
+        ]
+    )
+    assert new.fingerprint == old.fingerprint
+    assert not any("uri" in one for one in new.dump_entries())
+    # That of this list with the harvester of commit 9e04770.
+    assert old.fingerprint == "7477c9217cc72b37abe35a9d7115cf8be1cd6f81d1896b67d53f73e8368bff11"
+    mapped = vocabulary([{"value": "a", "label": {"de": "A"}, "uri": SA}])
+    assert mapped.dump_entries() == [{"value": "a", "label": {"de": "A"}, "uri": SA}]
+    assert mapped.fingerprint != vocabulary([{"value": "a", "label": {"de": "A"}}]).fingerprint
+
+
+@pytest.mark.parametrize(
+    "uri", ["oeh:format/online", "www.a.example", "javascript:alert(1)", "https://", "https://a b"]
+)
+def test_a_uri_is_a_web_address(uri: str) -> None:
+    with pytest.raises(DefinitionError) as caught:
+        vocabulary([{"value": "a", "label": {"de": "A"}, "uri": uri}])
+    assert [(one.path, one.code) for one in caught.value.problems] == [("entries.0.uri", "invalid")]

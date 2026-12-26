@@ -30,7 +30,7 @@ from harvester.ui.change_cards import chats_of
 from harvester.ui.chat_column import OpenChat, chat_path
 from harvester.ui.i18n import format_number, translate, translate_count
 from harvester.ui.job_rows import JobTable, job_table, jobs_service
-from harvester.ui.judgements import progress_of
+from harvester.ui.judgements import nothing_text, progress_of
 from harvester.ui.llm_words import set_for_ai
 from harvester.ui.metadata_words import metadata_of, set_name
 from harvester.ui.proposal_cards import (
@@ -544,8 +544,9 @@ def _now(
         if judgement.finished_at is None:
             return _judging(request, language, judgement)
         if judgement.proposal_id is None and judgement.finished_at > chat.active_at:
-            problem = translate(language, "suggest.no_pages")
-            if judgement.state == "failed":
+            if judgement.state == "done":
+                problem = nothing_text(language, judgement)
+            elif judgement.state == "failed":  # one that was cancelled is no news
                 problem = ask_error_text(language, judgement.reason or "internal_error")
     return Now(
         "",

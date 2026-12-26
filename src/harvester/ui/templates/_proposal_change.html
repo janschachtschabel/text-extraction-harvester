@@ -34,6 +34,7 @@
     {% endif %}
     {% endfor %}
   </div>
+  {% if change.no_topic %}<p class="hint">{{ change.no_topic }}</p>{% endif %}
   {% endif %}
   {% if card.text %}<p class="notice notice-warn">{{ card.text }}</p>{% endif %}
   {% for one in change.warnings %}<p class="notice notice-warn">{{ one }}</p>{% endfor %}

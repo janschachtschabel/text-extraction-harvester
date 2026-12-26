@@ -738,3 +738,53 @@ def test_a_preview_has_its_full_address(
         "m": [f"https://h.example{path}", "https://a.example/"],
         "t": f"see {path}",
     }
+
+
+def test_the_uris(
+    database: Database, clock: Clock, sources: SourceService, source_id: int, exports: ExportService
+) -> None:
+    metadata = MetadataService(database, clock)
+    metadata.sync_builtin()
+    mapped = b"value;label_de;uri\nr;Rot;https://a.example/r\nb;Blau;\n"
+    metadata.import_vocabulary("codes.csv", mapped)
+    metadata.import_vocabulary("words.csv", b"A\nB")
+
+    def listed(key: str, list_: str, **more: Any) -> dict[str, Any]:
+        return {"key": key, "label": {"de": key}, "type": "vocabulary", "vocabulary": list_} | more
+
+    fields = [
+        listed("Fach", "wlo:taxonid", multiple=True),
+        listed("Farbe", "codes"),
+        listed("Wort", "words"),
+        listed("Lizenz", "wlo:commonlicense_key", page_sources=["license"]),
+        {"key": "V", "label": {"de": "V"}, "type": "text", "page_sources": ["license_version"]},
+    ]
+    set_id = metadata.create(parse_definition({"fields": fields}), "Set", "", 1)
+    fixed: dict[str, Any] = {"Fach": ["Mathematik", "Physik"], "Farbe": "Rot"}
+    fixed |= {"Wort": "A", "Lizenz": "CC BY 4.0"}
+    sources.change_metadata(source_id, SourceMetadata(set_id, fixed_values=fixed), 1)
+    MetadataRunner(database, metadata, clock)._compute_some()
+
+    subjects = [f"http://w3id.org/openeduhub/vocabs/discipline/{one}" for one in ("380", "460")]
+    licence = "https://creativecommons.org/licenses/by/4.0/"
+    document = json.loads(built(exports, source_id, uris=True).read_bytes())
+    assert document["records"][0]["uris"] == {
+        "Fach": subjects,
+        "Farbe": "https://a.example/r",
+        "Lizenz": licence,
+    }
+
+    def row_of(**options: Any) -> dict[str, str]:
+        file = built(exports, source_id, "csv", uris=True, origins=False, **options)
+        with file.open(newline="", encoding="utf-8-sig") as f:
+            return next(csv.DictReader(f, delimiter=";"))
+
+    row = row_of()
+    named = [one for one in row if one.endswith("(URI)")]
+    assert named == ["Fach (URI)", "Farbe (URI)", "Lizenz (URI)"]
+    assert row["Fach (URI)"] == " | ".join(subjects)
+    assert row["Lizenz (URI)"] == licence
+    # Where the values are the URIs already, a second column would say nothing.
+    row = row_of(vocabulary="values", headings="keys")
+    assert [one for one in row if one.endswith("__uri")] == ["Farbe__uri", "Lizenz__uri"]
+    assert row["Fach"] == " | ".join(subjects)

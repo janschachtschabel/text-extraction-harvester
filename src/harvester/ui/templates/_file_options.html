@@ -24,6 +24,7 @@
   </select>
   <p class="hint" id="headings-hint">{{ t("files.headings_hint") }}{% if for_people %} {{ t("files.keys_more") }}{% endif %}</p>
 </div>
+<div class="only-csv">{{ checkbox("uris", t("files.uris"), true, t("files.uris_hint")) }}</div>
 {{ checkbox("gone", t("files.gone"), false, t("files.gone_hint")) }}
 {% if for_people %}
 <div class="only-table">{{ checkbox("table_origins", t("files.table_origins"), false) }}</div>

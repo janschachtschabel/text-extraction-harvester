@@ -14,6 +14,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   sources, in one table with "Pause", "Go on" and "Stop". "Stop all" ends everything after a question. The start
   page, the source and the chat show the same rows with the same buttons. "Pause" at a reading holds the AI that
   fills its fields, too, and both count the same pages.
+- Jobs that are over can be deleted from the list: each one with "Delete", or all of them with "Delete ended ones", which
+  asks first. Only the entry goes. The pages that were read, metadata, reports, statistics and costs stay, and a job
+  whose failed pages are tried again is back in the list.
 - An admin can choose which workers find and read the pages of a source, at the job or in the settings of the
   source. If none of them can, the job waits and says so.
 - "New source" asks first what you want: a whole website, one area, single pages on a topic, or a list of
@@ -28,9 +31,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - An editor for metadata sets with the fields on the left and the chosen one on the right. "Edit" at a template
   makes a copy of your own. It asks before unsaved input is lost. A new set begins from a template, empty, from a
   file or with a description in words.
+- The set editor works at the place itself: every row of a field has copy and delete beside its arrows, every group its
+  name, arrows and "Add field", and a field can be dragged, also into another group. New fields go in one after the other
+  from the keyboard. The settings of a field are in parts, with "Save" always in sight and a word when something is not
+  saved yet. The name of the set is the title, and "Open another set" leads from one to the next.
+- A template says that it stays as it is, and one click opens a copy of your own with the same field.
 - The set editor shows the values of a list right at its field: change, move, add and remove them there, start a new
   list with one value per line, or take a copy of a list that belongs to others. Groups can be added, renamed, moved
   and removed, and a field can have good examples, which the AI follows.
+- Values of lists have URIs: they stand beside the word at a page, and in the files as a column "Subject (URI)" (JSON:
+  `uris`). A Creative Commons licence gets its address from its version. An entry of your own list can keep a value and
+  a URI, typed as `Mathematics | https://...` or from a column `uri`. The AI still sees only the words, and stable links
+  that exist stay as they are.
 - "New set" and "From a file" take schemas of the schemata editor, one, several or its whole export (zip), and say what
   could not be taken over. Such an upload may have 20 MB. Lists can come from SkoHub (SKOS), as a file or pasted.
 - "Check report" at the statistics, for admins: what a source has done, in numbers alone, for the people who
@@ -193,6 +205,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Chat: after the AI's choosing of pages was stopped, it no longer says that there are no open pages.
+- Chat: if no worker can search the internet, the AI has the pages of the source checked for the wish, also while they are
+  still being looked for, and does not only ask for an area. The chat, the card and "New source" say what is missing, and
+  tell admins how to switch it on. The card of a website says that only a list of addresses is made.
 - Full extraction ends for everything at once when an admin switches it off: open readings, a search for pages that
   is running, preview images, and "Try again" on an old reading, which used to ignore the rules of the website
   before. Pages at a worker are cancelled and asked for again by the rules. When it is switched on, "Try

@@ -162,6 +162,17 @@ def progress_of(language: Language, one: JudgementView, *, is_searching: bool) -
     )
 
 
+def nothing_text(language: Language, one: JudgementView) -> str:
+    """Why one that is done has brought no proposal."""
+    if one.among == "selected":
+        text = translate(language, "suggest.no_misfit")
+    elif one.can_go_on:  # so there are pages
+        return translate(language, "suggest.not_all")
+    else:
+        text = translate(language, "suggest.no_pages")
+    return f"{text} {translate(language, 'suggest.not_all')}" if one.can_go_on else text
+
+
 def _ending(
     request: Request, language: Language, one: JudgementView, *, can_ask: bool
 ) -> Ending | None:
@@ -180,11 +191,7 @@ def _ending(
         return Ending(f"{left} {hits_text(language, one.left_out)}", False, None)
     if one.state != "done" or one.automatic or one.proposal_id is not None:
         return None
-    key = "suggest.no_misfit" if one.among == "selected" else "suggest.no_pages"
-    text = translate(language, key)
-    if goes_on is not None:
-        text += " " + translate(language, "suggest.not_all")
-    return Ending(text, False, goes_on)
+    return Ending(nothing_text(language, one), False, goes_on)
 
 
 def _begins_soon(

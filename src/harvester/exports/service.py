@@ -10,7 +10,7 @@ The other methods use the database and block, so async code calls them in a thre
 """
 
 import os
-from collections.abc import Callable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -34,9 +34,16 @@ from harvester.exports.writers import (
     write_jsonl,
     write_zip,
 )
-from harvester.metadata.definition import Label, SetDefinition
-from harvester.metadata.engine import Value
-from harvester.metadata.models import MetadataSet, MetadataSetVersion, RecordMetadata, is_set_of
+from harvester.metadata.definition import FieldDef, SetDefinition
+from harvester.metadata.engine import Value, role_of, uris_of
+from harvester.metadata.models import (
+    MetadataSet,
+    MetadataSetVersion,
+    RecordMetadata,
+    VocabularyRow,
+    is_set_of,
+)
+from harvester.metadata.vocabulary import is_uri
 from harvester.previews.models import Preview
 from harvester.previews.paths import file_of, is_path
 from harvester.queue.models import Run
@@ -359,6 +366,7 @@ class RecordFiles:
             due = select(func.count()).select_from(RecordMetadata).join(Record).join(Page)
             outdated = session.scalar(due.where(*wanted, RecordMetadata.state == "due")) or 0
             chosen = session.scalars(select(MetadataSet).where(is_set_of(source))).one()
+            fields = _every_field(session, chosen)
             head = ExportHead(
                 source=source.name,
                 run=session.scalar(select(func.max(Run.id)).where(Run.source_id == source.id)),
@@ -367,19 +375,20 @@ class RecordFiles:
                 count=len(page_ids),
                 fields=_fields(session, wanted, chosen, source.extension),
                 columns=_columns(session, wanted),
-                names=_names(session, chosen),
+                names={key: one.label for key, one in fields.items()},
                 has_title=_has_title(chosen, source.extension),
                 quoted=_quoted(session, wanted) if options.evidence else (),
                 since=since,
+                with_uris=_with_uris(session, fields.values(), options) if options.uris else (),
             )
-            records = self._records(session, page_ids, options, since)
+            records = self._records(session, page_ids, options, since, fields.values())
             if on_record is not None:
                 records = _told(records, on_record)
             _WRITERS[format](records, head, target, options)
             if removed is not None:
                 others = select(Page.id).join(Record).where(*everything, ~is_there)
                 other_ids = session.scalars(others.order_by(Page.id)).all()
-                records = _told(self._records(session, other_ids, options, since), removed[1])
+                records = _told(self._records(session, other_ids, options, since, ()), removed[1])
                 _WRITERS[format](records, head, removed[0], options)
         days = f"{now:%Y-%m-%d}"
         if since:  # as the day that the user has named
@@ -393,6 +402,7 @@ class RecordFiles:
         page_ids: Sequence[int],
         options: ExportOptions,
         since: datetime | None,
+        fields: Collection[FieldDef],
     ) -> Iterator[ExportRecord]:
         content = RecordText.content if options.content else literal("")
         found = RecordMetadata
@@ -406,7 +416,7 @@ class RecordFiles:
                 select(
                     *(Record, TITLE, Page.url, Page.first_seen_at, Page.gone_at),
                     *(Page.moved_at, is_given_out(), Page.extra, content, found.changed_at),
-                    *(found.values, found.set_id, found.set_version, Preview.token),
+                    *(found.values, found.set_id, found.set_version, found.notes, Preview.token),
                 )
                 .join_from(Record, Page)
                 .join(found, found.record_id == Record.id)
@@ -420,7 +430,7 @@ class RecordFiles:
             )
             for row in session.execute(query):
                 record, title, url, first_seen_at, gone_at, moved_at, is_selected, *rest = row
-                extra, text, changed_at, values, set_id, version, token = rest
+                extra, text, changed_at, values, set_id, version, notes, token = rest
                 moments = (record.last_changed_at, changed_at, gone_at, moved_at)
                 changed_at = max(filter(None, moments))
                 if disk.is_full(self._folder):  # a text can be large
@@ -449,6 +459,10 @@ class RecordFiles:
                         changed_at=changed_at,
                     )
                     continue
+                metadata = {
+                    key: _with_address(Value.load(one), options.base_url)
+                    for key, one in values.items()
+                }
                 yield ExportRecord(
                     url=url,
                     final_url=record.final_url,
@@ -463,15 +477,13 @@ class RecordFiles:
                     language=record.language,
                     word_count=record.word_count,
                     metadata_set=f"{sets[set_id]} v{version}" if set_id in sets else None,
-                    metadata={
-                        key: _with_address(Value.load(one), options.base_url)
-                        for key, one in values.items()
-                    },
+                    metadata=metadata,
                     page=page_fields(record.page_data),
                     imported=extra or {},
                     preview=file_of(self._folder / "previews", token) if token else None,
                     first_read_at=record.first_read_at,
                     changed_at=changed_at,
+                    uris=uris_of(fields, metadata, notes) if options.uris else {},
                 )
 
 
@@ -570,19 +582,41 @@ def _quoted(session: Session, wanted: Sequence[ColumnElement[bool]]) -> set[str]
     return set(session.scalars(query.join(entry, true()).where(*wanted, has_some)))
 
 
-def _names(session: Session, chosen: MetadataSet) -> dict[str, Label]:
-    """What the fields of the set are called, and those that only older versions had."""
+def _every_field(session: Session, chosen: MetadataSet) -> dict[str, FieldDef]:
+    """The fields of the set by their keys, and those that only older versions had."""
     older = MetadataSetVersion
     versions = select(older.definition).where(older.set_id == chosen.id).order_by(older.version)
-    names: dict[str, Label] = {}
+    found: dict[str, FieldDef] = {}
     for one in (*session.scalars(versions), chosen.definition):
         definition = SetDefinition.model_validate(one)
         every = (
             *definition.fields,
             *(one for more in definition.extensions for one in more.fields),
         )
-        names |= {field.key: field.label for field in every}
-    return names
+        found |= {field.key: field for field in every}
+    return found
+
+
+def _with_uris(
+    session: Session, fields: Iterable[FieldDef], options: ExportOptions
+) -> frozenset[str]:
+    """The keys of the fields for which a table gets a column with URIs: those with a list that
+    has any, and the licence. Where the values themselves are chosen, a URI that is the value
+    already needs no other column."""
+    fields = list(fields)
+    used = {one.vocabulary for one in fields if one.vocabulary}
+    lists = select(VocabularyRow.key, VocabularyRow.entries).where(VocabularyRow.key.in_(used))
+    are_values = options.vocabulary == "values"
+    named = {
+        key
+        for key, entries in session.execute(lists)
+        if any(one.get("uri") or (is_uri(one["value"]) and not are_values) for one in entries)
+    }
+    return frozenset(
+        one.key
+        for one in fields
+        if one.vocabulary in named or (role_of(one) == "license" and one.type != "url")
+    )
 
 
 def _columns(session: Session, wanted: Sequence[ColumnElement[bool]]) -> list[str]:

@@ -342,7 +342,7 @@ def test_a_field_in_a_folded_group(
         page.goto(f"{origin}/metadata/sets/{set_id}")
         tick = page.locator("[id='field---b-tick']")
         expect(tick).to_be_hidden()
-        page.locator("summary", has_text="zwei").click()
+        page.locator(".fold > summary", has_text="zwei").click()
         page.locator("[id='field---c-up']").click()
         expect(page.locator("[id='field---c-up']")).to_have_count(0)
         expect(tick).to_be_visible()

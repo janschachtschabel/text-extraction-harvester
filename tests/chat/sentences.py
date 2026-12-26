@@ -50,6 +50,12 @@ SENTENCES: Final = (
         de="Nimm nur, was mit Mathe zu tun hat",
         en="Take only what has to do with maths",
     ),
+    # Nobody can search the web there, and the pages are known already.
+    Sentence(
+        *("found", "selection"),
+        de="Arbeitsblätter von der Lindenschule",
+        en="Worksheets of the Lindenschule",
+    ),
     Sentence(
         *("selected", "metadata"),
         de="Nimm WLO Basis für die Metadaten",

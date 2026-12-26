@@ -29,6 +29,9 @@ class Run(Base):
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = mapped_column(UtcDateTime)
     finished_at: Mapped[datetime | None] = mapped_column(UtcDateTime, index=True)
+    # The ``finished_at`` that the row had when somebody took it out of the list of jobs. One that
+    # has gone on since has another one, and is there again.
+    hidden_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
     source_id: Mapped[int | None] = mapped_column(
         ForeignKey("sources.id", ondelete="SET NULL"), index=True
     )

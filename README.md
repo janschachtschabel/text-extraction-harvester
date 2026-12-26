@@ -58,7 +58,7 @@ calls workers.
 
 **The jobs.** What is running, what waits and what has ended, with the buttons to pause and stop.
 
-![The page Jobs: a table with the source, the kind of job, its state and progress, the worker, and the buttons Pause and Stop](docs/user-guide/images/en/jobs.webp)
+![The page Jobs: at the top three jobs that are running, with their progress and the buttons Pause and Stop, below them four that are over, with the button Delete](docs/user-guide/images/en/jobs.webp)
 
 ## Installation
 

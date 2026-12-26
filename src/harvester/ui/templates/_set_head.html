@@ -1,11 +1,11 @@
 {#- What a set is called and who uses it. The name of an own one is changed right here. -#}
 {% from "fields.html" import form_problem %}
 {% set wrong_field = name_problem.field if name_problem else "" %}
-<section class="card set-head" aria-label="{{ t('sets.head') }}">
-  {% if card.builtin %}
-  <p>{{ card.description }}</p>
-  <p class="muted">{{ t("sets.is_template") }}{% if card.used_by %} {{ t("sets.used_by", names=card.used_by) }}{% endif %}</p>
-  {% else %}
+<div class="set-head" aria-label="{{ t('sets.head') }}" role="group">
+  {% if card.description %}<p class="set-about">{{ card.description }}</p>{% endif %}
+  {% if not card.builtin %}
+  <details class="name-edit" id="name-edit"{% if name_problem or is_fresh_copy and not name_note %} open{% endif %}>
+  <summary>{{ t("sets.rename") }}</summary>
   {{ form_problem(name_problem) }}
   <form id="name-form" class="set-name" method="post" action="/metadata/sets/{{ view.id }}/settings" hx-post="/metadata/sets/{{ view.id }}/settings" hx-target="#set-head" hx-swap="innerHTML" data-guard{% if name_problem %} data-unsaved{% endif %}>
     <input type="hidden" name="seen" value="{{ name_seen }}">
@@ -17,15 +17,15 @@
       {% if wrong %}<p class="field-problem" id="{{ key }}-problem">{{ name_problem.text }}</p>{% endif %}
     </div>
     {% endfor %}
-    <div class="set-name-end">
-      <button class="secondary" id="name-save">{{ t("worker_form.save") }}</button>
-      {% if name_note %}<span class="saved" role="status">{{ t("saved.title") }}</span>{% endif %}
-    </div>
+    <button class="secondary" id="name-save">{{ t("worker_form.save") }}</button>
   </form>
-  {% if card.used_by %}<p class="muted">{{ t("sets.used_by", names=card.used_by) }} {{ t("sets.effect") }}</p>{% endif %}
+  </details>
+  {% if name_note %}<span class="saved" id="name-saved" role="status">{{ t("saved.title") }}</span>{% endif %}
+  {% endif %}
+  {% if card.used_by %}<p class="muted">{{ t("sets.used_by", names=card.used_by) }}{% if not card.builtin %} {{ t("sets.effect") }}{% endif %}</p>{% endif %}
   {% if card.is_locked %}<p class="muted">{{ t("sets.remove_admin") }}</p>{% endif %}
   {% if waiting %}
   <p class="set-waiting"><span>{{ t("sets.take_for") }}</span> {% for id, source in waiting %}<a class="button secondary small" href="/sources/{{ id }}/metadata?set={{ view.id }}"><span class="one-line">{{ source }}</span></a> {% endfor %}</p>
   {% endif %}
-  {% endif %}
-</section>
+</div>
+{% if renamed %}<div hx-swap-oob="innerHTML:.page-head h1">{{ card.name }}</div>{% endif %}

@@ -566,16 +566,20 @@ def test_groups(app: FastAPI, ben: TestClient) -> None:
         return str(ben.post(path, data=SHOWN | {"at": "-/a"} | form, headers=HTMX).text)
 
     page = click(add="yes", new_group="Time & place")
-    assert "Time & place change" in text_of(page)
+    assert "Time & place Rename" in text_of(page)
     assert "No field in this group yet." in text_of(page)
     [group] = definition(app, set_id).groups
     # The form beside the list can choose the new group.
     assert f'<option value="{group.id}"' in page[page.index('id="field-group"') :]
-    click(put="-/a", group=group.id)
-    click(put="-/b", group="+new", new_group="People")
+    fields = f"/metadata/sets/{set_id}/fields"
+    take = SHOWN | {"take": "-/a", "group": group.id}
+    page = ben.post(fields, data=take | {"at": "-/a"}, headers=HTMX).text
+    assert f'<option value="{group.id}" selected' in page[page.index('id="field-group"') :]
+    click(add="yes", new_group="People")
+    people = definition(app, set_id).groups[1].id
+    ben.post(fields, data=SHOWN | {"take": "-/b", "group": people}, headers=HTMX)
     assert definition(app, set_id).fields[0].group == group.id
     assert group_names(app, set_id) == ["Time & place", "People"]
-    people = definition(app, set_id).groups[1].id
     click(up=people)
     assert group_names(app, set_id) == ["People", "Time & place"]
     people_seen = mark(definition(app, set_id).groups[0].label.model_dump())
@@ -589,8 +593,13 @@ def test_groups(app: FastAPI, ben: TestClient) -> None:
     assert "at most 300 characters" in text_of(
         click(rename=group.id, group_en="x" * 301, seen=seen)
     )
-    assert "no longer" in text_of(click(put="-/b", group="gone"))
-    assert "no longer" in text_of(click(put="-/gone", group=""))
+    for gone in (
+        {"take": "-/b", "group": "gone"},
+        {"take": "-/gone"},
+        {"take": "-/b", "before": "-/gone"},
+        {"take": "-/b", "before": "event/a"},
+    ):
+        assert "no longer" in text_of(ben.post(fields, data=SHOWN | gone, headers=HTMX).text)
 
 
 def test_a_group_that_somebody_else_has_renamed(
@@ -627,12 +636,10 @@ def test_too_many_groups(app: FastAPI, ben: TestClient) -> None:
 def test_groups_without_a_script(app: FastAPI, ben: TestClient) -> None:
     set_id = add_set(app, text("a"))
     path = f"/metadata/sets/{set_id}/groups"
-    form = {"at": "-/a", "chosen": "yes", "put": "-/a", "group": "+new"}
-    answer = ben.post(path, data=SHOWN | form | {"new_group": "Ort"})
-    assert answer.headers["location"].endswith("#field---a")
-    page = go(ben, answer)
+    form = {"at": "-/a", "chosen": "yes", "add": "yes"}
+    page = go(ben, ben.post(path, data=SHOWN | form | {"new_group": "Ort"}))
     assert page.count('id="field-group"') == 1
-    assert "Ort change" in text_of(page)
+    assert "Ort Rename" in text_of(page)
     answer = ben.post(path, data=SHOWN | form | {"new_group": ""})
     assert answer.status_code == 422
 
@@ -642,8 +649,10 @@ def test_a_group_and_the_form_of_its_field(app: FastAPI, ben: TestClient) -> Non
     form undo it."""
     set_id = add_set(app, text("a"))
     address, form = edit(ben, set_id, "-/a")
-    put = {"put": "-/a", "group": "+new", "new_group": "Ort"}
-    ben.post(f"/metadata/sets/{set_id}/groups", data=SHOWN | put, headers=HTMX)
+    new = {"add": "yes", "new_group": "Ort"}
+    ben.post(f"/metadata/sets/{set_id}/groups", data=SHOWN | new, headers=HTMX)
+    take = {"take": "-/a", "group": definition(app, set_id).groups[0].id}
+    ben.post(f"/metadata/sets/{set_id}/fields", data=SHOWN | take, headers=HTMX)
     ben.post(address, data=form | {"label_en": "Place"})
     field = definition(app, set_id).fields[0]
     assert (field.label.en, field.group) == ("Place", definition(app, set_id).groups[0].id)
@@ -660,3 +669,174 @@ def test_examples_of_a_field(app: FastAPI, ben: TestClient) -> None:
     assert "Höchstens 10 Beispiele." in text_of(answer.text)
     answer = ben.post(address, data=form | {"examples": "x" * 301})
     assert "höchstens 300 Zeichen" in text_of(answer.text)
+
+
+URI = "https://a.example/"
+
+
+@pytest.fixture
+def mapped(app: FastAPI) -> tuple[int, int]:
+    """A list with a code, a code that has a URI, and an entry whose value is its URI."""
+    entries = [
+        Entry(value="r", label=Label(de="Rot")),
+        Entry(value="g", label=Label(de="Grün"), uri=f"{URI}g"),
+        Entry(value=f"{URI}b", label=Label(de="Blau")),
+    ]
+    list_id = service_of(app).create_vocabulary(Label(de="Farben", en="Colours"), entries)
+    set_id = add_set(app, text("a", type="vocabulary", vocabulary=key_of(app, list_id)))
+    return set_id, list_id
+
+
+def test_the_uri_of_a_value_is_seen_and_changed(
+    app: FastAPI, ben: TestClient, mapped: tuple[int, int]
+) -> None:
+    set_id, list_id = mapped
+    page = ben.get(f"/metadata/sets/{set_id}?at=-/a").text
+    shown = [f'<p class="entry-uri"><a class="uri" href="{URI}{one}"' for one in "gb"]
+    assert [page.count(one) for one in shown] == [1, 1]
+    assert text_of(page).count("Value in the file") == 3
+    form = form_in(page, "/list?at")
+    assert (form["value"], form["uri"]) == (["r", "g", ""], ["", f"{URI}g", f"{URI}b"])
+    form["uri"][0], form["uri"][2] = f"{URI}r", f"{URI}blue"
+    page = text_of(ben.post(path_of(set_id), data=form, headers=HTMX).text)
+    assert "Saved. Pages that have the old value keep it until they are computed again." in page
+    assert [(one.value, one.uri) for one in entries_of(app, list_id)] == [
+        ("r", f"{URI}r"),
+        ("g", f"{URI}g"),
+        (f"{URI}blue", ""),
+    ]
+    # Without a word that comes back, a slip is none that is stored.
+    for name, number, slip in (("uri", 0, "a.example"), ("uri", 2, "htps://a.example/b")):
+        form = rows(ben, set_id)
+        form[name][number] = slip
+        page = ben.post(path_of(set_id), data=form, headers=HTMX).text
+        assert "A URI begins with http:// or https://." in text_of(page)
+        assert form_in(page, "/list?at")[name][number] == slip
+    assert values(app, list_id) == ["r", "g", f"{URI}blue"]
+
+
+def test_a_uri_that_somebody_else_has_changed(
+    app: FastAPI, ben: TestClient, mapped: tuple[int, int]
+) -> None:
+    set_id, list_id = mapped
+    mine, other = rows(ben, set_id), rows(ben, set_id)
+    other["uri"][0] = f"{URI}red"
+    ben.post(path_of(set_id), data=other, headers=HTMX)
+    mine["uri"][0] = f"{URI}rouge"
+    page = ben.post(path_of(set_id), data=mine, headers=HTMX).text
+    assert "Somebody has changed this entry" in text_of(page)
+    assert f"Now saved: URI: {URI}red" in text_of(page)
+    assert entries_of(app, list_id)[0].uri == f"{URI}red"
+    ben.post(path_of(set_id), data=form_in(page, "/list?at"), headers=HTMX)
+    assert entries_of(app, list_id)[0].uri == f"{URI}rouge"
+    # Deleted and brought back, it is all there.
+    answer = ben.post(path_of(set_id), data=rows(ben, set_id) | {"remove": "r"})
+    start = answer.text.partition('class="list-undo"')[0].rpartition("<form")[0]
+    undo = form_in(answer.text[len(start) :], "/list?at") | {"undo": "yes"}
+    ben.post(path_of(set_id), data=undo)
+    assert entries_of(app, list_id)[0].uri == f"{URI}rouge"
+
+
+def test_words_and_their_uris_are_added(
+    app: FastAPI, ben: TestClient, mapped: tuple[int, int]
+) -> None:
+    set_id, list_id = mapped
+    # The one for red goes to the red that is there: a second one would be nobody's.
+    page = add(ben, set_id, text=f"Rot | {URI}r\nGelb | {URI}y\nBlau | {URI}b\nLila")
+    assert "2 entries taken. 1 entry has a URI now. 1 was already there." in text_of(page)
+    assert [(one.label.de, one.value, one.uri) for one in entries_of(app, list_id)] == [
+        ("Rot", "r", f"{URI}r"),
+        ("Grün", "g", f"{URI}g"),
+        ("Blau", f"{URI}b", ""),
+        ("Gelb", f"{URI}y", ""),
+        ("Lila", "Lila", ""),
+    ]
+    page = add(ben, set_id, text=f"Lila | {URI}l")
+    assert "1 entry has a URI now." in text_of(page)
+    assert "taken" not in text_of(page).partition("1 entry has a URI now.")[0][-40:]
+
+
+def test_a_code_for_an_entry_with_a_uri(
+    app: FastAPI, ben: TestClient, mapped: tuple[int, int]
+) -> None:
+    set_id, list_id = mapped
+    form = rows(ben, set_id)
+    form["value"][2] = "b"
+    assert "keep it until" in ben.post(path_of(set_id), data=form, headers=HTMX).text
+    assert [(one.value, one.uri) for one in entries_of(app, list_id)][2] == ("b", f"{URI}b")
+    form = rows(ben, set_id)
+    form["label"][2] = "Azur"
+    page = text_of(ben.post(path_of(set_id), data=form, headers=HTMX).text)
+    assert "Saved." in page
+    assert "keep it until" not in page
+    # The same URI at two entries is said where it is saved.
+    form = rows(ben, set_id)
+    form["uri"][0] = f"{URI}g"
+    page = text_of(ben.post(path_of(set_id), data=form, headers=HTMX).text)
+    assert "These entries have the same URI: Rot, Grün." in page
+
+
+def test_a_page_from_before_there_were_uris(
+    app: FastAPI, ben: TestClient, mapped: tuple[int, int]
+) -> None:
+    """Its rows have no input for them, and its marks do not count them."""
+    set_id, list_id = mapped
+    form = rows(ben, set_id)
+    del form["uri"]
+    form["value"][2] = f"{URI}b"
+    form["label"][0] = "Karmin"
+    form["seen"] = [
+        mark(*(form[name][at] for name in ("label", "other", "synonyms", "value")))
+        for at in range(3)
+    ]
+    before = entries_of(app, list_id)
+    answer = ben.post(path_of(set_id), data=form, headers=HTMX)
+    assert "Somebody has changed this entry" in text_of(answer.text)
+    assert "Saved." not in text_of(answer.text)
+    assert entries_of(app, list_id) == before
+    again = form_in(answer.text, "/list?at")
+    assert again["label"][0] == "Karmin"
+
+
+def test_an_own_copy_renews_the_mark_of_the_row(
+    app: FastAPI, ben: TestClient, colours: tuple[int, int]
+) -> None:
+    set_id, _ = colours
+    service_of(app).copy(set_id, "Another", 1)  # uses the list, too
+    page = ben.get(f"/metadata/sets/{set_id}?at=-/a").text
+    whole = page.partition('id="field-whole" name="whole" value="')[2].partition('"')[0]
+    sent = sent_with(ben, set_id, "/copy") | {"whole": whole}
+    page = ben.post(path_of(set_id, "/copy"), data=sent, headers=HTMX).text
+    seen = page.partition('id="field---a-seen" name="seen" value="')[2].partition('"')[0]
+    remove = {"sure": "yes", "seen": seen, "at": "-/a"}
+    rows = HTMX | {"hx-target": "live-fields"}
+    page = ben.post(f"/metadata/sets/{set_id}/field/remove?at=-/a", data=remove, headers=rows).text
+    assert "The field is deleted." in text_of(page)
+
+
+def test_bars_without_addresses_are_said(
+    app: FastAPI, ben: TestClient, colours: tuple[int, int]
+) -> None:
+    """The lines are taken as they are, since a word may have a bar."""
+    set_id, _ = colours
+    said = "no web address"
+    lines = "Maths | a.example/m\nArt | http//a.example/a"
+    assert said not in text_of(add(ben, set_id, text="Pink"))
+    assert said in text_of(add(ben, set_id, text=lines))
+    path = f"/metadata/sets/{set_id}/field?in=-"
+    form = form_in(ben.get(f"/metadata/sets/{set_id}").text, "field?in=-")
+    form |= {"type": "vocabulary", "vocabulary": "+new", "new_values": lines}
+    page = ben.post(path, data=form | {"label_en": "Subject"}, headers=HTMX).text
+    assert said in text_of(page)
+    assert said in text_of(go(ben, ben.post(path, data=form | {"label_en": "Other"})))
+
+
+def test_a_table_with_synonyms_and_uris_is_pasted(
+    app: FastAPI, ben: TestClient, colours: tuple[int, int]
+) -> None:
+    set_id, list_id = colours
+    table = "value;label_de;synonyms;uri\n1;Mathe;Rechnen|Zahlen;https://a.example/m"
+    assert "1 entry taken" in text_of(add(ben, set_id, text=table))
+    new = entries_of(app, list_id)[-1]
+    assert (new.value, new.label.de) == ("1", "Mathe")
+    assert (new.synonyms, new.uri) == (("Rechnen", "Zahlen"), "https://a.example/m")

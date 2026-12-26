@@ -8,6 +8,7 @@ import pytest
 
 from harvester.llm import question
 from harvester.llm.question import Question, build, request_hash
+from harvester.metadata.definition import FieldDef
 from harvester.metadata.engine import Value
 from harvester.metadata.vocabulary import Matcher, parse_vocabulary
 from llm.tools import LABEL, MATCHERS, PAGES, definition, field, template, text_of
@@ -326,3 +327,92 @@ def test_the_hash_of_a_request() -> None:
 def test_a_field_with_another_key_is_another_question() -> None:
     assert asked(field("a")).hash_part != asked(field("b")).hash_part
     assert question.MAX_VALUES < 1000
+
+
+@pytest.mark.parametrize("language", ["de", "en"])
+@pytest.mark.parametrize(("wanted", "stage", "extension"), ALL)
+def test_the_model_sees_labels_and_no_uris(
+    wanted: Any, stage: Any, extension: str | None, language: Any
+) -> None:
+    made = build(wanted, stage, extension, MATCHERS, 8000, language)
+    known = {}
+    for one in made.fields:
+        value = value_with_lists(one)
+        if value is not None:
+            known[one.key] = Value(value, labels_of(one, value), "import", None)
+    assert known
+    # Each field once as a question and once as a known value.
+    for values in ({}, known):
+        sent = json.dumps([made.messages(values, "T", "A", "text"), made.schema])
+        for key in MATCHERS:
+            for entry in MATCHERS[key].vocabulary.entries:
+                assert not entry.address or entry.address not in sent
+
+
+def value_with_lists(one: FieldDef) -> Any:
+    """The first entry of every list in the field."""
+    if one.type == "object":
+        inner = {sub.key: value_with_lists(sub) for sub in one.fields}
+        value: Any = {key: found for key, found in inner.items() if found is not None} or None
+    else:
+        value = one.vocabulary and MATCHERS[one.vocabulary].vocabulary.entries[0].value
+    return [value] if value and one.multiple else value or None
+
+
+def labels_of(one: FieldDef, value: Any) -> Any:
+    if not one.vocabulary:
+        return None
+    label = MATCHERS[one.vocabulary].vocabulary.entries[0].label
+    both = {"de": label.get("de"), "en": label.get("en")}
+    return [both] if isinstance(value, list) else both
+
+
+def test_the_uris_of_a_users_list_stay_here() -> None:
+    uri = "https://a.example/"
+    entries = [
+        {"value": f"{uri}1", "label": {"de": "Bank"}},
+        {"value": f"{uri}2", "label": {"de": "Bank"}},
+        {"value": "c", "label": {"de": "Bank (2)"}, "uri": f"{uri}3"},
+        {"value": "t", "label": {"de": "Tisch"}, "uri": f"{uri}4"},
+    ]
+    matcher = Matcher(parse_vocabulary({"key": "v", "name": LABEL, "entries": entries}))
+    inner = field("in", "vocabulary", vocabulary="v")
+    made = asked(
+        field("a", "vocabulary", vocabulary="v"), field("o", "object", fields=[inner]), v=matcher
+    )
+    # What two entries are called gets a number, and the answer finds its entry again.
+    assert made.lists == {"v": ["Bank (1)", "Bank (3)", "Bank (2)", "Tisch"]}
+    assert made.renamed == {"v": {"Bank (1)": f"{uri}1", "Bank (3)": f"{uri}2"}}
+    label = {"de": "Tisch", "en": "Tisch"}
+    known = {
+        "a": Value("t", label, "import", None, uri=f"{uri}4"),
+        "o": Value({"in": f"{uri}1"}, None, "import", None),
+    }
+    sent = json.dumps([made.messages(known, "T", "A", "text"), made.schema])
+    assert "f1: Tisch" in sent
+    assert "Bank" in sent
+    assert uri not in sent
+
+
+def test_answers_from_before_there_were_numbers_stay_usable() -> None:
+    """The names that the model reads have changed, but not what it is asked: nobody pays again."""
+    uri = "https://a.example/"
+    entries = [
+        {"value": f"{uri}1", "label": {"de": "Bank"}},
+        {"value": f"{uri}2", "label": {"de": "Bank"}},
+        {"value": "t", "label": {"de": "Tisch"}},
+    ]
+
+    def made(entries: list[dict[str, Any]]) -> Question:
+        matcher = Matcher(parse_vocabulary({"key": "v", "name": LABEL, "entries": entries}))
+        return asked(field("a", "vocabulary", vocabulary="v"), v=matcher)
+
+    now = made(entries)
+    assert now.lists == {"v": ["Bank (1)", "Bank (2)", "Tisch"]}
+    # As the code of 9e04770 has computed it.
+    old = "b3b3492748725d4918800381417f63199cfa363a07989b52ee1a453b79a2dc27"
+    assert now.hash_part == old
+    # Another address is another list, though the model reads the same.
+    entries[1] = entries[1] | {"value": f"{uri}3"}
+    assert made(entries).system == now.system
+    assert made(entries).hash_part != old

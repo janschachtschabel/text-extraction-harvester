@@ -13,6 +13,7 @@ from harvester.metadata.engine import (
     ValueOrigin,
     compute,
     extension_of,
+    uris_of,
     wanted,
 )
 from harvester.metadata.page_values import Facts
@@ -311,6 +312,30 @@ def test_an_image_and_its_origin_belong_together() -> None:
     found = compute(wanted, None, facts(page_data=page), {"image": PICTURE}, {"own": Matcher(own)})
     assert found.values["from"].value == "manual"
     assert found.values["from"].computed is not None
+
+
+def test_the_first_of_two_fields_for_the_same_wins() -> None:
+    """As the copy of a field had it, which is no reason to empty the original."""
+    copies = (KEY | {"key": "key2"}, VERSION | {"key": "version2"}, CUSTOM | {"key": "custom2"})
+    said = by_llm(
+        key=("CC_BY_SA", "CC BY-SA 4.0"),
+        key2=("CC_BY", "irgendeine freie Lizenz"),
+        version=("4.0", "CC BY-SA 4.0"),
+        version2=("3.0", "CC BY 3.0"),
+    )
+    found = licensed(KEY, VERSION, CUSTOM, *copies, **said)[0]
+    assert (found["key"], found["version"]) == (("CC_BY_SA", "llm"), ("4.0", "llm"))
+    said = by_llm(custom=("Vertrag", "Alle Rechte vorbehalten"), custom2=("x", "x"))
+    found = licensed(KEY, VERSION, CUSTOM, *copies, **said)[0]
+    assert found["custom"] == ("Alle Rechte vorbehalten", "llm")
+
+    origins = [{"value": one, "label": {"de": one}} for one in ("page", "fixed")]
+    own = parse_vocabulary({"key": "own", "name": LABEL, "entries": origins})
+    source = IMAGE_ORIGIN | {"vocabulary": "own"}
+    both = (IMAGE, source, IMAGE | {"key": "image2"}, source | {"key": "from2"})
+    known = facts(fixed={"image": PICTURE})
+    values = compute(definition(*both), None, known, {}, {"own": Matcher(own)}).values
+    assert (values["image"].value, values["from"].value) == (PICTURE, "fixed")
 
 
 # Values of a user
@@ -710,3 +735,103 @@ def test_the_licence_of_the_page_without_a_list(
 ) -> None:
     found = computed(field(type_=type_, page_sources=["license"]), page_data={"license": declared})
     assert (found.values["a"].value if "a" in found.values else None) == value
+
+
+# URIs
+
+CODES = parse_vocabulary(
+    {
+        "key": "codes",
+        "name": LABEL,
+        "closed": False,
+        "entries": [
+            {"value": "p", "label": {"de": "Primar"}, "uri": "https://v.example/p"},
+            {"value": "oeh:s", "label": {"de": "Sek"}},
+        ],
+    }
+)
+
+
+def uris(
+    *fields: dict[str, Any], manual: Mapping[str, Any] | None = None, **known: Any
+) -> dict[str, Any]:
+    """What `uris_of` says after the values were stored."""
+    wanted_ = definition(*fields)
+    found = compute(
+        wanted_, None, facts(**known), manual or {}, MATCHERS | {"codes": Matcher(CODES)}
+    )
+    stored = {key: Value.load(value.dump()) for key, value in found.values.items()}
+    return uris_of(wanted_.fields, stored, found.notes)
+
+
+def test_the_uris_of_values() -> None:
+    level = field("l", "vocabulary", vocabulary="levels")
+    code = field("c", "vocabulary", vocabulary="codes", multiple=True)
+    text = field("t", "url")
+    fixed = {"l": "Primary", "c": ["Primar", "Sek", "Neu"], "t": "https://a.example"}
+    # Only the entries of lists have any, and a code none that its list does not say.
+    assert uris(level, code, text, fixed=fixed) == {
+        "l": "https://v.example/p",
+        "c": ["https://v.example/p", None, None],
+    }
+    assert uris(level, code, manual={"l": "https://v.example/s/", "c": ["Sek"]}) == {
+        "l": LEVELS_SEK
+    }
+    # Whoever knows the URI may enter it, too.
+    assert uris(code, manual={"c": ["http://v.example/p"]}) == {"c": ["https://v.example/p"]}
+
+
+def test_the_uris_in_an_object() -> None:
+    inner = [
+        field("l", "vocabulary", vocabulary="levels"),
+        field("c", "vocabulary", vocabulary="codes"),
+        field("t"),
+    ]
+    values = [{"l": "Sek I", "c": "Primar", "t": "x"}, {"t": "y"}]
+    found = uris(field("o", "object", fields=inner, multiple=True), fixed={"o": values})
+    assert found == {"o": [{"l": LEVELS_SEK, "c": "https://v.example/p"}, None]}
+
+
+LICENSED = [
+    field("k", page_sources=["license"]),
+    field("v", page_sources=["license_version"]),
+]
+
+
+@pytest.mark.parametrize(
+    ("declared", "manual", "expected"),
+    [
+        ({"id": "CC-BY-SA-4.0"}, {}, f"{CC}/licenses/by-sa/4.0/"),
+        ({"id": "CC0-1.0"}, {}, f"{CC}/publicdomain/zero/1.0/"),
+        ({"label": "CC BY-SA"}, {}, None),
+        # Made for one country: its own address if the page has it, and never the general one.
+        ({"url": f"{CC}/licenses/by/3.0/de/"}, {}, f"{CC}/licenses/by/3.0/de/"),
+        ({"label": "CC BY 3.0 DE"}, {}, None),
+        ({"id": "CC-BY-SA-4.0"}, {"k": "CC BY"}, None),  # the version was that of another one
+        ({"label": "All rights reserved"}, {}, None),
+    ],
+)
+@pytest.mark.parametrize("type_", ["text", "vocabulary"])
+def test_the_uri_of_a_licence(
+    declared: dict[str, Any], manual: dict[str, Any], expected: str | None, type_: str
+) -> None:
+    declared = {"source": "json-ld", "confidence": "high"} | declared
+    keys = [{"value": one, "label": LABEL} for one in ("CC_BY", "CC_BY_SA", "CC_0")]
+    list_ = parse_vocabulary({"key": "cc", "name": LABEL, "entries": keys})
+    more = {"vocabulary": "cc"} if type_ == "vocabulary" else {}
+    wanted_ = definition(LICENSED[0] | {"type": type_} | more, LICENSED[1])
+    known = facts(page_data={"license": declared})
+    found = compute(wanted_, None, known, manual, {"cc": Matcher(list_)})
+    assert uris_of(wanted_.fields, found.values, found.notes).get("k") == expected
+
+
+def test_the_version_that_a_user_has_corrected() -> None:
+    declared = {"id": "CC-BY-SA-4.0", "source": "json-ld", "confidence": "high"}
+    key = LICENSED[0] | {"type": "vocabulary", "vocabulary": "cc"}
+    entries = [{"value": "CC_BY_SA", "label": LABEL}]
+    list_ = parse_vocabulary({"key": "cc", "name": LABEL, "entries": entries})
+    wanted_ = definition(key, LICENSED[1])
+    known = facts(page_data={"license": declared})
+    found = compute(wanted_, None, known, {"v": "3.0"}, {"cc": Matcher(list_)})
+    uri = uris_of(wanted_.fields, found.values, found.notes)["k"]
+    assert uri == f"{CC}/licenses/by-sa/3.0/"

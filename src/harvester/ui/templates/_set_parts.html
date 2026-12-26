@@ -1,8 +1,10 @@
 {#- The single details of a field that has some, as a live part below its form. -#}
 {% from "_field_rows.html" import change_form, field_list, new_field %}
 {% if message %}<p class="notice notice-error" role="alert">{{ message }}</p>{% endif %}
+<p class="saved" id="parts-said">{{ said }}</p>
 {% if parent %}
 {% if editable %}{{ change_form("change-parts", set_id, parent, spot, at) }}{% endif %}
-{{ field_list(t, tn, lang, parts, "change-parts", editable, "", touched, anchor, address_of) }}
+{{ field_list(t, tn, lang, parts, "change-parts", editable, "", touched, anchor, address_of, set_id, parent, spot, at) }}
 {% if editable %}{{ new_field(t, lang, set_id, spot, at, parent, types_in(parent), vocabularies, origins, adding, t("field_form.add_part")) }}{% endif %}
 {% endif %}
+{% include "_field_marks.html" %}

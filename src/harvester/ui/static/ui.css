@@ -39,7 +39,8 @@ body {
   background: var(--page);
 }
 
-[hidden] {
+[hidden],
+.has-script [data-without-script] {
   display: none !important;
 }
 
@@ -1229,6 +1230,48 @@ form:has([name="which"][value="all"]:checked) .worker-names {
   margin-left: auto;
 }
 
+/* What "Delete" at the rows means. */
+.jobs-hint {
+  margin: 0 0 8px;
+}
+
+/* What runs, and below it what is over: each scrolls in its own box, and both are in sight. */
+.jobs-part + .jobs-part {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
+@media (min-width: 720px) and (min-height: 600px) {
+  .jobs-parts {
+    display: flex;
+    flex-direction: column;
+    max-height: max(480px, 100vh - 316px);
+  }
+
+  .jobs-part {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    min-height: 0;
+  }
+
+  /* What is over gives way last, but leaves some rows of what runs. */
+  .jobs-part:not(:last-child):has(tbody tr:nth-child(4)) {
+    flex: 0 1000 auto;
+    min-height: max(210px, 45vh - 160px);
+  }
+
+  .jobs-part:last-child {
+    flex: 0 1 auto;
+    min-height: 0;
+  }
+
+  .jobs-part .list-rows {
+    max-height: none;
+  }
+}
+
 .source-jobs {
   margin-top: 12px;
   border-top: 1px solid var(--line);
@@ -1329,7 +1372,8 @@ form:has([name="which"][value="all"]:checked) .worker-names {
   }
 
   /* There is one row, or few, and each says what it is. */
-  .source-jobs .jobs thead th {
+  .source-jobs .jobs thead th,
+  .jobs-part:has(.jobs) + .jobs-part .jobs thead th {
     padding: 0;
     font-size: 0;
     line-height: 0;
@@ -1380,7 +1424,8 @@ form:has([name="which"][value="all"]:checked) .worker-names {
     margin: 0;
   }
 
-  .job-actions .job-stop {
+  .job-actions .job-stop,
+  .job-actions .job-remove {
     grid-column: 2;
   }
 
@@ -3664,23 +3709,6 @@ form:has(#take-all:checked) .only-fitting {
   margin-bottom: 8px;
 }
 
-.set-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px 24px;
-}
-
-.set-head > div:first-child {
-  flex: 1 1 320px;
-  min-width: 0;
-}
-
-.set-head p {
-  margin: 4px 0 0;
-}
-
 .pair {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
@@ -3759,25 +3787,87 @@ form:has(#take-all:checked) .only-fitting {
 
 /* The editor of a metadata set: the list at the left, the chosen field at the right. Where there is
    room for one of them only, the list comes first and the field when it is chosen. */
-#set-head > .card {
-  display: block;
-  padding-block: 20px;
+.set-ways-out {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 24px;
+  max-width: none;
+}
+
+.other-sets > summary {
+  min-height: 32px;
+}
+
+.other-sets > .drop-items {
+  right: auto;
+  left: 0;
+  max-height: min(420px, 60vh);
+  margin: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.set-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 24px;
+  margin-bottom: 16px;
+}
+
+.set-head > p {
+  margin: 0;
+}
+
+.set-about {
+  flex: 1 0 100%;
+}
+
+div.template-note > p {
+  max-width: none;
+  margin: 0;
+}
+
+.set-head:has(.name-edit[open]) > .set-about {
+  display: none; /* it stands in its field */
+}
+
+.name-edit > summary {
+  min-height: 32px;
+}
+
+.name-edit[open] {
+  flex: 1 0 100%;
+  padding: 12px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-field);
+  background: var(--paper);
 }
 
 .set-name {
   display: grid;
   gap: 0 24px;
+  margin-top: 8px;
 }
 
-.set-name .field {
+.set-name .field,
+.set-name > button {
+  justify-self: start;
+  width: 100%;
   margin-bottom: 12px;
 }
 
-.set-name-end {
+.set-name > button {
+  width: auto;
+}
+
+div.template-note {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
-  margin-bottom: 12px;
+  justify-content: space-between;
+  gap: 8px 24px;
 }
 
 .saved {
@@ -3885,6 +3975,74 @@ form:has(#take-all:checked) .only-fitting {
   width: 72px;
 }
 
+.icon {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentcolor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.row-tools {
+  display: flex;
+  flex: none;
+}
+
+.row-tools > .arrow,
+.row-tools form > .arrow {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+}
+
+@container page (max-width: 479.98px) {
+  .row-tools > .arrow,
+  .row-tools form > .arrow {
+    width: 28px;
+  }
+}
+
+.row-tools .arrow-remove:hover {
+  color: var(--error);
+}
+
+/* Only for a mouse and a script; the arrows do the same. */
+.grip {
+  display: none;
+}
+
+@media (scripting: enabled) and (pointer: fine) {
+  .grip {
+    display: flex;
+    flex: none;
+    align-items: center;
+    align-self: stretch;
+    padding: 0 2px;
+    color: var(--muted);
+    cursor: grab;
+  }
+
+  .grip .icon {
+    stroke-width: 2.6;
+  }
+}
+
+.is-dragged {
+  opacity: 0.45;
+}
+
+.drop-before {
+  box-shadow: inset 0 3px var(--accent);
+}
+
+.drop-after {
+  box-shadow: inset 0 -3px var(--accent);
+}
+
 .arrow {
   width: 36px;
   min-height: 40px;
@@ -3895,7 +4053,7 @@ form:has(#take-all:checked) .only-fitting {
   font-size: 17px;
 }
 
-.arrow:hover {
+.arrow:is(button):hover {
   background: var(--paper);
   color: var(--accent-strong);
 }
@@ -3998,21 +4156,90 @@ button.remove-link {
   color: var(--error);
 }
 
-.field-form .more {
-  margin-bottom: 0;
+/* The name of the field with its buttons, and the parts of its settings below it. */
+.field-head {
+  position: sticky;
+  z-index: 2;
+  top: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin: -12px -8px 0;
+  padding: 12px 8px 8px;
+  background: var(--paper);
 }
 
-.field-form .more[open] {
-  margin-bottom: 12px;
+.field-head > h2 {
+  flex: 1 1 10rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .field-end {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  margin-top: 16px;
+  gap: 8px 16px;
 }
 
-.field-end .remove-link {
-  margin-left: auto;
+.not-saved {
+  color: var(--warn);
+  font-size: 14px;
+}
+
+.field-form .choice {
+  align-content: start;
+}
+
+.field-tabs {
+  position: relative; /* for the radio buttons that nobody sees */
+}
+
+.field-tabs label {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--control);
+  margin: 0;
+  padding: 0 14px;
+  border-bottom: 3px solid transparent;
+  font-weight: 400;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.field-tabs label:hover {
+  background: var(--neutral-wash);
+}
+
+.field-tabs input:checked + label {
+  border-color: var(--accent);
+  color: var(--accent-strong);
+  font-weight: 700;
+}
+
+.field-tabs input:focus-visible + label {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+}
+
+.field-card:has(#part-basis:checked) .tab:not(.tab-basis),
+.field-card:has(#part-list:checked) .tab:not(.tab-list),
+.field-card:has(#part-parts:checked) .tab:not(.tab-parts),
+.field-card:has(#part-origins:checked) .tab:not(.tab-origins),
+.field-card:has(#part-more:checked) .tab:not(.tab-more) {
+  display: none;
+}
+
+.tab-list,
+.tab-parts {
+  scroll-margin-top: 72px; /* below the head, which stays in sight */
+}
+
+/* Without a script this button sends nothing of these parts, which have their own. */
+html:not(.has-script) .field-card:has(:is(#part-list, #part-parts):checked) #save {
+  display: none;
 }
 
 .to-list {
@@ -4020,7 +4247,7 @@ button.remove-link {
 }
 
 #field-title {
-  margin-bottom: 16px;
+  margin: 0;
 }
 
 .now-stored {
@@ -4057,7 +4284,7 @@ button.remove-link {
 
   .panes {
     display: grid;
-    grid-template-columns: minmax(330px, 2fr) minmax(0, 3fr);
+    grid-template-columns: minmax(400px, 1fr) minmax(0, 1.15fr);
     gap: 24px;
     align-items: start;
   }
@@ -4072,7 +4299,7 @@ button.remove-link {
       top: 16px;
       display: flex;
       flex-direction: column;
-      max-height: max(540px, 100vh - 280px);
+      max-height: max(540px, 100vh - 270px);
     }
 
     .set-rows {
@@ -4091,13 +4318,23 @@ button.remove-link {
 }
 
 /* The groups of the list, and the values below their field. */
-.group-edit > summary {
+.group-head {
   display: flex;
-  flex-wrap: wrap;
+  align-items: flex-start;
+  margin-top: 16px;
+}
+
+.group-edit {
+  flex: 1;
+  min-width: 0;
+}
+
+.group-edit > summary {
+  display: inline-flex;
   align-items: center;
-  gap: 0 8px;
-  min-height: 36px;
-  margin-top: 12px;
+  gap: 8px;
+  min-height: 40px;
+  color: var(--muted);
   text-decoration: none;
 }
 
@@ -4105,19 +4342,18 @@ button.remove-link {
   display: none;
 }
 
-.group-edit > summary .group-title {
-  margin: 0;
-}
-
-.group-change {
+.group-edit > summary:hover {
   color: var(--accent-strong);
-  font-size: 14px;
-  font-weight: 400;
-  text-decoration: underline;
-  text-underline-offset: 3px;
 }
 
-.fold > .group-edit > summary {
+.group-edit .group-title {
+  margin: 0;
+  overflow-wrap: anywhere;
+  font-size: 16px;
+  color: var(--ink);
+}
+
+.fold > .group-head {
   margin-top: 0;
 }
 
@@ -4134,57 +4370,59 @@ button.remove-link {
   margin-bottom: 12px;
 }
 
-.group-form .row {
-  align-items: center;
-  gap: 8px;
-}
-
-.group-form .remove-link {
-  margin-left: auto;
-}
-
 .group-empty {
   margin: 0;
   padding: 8px 0;
   border-top: 1px solid var(--line);
 }
 
-.group-form .more {
-  margin: 4px 0 0;
+.saved:empty {
+  display: none;
 }
 
-.group-new {
-  margin: 12px 0 8px;
-}
-
-.field-row:has(> .put-in) {
-  flex-wrap: wrap;
-}
-
-.put-in {
-  display: flex;
-  flex: 1 0 100%;
-  min-width: 0; /* or a long name of a group widens the page */
-  flex-wrap: wrap;
-  align-items: center;
+/* A line that unfolds the form for a new field or a new group */
+.field-new > summary,
+.group-new > summary {
+  min-height: 40px;
   gap: 8px;
-  padding: 0 8px 8px 44px;
-}
-
-.put-in label {
-  margin: 0;
+  color: var(--accent-strong);
   font-size: 14px;
-  font-weight: 400;
+  text-decoration: none;
 }
 
-.put-in select,
-.put-in input {
-  flex: 1 1 8rem;
-  width: auto;
-  min-width: 0;
+.field-new > summary:hover,
+.group-new > summary:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
-.put-in:has(option:checked:not([value="+new"])) > input:not([type="hidden"]),
+.field-new > summary::before,
+.group-new > summary::before {
+  content: none;
+}
+
+.field-new > .new-field {
+  margin-bottom: 12px;
+  padding: 12px;
+  border: 0;
+  border-radius: var(--radius-field);
+  background: var(--neutral-wash);
+}
+
+.set-list-end {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 24px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.set-list-end > details[open] {
+  flex: 1 0 100%;
+}
+
+.field-group-choice:has(option:checked:not([value="+new"])) .new-group,
 .only-vocabulary:has(#vocabulary option:checked:not([value="+new"])) .new-values,
 .new-field:has(.new-field-list option:checked:not([value="+new"])) .new-values,
 .new-field:has(.new-field-type option:checked:not([value="vocabulary"])) .new-values {
@@ -4194,11 +4432,6 @@ button.remove-link {
 .new-field .new-values {
   flex: 1 0 100%;
   order: 1;
-}
-
-#list .card-head .saved:empty,
-.put-in input[type="hidden"] {
-  display: none;
 }
 
 .list-shared form {
@@ -4262,6 +4495,34 @@ button.remove-link {
 
 .entry-more[open] {
   grid-column: 1 / -1;
+}
+
+/* A URI: small, beside or below the word that it stands for */
+.uri {
+  display: inline-block; /* goes to the next line as a whole */
+  font-size: 13px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+
+.tags li:has(> .uri) {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  border-radius: 12px; /* also for two lines on a phone */
+}
+
+.entry-uri {
+  display: block;
+  margin: 0;
+  line-height: 1.4;
+}
+
+.entry-rows .entry-uri {
+  grid-column: 1 / -1;
+  grid-row: 2; /* also below an entry that is unfolded */
+  padding: 0 12px;
 }
 
 .entry-now {
@@ -4426,6 +4687,7 @@ button.remove-link {
 /* As above: without :has() the day is there all the time. */
 .order:has(#changes option:checked:not([value="day"])) .only-day,
 .order:has(#format option:checked:not([value="csv"])) .only-table,
+.order:has(#format option:checked:not([value="csv"])) .only-csv,
 .order:has(#headings option:checked:not([value="names"])) .only-table,
 .order:has(#format option[value="csv"]:checked):has(#headings option[value="names"]:checked) .not-table {
   display: none;
@@ -4443,10 +4705,6 @@ button.remove-link {
 
 .entries tbody th {
   min-width: 9rem;
-}
-
-.entries .entry-value .address {
-  max-width: 26cqw; /* else it takes the room of the names */
 }
 
 .entry-value {

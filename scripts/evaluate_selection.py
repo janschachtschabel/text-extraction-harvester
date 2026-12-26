@@ -12,9 +12,9 @@ precision and the recall by pages, the share of the pages that nobody has decide
 with both prices the cost. It ends with 1 if one of them misses the goal of a release: precision and
 recall of at least 0.95, and at most 10 % undecided.
 
-With ``--chat`` it says the twelve sentences of ``tests/chat/sentences.py`` instead, each in German
-and in English and in a chat of its own, and prints which cards came of it. It ends with 1 if one
-of them led to no card or to another one. Nothing is confirmed.
+With ``--chat`` it says the fourteen sentences of ``tests/chat/sentences.py`` instead, each in
+German and in English and in a chat of its own, and prints which cards came of it. It ends with 1 if
+one of them led to no card or to another one. Nothing is confirmed.
 """
 
 import argparse

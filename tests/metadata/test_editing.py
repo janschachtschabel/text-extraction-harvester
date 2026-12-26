@@ -10,13 +10,14 @@ from harvester.metadata.editing import (
     PlaceGoneError,
     add_field,
     add_group,
+    copy_field,
     field_at,
     fields_in,
     groups_in,
     move_field,
     move_group,
     path_of,
-    put_in_group,
+    place_field,
     remove_extension,
     remove_field,
     remove_group,
@@ -82,6 +83,39 @@ def test_a_field_moves_within_its_group() -> None:
     assert keys(moved, BASE, "place") == ["town", "street"]
 
 
+def test_a_field_is_put_somewhere_else() -> None:
+    assert keys(place_field(SET, (BASE, "b"), "", "a"), BASE) == ["b", "a", "kind", "place"]
+    assert keys(place_field(SET, (BASE, "a"), ""), BASE) == ["kind", "b", "place", "a"]
+    moved = place_field(SET, (BASE, "a"), "g")
+    assert (keys(moved, BASE), field_at(moved, (BASE, "a")).group) == (
+        ["kind", "a", "b", "place"],
+        "g",
+    )
+    assert place_field(SET, (BASE, "kind"), "g", "kind") == SET
+    with pytest.raises(PlaceGoneError):
+        place_field(SET, (BASE, "a"), "", "start")
+
+
+def test_a_copy_stands_behind_the_original() -> None:
+    changed, key = copy_field(SET, (BASE, "place"), Label(de="a"))
+    assert key not in ("a", "start")
+    assert keys(changed, BASE) == ["a", "kind", "b", "place", key]
+    assert keys(changed, BASE, key) == ["street", "town"]
+    assert parse_definition(changed) == changed
+
+
+@pytest.mark.parametrize(
+    "role", ["license", "license_version", "custom_license", "image", "image_origin"]
+)
+def test_a_copy_is_no_second_licence_or_image(role: str) -> None:
+    """There is one of each on a page, and the original has it."""
+    old = FieldDef.model_validate(text("a", page_sources=[role, "title"]))
+    before = parse_definition({"fields": [old.model_dump()]})
+    changed, key = copy_field(before, (BASE, "a"), Label(de="A (Kopie)"))
+    assert field_at(changed, (BASE, "a")) == old
+    assert field_at(changed, (BASE, key)).page_sources == ("title",)
+
+
 def test_changes() -> None:
     new = FieldDef.model_validate(text("new"))
     assert keys(add_field(SET, ("event",), new), "event") == ["start", "new"]
@@ -106,9 +140,9 @@ def test_groups() -> None:
     changed, new = add_group(SET, Label(de="Zeit & Ort"))
     assert shown(changed) == ["g", new]  # an empty one is seen with the fields of the set
     assert shown(changed, event) == []
-    changed = put_in_group(changed, ("event", "start"), new)
+    changed = place_field(changed, ("event", "start"), new)
     assert (shown(changed), shown(changed, event)) == (["g"], [new])
-    changed = put_in_group(changed, (BASE, "a"), new)
+    changed = place_field(changed, (BASE, "a"), new)
     assert shown(move_group(changed, (BASE,), new, -1)) == [new, "g"]
     assert move_group(changed, (BASE,), new, 1) == changed
     changed = rename_group(changed, new, Label(de="Wann"))
@@ -117,7 +151,7 @@ def test_groups() -> None:
     assert keys(changed, BASE) == keys(SET, BASE)  # its fields stay
     assert changed == SET
     with pytest.raises(PlaceGoneError):
-        put_in_group(SET, (BASE, "a"), "gone")
+        place_field(SET, (BASE, "a"), "gone")
     with pytest.raises(PlaceGoneError):
         rename_group(SET, "gone", Label(de="x"))
     with pytest.raises(PlaceGoneError):

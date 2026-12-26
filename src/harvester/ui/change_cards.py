@@ -77,6 +77,7 @@ class ChangeCard:
     more_names: Sequence[Fact]  # folded away
     same: Sequence[SourceView]  # the sources that a new one is like
     extents: Sequence["ExtentChoice"]  # how much of a website a new one can be about
+    no_topic: str = ""  # why one of them is missing
 
 
 def chats_of(request: Request) -> ChatService:
@@ -178,6 +179,7 @@ def _new_source(
     warnings = [translate(language, "change.foreign_address")] if is_foreign else []
     missing = able_workers(request, search=True)[1]
     extents = _extents(payload, can_search=missing is None)
+    no_topic = translate(language, "change.no_topic") if missing == "no_search_worker" else ""
     if payload.search is not None:
         if missing is not None:
             warnings.append(wait_text(language, _is_admin(request), missing))
@@ -195,9 +197,15 @@ def _new_source(
         lead=host_name(parts.netloc),
         address=payload.start_url if parts.path.strip("/") or parts.query else "",
         wish=payload.wish,
-        notes=[translate(language, "change.website_follows")],
+        notes=[
+            translate(
+                language,
+                "change.area_follows" if payload.extent == "area" else "change.website_follows",
+            )
+        ],
         warnings=warnings,
         extents=extents,
+        no_topic=no_topic,
         same=sources_of(request).with_address(payload.start_url or "")[:_SAME],
         facts=[
             Fact(

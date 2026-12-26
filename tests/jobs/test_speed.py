@@ -77,3 +77,7 @@ def test_many_jobs_that_are_over(database: Database, secrets: SecretBox) -> None
     with within(0.05, "what is open"):
         assert [one.id for one in service.list(is_open=True).items] == [open_id]
     assert not [one for one in asked if " pages" in one or "records " in one]
+    with within(1.5, "all are taken out"):
+        assert service.hide_ended(now) == total - 1
+    with within(0.5, "none is left"):
+        assert [one.id for one in service.list().items] == [open_id]
