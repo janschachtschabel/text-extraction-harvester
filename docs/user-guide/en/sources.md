@@ -45,7 +45,8 @@ leave the page. You can also begin to choose while it is running, or press "Stop
 #### Single pages on a topic
 
 This is good if you need only a few pages of a large website. Under "On which topic?" write one or more keywords, with
-commas between them. At least one worker needs a search engine for it. If none has one, it says so there.
+commas between them. At least one worker has to be able to search the internet for it. If none can, it
+says so there, and an admin also reads [how to switch it on](workers.md#search-the-web).
 
 What it finds is selected at once, and you can begin to read. Take out again what does not fit. If the source is
 updated later, new pages on the topic are read without a question, too.
@@ -200,6 +201,11 @@ then the ones that are over. The start page shows what is running, and the tab "
 - **Stop:** the job ends. What has been found and read already stays. You can read the rest later.
 - **Stop all:** this is above the table when more than one job is running or waiting. It also ends jobs that
   others have begun, so it asks you first.
+- **Delete:** this is at every job that is over. It only takes the entry out of the list, for everybody. Pages that were
+  read stay, and so do metadata, reports, statistics and costs. If somebody tries pages of it again, the job is back in
+  the list.
+- **Delete ended ones:** this is above the table when more than one job is over. It asks you first and says how many
+  there are. What is running or waiting always stays.
 - **Details:** you see how many pages were read and why some were not, and you can try these again.
 
 If a job is waiting, the reason is beside it. If you look for one page, press "Look for single pages" at the end of the

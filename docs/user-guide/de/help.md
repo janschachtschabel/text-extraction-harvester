@@ -23,6 +23,7 @@ weiter, sobald die Ursache weg ist, und was gelesen ist, bleibt.
 | „Kein Worker ist bereit“, oder es gibt keinen | Ein Admin öffnet „Worker“ und [liest die Karte](workers.md#was-auf-der-karte-steht) |
 | „Die Website hat um eine Pause gebeten“ | Nichts, es geht von selbst weiter. Unter „Vorgänge“ steht die Seite, bei der es passiert ist. Passiert das oft, [senke das Tempo](workers.md#wie-lange-1000-seiten-dauern) |
 | „Angehalten“ | Jemand hat „Anhalten“ gedrückt. Drücke „Weiter“ |
+| Die Liste der Vorgänge ist voll | Drücke „Beendete löschen“. Gelesene Seiten bleiben |
 | Du willst etwas beenden | Drücke unter „Vorgänge“ „Stoppen“: [Vorgänge ansehen, anhalten und stoppen](sources.md#vorgänge-ansehen-anhalten-und-stoppen) |
 | „Keiner der Worker, die für diese Quelle ausgewählt sind, kann das gerade übernehmen“ | Ein Admin [wählt andere aus](sources.md#worker-auswählen) oder bringt den ausgewählten in Ordnung |
 | Es dauert sehr lange | Meist liegt das am Tempo für die Website: [Wie lange 1.000 Seiten dauern](workers.md#wie-lange-1000-seiten-dauern) |

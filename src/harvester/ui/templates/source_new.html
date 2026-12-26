@@ -3,9 +3,10 @@
 {% from "_steps.html" import steps %}
 {% block title %}{{ t("sources.new") }}{% endblock %}
 {% block heading %}{{ t("sources.new") }}{% endblock %}
+{% set no_search_key = "no_worker" if search_missing == "no_worker" else "no_search" %}
 {% macro no_search(id) %}
-<p class="notice notice-warn" id="{{ id }}">{{ t("source_new.no_search") }}
-  {% if user.role == "admin" %}{{ t("source_new.no_search_admin") }} <a href="/workers">{{ t("queue.to_workers") }}</a>{% else %}{{ t("queue.tell_admin") }}{% endif %}</p>
+<p class="notice notice-warn" id="{{ id }}">{{ t("source_new." ~ no_search_key) }}
+  {% if user.role == "admin" %}{% if no_search_key == "no_search" %}{{ t("source_new.no_search_admin") }} {% endif %}<a href="/workers">{{ t("queue.to_workers") }}</a>{% else %}{{ t("queue.tell_admin") }}{% endif %}</p>
 {% endmacro %}
 {% block content %}
 {{ steps(t, 1) }}

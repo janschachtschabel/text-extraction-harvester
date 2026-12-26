@@ -81,10 +81,10 @@ def test_the_sentences_of_the_chat(
     script: ModuleType, llm: FakeLlm, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """A model that understands all but one of them."""
-    dull = SENTENCES[8].en
+    dull = SENTENCES[9].en
     texts = {text: one for one in SENTENCES for text in (one.de, one.en)}
-    assert len(SENTENCES) == 13
-    assert len(texts) == 26
+    assert len(SENTENCES) == 14
+    assert len(texts) == 28
     judge = Oracle(CASES["school"], CASES["school"].wishes[0])
 
     def reply(body: dict[str, Any]) -> Reply:
@@ -109,9 +109,9 @@ def test_the_sentences_of_the_chat(
     given = ["--base-url", llm.url, "--model", llm.model, "--runs", "1", "--chat"]
     assert script.main(given) == 1
     rows = capsys.readouterr().out.splitlines()
-    assert len(rows) == 1 + 26 + 1
-    assert [row for row in rows if "not understood" in row] == [rows[1 + 13 + 8]]
-    assert rows[-1] == "25 of 26 understood"
+    assert len(rows) == 1 + 28 + 1
+    assert [row for row in rows if "not understood" in row] == [rows[1 + 14 + 9]]
+    assert rows[-1] == "27 of 28 understood"
     dull = ""
     assert script.main(given) == 0
 

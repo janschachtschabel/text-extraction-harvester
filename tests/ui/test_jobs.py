@@ -276,6 +276,101 @@ def test_stop_all(app: FastAPI, ben: TestClient, queue: QueueStore) -> None:
     assert ben.post("/jobs/stop", data={"sure": "yes", "source": "x"}).status_code == 404
 
 
+# Out of the list
+
+
+def until_of(page: str) -> str:
+    found = re.search(r'name="until" value="([^"]+)"', page)
+    assert found
+    return found[1]
+
+
+def test_a_job_that_is_over_is_deleted(full: None, ben: TestClient, queue: QueueStore) -> None:
+    page = ben.get("/jobs").text
+    assert 'hx-post="/jobs/reading/1/remove"' in page
+    assert "removes only the entry. Pages that were read stay." in text_of(page)
+    for open_id in (2, 3, 4):
+        assert f'action="/jobs/reading/{open_id}/remove"' not in page
+        ben.post(f"/jobs/reading/{open_id}/remove", data={})
+        assert f'id="job-reading-{open_id}"' in ben.get("/jobs").text
+    answer = ben.post("/jobs/reading/1/remove", data={"next": "/jobs?page=2"})
+    assert (answer.status_code, answer.headers["location"]) == (303, "/jobs?page=2")
+    page = ben.get("/jobs").text
+    assert 'id="job-reading-1"' not in page
+    assert "removes only the entry" not in text_of(page)
+    # The pages can still be looked at.
+    assert len(rows(ben.get("/jobs?run=1").text)) == 10
+    assert ben.post("/jobs/reading/1/remove", data={}).headers["location"] == "/jobs"
+    answer = ben.post("/jobs/reading/1/remove", headers=HTMX)
+    assert (answer.status_code, answer.headers["hx-trigger"]) == (204, "jobs-changed")
+    assert ben.post("/jobs/other/1/remove", data={}).status_code == 404
+
+
+def test_the_page_of_one_job_does_not_delete_it(full: None, ben: TestClient) -> None:
+    assert "/remove" not in ben.get("/jobs?run=1").text
+
+
+def test_all_that_are_over_are_deleted(
+    app: FastAPI, ben: TestClient, anna: TestClient, queue: QueueStore, clock: Clock
+) -> None:
+    source_id = add_list(app, urls(1))
+
+    def ended(source: int | None = None) -> int:
+        clock.advance(minutes=1)
+        run_id = queue.create_run("R", urls(1), OPTIONS, source_id=source)
+        queue.cancel(run_id)
+        return run_id
+
+    ended(source_id)
+    assert 'id="remove-ended"' not in ben.get("/jobs").text  # a single one has its own button
+    ended()
+    ended(source_id)
+    going = queue.create_run("On", urls(1), OPTIONS)
+    page = ben.get("/jobs").text
+    assert 'data-confirm-title="Delete 3 jobs that are over?"' in page
+    until = until_of(page)
+    late = ended()
+
+    asked = ben.post("/jobs/remove", data={"sure": "", "until": until, "source": str(source_id)})
+    assert "Delete 2 jobs that are over?" in text_of(asked.text)
+    assert "Pages that were read stay" in text_of(asked.text)
+    assert until_of(asked.text) == until
+    assert f'name="source" value="{source_id}"' in asked.text
+    assert app.state.jobs.list().total == 5
+    own = ben.get(f"/sources/{source_id}/runs").text
+    assert 'data-confirm-title="Delete 2 jobs that are over?"' in own
+    assert f'name="source" value="{source_id}"' in own
+
+    path = f"/sources/{source_id}/runs"
+    form = {"sure": "yes", "until": until, "source": str(source_id), "next": path}
+    assert ben.post("/jobs/remove", data=form).headers["location"] == path
+    assert "nothing to do" in text_of(ben.get(path).text)
+    assert app.state.jobs.list().total == 3
+    anna.post("/jobs/remove", data={"sure": "yes", "until": until})
+    assert [one.id for one in app.state.jobs.list().items] == [going, late]
+    for bad in ({"until": ""}, {"until": "2026-12-24"}, {"until": until, "source": "x"}):
+        assert ben.post("/jobs/remove", data={"sure": "yes"} | bad).status_code == 404
+
+
+def test_an_empty_list_still_leads_to_the_pages(ben: TestClient, queue: QueueStore) -> None:
+    assert 'id="to-pages"' not in ben.get("/jobs").text
+    queue.cancel(queue.create_run("R", urls(1), OPTIONS))
+    ben.post("/jobs/reading/1/remove", data={})
+    page = ben.get("/jobs").text
+    assert "nothing to do" in text_of(page)
+    assert 'id="to-pages"' in page
+
+
+def test_the_last_page_of_the_list_gives_way(ben: TestClient, queue: QueueStore) -> None:
+    for _ in range(26):
+        queue.cancel(queue.create_run("R", urls(1), OPTIONS))
+    page = ben.get("/jobs?page=2").text
+    (last,) = re.findall(r'id="job-reading-(\d+)"', page)
+    answer = ben.post(f"/jobs/reading/{last}/remove", data={"next": "/jobs?page=2"})
+    page = ben.get(answer.headers["location"]).text
+    assert len(set(re.findall(r'<tr[^>]*id="job-reading-(\d+)"', page))) == 25
+
+
 def test_an_ai_that_cannot_go_on(
     app: FastAPI, ben: TestClient, database: Database, clock: Clock
 ) -> None:

@@ -14,6 +14,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   sources, in one table with "Pause", "Go on" and "Stop". "Stop all" ends everything after a question. The start
   page, the source and the chat show the same rows with the same buttons. "Pause" at a reading holds the AI that
   fills its fields, too, and both count the same pages.
+- Jobs that are over can be deleted from the list: each one with "Delete", or all of them with "Delete ended ones", which
+  asks first. Only the entry goes. The pages that were read, metadata, reports, statistics and costs stay, and a job
+  whose failed pages are tried again is back in the list.
 - An admin can choose which workers find and read the pages of a source, at the job or in the settings of the
   source. If none of them can, the job waits and says so.
 - "New source" asks first what you want: a whole website, one area, single pages on a topic, or a list of
@@ -193,6 +196,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Chat: after the AI's choosing of pages was stopped, it no longer says that there are no open pages.
+- Chat: if no worker can search the internet, the AI has the pages of the source checked for the wish, also while they are
+  still being looked for, and does not only ask for an area. The chat, the card and "New source" say what is missing, and
+  tell admins how to switch it on. The card of a website says that only a list of addresses is made.
 - Full extraction ends for everything at once when an admin switches it off: open readings, a search for pages that
   is running, preview images, and "Try again" on an old reading, which used to ignore the rules of the website
   before. Pages at a worker are cancelled and asked for again by the rules. When it is switched on, "Try

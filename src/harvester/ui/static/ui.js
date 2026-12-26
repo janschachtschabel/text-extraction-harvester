@@ -209,6 +209,18 @@ if (loaded?.type === "reload" && history.state !== "again") {
   }
 }
 
+// The same button in the rows after this one, then in those before it: whoever deletes one job may
+// go on with the next one.
+function sameInOtherRows(part) {
+  const button = document.activeElement?.closest(".job-remove button");
+  if (!button || !part.contains(button)) {
+    return [];
+  }
+  const all = [...part.querySelectorAll(".job-remove button")].map((one) => one.id);
+  const at = all.indexOf(button.id);
+  return [...all.slice(at + 1), ...all.slice(0, at).reverse()];
+}
+
 document.addEventListener("htmx:beforeSwap", (event) => {
   const part = event.detail.target;
   if (!part.matches("[data-live]") || !event.detail.shouldSwap) {
@@ -235,7 +247,7 @@ document.addEventListener("htmx:beforeSwap", (event) => {
       .filter((one) => one.matches("[data-keep-scroll]"))
       .map((one) => [one.id, one.scrollTop, one.dataset.shows]),
     focused: part.contains(document.activeElement) ? document.activeElement.id : null,
-    next: asking.dataset.focus, // where the focus goes when what had it is gone
+    next: [asking.dataset.focus, ...sameInOtherRows(part)], // for the focus when what had it is gone
     scroll: scrollY,
     above: bottom <= 0 ? height : null,
   });
@@ -267,7 +279,7 @@ document.addEventListener("htmx:afterSwap", (event) => {
   }
   // htmx gives the focus back by id, but not to what was folded away until now.
   if (focused !== null && !part.contains(document.activeElement)) {
-    const place = document.getElementById(focused) ?? document.getElementById(next);
+    const place = [focused, ...next].map((id) => document.getElementById(id)).find((one) => one);
     place?.focus({ preventScroll: true });
     if (!part.contains(document.activeElement)) {
       part.focus({ preventScroll: true }); // what had it is gone

@@ -726,6 +726,35 @@ def test_the_migration_to_the_jobs_keeps_the_proposals(engine: Engine) -> None:
         add_row(connection, "proposals", id=20, kind="stop", **known)
 
 
+def test_the_migration_to_hidden_jobs_keeps_them_all_in_the_list(engine: Engine) -> None:
+    config = Config()
+    config.set_main_option("script_location", "harvester:migrations")
+    tables = {
+        "runs": {"state": "finished", "kind": "harvest"},
+        "discoveries": {"state": "finished"},
+        "judgements": {"state": "done", "among": "all"},
+        "llm_jobs": {"state": "done", "kind": "run", "only": "all"},
+        "updates": {"state": "done", "trigger": "user"},
+    }
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0016")
+        add_row(connection, "sources", id=1)
+        for table, values in tables.items():
+            add_row(connection, table, id=1, source_id=1, finished_at=T, **values)
+    migrate(engine)
+    for table in tables:
+        with engine.begin() as connection:
+            query = text(f"SELECT id, hidden_at, finished_at FROM {table}")  # noqa: S608
+            assert [tuple(row) for row in connection.execute(query)] == [(1, None, T)], table
+            connection.execute(text(f"UPDATE {table} SET hidden_at = finished_at"))  # noqa: S608
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.downgrade(config, "0016")
+        for table in tables:
+            assert "hidden_at" not in {c["name"] for c in inspect(connection).get_columns(table)}
+
+
 def add_row(connection: Connection, table: str, **values: Any) -> None:
     """A row in which the other columns that have to be filled are filled somehow."""
     usual = {"state": "running" if table == "discoveries" else "ready", "stage": "{}"}

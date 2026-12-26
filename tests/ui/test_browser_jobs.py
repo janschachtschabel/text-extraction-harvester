@@ -16,6 +16,7 @@ from harvester.db import Database
 from harvester.llm.models import LlmJob
 from harvester.queue.models import Run
 from harvester.selection.models import Judgement
+from queue_tools import OPTIONS
 from ui.chatting import add_message, chats_of, set_chat
 from ui.queue_data import fill
 from ui.source_data import (
@@ -207,6 +208,42 @@ def test_a_chat_is_deleted_with_what_runs(
         assert app.state.jobs.get("search", 1).state == ("cancelled" if ticked else "running")
 
 
+def test_jobs_that_are_over_are_deleted(chromium: Browser, busy: str, app: FastAPI) -> None:
+    for _ in range(3):
+        app.state.queue.cancel(app.state.queue.create_run("Alt", ["https://a.example/"], OPTIONS))
+    with browsing(chromium, "de") as page:
+        enter(page, app, busy)
+        page.goto(f"{busy}/jobs")
+        page.evaluate("window.sameVisit = true")
+        buttons = page.locator(".job-remove button")
+        ids = [one.get_attribute("id") for one in buttons.all()]
+        assert len(ids) == 5
+        # The next one has the focus, so a keyboard goes on from there.
+        page.locator(f"#{ids[0]}").press("Enter")
+        expect(buttons).to_have_count(4)
+        expect(page.locator(f"#{ids[1]}")).to_be_focused()
+        page.locator(f"#{ids[4]}").press("Enter")
+        expect(buttons).to_have_count(3)
+        expect(page.locator(f"#{ids[3]}")).to_be_focused()
+        assert page.evaluate("window.sameVisit")
+
+        page.locator("#remove-ended").click()
+        look(page, "jobs-remove-ended")
+        expect(page.locator("#confirm-title")).to_have_text("3 beendete Vorgänge löschen?")
+        page.locator("#confirm-yes").click()
+        expect(buttons).to_have_count(0)
+        expect(page.locator("#remove-ended")).to_have_count(0)
+        assert app.state.jobs.list(is_open=False).total == 0
+        page.locator("#stop-all").click()
+        page.locator("#confirm-yes").click()
+        expect(page.locator("#stop-all")).to_have_count(0)
+        page.locator("#remove-ended").click()
+        page.locator("#confirm-yes").click()
+        expect(page.locator("#to-pages")).to_be_visible()
+        look(page, "jobs-empty")
+        assert app.state.jobs.list().total == 0
+
+
 def test_the_jobs_without_a_script(chromium: Browser, busy: str, app: FastAPI) -> None:
     with browsing(chromium, "de", java_script_enabled=False) as page:
         enter(page, app, busy)
@@ -227,6 +264,13 @@ def test_the_jobs_without_a_script(chromium: Browser, busy: str, app: FastAPI) -
         page.locator("#stop-all").click()
         page.locator("main button.danger").click()
         expect(page.locator("#stop-all")).to_have_count(0)
+        page.locator("#job-reading-3-remove").click()
+        expect(page.locator("#job-reading-3")).to_have_count(0)
+        page.locator("#remove-ended").click()
+        expect(page.locator("main")).to_contain_text("Gelesene Seiten bleiben")
+        page.locator("main button.danger").click()
+        assert page.url == f"{busy}/jobs"
+        assert app.state.jobs.list().total == 0
 
 
 def test_a_row_in_a_narrow_column(chromium: Browser, busy: str, app: FastAPI) -> None:

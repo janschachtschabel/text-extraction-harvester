@@ -28,10 +28,12 @@ from harvester.proposals.models import Proposal
 from harvester.queue.models import Task
 from harvester.queue.store import finish_idle_runs
 from harvester.selection import service as selection_service
+from harvester.selection.models import Judgement
 from harvester.sources.models import Discovery, Page
 from harvester.sources.service import FoundPage, SourceDraft, SourceMetadata
 from harvester.ui import chat_words
 from harvester.ui.i18n import CATALOGUES, LANGUAGES
+from queue_tools import ready_worker
 from selection.cases import CASES
 from selection.oracle import Oracle
 from ui.chatting import (
@@ -715,7 +717,14 @@ def test_the_card_switches_how_much_of_the_website(
         f'id="chat-proposal-{card}-whole" name="extent" value="whole" aria-pressed="true"' in page
     )
     assert f'id="chat-proposal-{card}-topic"' not in page  # nobody can search
+    assert "Kein verbundener Worker kann im Internet suchen" not in text_of(page)  # there is none
+    assert "nur eine Liste aller Adressen dieser Website" in text_of(page)
+    ready_worker(app.state.workers, name="Two")
+    page = german.get(f"/chats/{chat_id}").text
+    assert "Kein verbundener Worker kann im Internet suchen" in text_of(page)
     add_searcher(app)
+    page = german.get(f"/chats/{chat_id}").text
+    assert "Kein verbundener Worker kann im Internet suchen" not in text_of(page)
     assert f'<details class="extent-asks" id="chat-proposal-{card}-topic">' in (
         german.get(f"/chats/{chat_id}").text
     )
@@ -729,7 +738,9 @@ def test_the_card_switches_how_much_of_the_website(
     assert "/sources/new?goal=topic&amp;start_url=https%3A%2F%2Fa.example%2F&amp;topic=" in part
     answer = german.post(path, data={"extent": "area", "address": "a.example/blog"})
     assert answer.headers["location"] == f"/chats/{chat_id}#chat-proposal-{card}"
-    assert "a.example/blog/" in text_of(german.get(f"/chats/{chat_id}").text)
+    page = text_of(german.get(f"/chats/{chat_id}").text)
+    assert "a.example/blog/" in page
+    assert "nur eine Liste der Adressen in diesem Bereich" in page
     assert german.post(path, data={"extent": "all"}).status_code == 404
     # What went wrong before says nothing about an address that is of another website.
     with app.state.database.write() as session:
@@ -742,6 +753,33 @@ def test_the_card_switches_how_much_of_the_website(
     assert sources_of(app).get(1).start_url == "https://a.example/blog/"
     part = german.post(path, data={"extent": "whole"}, headers=HTMX).text
     assert "Die Quelle ist angelegt" in text_of(part)
+
+
+@pytest.mark.parametrize(
+    ("values", "told"),
+    [
+        ({"state": "cancelled"}, ""),
+        ({"state": "failed", "reason": "timeout"}, "ask_error.timeout.what"),
+        ({"state": "done"}, "suggest.no_pages"),
+        ({"state": "done", "among": "selected"}, "suggest.no_misfit"),
+    ],
+)
+def test_what_a_judgement_without_a_card_says(
+    app: FastAPI, llm: FakeLlm, german: TestClient, clock: Clock, values: dict[str, Any], told: str
+) -> None:
+    """After "Stoppen" it once said that there are no open pages, with thousands of them there."""
+    source_id = add_list(app, ["https://a.example/1", "https://a.example/2"])
+    chat_id = new_chat(app, source_id=source_id)
+    clock.advance(seconds=5)
+    known: dict[str, Any] = {"source_id": source_id, "chat_id": chat_id, "among": "all"}
+    known |= {"wish": "x", "progress": {}, "automatic": False}
+    known |= {"created_at": clock(), "finished_at": clock()}
+    with app.state.database.write() as session:
+        session.add(Judgement(**(known | values)))
+    texts = CATALOGUES["de"]
+    page = text_of(german.get(f"/chats/{chat_id}").text)
+    keys = ("suggest.no_pages", "suggest.no_misfit", "suggest.not_all", "ask_error.timeout.what")
+    assert [key for key in keys if texts[key] in page] == ([told] if told else [])
 
 
 def test_a_judgement_goes_on_from_a_card_of_the_chat(

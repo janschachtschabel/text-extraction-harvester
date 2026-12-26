@@ -1229,6 +1229,11 @@ form:has([name="which"][value="all"]:checked) .worker-names {
   margin-left: auto;
 }
 
+/* What "Delete" at the rows means. */
+.jobs-hint {
+  margin: 0 0 8px;
+}
+
 .source-jobs {
   margin-top: 12px;
   border-top: 1px solid var(--line);
@@ -1380,7 +1385,8 @@ form:has([name="which"][value="all"]:checked) .worker-names {
     margin: 0;
   }
 
-  .job-actions .job-stop {
+  .job-actions .job-stop,
+  .job-actions .job-remove {
     grid-column: 2;
   }
 

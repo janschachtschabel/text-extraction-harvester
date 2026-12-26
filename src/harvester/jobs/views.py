@@ -59,6 +59,11 @@ class JobPage:
     page: int  # from 1
     pages: int  # at least 1
     open: int  # how many of the total are not over
+    ended_until: datetime | None = None  # when the last of the others has ended
+
+    @property
+    def ended(self) -> int:
+        return self.total - self.open
 
 
 @dataclass(frozen=True)

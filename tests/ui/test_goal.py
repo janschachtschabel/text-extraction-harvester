@@ -99,6 +99,13 @@ def llm() -> object:
         yield fake
 
 
+def test_no_topic_without_a_worker(app: FastAPI, anna: TestClient) -> None:
+    page = text_of(anna.get("/sources/new").text)
+    assert "no worker that could search the internet is connected" in page
+    assert "SEARCH_ENABLED" not in page  # that is not what is missing
+    assert "internet is connected" in text_of(anna.post("/sources", data=TOPIC).text)
+
+
 def test_no_topic_without_a_worker_that_searches(
     app: FastAPI, anna: TestClient, ben: TestClient
 ) -> None:
@@ -108,6 +115,7 @@ def test_no_topic_without_a_worker_that_searches(
         assert 'id="topic-missing"' in page
         assert words in text_of(page)
         assert 'name="topic"' not in page
+        assert "no connected worker can search the internet" in text_of(page)
     answer = ben.post("/sources", data=TOPIC)
     assert answer.status_code == 409
     assert goals(answer.text)["topic"]

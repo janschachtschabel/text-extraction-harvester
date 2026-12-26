@@ -55,6 +55,7 @@
       {% if job.can_pause %}{{ button(table, row, "pause", t("queue.pause"), "secondary small") }}{% endif %}
       {% if job.can_resume %}{{ button(table, row, "resume", t("queue.resume"), "small") }}{% endif %}
       {% if job.can_stop %}{{ button(table, row, "stop", t("jobs.stop"), "secondary small", asks=row.asks) }}{% endif %}
+      {% if job.finished_at and table.with_details %}{{ button(table, row, "remove", t("jobs.remove"), "secondary small") }}{% endif %}
       {% if row.details and table.with_details %}<a class="job-details" id="{{ row.name }}-details" href="{{ row.details }}">{{ t("queue.details") }}<span class="visually-hidden"> {{ row.kind }}, {{ row.source }}</span></a>{% endif %}
     </div>
   </td>
@@ -104,4 +105,21 @@
   <button class="secondary small" id="{{ id }}">{{ text or t("jobs.stop_all") }}</button>
 </form>
 {% endif %}
+{% endmacro %}
+{#- Above a list with entries that are over, see `JobPage`. Only those that were over when the page
+    was made. -#}
+{% macro remove_ended(found, return_to, source_id=none) %}
+{% if found.ended > 1 %}
+<form method="post" action="/jobs/remove" data-confirm-title="{{ tn('jobs.remove_ended_title', found.ended) }}" data-confirm-text="{{ t('jobs.remove_ended_text') }}" data-confirm-yes="{{ t('jobs.remove_ended') }}">
+  <input type="hidden" name="next" value="{{ return_to }}">
+  <input type="hidden" name="sure" value="">
+  <input type="hidden" name="until" value="{{ found.ended_until.isoformat() }}">
+  {% if source_id is not none %}<input type="hidden" name="source" value="{{ source_id }}">{% endif %}
+  <button class="secondary small" id="remove-ended">{{ t("jobs.remove_ended") }}</button>
+</form>
+{% endif %}
+{% endmacro %}
+{#- What "Löschen" at the rows means. -#}
+{% macro remove_hint(found) %}
+{% if found.ended %}<p class="hint jobs-hint">{{ t("jobs.remove_hint") }}</p>{% endif %}
 {% endmacro %}

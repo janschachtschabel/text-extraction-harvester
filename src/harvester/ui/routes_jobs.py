@@ -5,6 +5,7 @@ import dataclasses
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Final, get_args
 from urllib.parse import urlencode
 
@@ -111,6 +112,8 @@ def _job_values(request: Request, query: Query) -> dict[str, Any]:
     query = Query(query.filter, Place(found.page, rows))
     return {
         "found": found,
+        # Pages were read, also if their jobs have left the list.
+        "has_pages": found.total > 0 or bool(queue_of(request).runs(source_id=source_id, limit=1)),
         "jobs": job_table(request, found.items, query.path(), with_source=source_id is None),
         "pager": pager_of(found, rows, lambda page: query.path(page=page), card="jobs"),
         "query": query,
@@ -344,6 +347,47 @@ def stop_all_jobs(request: Request, _user: CurrentUser, form: SentForm) -> Respo
     else:
         service.stop_source(source_id)
     return _done(request, form)
+
+
+@router.post("/jobs/{kind}/{job_id}/remove")
+def remove_job(request: Request, _user: CurrentUser, job_id: SecondId, form: SentForm) -> Response:
+    """Out of the list, at once, since nothing else goes with it. One that runs again stays there
+    and shows it; one that is gone already is no news."""
+    jobs_service(request).hide(_kind(request), job_id)
+    return _done(request, form)
+
+
+@router.post("/jobs/remove")
+def remove_ended_jobs(request: Request, _user: CurrentUser, form: SentForm) -> Response:
+    """All that had ended ``until`` the page was made, or with ``source`` those of one."""
+    service, source_id = jobs_service(request), whole_number(form["source"])
+    until = _moment(form["until"])
+    if until is None or (form["source"] and source_id is None):
+        raise HTTPException(404)
+    if form["sure"] != "yes":
+        language = language_of(request)
+        count = service.ended(until, source_id=source_id)
+        kept = {"until": form["until"]} | ({} if source_id is None else {"source": source_id})
+        return render(
+            request,
+            "confirm.html",
+            question=translate_count(language, "jobs.remove_ended_title", count),
+            consequence=translate(language, "jobs.remove_ended_text"),
+            yes=translate(language, "jobs.remove_ended"),
+            action="/jobs/remove",
+            kept=kept,
+            return_to=way_back(form),
+        )
+    service.hide_ended(until, source_id=source_id)
+    return _done(request, form)
+
+
+def _moment(text: str) -> datetime | None:
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return None if moment.tzinfo is None else moment
 
 
 @router.post("/jobs/reading/{run_id}/retry")

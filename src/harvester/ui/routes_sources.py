@@ -319,8 +319,9 @@ def add_website(request: Request, user: CurrentUser, form: SentForm) -> Response
     goal = form["goal"] or "whole"
     if goal not in get_args(Extent.__value__):  # the addresses have a form of their own
         return _new_page(request, form)
-    if goal == "topic" and able_workers(request, search=True)[1]:
-        text = translate(language_of(request), "source_new.no_search")
+    if goal == "topic" and (missing := able_workers(request, search=True)[1]):
+        key = "no_worker" if missing == "no_worker" else "no_search"
+        text = translate(language_of(request), f"source_new.{key}")
         return _new_page(request, form, Problem(409, text))
     try:
         draft = draft_for(cast(Extent, goal), form["start_url"], form["topic"])

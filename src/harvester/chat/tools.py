@@ -152,6 +152,23 @@ _NO_EXTENT: Final[Mapping[InputProblem, str]] = {  # why there is no card
     "area. Use the address of the area, or ask the user for it.",
     "terms_missing": "There is no card: a topic needs terms for the search.",
 }
+# Why nothing can search the internet, for the model to pass on; and how that changes.
+type NoSearch = Literal["no_worker", "no_search_worker", "busy", "failed"]
+_NO_SEARCH: Final[Mapping[NoSearch, str]] = {
+    "no_worker": "No worker is connected and switched on, so nothing can search the internet.",
+    "no_search_worker": "None of the connected workers can search the internet.",
+    "busy": "The workers that can search the internet are busy or do not answer right now. It may "
+    "work in a few minutes.",
+    "failed": "A worker has tried to search the internet, but the search engines gave no answer "
+    "this time. It may work later.",
+}
+_SEARCH_FOR_ADMINS: Final[Mapping[NoSearch, str]] = {
+    "no_worker": 'The user is an admin and can connect one on the page "Worker" ("Workers").',
+    "no_search_worker": "The user is an admin and can change it: SEARCH_ENABLED=true in the .env "
+    'of the worker, then deploy it again. The page "Worker" ("Workers") shows whether it '
+    "can.",
+}
+_BUSY_WORKER: Final = ("unreachable", "limited", "overloaded")
 _JOBS: Final[Mapping[JobKind, str]] = {
     "search": "looking for pages",
     "reading": "reading pages",
@@ -709,10 +726,11 @@ class Toolbox:
             found = await self._dispatcher.call(
                 partial(self._discoveries.ask_in_turn, body), needs=Needs(search=True)
             )
-        except (NoWorkerError, WorkerError):
-            raise RefusalError("No worker can search the web right now.") from None
+        except (NoWorkerError, WorkerError) as error:
+            reason = _no_search(error)
+            raise RefusalError(await asyncio.to_thread(self._no_search, reason, context)) from None
         if found.data is None or found.status == "failed":
-            raise RefusalError("The web search did not work. Try again later.")
+            raise RefusalError(await asyncio.to_thread(self._no_search, "failed", context))
         lines = _Lines()
         for hit in found.data.results[:_MOST_HITS]:
             url = clean_url(hit.url)
@@ -785,11 +803,8 @@ class Toolbox:
             raise RefusalError(
                 "There is no card: say with extent how much of the website the user wants, or ask."
             )
-        if arguments.extent == "topic" and not self._can_search():
-            raise RefusalError(
-                "There is no card: No worker can search the web now, so there is no topic. Suggest "
-                "the whole website or an area, and tell the user why."
-            )
+        if arguments.extent == "topic" and (reason := self._search_missing()) is not None:
+            raise RefusalError(f"There is no card. {self._no_search(reason, context, address)}")
         try:
             source = NewSource.about(arguments.extent, address, arguments.terms or (), wish)
         except SourceInputError as error:
@@ -799,6 +814,11 @@ class Toolbox:
             f"The user sees a card for the new source now: {_EXTENTS[arguments.extent]}. With it "
             "the user can also switch to another extent."
         )
+        if source.kind == "website":
+            text += (
+                " Say so, and that the click only makes a list of the addresses there; nothing is "
+                "read yet."
+            )
         if is_foreign:
             text += " It says that the address did not come from the user, who has to check it."
         with self._database.read() as session:
@@ -810,10 +830,52 @@ class Toolbox:
                 text += " There is a source with this address already; list_sources finds it."
         return Result(text, card=Card("source", source), foreign_address=is_foreign)
 
-    def _can_search(self) -> bool:
-        """Of a worker without a good check yet nobody knows."""
-        workers = self._workers.list_workers()
-        return any(one.enabled and (one.version is None or one.features.search) for one in workers)
+    def _search_missing(self) -> NoSearch | None:
+        """None: a worker can search. Of one without a good check yet nobody knows."""
+        workers = [one for one in self._workers.list_workers() if one.enabled]
+        if not workers:
+            return "no_worker"
+        can = any(one.version is None or one.features.search for one in workers)
+        return None if can else "no_search_worker"
+
+    def _no_search(self, reason: NoSearch, context: Context, address: str | None = None) -> str:
+        """What to tell the user, and how the wish can be met all the same. ``address``: of the
+        website that it is about, if the model has said it."""
+        parts = [_NO_SEARCH[reason]]
+        if reason in _SEARCH_FOR_ADMINS:
+            for_others = "The user is no admin and can ask one."
+            parts.append(_SEARCH_FOR_ADMINS[reason] if context.is_admin else for_others)
+        parts.append("Tell the user this reason.")
+        if (pages := self._pages_there(context, address)) is not None:
+            if address is None:
+                parts.append("If the wish is about the website of the source of this chat:")
+            parts.append(
+                f"The wish can be met without it, since {pages}. Call suggest_selection now with "
+                "the wish in the user's words; it judges these pages, and waits for a search that "
+                "is still running. Do not ask the user for an area."
+            )
+        else:
+            parts.append(
+                "For one website it works without that, too: suggest_source with the extent whole, "
+                "or area if the user has named one, and then suggest_selection with the wish."
+            )
+        return " ".join(parts)
+
+    def _pages_there(self, context: Context, address: str | None) -> str | None:
+        """That the source of this chat has pages to judge, or will have them. None: it has not, or
+        the wish is about another website."""
+        if context.source_id is None:
+            return None
+        card = self._sources.card(context.source_id)
+        source = card.source
+        if source.removing_at is not None or source.kind == "search":
+            return None
+        if address is not None and not _is_same_site(address, source.start_url):
+            return None
+        search = self._discoveries.latest(source.id)
+        if search is not None and search.state in _OPEN:
+            return "the harvester is looking for the pages of this website already"
+        return f"{card.found} pages of this website are known already" if card.found else None
 
     def _suggest_metadata(self, arguments: SuggestMetadata, context: Context) -> Result:
         source = self._changeable(context).source
@@ -1015,6 +1077,24 @@ class Toolbox:
             "down there as soon as it is ready.",
             card=Card("file", FileOrder(format=arguments.format), source_id),
         )
+
+
+def _no_search(error: NoWorkerError | WorkerError) -> NoSearch:
+    if isinstance(error, WorkerError):
+        return "busy" if error.kind in _BUSY_WORKER else "failed"
+    match error.reason:
+        case "no_worker" | "no_search_worker":
+            return error.reason
+    return "busy"
+
+
+def _is_same_site(address: str, other: str | None) -> bool:
+    """Also if one of them is a part of the other, as de.a.org is of a.org: people say the short
+    name."""
+    one, two = site_of(address), site_of(other or "")
+    if one is None or two is None:
+        return False
+    return one == two or one.endswith(f".{two}") or two.endswith(f".{one}")
 
 
 def _job_text(job: Job) -> str:
