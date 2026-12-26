@@ -797,7 +797,7 @@
   "source_state.read": "Read",
   "source_state.ai_paused": "AI paused",
   "steps.label": "The way to your data",
-  "steps.address": "Address",
+  "steps.address": "Goal",
   "steps.pages": "Pages",
   "steps.metadata": "Metadata",
   "steps.start": "Format and start",

@@ -1436,7 +1436,7 @@ def test_updates_stay_short(
         # Without scrolling: the button, the last report and the schedule.
         for one in ("#source-update", "#last-update"):
             expect(page.locator(one)).to_be_in_viewport()
-        page.locator("#source-more-summary").click()
+        page.locator("#dataset-summary").click()
         expect(page.locator("#to-schedule")).to_be_in_viewport()
         look(page, "updates-more")
         page.locator("#to-schedule").click()
@@ -1488,7 +1488,7 @@ def test_an_update_without_a_script(chromium: Browser, updated: tuple[FastAPI, s
         page.click("#update-all")
         page.click("#live-jobs .job-stop button")
         page.click("main button.danger")
-        page.locator("[id$=-link]").first.click()
+        page.locator("#live-updates [id$=-link]").first.click()
         expect(page.locator("article")).to_have_count(1)
         page.goto(f"{base}/settings")
         page.check("#every-monthly")
