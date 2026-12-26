@@ -806,6 +806,45 @@ def test_the_migration_to_orders_keeps_the_sources(engine: Engine) -> None:
     assert not names & {"purpose", "with_metadata", "schedule_month"}
 
 
+def test_from_before_the_jobs_to_orders_and_rules_in_one_go(engine: Engine) -> None:
+    """0017 to 0019 in a row, from a database with some of everything that they touch."""
+    config = Config()
+    config.set_main_option("script_location", "harvester:migrations")
+    places = '{"title": {"css": "h1", "attr": null, "all": false}}'
+
+    def rows(query: str) -> list[tuple[Any, ...]]:
+        with engine.connect() as connection:
+            return [tuple(row) for row in connection.execute(text(query))]
+
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0016")
+        add_row(connection, "sources", id=1, selectors=places, schedule="weekly")
+        add_row(connection, "sources", id=2, selectors="{}")
+        add_row(connection, "pages", id=1, source_id=1, decision="selected", decided_by="user")
+        add_row(connection, "records", id=1, page_id=1, source_id=1, status="new", state="success")
+        add_row(connection, "record_metadata", record_id=1, state="done")
+        add_row(connection, "llm_usage", id=3, purpose="chat", cost=5)
+        add_row(connection, "exports", id=1, source_id=1, format="zip")
+        connection.execute(text("UPDATE sqlite_sequence SET seq = 9 WHERE name = 'llm_usage'"))
+    migrate(engine)
+
+    # A place that has worked goes on, and nobody loses the metadata.
+    columns = "id, purpose, with_metadata, rules_on, selectors, value_map, schedule"
+    assert rows(f"SELECT {columns} FROM sources ORDER BY id") == [  # noqa: S608
+        (1, "keep", 1, 1, places, "{}", "weekly"),
+        (2, "keep", 1, 0, "{}", "{}", "never"),
+    ]
+    assert rows("SELECT id, lost FROM records") == [(1, None)]
+    assert rows("SELECT record_id, words FROM record_metadata") == [(1, None)]
+    assert rows("SELECT id, purpose, rule_job_id FROM llm_usage") == [(3, "chat", None)]
+    assert rows("SELECT seq FROM sqlite_sequence WHERE name = 'llm_usage'") == [(9,)]
+    assert rows("PRAGMA foreign_key_check") == []
+    with engine.begin() as connection:
+        add_row(connection, "rule_jobs", id=1, source_id=1, kind="places", state="done")
+        add_row(connection, "llm_usage", id=10, purpose="rules", rule_job_id=1)
+
+
 def add_row(connection: Connection, table: str, **values: Any) -> None:
     """A row in which the other columns that have to be filled are filled somehow."""
     usual = {"state": "running" if table == "discoveries" else "ready", "stage": "{}"}
@@ -816,6 +855,6 @@ def add_row(connection: Connection, table: str, **values: Any) -> None:
             kind = str(column["type"])
             filler: Any = {"JSON": "[]", "DATETIME": T}.get(kind, 1 if "INT" in kind else "x")
             values[name] = usual.get(name, 0 if kind == "BOOLEAN" else filler)
-    names = ", ".join(values)
+    names = ", ".join(f'"{name}"' for name in values)
     marks = ", ".join(f":{name}" for name in values)
     connection.execute(text(f"INSERT INTO {table} ({names}) VALUES ({marks})"), values)  # noqa: S608
