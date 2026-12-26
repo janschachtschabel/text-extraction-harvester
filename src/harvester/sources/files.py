@@ -348,6 +348,8 @@ def _json(content: bytes) -> Table:
         lists = [one for one in data.values() if _is_list_of_entries(one)]
         if not lists and [] in data.values():
             raise FileError("no_rows")
+        if len(lists) > 1:  # others may be beside it, such as tags
+            lists = [one for one in lists if _has_addresses(one)]
         if len(lists) != 1:
             raise FileError("list_misplaced")
         (data,) = lists
@@ -362,6 +364,13 @@ def _is_list_of_entries(value: object) -> bool:
         and value != []
         and all(isinstance(one, str | dict) for one in value)
     )
+
+
+def _has_addresses(entries: list[Any]) -> bool:
+    try:
+        return _entries(entries[:_SAMPLE]).url_column is not None
+    except FileError:
+        return False
 
 
 def _jsonl(content: bytes) -> Table:
