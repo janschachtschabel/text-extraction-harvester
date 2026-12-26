@@ -4090,6 +4090,218 @@ button.remove-link {
   }
 }
 
+/* The groups of the list, and the values below their field. */
+.group-edit > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 8px;
+  min-height: 36px;
+  margin-top: 12px;
+  text-decoration: none;
+}
+
+.group-edit > summary::before {
+  display: none;
+}
+
+.group-edit > summary .group-title {
+  margin: 0;
+}
+
+.group-change {
+  color: var(--accent-strong);
+  font-size: 14px;
+  font-weight: 400;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.fold > .group-edit > summary {
+  margin-top: 0;
+}
+
+.group-form,
+.group-new form {
+  margin: 4px 0 12px;
+  padding: 12px;
+  border-radius: var(--radius-field);
+  background: var(--neutral-wash);
+}
+
+.group-form .field,
+.group-new .field {
+  margin-bottom: 12px;
+}
+
+.group-form .row {
+  align-items: center;
+  gap: 8px;
+}
+
+.group-form .remove-link {
+  margin-left: auto;
+}
+
+.group-empty {
+  margin: 0;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+
+.group-form .more {
+  margin: 4px 0 0;
+}
+
+.group-new {
+  margin: 12px 0 8px;
+}
+
+.field-row:has(> .put-in) {
+  flex-wrap: wrap;
+}
+
+.put-in {
+  display: flex;
+  flex: 1 0 100%;
+  min-width: 0; /* or a long name of a group widens the page */
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 8px 44px;
+}
+
+.put-in label {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 400;
+}
+
+.put-in select,
+.put-in input {
+  flex: 1 1 8rem;
+  width: auto;
+  min-width: 0;
+}
+
+.put-in:has(option:checked:not([value="+new"])) > input:not([type="hidden"]),
+.only-vocabulary:has(#vocabulary option:checked:not([value="+new"])) .new-values,
+.new-field:has(.new-field-list option:checked:not([value="+new"])) .new-values,
+.new-field:has(.new-field-type option:checked:not([value="vocabulary"])) .new-values {
+  display: none;
+}
+
+.new-field .new-values {
+  flex: 1 0 100%;
+  order: 1;
+}
+
+#list .card-head .saved:empty,
+.put-in input[type="hidden"] {
+  display: none;
+}
+
+.list-shared form {
+  margin-top: 8px;
+}
+
+.list-undo {
+  margin-bottom: 12px;
+}
+
+.list-tools {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 12px;
+}
+
+.list-tools .field {
+  flex: 1;
+  max-width: 320px;
+  margin: 0;
+}
+
+.entry-rows,
+.entry-words {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.entry-rows > li {
+  display: grid;
+  grid-template-columns: minmax(0, var(--field)) auto auto auto;
+  justify-content: start;
+  gap: 0 4px;
+  align-items: center;
+  padding: 4px 0;
+  border-top: 1px solid var(--line);
+}
+
+.entry-more > summary {
+  min-height: 40px;
+  padding: 0 4px;
+  font-size: 14px;
+}
+
+@container page (max-width: 479.98px) {
+  .entry-rows .moves {
+    width: 56px;
+  }
+
+  .entry-rows .arrow {
+    width: 28px;
+  }
+
+  .entry-more:not([open]) .entry-more-word {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+}
+
+.entry-more[open] {
+  grid-column: 1 / -1;
+}
+
+.entry-now {
+  grid-column: 1 / -1;
+  margin: 4px 0;
+}
+
+.entry-words {
+  columns: 16rem;
+}
+
+.entry-words > li {
+  padding: 4px 0;
+  break-inside: avoid;
+  overflow-wrap: anywhere;
+}
+
+.list-end {
+  align-items: center;
+  margin-top: 16px;
+}
+
+.list-turns {
+  display: flex;
+  margin-top: 12px;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.list-end > .list-turns {
+  margin: 0;
+}
+
+.list-add {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+
 /* The ways to a new set */
 .set-ways {
   display: grid;

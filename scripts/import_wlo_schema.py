@@ -11,7 +11,8 @@ instructions and vocabularies are those of the schema (Apache-2.0, see NOTICE), 
 differences:
 
 - The agent's prompts ask for URIs and JSON. Here people read them, and the harvester sends labels
-  and a schema, so these phrases are cut or replaced (`_PHRASES`).
+  and a schema, so these phrases are cut or replaced (`PHRASES` in
+  `harvester.metadata.schema_words`).
 - Where a prompt would make a model guess, as with the licence, or does not fit its field, the text
   is ours (`_INSTRUCTIONS`), as is that of the fields that the schema does not have.
 - The variants of an object become one list of sub-fields.
@@ -22,7 +23,6 @@ differences:
 
 import argparse
 import json
-import re
 from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Final
@@ -35,6 +35,18 @@ from harvester.metadata.definition import (
     SetDefinition,
     make_key,
     parse_definition,
+)
+from harvester.metadata.schema_words import (
+    DURATION,
+    KLDB,
+    LONG,
+    PAGE_SOURCES,
+    PARTIAL,
+    PARTIAL_DATE,
+    QUOTE,
+    TYPES,
+    WITHOUT_LLM,
+    readable,
 )
 from harvester.metadata.vocabulary import Entry, Vocabulary, fold, parse_vocabulary
 
@@ -49,27 +61,30 @@ type _Texts = dict[str, tuple[str, str]]  # German, English
 # The fields of WLO Basis in their order: the group here, the schema file ("": the field is ours)
 # and what the page itself says about it.
 _BASE: Final[dict[str, tuple[str, str, tuple[str, ...]]]] = {
-    "cclom:title": ("description", "core", ("title",)),
-    "hv:short_title": ("description", "", ()),
-    "cclom:general_description": ("description", "core", ("description",)),
-    "cclom:general_keyword": ("description", "core", ("keywords",)),
-    "ccm:taxonid": ("typification", "core", ()),
-    "ccm:educationalcontext": ("typification", "core", ("educational_level",)),
-    TYPE_FIELD: ("typification", "core", ()),
-    "ccm:oeh_lrt": ("typification", "core", ("resource_type",)),
-    "ccm:educationalintendedenduserrole": ("typification", "core", ("audience",)),
-    "cclom:general_language": ("description", "core", ("language",)),
-    "cm:author": ("license", "learning_material", ("authors",)),
-    "ccm:oeh_publisher_combined": ("license", "learning_material", ("site_name",)),
-    "ccm:commonlicense_key": ("license", "learning_material", ("license",)),
-    "ccm:commonlicense_cc_version": ("license", "learning_material", ("license_version",)),
-    "ccm:custom_license": ("license", "learning_material", ("custom_license",)),
-    "hv:image_license": ("preview", "", ()),
-    "preview:url": ("preview", "core", ("image",)),
-    "hv:preview_origin": ("preview", "", ("image_origin",)),
-    "ccm:wwwurl": ("page", "core", ("url",)),
-    "schema:datePublished": ("page", "learning_material", ("published",)),
-    "schema:dateModified": ("page", "", ("modified",)),
+    key: (group, file, PAGE_SOURCES.get(key, ()))
+    for key, (group, file) in {
+        "cclom:title": ("description", "core"),
+        "hv:short_title": ("description", ""),
+        "cclom:general_description": ("description", "core"),
+        "cclom:general_keyword": ("description", "core"),
+        "ccm:taxonid": ("typification", "core"),
+        "ccm:educationalcontext": ("typification", "core"),
+        TYPE_FIELD: ("typification", "core"),
+        "ccm:oeh_lrt": ("typification", "core"),
+        "ccm:educationalintendedenduserrole": ("typification", "core"),
+        "cclom:general_language": ("description", "core"),
+        "cm:author": ("license", "learning_material"),
+        "ccm:oeh_publisher_combined": ("license", "learning_material"),
+        "ccm:commonlicense_key": ("license", "learning_material"),
+        "ccm:commonlicense_cc_version": ("license", "learning_material"),
+        "ccm:custom_license": ("license", "learning_material"),
+        "hv:image_license": ("preview", ""),
+        "preview:url": ("preview", "core"),
+        "hv:preview_origin": ("preview", ""),
+        "ccm:wwwurl": ("page", "core"),
+        "schema:datePublished": ("page", "learning_material"),
+        "schema:dateModified": ("page", ""),
+    }.items()
 }
 _OWN_FIELDS: Final[dict[str, dict[str, Any]]] = {
     "hv:short_title": {"type": "text", "max_length": 40},
@@ -84,20 +99,6 @@ _GROUPS: Final[_Texts] = {
     "preview": ("Vorschaubild", "Preview image"),
     "page": ("Adresse und Daten", "Address and dates"),
 }
-_QUOTE: Final = frozenset(
-    {
-        *("ccm:commonlicense_key", "ccm:commonlicense_cc_version", "ccm:custom_license"),
-        *("hv:image_license", "cm:author", "ccm:commonlicense_ai_allow_usage"),
-    }
-)
-# What the harvester knows itself or no text says.
-_WITHOUT_LLM: Final = frozenset(
-    {
-        *("ccm:wwwurl", "preview:url", "hv:preview_origin", "ccm:editorial_owner"),
-        *("harv:last_run", "harv:next_run", "harv:status", "harv:mode", "harv:scope"),
-        *("harv:storage_context", "inherit:topdown_fields", "inherit:bottomup_facets"),
-    }
-)
 # The first ones are in the schema's list of types; the last two only a user can choose.
 _EXTENSIONS: Final = (
     *("learning_material", "education_offer", "event", "person", "organization"),
@@ -110,26 +111,6 @@ _BY_HAND: Final[_Texts] = {
 
 # How they are
 
-_TYPES: Final = {
-    **{name: name for name in ("number", "integer", "boolean", "date", "datetime", "time")},
-    "uri": "url",
-    "object": "object",
-}
-_LONG: Final = frozenset(
-    {
-        *("cclom:general_description", "ccm:custom_license", "ccm:data_protection"),
-        *("dpf:prior_knowledge", "dpf:diff_strategies", "schema:accessibilitySummary"),
-        *("oeh:responsibilities", "oeh:furtherEducation"),
-        *("prompt:text", "prompt:systemPrompt", "prompt:negativePrompt", "prompt:exampleOutput"),
-    }
-)
-# Dates of which often only the year is known. A date would have to invent the day.
-_PARTIAL_DATE: Final = r"\d{4}(-\d{2}(-\d{2})?)?"
-# As in ISO 8601, from years to days and from hours to seconds, and at least one of them.
-_DAYS: Final = r"(\d+Y(\d+M)?(\d+D)?|\d+M(\d+D)?|\d+D)"
-_HOURS: Final = r"T(\d+H(\d+M)?(\d+S)?|\d+M(\d+S)?|\d+S)"
-_DURATION: Final = rf"P(\d+W|{_DAYS}({_HOURS})?|{_HOURS})"
-_PARTIAL: Final = frozenset({"schema:foundingDate", "schema:birthDate", "schema:deathDate"})
 _LABELS: Final[_Texts] = {
     TYPE_FIELD: ("Inhaltsart", "Content type"),
     "cclom:general_description": ("Beschreibung", "Description"),
@@ -194,7 +175,6 @@ _PREVIEW_ORIGIN: Final = {
         {"value": "screenshot", "label": {"de": "Bildschirmfoto", "en": "Screenshot"}},
     ],
 }
-_KLDB: Final = "/vocabs/kldb/"  # the classification of occupations; its code is the end of the URI
 # Labels in place of those of the schema that are technical, or that two entries have; by the field
 # and the end of the value.
 _ENTRY_LABELS: Final[dict[str, _Texts]] = {
@@ -664,142 +644,6 @@ _INSTRUCTIONS: Final[_Texts] = {
         "The web address of the institution that publishes this version.",
     ),
 }
-# In this order, on what the schema says. The first ones cut examples in JSON or with URIs.
-_PHRASES: Final[dict[str, tuple[tuple[str, str], ...]]] = {
-    "de": (
-        (r"Beispiele?: \[\{.*\}\](?: \([^)]*\))?\.", ""),
-        (r"Beispiele?: \['http://w3id.*$", ""),
-        (r", Quelle \(z\.B\. Datenportale.*$", "."),  # types that the list does not have
-        (r"\['([^\]]*)'\], (?=\[)", r"'\1'; "),
-        (r"\['([^\]]*)'\]", r"'\1'"),
-        (r"\bGENERIERE\b", "Schreibe"),
-        (r"Extrahiere oder erstelle eine Zusammenfassung", "Schreibe eine Zusammenfassung"),
-        (
-            r"Gib strukturierte (?:Offer-)?Objekte mit (.+?) und ggf\. URL zurück\.",
-            r"Nenne \1 und, wenn vorhanden, die Webadresse.",
-        ),
-        (r"Preis, Währung und, wenn", "Preis und Währung und, wenn"),
-        (r"Gib [^.]*\b(?:JSON-Array|Array)\b[^.]*? zurück\.", ""),
-        (r"Gib jede Zeitangabe als eigenen Array-Eintrag zurück", "Jede Angabe ist ein Eintrag"),
-        (r",? und gib ein JSON-Array der Werte zurück", ""),
-        (r" und gib (?:die passende URI|den passenden Wert) zurück", ""),
-        (r"mit der URI für ", "mit "),
-        (
-            r"Wähle (?:NUR )?aus den vorgegebenen (?:Vokabular-)?URIs[^.]*\.",
-            "Wähle nur aus der Liste.",
-        ),
-        (r"Wähle zutreffende URIs[^.]*\.", "Wähle zutreffende Einträge aus der Liste."),
-        (
-            r"aus de[mr] (?:hierarchischen |vorgegebenen )?(?:SKOS-)?Vokabular(?:liste)?",
-            "aus der Liste",
-        ),
-        (r"Verwende EXAKT: .*?'\.(?= |$)", "Wähle aus der Liste."),
-        (
-            r"Verwende EXAKT(?:E|(?: die| eines der))? Labels(?: aus der Liste)?",
-            "Wähle aus der Liste",
-        ),
-        (r"Verwende die EXAKTEN Labels wie vorgegeben", "Wähle aus der Liste"),
-        (
-            r"aus der Liste\. Mehrfachauswahl möglich\. Wähle aus der Liste\.",
-            "aus der Liste. Mehrfachauswahl möglich.",
-        ),
-        (r"Wähle GENAU eine der vorgegebenen Optionen", "Wähle genau einen Eintrag"),
-        (r"Wähle GENAU eine Option", "Wähle genau einen Eintrag"),
-        (r"Trifft nichts zu: leeres Array oder null\.", "Trifft nichts zu, bleibt das Feld leer."),
-        (r"sondern null\.", "sondern das Feld bleibt leer."),
-        (r": null(?: zurückgeben)?(?: \(keine Angabe\))?\.", ": Feld leer lassen."),
-        (r"Gib nur EINEN Namen als String zurück\.", "Nur ein Name."),
-        (r"Gib den ISO-639-1-Code in Kleinbuchstaben zurück\. ", ""),
-        (r"Verwende ISO 639-1-Codes \(2 Buchstaben, klein\)", "Nimm Kürzel aus 2 Buchstaben"),
-        (r"konvertiere ins ISO 8601-Duration-Format", "schreibe sie als Kürzel"),
-        (r"als ISO 8601(?: Duration)?", "als Kürzel"),
-        (r" als ISO-8601", ""),
-        (
-            r"Suche nach Impressum, Copyright-Hinweisen, Domainnamen oder Logos",
-            "Suche im Impressum und in Copyright-Hinweisen",
-        ),
-        (r" Verwende 99 wenn keine Obergrenze genannt\.", ""),
-        (r", 'P7S' \(7 Semester\)", ""),
-        (r" Gib einen realistischen Rahmen als Freitext an\.", " Nur, was die Seite nennt."),
-        (r"anders als schema:name", "anders als der gebräuchliche Name"),
-        (r"anders als schema:address", "anders als die Adresse"),
-        (r"steht in schema:address", "steht in der Adresse"),
-        (r" Gib als Freitext zurück\.", ""),
-        (r"\bz\.\s?B\.", "z. B."),
-        (r" Wähle die passendste spezifische Ebene \(4-Steller bevorzugt\)\.", ""),
-        (r"oder 'ähnlich' erwähnt", "oder Ähnliches erwähnt"),
-        (r"gehören in 'Identifier'", "gehören zu den Kennungen"),
-        (r"'Bild-KI', ", ""),
-        (r"Berufe in der (Lehrtätigkeit an allgemeinbild)enden Schulen", r"\1. Schulen"),
-    ),
-    "en": (
-        (r"Examples?: \[\{.*\}\](?: \([^)]*\))?\.", ""),
-        (r"Examples?: \['http://w3id.*$", ""),
-        (r", Source \(e\.g\. data portals.*$", "."),
-        (r"\['([^\]]*)'\], (?=\[)", r"'\1'; "),
-        (r"\['([^\]]*)'\]", r"'\1'"),
-        (r"\bGENERATE\b", "Write"),
-        (r"Extract or create an accessibility summary", "Write a summary of the accessibility"),
-        (
-            r"Return structured (?:Offer )?objects with (.+?),? and optional URL\.",
-            r"Give \1 and, if there is one, the web address.",
-        ),
-        (r"Give price, currency and", "Give price and currency and"),
-        (r"Return each time entry as a separate array item", "Each time is an entry"),
-        (r"Return [^.]*\b(?:JSON array|array)\b[^.]*\.", ""),
-        (r" and return a JSON array of the values", ""),
-        (r" and return the matching (?:URI|value)", ""),
-        (r"with the URI for ", "with "),
-        (
-            r"Choose ONLY from (?:the )?provided (?:vocabulary )?URIs[^.]*\.",
-            "Choose only from the list.",
-        ),
-        (r"Select matching URIs[^.]*\.", "Choose matching entries from the list."),
-        (
-            r"from (?:the |provided )?(?:hierarchical )?(?:SKOS )?vocabulary(?: list)?",
-            "from the list",
-        ),
-        (r"Use EXACT: .*?'\.(?= |$)", "Choose from the list."),
-        (r"Use EXACT (?:one of the )?labels(?: from the list| as given)?", "Choose from the list"),
-        (
-            r"from the list\. Multiple selection possible\. Choose from the list\.",
-            "from the list. Multiple selection possible.",
-        ),
-        (r"Choose EXACTLY one of the given options", "Choose exactly one entry"),
-        (r"Choose EXACTLY one(?: option)?\b", "Choose exactly one entry"),
-        (
-            r"If nothing applies: empty array or null\.",
-            "If nothing applies, the field stays empty.",
-        ),
-        (r"that is NOT level 0 but null\.", "that is NOT level 0: the field stays empty."),
-        (r": (?:return )?null(?: \(not stated\))?\.", ": leave the field empty."),
-        (r"Return only ONE name as string\.", "Only one name."),
-        (r"Return ISO 639-1 code in lowercase\. ", ""),
-        (r"Use ISO 639-1 codes \(2 lowercase letters\)", "Use codes of 2 lowercase letters"),
-        (r"convert to ISO 8601 duration format", "write it as a short code"),
-        (r"as ISO 8601(?: Duration)?", "as a short code"),
-        (r" as ISO-8601", ""),
-        (
-            r"Look for imprint, copyright notices, domain names, or logos",
-            "Look in the imprint and in copyright notices",
-        ),
-        (r" Use 99 if no upper bound is mentioned\.", ""),
-        (r", 'P7S' \(7 semesters\)", ""),
-        (r" Provide a realistic range as free text\.", " Only what the page names."),
-        (r"different from schema:name", "different from the common name"),
-        (r"different from schema:address", "different from the address"),
-        (r"goes in schema:address", "goes in the address"),
-        (r" Return as free text\.", ""),
-        (r" Choose the most specific level \(4-digit preferred\)\.", ""),
-        (r"belong in 'Identifier'", "belong to the identifiers"),
-        (r"'Image AI', ", ""),
-        (r"Berufe in der (Lehrtätigkeit an allgemeinbild)enden Schulen", r"\1. Schulen"),
-        (r"'degree program'", "'Degree Program'"),
-        (r"'dual education'", "'Dual Training'"),
-        (r"'Developing knowledge & competencies'", "'Knowledge & Competence Development'"),
-        (r"'teacher', 'Scientist/Researcher', 'E-Learning expert'", "'Teacher', 'Scientist'"),
-    ),
-}
 
 
 def _texts(pair: tuple[str, str]) -> dict[str, str]:
@@ -892,11 +736,11 @@ class _Import:
             if pattern.startswith("^(https?://"):
                 values["type"] = "url"
             elif pattern.startswith("^P"):
-                values["pattern"] = _DURATION
+                values["pattern"] = DURATION
             elif pattern:
                 values["pattern"] = pattern
-        elif key in _PARTIAL:
-            values |= {"type": "text", "pattern": _PARTIAL_DATE}
+        elif key in PARTIAL:
+            values |= {"type": "text", "pattern": PARTIAL_DATE}
         return _made(key, values)
 
     def _typed(self, raw: _Schema) -> dict[str, Any]:
@@ -912,12 +756,12 @@ class _Import:
             fields = self._sub_fields(key, variants or [raw])
             return values | {"type": "object", "fields": fields}
         name = items.get("datatype") or system["datatype"]
-        type_ = "url" if key in ("url", "sameAs") else _TYPES.get(name, "text")
+        type_ = "url" if key in ("url", "sameAs") else TYPES.get(name, "text")
         if entries == []:  # a list that is still to come: the URIs would have been its values
             type_ = "text"
         if system.get("validation", {}).get("integer"):
             type_ = "integer"
-        return values | {"type": "long_text" if key in _LONG else type_}
+        return values | {"type": "long_text" if key in LONG else type_}
 
     def _sub_fields(self, key: str, variants: Sequence[_Schema]) -> list[dict[str, Any]]:
         """Those of all variants, each once. With several variants the first tells which."""
@@ -980,7 +824,7 @@ class _Import:
             return _texts(own)
         entries = _concepts(raw)
         return {
-            language: _readable(raw["prompt"][language], language, entries)
+            language: readable(raw["prompt"][language], language, entries)
             for language in _LANGUAGES
         }
 
@@ -992,7 +836,7 @@ def _concepts(raw: _Schema) -> list[_Schema]:
     found = [one for one in vocabulary.get("concepts", []) if one.get("type") != "ConceptScheme"]
     codes: dict[str, list[str]] = {}  # of the occupations, by their names
     for one in found:
-        if _KLDB in one.get("uri", ""):
+        if KLDB in one.get("uri", ""):
             codes.setdefault(fold(one["label"]["de"]), []).append(_end(one))
     ours = dict(_ENTRY_LABELS.get(raw["id"], {}))
     entries: list[_Schema] = []
@@ -1022,48 +866,10 @@ def _refuse_equal_labels(name: str, entries: Sequence[Entry]) -> None:
                 raise ValueError(f"{name}: {known[label]} and {entry.value} are both {label!r}")
 
 
-def _readable(text: str, language: str, entries: Sequence[_Schema]) -> str:
-    """A prompt of the schema for people: without JSON and URIs, and with the labels of this
-    language where it names values or labels of the other one."""
-    for pattern, new in _PHRASES[language]:
-        text = re.sub(pattern, new, text)
-    names: dict[str, str] = {}
-    for entry in entries:
-        label = entry["label"].get(language) or entry["label"]["de"]
-        for name in (entry.get("value"), *entry["label"].values()):
-            names.setdefault(name, label)
-            if name and "_" in name:  # a technical value, also where it has no quotes
-                text = re.sub(rf"(?<!')\b{re.escape(name)}\b(?!')", f"'{name}'", text)
-    shown = [fold(one) for one in names.values()], list(names.values())
-
-    def label_of(found: re.Match[str]) -> str:
-        """The whole label, also for its beginning: 'Few-Shot' is 'Few-Shot (with examples)'."""
-        name = fold(found[1])
-        whole = {
-            label
-            for folded, label in zip(*shown, strict=True)
-            if folded == name or folded.startswith((f"{name} (", f"{name} /"))
-        }
-        return f"'{names.get(found[1]) or (whole.pop() if len(whole) == 1 else found[1])}'"
-
-    def once(found: re.Match[str]) -> str:
-        """'Accessibility' = accessibility: ..."""
-        same = _letters(found[1]) == _letters(found[2] or found[3])
-        return f"'{found[1]}'" if same else found[0]
-
-    text = re.sub(r"'([^']+)'", label_of, text)
-    text = re.sub(r"'([^']+)' (?:\(([^)]*)\)|= ([^':]*)(?=:))", once, text)
-    return " ".join(text.split())
-
-
-def _letters(text: str) -> str:
-    return re.sub(r"\W", "", text).casefold()
-
-
 def _made(key: str, values: dict[str, Any]) -> FieldDef:
-    if key in _WITHOUT_LLM:
+    if key in WITHOUT_LLM:
         values["origins"] = ("import", "fixed", "page", "selector")
-    return FieldDef.model_validate({"key": key, "quote": key in _QUOTE} | values)
+    return FieldDef.model_validate({"key": key, "quote": key in QUOTE} | values)
 
 
 def _base_groups() -> list[Group]:

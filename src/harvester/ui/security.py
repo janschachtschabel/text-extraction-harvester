@@ -15,12 +15,17 @@ from starlette.requests import ClientDisconnect, Request
 from starlette.responses import Response
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from harvester.metadata.schema_files import MAX_ARCHIVE
 from harvester.metadata.service import MAX_FILE
 from harvester.sources.files import MAX_BYTES
 
 MAX_BODY_BYTES: Final = 64 * 1024
 _UPLOADS: Final = re.compile(r"/sources/([0-9]+/)?upload")  # a file, and the form around it
-_METADATA_UPLOADS: Final = re.compile(r"/metadata/(lists/([0-9]+/)?)?upload")
+_SET_UPLOADS: Final = "/metadata/upload"  # several files, or a ZIP file
+# The list of a field: thousands of new values, or a page of entries with all of their synonyms.
+_TYPED_LISTS: Final = re.compile(r"/metadata/sets/[0-9]+/(field|list)")
+MAX_TYPED_BYTES: Final = 2 * 1024 * 1024
+_LIST_UPLOADS: Final = re.compile(r"/metadata/(lists/([0-9]+/)?|sets/[0-9]+/list/)upload")
 # Seconds for a whole body. An open connection costs one of the files that the process may have
 # open, and nobody has to be logged in for one.
 BODY_SECONDS: Final = 30.0
@@ -107,8 +112,12 @@ def _limits_of(path: str) -> tuple[int, str, float]:
     """How large a body may be, the text for one that is larger, and how long it may take."""
     if _UPLOADS.fullmatch(path):
         return MAX_BYTES + MAX_BODY_BYTES, "error.upload_too_large", UPLOAD_SECONDS
-    if _METADATA_UPLOADS.fullmatch(path):
+    if path == _SET_UPLOADS:
+        return MAX_ARCHIVE + MAX_BODY_BYTES, "metadata_file.files_too_large", UPLOAD_SECONDS
+    if _LIST_UPLOADS.fullmatch(path):
         return MAX_FILE + MAX_BODY_BYTES, "metadata_file.too_large", UPLOAD_SECONDS
+    if _TYPED_LISTS.fullmatch(path):
+        return MAX_TYPED_BYTES, "error.413.text", UPLOAD_SECONDS
     return MAX_BODY_BYTES, "error.413.text", BODY_SECONDS
 
 

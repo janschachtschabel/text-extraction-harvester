@@ -4,17 +4,23 @@ from typing import Any
 
 import pytest
 
-from harvester.metadata.definition import FieldDef, SetDefinition, parse_definition
+from harvester.metadata.definition import FieldDef, Label, SetDefinition, parse_definition
 from harvester.metadata.editing import (
     BASE,
     PlaceGoneError,
     add_field,
+    add_group,
     field_at,
     fields_in,
+    groups_in,
     move_field,
+    move_group,
     path_of,
+    put_in_group,
     remove_extension,
     remove_field,
+    remove_group,
+    rename_group,
     replace_field,
     switch_field,
     taken_keys,
@@ -89,3 +95,30 @@ def test_changes() -> None:
     assert renamed.type_field == "sort"
     assert keys(renamed, BASE) == ["a", "sort", "b", "place"]
     assert parse_definition(renamed) == renamed
+
+
+def test_groups() -> None:
+    event = ("event",)
+
+    def shown(definition: SetDefinition, parent: tuple[str, ...] = (BASE,)) -> list[str]:
+        return [one.id for one in groups_in(definition, parent)]
+
+    changed, new = add_group(SET, Label(de="Zeit & Ort"))
+    assert shown(changed) == ["g", new]  # an empty one is seen with the fields of the set
+    assert shown(changed, event) == []
+    changed = put_in_group(changed, ("event", "start"), new)
+    assert (shown(changed), shown(changed, event)) == (["g"], [new])
+    changed = put_in_group(changed, (BASE, "a"), new)
+    assert shown(move_group(changed, (BASE,), new, -1)) == [new, "g"]
+    assert move_group(changed, (BASE,), new, 1) == changed
+    changed = rename_group(changed, new, Label(de="Wann"))
+    assert [one.label.de for one in changed.groups] == ["G", "Wann"]
+    changed = remove_group(changed, new)
+    assert keys(changed, BASE) == keys(SET, BASE)  # its fields stay
+    assert changed == SET
+    with pytest.raises(PlaceGoneError):
+        put_in_group(SET, (BASE, "a"), "gone")
+    with pytest.raises(PlaceGoneError):
+        rename_group(SET, "gone", Label(de="x"))
+    with pytest.raises(PlaceGoneError):
+        remove_group(SET, "gone")

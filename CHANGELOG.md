@@ -28,6 +28,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - An editor for metadata sets with the fields on the left and the chosen one on the right. "Edit" at a template
   makes a copy of your own. It asks before unsaved input is lost. A new set begins from a template, empty, from a
   file or with a description in words.
+- The set editor shows the values of a list right at its field: change, move, add and remove them there, start a new
+  list with one value per line, or take a copy of a list that belongs to others. Groups can be added, renamed, moved
+  and removed, and a field can have good examples, which the AI follows.
+- "New set" and "From a file" take schemas of the schemata editor, one, several or its whole export (zip), and say what
+  could not be taken over. Such an upload may have 20 MB. Lists can come from SkoHub (SKOS), as a file or pasted.
 - "Check report" at the statistics, for admins: what a source has done, in numbers alone, for the people who
   build the harvester. The page shows all that the file holds. A [guide](docs/user-guide/en/release-check.md)
   leads through the check with a real AI and three real websites that comes before version 1.0.

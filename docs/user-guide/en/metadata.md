@@ -102,7 +102,9 @@ fields each one has and which sources use it.
 2. On the left are the fields. Switch them on or off with the tick, and change the order with the arrows.
 3. Click on a name. On the right you see the settings of this field. Change them and press "Save".
 4. For a new field enter its name and the kind of value under "Add field" at the end of the list, and press "Add".
-5. Then choose the set at your source under "Metadata". If you are still setting up a source, there is a button for
+5. Headings group the fields. "change" beside a heading renames the group, moves it or removes it; its fields stay.
+   "Add a group" is at the end of the list. At the chosen field you say into which group it belongs.
+6. Then choose the set at your source under "Metadata". If you are still setting up a source, there is a button for
    it at the top, at "Use it now for".
 
 ![The editor: at the top the name of the set, on the left the list of the fields with ticks, on the right the settings of the field Subject with its name, kind of value and list](../images/en/set.webp)
@@ -110,7 +112,10 @@ fields each one has and which sources use it.
 If you have changed a field and not saved it, the Harvester asks before you go on to another one. What you need less
 often is folded, for example under "Where does the value come from?".
 
-"New set" at the top offers more ways: from a template, empty, or from a file. If an AI is connected, you can also
+"New set" at the top offers more ways: from a template, empty, or from a file: a set that you have saved here, or files
+of the [schemata editor](https://github.com/janschachtschabel/schemata-editor). Take its whole export (zip) and choose
+a version, or single schemas: `core.json` together with others, such as `event.json`, becomes a set with extensions.
+What could not be taken over exactly is named above the new set. If an AI is connected, you can also
 describe in words what you need. It then suggests the fields [in the chat](chat.md), where you can also have a set
 changed.
 
@@ -135,8 +140,14 @@ pages are not read again for that.
 
 ## Lists of your own
 
-Fields such as the subject take only values from a list. Under "Metadata" and "Lists" you see all of
-them. Look for one by its name; the lists come in pages. You can copy and change the lists of the templates, or make one of your own, also from a file. Enter other
+Fields such as the subject take only values from a list. If a field is a "Choice from a list",
+you see the values right below its settings. In a list of your own you change, move, add or remove them there. If
+the list belongs to a template or other sets use it, too, take "Own copy for this field". For a new list choose "New
+list of your own …" and write one value per line.
+
+Under "Metadata" and "Lists" you see all of
+them. Look for one by its name; the lists come in pages. You can copy and change the lists of the templates, or make one of your own, also from a file. A list from SkoHub (SKOS) works, too, as a JSON file or pasted;
+if it has levels, all entries are below each other here. Enter other
 ways to write an entry, such as "Maths" for "Mathematics". Then the Harvester knows these, too.
 
 ## Metadata in the files

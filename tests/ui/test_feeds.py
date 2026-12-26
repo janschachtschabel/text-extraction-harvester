@@ -358,7 +358,8 @@ def test_no_log_line_has_the_address(
     capsys: pytest.CaptureFixture[str],
     before: str,
 ) -> None:
-    feeds.stop()  # it may still be about to say, not as JSON, that the file is there
+    feeds.stop()
+    capsys.readouterr()  # until now it may have said, not as JSON, that the file is there
     configure_logging("DEBUG", "json")
     token, client = link.rpartition("/")[2], browse(app)
     path = f"http://testserver{before}{token}"

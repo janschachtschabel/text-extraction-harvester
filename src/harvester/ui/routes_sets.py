@@ -13,19 +13,16 @@ from harvester.accounts.service import Language, UserView
 from harvester.metadata.definition import SetDefinition
 from harvester.metadata.errors import (
     BuiltinError,
-    DefinitionError,
     InUseError,
-    MetadataFileError,
     MetadataInputError,
 )
 from harvester.metadata.service import SetView, offered
 from harvester.sources.errors import AdminNeededError
-from harvester.ui.forms import Form, Problem, RowId, SentForm, SentUpload, incomplete
+from harvester.ui.forms import Form, Problem, RowId, SentForm, incomplete
 from harvester.ui.i18n import LANGUAGES, translate
 from harvester.ui.lists import other_rows, pager_of, place_of, sheet_of
 from harvester.ui.metadata_words import (
     ask,
-    file_problem,
     json_file,
     metadata_of,
     set_name,
@@ -158,7 +155,7 @@ def hide_template(request: Request, admin: AdminUser, set_id: RowId, form: SentF
     return see_other(f"/metadata?note={'hidden' if hidden else 'shown'}#set-{set_id}")
 
 
-def _new_page(request: Request, form: Form, problem: Problem | None = None) -> Response:
+def new_page(request: Request, form: Form, problem: Problem | None = None) -> Response:
     language = language_of(request)
     templates = [one for one in offered(metadata_of(request).list_sets()) if one.builtin_key]
     return render(
@@ -176,7 +173,7 @@ def _new_page(request: Request, form: Form, problem: Problem | None = None) -> R
 
 @router.get("/metadata/new")
 def new_set(request: Request, _user: CurrentUser) -> Response:
-    return _new_page(request, Form())
+    return new_page(request, Form())
 
 
 @router.post("/metadata/new")
@@ -186,20 +183,8 @@ def create_set(request: Request, user: CurrentUser, form: SentForm) -> Response:
             SetDefinition(), form["name"], form["description"], user.id
         )
     except MetadataInputError as error:
-        return _new_page(request, form, name_problem(request, error))
+        return new_page(request, form, name_problem(request, error))
     return see_other(f"/metadata/sets/{set_id}?note=created")
-
-
-@router.post("/metadata/upload")
-def import_set(request: Request, user: CurrentUser, upload: SentUpload) -> Response:
-    if not upload.name:
-        text = translate(language_of(request), "metadata_file.missing")
-        return _new_page(request, Form(), Problem(422, text, "file"))
-    try:
-        set_id = metadata_of(request).import_file(upload.content, user.id)
-    except (MetadataFileError, DefinitionError) as error:
-        return _new_page(request, Form(), file_problem(request, error))
-    return see_other(f"/metadata/sets/{set_id}?note=imported")
 
 
 def _copy(request: Request, user: UserView, set_id: int) -> int:

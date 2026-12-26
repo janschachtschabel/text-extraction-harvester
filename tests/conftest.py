@@ -1,5 +1,6 @@
 """Shared pytest fixtures."""
 
+import gc
 import logging
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -133,3 +134,17 @@ def restore_logging() -> Iterator[None]:
         log.propagate = propagate
         log.disabled = disabled
     structlog.reset_defaults()
+
+
+@pytest.fixture(autouse=True)
+def only_own_garbage(request: pytest.FixtureRequest) -> Iterator[None]:
+    """A test that measures time does not pay for what earlier ones have left: walking through all
+    of that takes Python 1 to 2 seconds, whenever it happens to collect its garbage."""
+    marker = request.node.get_closest_marker("xdist_group")
+    if marker is None or marker.args != ("measured",):
+        yield
+        return
+    gc.collect()
+    gc.freeze()
+    yield
+    gc.unfreeze()

@@ -130,7 +130,7 @@ def test_the_fields_of_an_extension(script: Any, schemas: dict[str, Any]) -> Non
     assert (fields["schema:url"].type, fields["schema:url"].pattern) == ("url", None)
     assert (fields["schema:code"].type, fields["schema:code"].pattern) == ("text", "[A-Z]+")
     assert fields["schema:max"].type == "integer"
-    assert fields["schema:duration"].pattern == script._DURATION
+    assert fields["schema:duration"].pattern == script.DURATION
     assert "llm" not in fields["harv:mode"].origins
     assert "llm" in fields["schema:code"].origins
 

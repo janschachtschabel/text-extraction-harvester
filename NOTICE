@@ -12,6 +12,9 @@ Fields, instructions and vocabularies of the Metadata Agent API (metadata-agent-
 afb0d1c, schema 2.0.0), Apache-2.0, changed by scripts/import_wlo_schema.py:
 src/harvester/metadata/templates/*.json.
 
+Parts of two schemas of the Schemata Editor (schemata-editor, commit 0d9d560), Copyright Jan
+Schachtschabel, Apache-2.0, for the tests: tests/metadata/schemata/*.json.
+
 The web interface includes htmx 2.0.11 (bigskysoftware/htmx, Zero-Clause BSD licence), as
 src/harvester/ui/static/htmx-2.0.11.min.js, unchanged from the npm package htmx.org 2.0.11
 (package/dist/htmx.min.js).

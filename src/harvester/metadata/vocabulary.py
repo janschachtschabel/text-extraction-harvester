@@ -16,7 +16,6 @@ from harvester.metadata.errors import Problem
 MAX_ENTRIES: Final = 5000
 _DASHES: Final = re.compile("[\u2010-\u2015\u2212\ufe58\ufe63\uff0d]")
 _INVISIBLE: Final = re.compile("[\u00ad\u200b\ufeff]")  # the first is the soft hyphen
-_ADDRESS: Final = re.compile(r"https?:(//.*?)/*", re.DOTALL)
 
 type _Word = Annotated[str, StringConstraints(min_length=1, max_length=500)]
 
@@ -64,8 +63,9 @@ def fold(text: str) -> str:
     kind of dash do not count, nor http or https and a slash at the end of an address."""
     text = _INVISIBLE.sub("", unicodedata.normalize("NFC", text))
     text = _DASHES.sub("-", " ".join(text.split())).casefold()
-    address = _ADDRESS.fullmatch(text)
-    return address[1] if address else text
+    # Without a pattern, which would take very long for a text of many slashes.
+    scheme, separator, rest = text.partition("://")
+    return f"//{rest.rstrip('/')}" if separator and scheme in ("http", "https") else text
 
 
 class Matcher:

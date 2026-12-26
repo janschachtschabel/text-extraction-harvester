@@ -4,7 +4,8 @@ Forms are parsed here and not by FastAPI, which would answer a missing field wit
 """
 
 import math
-from collections.abc import AsyncIterator, Iterable, Mapping
+from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Annotated, BinaryIO, Final, Self
 from urllib.parse import parse_qsl
@@ -37,6 +38,7 @@ _FORM_TYPE: Final = "application/x-www-form-urlencoded"
 _UPLOAD_TYPE: Final = "multipart/form-data"
 _MAX_FIELDS: Final = 500
 _MAX_TEXT: Final = 5_000_000  # bytes of a text beside a file; unlike that it is kept in memory
+MOST_FILES: Final = 100  # in one form
 BUSY_RETRY_SECONDS: Final = 10
 
 
@@ -77,31 +79,41 @@ type SentForm = Annotated[Form, Depends(_read_form)]
 
 @dataclass(frozen=True)
 class Upload:
-    """A form with a file, which lies on the disk until it is asked for."""
+    """A form with files, which lie on the disk until they are asked for."""
 
     form: Form
-    name: str = ""  # of the file, as the browser says; empty without one
-    file: BinaryIO | None = field(default=None, repr=False)
+    files: Sequence[tuple[str, BinaryIO]] = field(default=(), repr=False)  # the names, as sent
+
+    @property
+    def name(self) -> str:
+        """Of the first file; empty without one."""
+        return self.files[0][0] if self.files else ""
 
     @property
     def content(self) -> bytes:
-        """The file, read anew: of several uploads at once only the one whose turn it is has to be
-        in memory."""
-        if self.file is None:
-            return b""
-        self.file.seek(0)
-        return self.file.read()
+        """The first file, read anew: of several uploads at once only the one whose turn it is has
+        to be in memory."""
+        return self.contents()[0][1] if self.files else b""
+
+    def contents(self) -> list[tuple[str, bytes]]:
+        """All files, by their names."""
+        found = []
+        for name, file in self.files:
+            file.seek(0)
+            found.append((name, file.read()))
+        return found
 
 
-async def _sent_upload(request: Request) -> AsyncIterator[Upload]:
-    """Dependency: a form with at most one file. A route names the user before it, so that nobody
-    else gets a large body read."""
+@asynccontextmanager
+async def _received(request: Request, most_files: int) -> AsyncIterator[Upload]:
     kind = request.headers.get("content-type", "").partition(";")[0].strip().lower()
     if kind != _UPLOAD_TYPE:
         yield Upload(Form())
         return
     try:
-        sent = await request.form(max_files=1, max_fields=_MAX_FIELDS, max_part_size=_MAX_TEXT)
+        sent = await request.form(
+            max_files=most_files, max_fields=_MAX_FIELDS, max_part_size=_MAX_TEXT
+        )
     except HTTPException as error:
         if error.status_code != 400:
             raise
@@ -114,19 +126,29 @@ async def _sent_upload(request: Request) -> AsyncIterator[Upload]:
             raise HTTPException(507) from None
         raise
     try:
-        pairs = [(name, one) for name, one in sent.multi_items() if isinstance(one, str)]
-        files = [one for one in sent.values() if isinstance(one, UploadFile) and one.filename]
-        first = files[0] if files else None
-        yield Upload(
-            Form.of(pairs),
-            "" if first is None else first.filename or "",
-            None if first is None else first.file,
-        )
+        every = sent.multi_items()
+        pairs = [(name, one) for name, one in every if isinstance(one, str)]
+        files = [one for _, one in every if isinstance(one, UploadFile)]
+        yield Upload(Form.of(pairs), [(one.filename, one.file) for one in files if one.filename])
     finally:
         await sent.close()
 
 
+async def _sent_upload(request: Request) -> AsyncIterator[Upload]:
+    """Dependency: a form with at most one file. A route names the user before it, so that nobody
+    else gets a large body read."""
+    async with _received(request, 1) as upload:
+        yield upload
+
+
+async def _sent_uploads(request: Request) -> AsyncIterator[Upload]:
+    """Dependency: the same with several files."""
+    async with _received(request, MOST_FILES) as upload:
+        yield upload
+
+
 type SentUpload = Annotated[Upload, Depends(_sent_upload)]
+type SentUploads = Annotated[Upload, Depends(_sent_uploads)]
 
 
 def whole_number(text: str) -> int | None:

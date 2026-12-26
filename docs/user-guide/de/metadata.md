@@ -104,7 +104,10 @@ viele Felder jedes hat und welche Quellen es benutzen.
 3. Klick auf einen Namen. Rechts siehst du die Einstellungen dieses Felds. Ändere sie und drücke „Speichern“.
 4. Für ein neues Feld trägst du am Ende der Liste bei „Feld hinzufügen“ den Namen und die Art des Werts ein und drückst
    „Hinzufügen“.
-5. Wähle das Set dann bei deiner Quelle unter „Metadaten“. Richtest du gerade eine Quelle ein, steht oben bei „Gleich
+5. Überschriften gliedern die Felder. Mit „ändern“ neben einer Überschrift benennst du die Gruppe um, verschiebst sie
+   oder löst sie auf; ihre Felder bleiben. „Gruppe hinzufügen“ steht am Ende der Liste. Beim gewählten Feld sagst du,
+   in welche Gruppe es gehört.
+6. Wähle das Set dann bei deiner Quelle unter „Metadaten“. Richtest du gerade eine Quelle ein, steht oben bei „Gleich
    benutzen für“ ein Knopf dafür.
 
 ![Der Editor: oben der Name des Sets, links die Liste der Felder mit Haken, rechts die Einstellungen des Felds Fach mit Name, Art des Werts und Liste](../images/de/set.webp)
@@ -112,7 +115,10 @@ viele Felder jedes hat und welche Quellen es benutzen.
 Hast du ein Feld geändert und nicht gespeichert, fragt der Harvester nach, bevor du zu einem anderen gehst. Was du
 seltener brauchst, ist zugeklappt, zum Beispiel unter „Woher kommt der Wert?“.
 
-„Neues Set“ oben bietet noch mehr Wege: aus einer Vorlage, leer oder aus einer Datei. Ist eine KI verbunden, kannst du
+„Neues Set“ oben bietet noch mehr Wege: aus einer Vorlage, leer oder aus einer Datei: einem Set, das du hier
+gespeichert hast, oder Dateien aus dem [Schemata-Editor](https://github.com/janschachtschabel/schemata-editor). Nimm
+seinen ganzen Export (zip) und wähle eine Fassung, oder einzelne Schemas: `core.json` zusammen mit anderen, etwa
+`event.json`, wird ein Set mit Erweiterungen. Was nicht genau so ging, steht über dem neuen Set. Ist eine KI verbunden, kannst du
 auch mit Worten beschreiben, was du brauchst. Sie schlägt dir die Felder dann [im Chat](chat.md) vor. Dort kannst du ein
 Set auch ändern lassen.
 
@@ -137,9 +143,15 @@ wenn du so weit bist. Die Seiten werden dafür nicht noch einmal gelesen.
 
 ## Eigene Listen
 
-Felder wie das Fach nehmen nur Werte aus einer Liste an. Unter „Metadaten“ und „Auswahllisten“ siehst du
+Felder wie das Fach nehmen nur Werte aus einer Liste an. Ist ein Feld eine „Auswahl aus einer Liste“,
+siehst du die Werte gleich unter seinen Einstellungen. Bei einer eigenen Liste änderst, verschiebst, ergänzt oder
+löschst du sie dort. Gehört die Liste zu einer Vorlage oder benutzen sie auch andere Sets, nimm „Eigene Kopie für
+dieses Feld“. Für eine neue Liste wählst du „Neue eigene Liste …“ und schreibst einen Wert pro Zeile.
+
+Unter „Metadaten“ und „Auswahllisten“ siehst du
 sie alle. Such eine über ihren Namen; die Übersicht hat mehrere Seiten. Die Listen der Vorlagen kannst du kopieren und ändern, oder du legst eine eigene an, auch aus einer
-Datei. Trage bei einem Eintrag andere Schreibweisen ein, etwa „Mathe“ bei „Mathematik“. Dann erkennt
+Datei. Auch eine Liste von SkoHub (SKOS) geht, als JSON-Datei oder eingefügt; hat sie Ebenen, stehen hier alle Einträge
+untereinander. Trage bei einem Eintrag andere Schreibweisen ein, etwa „Mathe“ bei „Mathematik“. Dann erkennt
 der Harvester auch diese.
 
 ## Metadaten in den Dateien

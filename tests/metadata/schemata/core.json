@@ -1,0 +1,236 @@
+{
+ "profileId": "core:descriptive",
+ "version": "2.0.0",
+ "@context": {
+  "schema": "https://schema.org/",
+  "cclom": "https://example.org/cclom/",
+  "ccm": "https://example.org/ccm/",
+  "preview": "https://example.org/preview/"
+ },
+ "groups": [
+  {
+   "id": "description",
+   "icon": "description",
+   "label": {
+    "de": "Beschreibung",
+    "en": "Description"
+   }
+  },
+  {
+   "id": "typification",
+   "icon": "category",
+   "label": {
+    "de": "Typisierung",
+    "en": "Typification"
+   }
+  }
+ ],
+ "fields": [
+  {
+   "id": "cclom:title",
+   "group": "description",
+   "label": {
+    "de": "Titel",
+    "en": "Title"
+   },
+   "description": {
+    "de": "Titel der Ressource",
+    "en": "Title of the resource"
+   },
+   "examples": {
+    "de": [
+     "Zukunft der Hochschullehre"
+    ],
+    "en": [
+     "Zukunft der Hochschullehre"
+    ]
+   },
+   "prompt": {
+    "de": "GENERIERE einen aussagekräftigen, eigenständigen Titel, der den Inhalt prägnant zusammenfasst. Der Titel muss ohne zusätzlichen Kontext verständlich sein. Verwende NICHT den Namen der Website oder Plattform. Vermeide generische Floskeln wie 'Überblick über…' oder 'Informationen zu…'. Maximal 80 Zeichen. Beispiele: 'Künstliche Intelligenz in der Hochschullehre', 'Photosynthese – Ablauf und Bedeutung für Ökosysteme', 'Demokratie im antiken Griechenland'.",
+    "en": "GENERATE a concise, self-contained title summarizing the resource content. The title must be understandable without additional context. Do NOT use the website or platform name. Avoid generic phrases like 'Overview of…' or 'Information about…'. Maximum 80 characters. Examples: 'Artificial Intelligence in Higher Education', 'Photosynthesis – Process and Significance', 'Democracy in Ancient Greece'."
+   },
+   "system": {
+    "path": "cclom:title",
+    "uri": "cclom:title",
+    "datatype": "string",
+    "multiple": false,
+    "required": true,
+    "ask_user": true,
+    "ai_fillable": true,
+    "repo_field": true,
+    "index": {
+     "fulltext": true,
+     "keyword": true
+    },
+    "normalization": {
+     "trim": true,
+     "collapseWhitespace": true
+    }
+   }
+  },
+  {
+   "id": "ccm:wwwurl",
+   "group": "description",
+   "label": {
+    "de": "Web-URL",
+    "en": "Web URL"
+   },
+   "description": {
+    "de": "URL der Ressource",
+    "en": "URL of the resource"
+   },
+   "examples": {
+    "de": [
+     "https://www.beispiel.de/angebot"
+    ],
+    "en": [
+     "https://www.beispiel.de/angebot"
+    ]
+   },
+   "prompt": {
+    "de": "Extrahiere die primäre, öffentlich erreichbare URL der Ressource. Verwende die kanonische URL ohne Tracking-Parameter oder Session-IDs. Muss mit http:// oder https:// beginnen. Bei mehreren URLs die Haupt-URL wählen, nicht Unterseiten-Links. Beispiele: 'https://www.goethe.de/prj/klb/de/home.html', 'https://mint-zirkel.de/2024/01/photosynthese/', 'https://www.bpb.de/kurz-knapp/lexika/das-junge-politik-lexikon/320468/demokratie/'.",
+    "en": "Extract the primary, publicly accessible URL of the resource. Use the canonical URL without tracking parameters or session IDs. Must start with http:// or https://. If multiple URLs exist, choose the main resource URL, not sub-page links. Examples: 'https://www.goethe.de/prj/klb/en/home.html', 'https://mint-zirkel.de/2024/01/photosynthesis/', 'https://www.bpb.de/kurz-knapp/lexika/320468/democracy/'."
+   },
+   "system": {
+    "path": "ccm:wwwurl",
+    "uri": "ccm:wwwurl",
+    "datatype": "uri",
+    "multiple": false,
+    "required": false,
+    "ask_user": true,
+    "ai_fillable": true,
+    "repo_field": true,
+    "index": {
+     "keyword": true
+    },
+    "validation": {
+     "pattern": "^(https?://[^\\s]+)$"
+    },
+    "normalization": {
+     "trim": true
+    }
+   }
+  },
+  {
+   "id": "ccm:oeh_extendedType",
+   "group": "typification",
+   "label": {
+    "de": "Inhaltsart(en)",
+    "en": "Content Type(s)"
+   },
+   "description": {
+    "de": "Inhaltstyp der Ressource – bestimmt welche Zusatz-Felder angezeigt werden.",
+    "en": "Content type of the resource – determines which additional fields are shown."
+   },
+   "prompt": {
+    "de": "Bewerte die DARGESTELLTE RESSOURCE auf der Seite, NICHT den Website-Betreiber. Wähle den passenden Inhaltstyp: Lernmaterial (z.B. Arbeitsblätter, Videos, Audios, interaktive Übungen, OER, Simulationen, Lernspiele, Texte, Bilder), Bildungsangebot (z.B. Kurse, Seminare, Workshops, VHS-Kurse, Studiengänge, Weiterbildungen, Fortbildungen, Zertifikatsprogramme), Veranstaltung (z.B. Konferenzen, Tagungen, Theater, Lesungen, Konzerte, Aufführungen, Vorträge, Messen, Festivals, Ausstellungseröffnungen, Webinare – JEDE Seite mit konkretem Datum/Uhrzeit/Ort), Person (z.B. Autoren, Referenten, Lehrende), Organisation (z.B. Schulen, Hochschulen, Verlage – NUR wenn die Seite die Organisation SELBST vorstellt), Tool/Dienst (z.B. Software, Apps, Plattformen, digitale Werkzeuge), Beruf (z.B. Berufsbilder, Tätigkeitsfelder, Berufsorientierung), Didaktische Planung (z.B. Unterrichtsentwürfe, Methoden, Stundenpläne), Quelle (z.B. Datenportale, Repositorien, Mediatheken, Bilddatenbanken – NUR reine Sammlungs-/Portalseiten, NICHT einzelne Inhalte), KI-Prompt (z.B. Prompt-Templates, Prompt-Sammlungen).",
+    "en": "Evaluate the RESOURCE PRESENTED on the page, NOT the website operator. Select the matching content type: Learning Material (e.g. worksheets, videos, audios, interactive exercises, OER, simulations, learning games, texts, images), Educational Offering (e.g. courses, seminars, workshops, degree programs, continuing education, certificate programs), Event (e.g. conferences, conventions, theater, readings, concerts, performances, lectures, fairs, festivals, exhibition openings, webinars – ANY page with specific date/time/venue), Person (e.g. authors, speakers, educators), Organization (e.g. schools, universities, publishers – ONLY if the page presents the organization ITSELF), Tool/Service (e.g. software, apps, platforms, digital tools), Occupation (e.g. job profiles, career orientation), Didactic Planning (e.g. lesson designs, methods, lesson plans), Source (e.g. data portals, repositories, media libraries, image databases – ONLY pure collection/portal pages, NOT individual content), AI Prompt (e.g. prompt templates, prompt collections)."
+   },
+   "system": {
+    "path": "ccm:oeh_extendedType",
+    "uri": "ccm:oeh_extendedType",
+    "datatype": "array",
+    "multiple": false,
+    "required": false,
+    "ask_user": false,
+    "ai_fillable": false,
+    "repo_field": false,
+    "index": {
+     "keyword": true
+    },
+    "vocabulary": {
+     "type": "closed",
+     "concepts": [
+      {
+       "label": {
+        "de": "Veranstaltung",
+        "en": "Event"
+       },
+       "icon": "event",
+       "schema_file": "event.json",
+       "uri": "http://w3id.org/openeduhub/vocabs/contentTypes/event"
+      },
+      {
+       "label": {
+        "de": "Person",
+        "en": "Person"
+       },
+       "icon": "person",
+       "schema_file": "person.json",
+       "uri": "http://w3id.org/openeduhub/vocabs/contentTypes/person"
+      }
+     ]
+    },
+    "normalization": {
+     "trim": true,
+     "case": "title",
+     "deduplicate": true
+    }
+   }
+  },
+  {
+   "id": "ccm:taxonid",
+   "group": "typification",
+   "label": {
+    "de": "Fach",
+    "en": "Subject"
+   },
+   "description": {
+    "de": "Fach / Disziplin auswählen",
+    "en": "Select subject / discipline"
+   },
+   "prompt": {
+    "de": "Bestimme das/die passende(n) Schulfach/Fächer. Wähle NUR aus den vorgegebenen Vokabular-URIs. Ordne nach dem primären Fachbezug zu – nicht nach Randthemen. Bei fächerübergreifenden Inhalten max. 2–3 Fächer. Gib URIs als JSON-Array zurück. Beispiele: ['http://w3id.org/openeduhub/vocabs/discipline/380'] (Mathematik), ['http://w3id.org/openeduhub/vocabs/discipline/080', 'http://w3id.org/openeduhub/vocabs/discipline/100'] (Biologie + Chemie), ['http://w3id.org/openeduhub/vocabs/discipline/320'] (Informatik).",
+    "en": "Determine the appropriate school subject(s). Choose ONLY from provided vocabulary URIs. Assign by primary subject – not peripheral topics. For cross-curricular content max. 2–3 subjects. Return URIs as JSON array. Examples: ['http://w3id.org/openeduhub/vocabs/discipline/380'] (Mathematics), ['http://w3id.org/openeduhub/vocabs/discipline/080', 'http://w3id.org/openeduhub/vocabs/discipline/100'] (Biology + Chemistry), ['http://w3id.org/openeduhub/vocabs/discipline/320'] (Computer Science)."
+   },
+   "promptInstructions": {
+    "labelExactMatch": true
+   },
+   "system": {
+    "path": "ccm:taxonid",
+    "uri": "ccm:taxonid",
+    "datatype": "array",
+    "multiple": true,
+    "required": false,
+    "ask_user": true,
+    "ai_fillable": true,
+    "repo_field": true,
+    "index": {
+     "keyword": true
+    },
+    "vocabulary": {
+     "type": "skos",
+     "scheme": "http://w3id.org/openeduhub/vocabs/discipline/",
+     "concepts": [
+      {
+       "label": {
+        "de": "Allgemein",
+        "en": "Interdisciplinary media"
+       },
+       "uri": "http://w3id.org/openeduhub/vocabs/discipline/720"
+      },
+      {
+       "label": {
+        "de": "Alt-Griechisch",
+        "en": "Ancient Greek"
+       },
+       "uri": "http://w3id.org/openeduhub/vocabs/discipline/20003"
+      },
+      {
+       "label": {
+        "de": "Agrarwirtschaft",
+        "en": "Agricultural economics"
+       },
+       "uri": "http://w3id.org/openeduhub/vocabs/discipline/04001"
+      }
+     ]
+    },
+    "normalization": {
+     "trim": true,
+     "deduplicate": true,
+     "map_labels_to_uris": true
+    }
+   }
+  }
+ ]
+}

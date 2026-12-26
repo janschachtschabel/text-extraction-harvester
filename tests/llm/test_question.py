@@ -126,13 +126,14 @@ def test_only_the_last_message_differs_between_pages() -> None:
 def test_rules_then_fields_then_lists() -> None:
     made = asked(
         field("a", instruction={"de": "Der Name des Werks.", "en": "The name."}),
-        field("b", max_length=40),
+        field("b", max_length=40, examples=["Rom", "Das alte  Rom"]),
         field("c", "vocabulary", vocabulary="big"),
         big=words("big", *(f"Wort {n}" for n in range(200))),
         **{},
     )
     assert made.system.index("null") < made.system.index("Der Name des Werks.")
     assert "at most 40 characters" in made.system
+    assert "Good values of other pages: Rom; Das alte Rom." in made.system
     assert "The name." not in made.system
     assert made.system.count("Der Name des Werks.") == 1
     assert "Der Name des Werks." not in json.dumps(made.schema, ensure_ascii=False)

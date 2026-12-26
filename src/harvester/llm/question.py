@@ -316,7 +316,10 @@ def _described(field: FieldDef, lists: _Lists, *, is_inner: bool = False) -> str
         " ".join(one.get(lists.language).split()) for one in (field.label, field.instruction)
     )
     name = f"{label} [{', '.join(hints)}]" if hints else label
-    return f"{name}: {instruction}" if instruction else name
+    examples = "; ".join(" ".join(one.split()) for one in field.examples)
+    parts = [instruction, f"Good values of other pages: {examples}." if examples else ""]
+    text = " ".join(one for one in parts if one)
+    return f"{name}: {text}" if text else name
 
 
 # The message

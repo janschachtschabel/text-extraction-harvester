@@ -37,7 +37,8 @@ from harvester.ui import add_ui
 from harvester.ui.kept_keys import KeptKeys
 from harvester.ui.routes_llm import LlmCheck
 from harvester.ui.sent_forms import SentForms
-from harvester.ui.uploads import Uploads
+from harvester.ui.set_reports import Reports
+from harvester.ui.uploads import KeptFile, Uploads
 from harvester.updates.service import UpdateService
 from harvester.workers.service import CheckResult as WorkerCheck
 from harvester.workers.service import WorkerService
@@ -155,6 +156,8 @@ def create_public_app(
     app.state.kept_llm_keys = KeptKeys[LlmCheck](now)
     app.state.sent_forms = SentForms()
     app.state.uploads = Uploads(settings.data_dir)
+    app.state.kept_file = KeptFile(settings.data_dir)
+    app.state.set_reports = Reports()
 
     add_ui(app)
     # Added last, so it is the outermost middleware and sees every request.

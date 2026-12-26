@@ -31,7 +31,17 @@ type ValueProblem = Literal[
     "wrong_form",  # the field has a pattern
     "invalid",  # no number, date, address or whatever the type of the field is
 ]
-type FileProblem = Literal["too_large", "unreadable", "unknown_format"]
+type FileProblem = Literal[
+    "too_large",
+    "unreadable",
+    "unknown_format",
+    "zip_too_large",  # unpacked, or with too many files
+    "too_much",  # more values than one set or list has
+    "no_schemas",
+    "several_cores",  # two schemas that name others
+    "same_name",
+    "mixed",  # a ZIP file or a set among several files
+]
 
 
 @dataclass(frozen=True)

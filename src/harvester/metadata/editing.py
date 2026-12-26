@@ -9,7 +9,7 @@ page that has been open for a while still means the same field.
 from collections.abc import Callable, Sequence
 from typing import Final
 
-from harvester.metadata.definition import FieldDef, SetDefinition
+from harvester.metadata.definition import FieldDef, Group, Label, SetDefinition, make_key
 from harvester.metadata.errors import MetadataError
 
 BASE: Final = "-"  # no key begins with it
@@ -147,6 +147,77 @@ def move_field(definition: SetDefinition, place: Place, step: int) -> SetDefinit
         return tuple(moved)
 
     return _changed(definition, place[:-1], change)
+
+
+# Groups. A set has one list of them for all of its fields; a reader sees those of one place.
+
+
+def groups_in(definition: SetDefinition, parent: Place) -> list[Group]:
+    """The groups that are shown there: those of its fields, and with the fields of the set those
+    that no field has yet."""
+    here = {one.group for one in fields_in(definition, parent)}
+    if parent == (BASE,):
+        used = {one.group for _, one in definition.walk()}
+        here |= {one.id for one in definition.groups if one.id not in used}
+    return [one for one in definition.groups if one.id in here]
+
+
+def _group_at(definition: SetDefinition, id_: str) -> int:
+    return _index([one.id for one in definition.groups], id_)
+
+
+def add_group(definition: SetDefinition, label: Label) -> tuple[SetDefinition, str]:
+    """With the id of the new group."""
+    id_ = make_key(label.de or label.en, {one.id for one in definition.groups})
+    groups = (*definition.groups, Group.model_construct(id=id_, label=label))
+    return definition.model_copy(update={"groups": groups}), id_
+
+
+def rename_group(definition: SetDefinition, id_: str, label: Label) -> SetDefinition:
+    number, groups = _group_at(definition, id_), list(definition.groups)
+    groups[number] = groups[number].model_copy(update={"label": label})
+    return definition.model_copy(update={"groups": tuple(groups)})
+
+
+def move_group(definition: SetDefinition, parent: Place, id_: str, step: int) -> SetDefinition:
+    """Before (-1) or behind (1) the next group that is shown there."""
+    shown = [one.id for one in groups_in(definition, parent)]
+    position = _index(shown, id_) + step
+    if not 0 <= position < len(shown):
+        return definition
+    groups = list(definition.groups)
+    one, other = _group_at(definition, id_), _group_at(definition, shown[position])
+    groups.insert(other, groups.pop(one))
+    return definition.model_copy(update={"groups": tuple(groups)})
+
+
+def remove_group(definition: SetDefinition, id_: str) -> SetDefinition:
+    """Its fields stay, without a group."""
+    number = _group_at(definition, id_)
+
+    def freed(fields: _Fields) -> _Fields:
+        return tuple(
+            one.model_copy(update={"group": ""}) if one.group == id_ else one for one in fields
+        )
+
+    return definition.model_copy(
+        update={
+            "groups": (*definition.groups[:number], *definition.groups[number + 1 :]),
+            "fields": freed(definition.fields),
+            "extensions": tuple(
+                one.model_copy(update={"fields": freed(one.fields)})
+                for one in definition.extensions
+            ),
+        }
+    )
+
+
+def put_in_group(definition: SetDefinition, place: Place, id_: str) -> SetDefinition:
+    """``id_``: empty for none."""
+    if id_:
+        _group_at(definition, id_)
+    field = field_at(definition, place)
+    return replace_field(definition, place, field.model_copy(update={"group": id_}))
 
 
 def remove_extension(definition: SetDefinition, key: str) -> SetDefinition:

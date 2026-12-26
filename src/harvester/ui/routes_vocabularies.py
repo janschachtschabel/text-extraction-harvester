@@ -18,7 +18,12 @@ from harvester.metadata.errors import (
     MetadataFileError,
     VocabularyChangedError,
 )
-from harvester.metadata.service import VocabularyView, read_entries
+from harvester.metadata.service import (
+    VocabularyView,
+    loses_levels,
+    names_itself,
+    read_entries,
+)
 from harvester.metadata.vocabulary import MAX_ENTRIES, Entry, fold
 from harvester.ui.forms import (
     Form,
@@ -111,17 +116,31 @@ def lists(request: Request, _user: CurrentUser) -> Response:
 # A new one
 
 
-def _entries_in(upload: Upload) -> list[Entry]:
-    """The entries of a file or of pasted lines. A comma separates nothing in the latter, since
-    many names have one."""
-    if upload.name:
-        return read_entries(upload.name, upload.content)
-    text = upload.form["text"]
-    name = "pasted.csv" if "\t" in text or ";" in text else "pasted.txt"
-    return read_entries(name, text.encode("utf-8", "replace"))
+def pasted(text: str) -> tuple[str, bytes]:
+    """Lines or JSON as a file with a name that says which. A comma separates nothing in lines,
+    since many names have one."""
+    if text.lstrip()[:1] in ("{", "["):
+        name = "pasted.json"
+    else:
+        name = "pasted.csv" if "\t" in text or ";" in text else "pasted.txt"
+    return name, text.strip().encode("utf-8", "replace")
 
 
-def _nothing_or_both(request: Request, upload: Upload) -> Problem | None:
+def file_in(upload: Upload) -> tuple[str, bytes]:
+    return (upload.name, upload.content) if upload.name else pasted(upload.form["text"])
+
+
+def not_yet_in(old: Sequence[Entry], new: Sequence[Entry]) -> list[Entry]:
+    """The new entries with a value that is not there yet, each once."""
+    here, added = {fold(one.value) for one in old}, []
+    for one in new:
+        if (value := fold(one.value)) not in here:
+            here.add(value)
+            added.append(one)
+    return added
+
+
+def nothing_or_both(request: Request, upload: Upload) -> Problem | None:
     text = upload.form["text"].strip()
     if bool(text) == bool(upload.name):
         key = "text_and_file" if text else "list_empty"
@@ -146,17 +165,19 @@ def create_list(request: Request, _user: CurrentUser, upload: SentUpload) -> Res
     form, service, language = upload.form, metadata_of(request), language_of(request)
     typed = form["name"].strip()
     name = Label.model_construct(de=typed) if language == "de" else Label.model_construct(en=typed)
-    if problem := _nothing_or_both(request, upload):
+    if problem := nothing_or_both(request, upload):
         return _new_page(request, form, problem)
-    if not name and not upload.name:
-        text = translate(language, "metadata_input.name_missing")
-        return _new_page(request, form, Problem(422, text, "name"))
+    file = file_in(upload)
     try:
+        if not name and not upload.name and not names_itself(*file):
+            text = translate(language, "metadata_input.name_missing")
+            return _new_page(request, form, Problem(422, text, "name"))
         if name:
             closed = form["closed"] != "no"
-            list_id = service.create_vocabulary(name, _entries_in(upload), closed=closed)
+            list_id = service.create_vocabulary(name, read_entries(*file), closed=closed)
         else:
-            list_id = service.import_vocabulary(upload.name, upload.content)
+            list_id = service.import_vocabulary(*file)
+        levels = loses_levels(*file)
     except DefinitionError as error:
         if error.problems[0].path.startswith("name"):
             text = translate(language, "metadata_input.name_invalid")
@@ -168,17 +189,20 @@ def create_list(request: Request, _user: CurrentUser, upload: SentUpload) -> Res
         return _new_page(
             request, form, file_problem(request, error, "file" if upload.name else "text")
         )
-    return see_other(f"/metadata/lists/{list_id}?note=created")
+    return see_other(f"/metadata/lists/{list_id}?note=created{'&levels=lost' if levels else ''}")
+
+
+def copy_name(old: Label) -> Label:
+    return Label(
+        de=old.de and translate("de", "sets.copy_name", name=old.de[:250]),
+        en=old.en and translate("en", "sets.copy_name", name=old.en[:250]),
+    )
 
 
 @router.post("/metadata/lists/{list_id}/copy")
 def copy_list(request: Request, _user: CurrentUser, list_id: RowId) -> Response:
     service = metadata_of(request)
-    old = service.get_vocabulary(list_id).vocabulary.name
-    name = Label(
-        de=old.de and translate("de", "sets.copy_name", name=old.de[:250]),
-        en=old.en and translate("en", "sets.copy_name", name=old.en[:250]),
-    )
+    name = copy_name(service.get_vocabulary(list_id).vocabulary.name)
     new = service.copy_vocabulary(list_id, name)
     return see_other(f"/metadata/lists/{new}?note=copied")
 
@@ -237,6 +261,7 @@ def one_list(request: Request, _user: CurrentUser, list_id: RowId) -> Response:
         entry_address=entry_address,
         note=_note(request, _NOTES),
         news=news if "added" in request.query_params else None,
+        lost_levels=request.query_params.get("levels") == "lost",
         return_to=_address(list_id, text, sheet.page),
     )
 
@@ -248,7 +273,7 @@ def _own_list(request: Request, list_id: int) -> VocabularyView:
     return view
 
 
-def _update(
+def update_list(
     request: Request,
     list_id: int,
     change: Callable[[VocabularyView], tuple[Label, Sequence[Entry], bool]],
@@ -269,14 +294,14 @@ def _update(
             return
 
 
-def _update_entries(
+def update_entries(
     request: Request, list_id: int, change: Callable[[Sequence[Entry]], Sequence[Entry]]
 ) -> None:
     def of(view: VocabularyView) -> tuple[Label, Sequence[Entry], bool]:
         vocabulary = view.vocabulary
         return vocabulary.name, change(vocabulary.entries), vocabulary.closed
 
-    _update(request, list_id, of)
+    update_list(request, list_id, of)
 
 
 # Its name
@@ -320,7 +345,7 @@ def change_settings(
         return name, view.vocabulary.entries, form["closed"] != "no"
 
     try:
-        _update(request, list_id, change)
+        update_list(request, list_id, change)
     except OtherwiseChangedError:
         view = _own_list(request, list_id)
         rule = "closed" if view.vocabulary.closed else "open"
@@ -363,7 +388,7 @@ def remove_list(request: Request, _user: CurrentUser, list_id: RowId, form: Sent
 # Its entries
 
 
-def _find(entries: Sequence[Entry], value: str) -> int:
+def find_entry(entries: Sequence[Entry], value: str) -> int:
     """`OtherwiseChangedError` if somebody has removed it."""
     for number, entry in enumerate(entries):
         if entry.value == value:
@@ -417,7 +442,7 @@ def entry_page(request: Request, _user: CurrentUser, list_id: RowId) -> Response
     if "value" not in query:
         return _entry_page(request, view, None, Form(place))
     try:
-        entry = view.vocabulary.entries[_find(view.vocabulary.entries, query["value"])]
+        entry = view.vocabulary.entries[find_entry(view.vocabulary.entries, query["value"])]
     except OtherwiseChangedError:
         return see_other(_address(list_id, place["text"]))
     return _entry_page(request, view, entry, Form(place | _entry_form(entry)))
@@ -454,13 +479,13 @@ def save_entry(request: Request, _user: CurrentUser, list_id: RowId, form: SentF
     def change(entries: Sequence[Entry]) -> Sequence[Entry]:
         if old_value is None:
             return (*entries, entry)
-        number = _find(entries, old_value)
+        number = find_entry(entries, old_value)
         if form["seen"] != mark(entries[number].model_dump()):
             raise OtherwiseChangedError
         return (*entries[:number], entry, *entries[number + 1 :])
 
     try:
-        _update_entries(request, list_id, change)
+        update_entries(request, list_id, change)
     except (OtherwiseChangedError, DefinitionError, InUseError) as error:
         view = _own_list(request, list_id)
         entries = view.vocabulary.entries
@@ -487,14 +512,14 @@ def remove_entry(request: Request, _user: CurrentUser, list_id: RowId, form: Sen
     done = see_other(_address(list_id, text, page, note="entry_removed"))
 
     def change(entries: Sequence[Entry]) -> Sequence[Entry]:
-        number = _find(entries, value)
+        number = find_entry(entries, value)
         if form["sure"] != "yes" or form["seen"] != mark(entries[number].model_dump()):
             raise OtherwiseChangedError
         return (*entries[:number], *entries[number + 1 :])
 
     view = _own_list(request, list_id)
     try:
-        _update_entries(request, list_id, change)
+        update_entries(request, list_id, change)
     except OtherwiseChangedError:
         entries = _own_list(request, list_id).vocabulary.entries
         entry = next((one for one in entries if one.value == value), None)
@@ -512,7 +537,7 @@ def remove_entry(request: Request, _user: CurrentUser, list_id: RowId, form: Sen
             return_to=f"{address}?{query}",
         )
     except InUseError as error:
-        entry = view.vocabulary.entries[_find(view.vocabulary.entries, value)]
+        entry = view.vocabulary.entries[find_entry(view.vocabulary.entries, value)]
         form = Form({"text": text, "page": str(page)} | _entry_form(entry))
         return _entry_page(request, view, entry, form, in_use(request, error, "entry_form.in_use"))
     return done
@@ -547,12 +572,14 @@ def upload_entries(
     view, form = _own_list(request, list_id), upload.form
     if form["how"] not in ("add", "replace"):
         return _more_page(request, view, Form(form, how="add"), incomplete(request))
-    if problem := _nothing_or_both(request, upload):
+    if problem := nothing_or_both(request, upload):
         return _more_page(request, view, form, problem)
     counts = {"added": 0, "known": 0}
 
     try:
-        entries = _entries_in(upload)
+        file = file_in(upload)
+        entries = read_entries(*file)
+        levels = loses_levels(*file)
         if not entries:
             text = translate(language_of(request), "metadata_file.no_entries")
             return _more_page(
@@ -567,15 +594,11 @@ def upload_entries(
                     raise OtherwiseChangedError
                 counts["added"] = len(entries)
                 return name, entries, closed
-            here, added = {fold(one.value) for one in old}, []
-            for one in entries:
-                if (value := fold(one.value)) not in here:
-                    here.add(value)
-                    added.append(one)
+            added = not_yet_in(old, entries)
             counts.update(added=len(added), known=len(entries) - len(added))
             return name, (*old, *added), closed
 
-        _update(request, list_id, change)
+        update_list(request, list_id, change)
     except OtherwiseChangedError:
         view = _own_list(request, list_id)
         count = len(view.vocabulary.entries)
@@ -586,4 +609,5 @@ def upload_entries(
     except (DefinitionError, MetadataFileError) as error:
         field = "file" if upload.name else "text"
         return _more_page(request, view, form, file_problem(request, error, field))
-    return see_other(f"/metadata/lists/{list_id}?{urlencode(counts)}")
+    query = urlencode(counts | ({"levels": "lost"} if levels else {}))
+    return see_other(f"/metadata/lists/{list_id}?{query}")

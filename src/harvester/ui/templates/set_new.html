@@ -43,7 +43,7 @@
 <section class="card" id="import" aria-labelledby="import-title">
   <h2 id="import-title">{{ t("set_new.import") }}</h2>
   <form method="post" action="/metadata/upload" enctype="multipart/form-data">
-    {{ file_field("file", t("set_new.file"), problem, ".json", 5000000, t("metadata_file.too_large"), t("set_new.file_hint")) }}
+    {{ file_field("file", t("set_new.file"), problem, ".json,.zip", 20000000, t("metadata_file.files_too_large"), t("set_new.file_hint"), multiple=true) }}
     <button>{{ t("set_new.import_submit") }}</button>
   </form>
 </section>

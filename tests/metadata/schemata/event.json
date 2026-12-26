@@ -1,0 +1,871 @@
+{
+ "profileId": "type:event",
+ "version": "1.8.1",
+ "@context": {
+  "schema": "https://schema.org/",
+  "oeh": "http://w3id.org/openeduhub/vocabs/",
+  "skos": "http://www.w3.org/2004/02/skos/core#"
+ },
+ "groups": [
+  {
+   "id": "event-typification",
+   "icon": "category",
+   "label": {
+    "de": "Event-Typisierung",
+    "en": "Event typification"
+   }
+  },
+  {
+   "id": "schedule",
+   "icon": "calendar_today",
+   "label": {
+    "de": "Termin & Status",
+    "en": "Schedule & Status"
+   }
+  },
+  {
+   "id": "attendance",
+   "icon": "group",
+   "label": {
+    "de": "Teilnahme",
+    "en": "Attendance"
+   }
+  },
+  {
+   "id": "roles",
+   "icon": "badge",
+   "label": {
+    "de": "Akteur:innen & Rollen",
+    "en": "Actors & Roles"
+   }
+  },
+  {
+   "id": "education",
+   "icon": "school",
+   "label": {
+    "de": "Bildungsdetails",
+    "en": "Educational Details"
+   }
+  },
+  {
+   "id": "license",
+   "icon": "gavel",
+   "label": {
+    "de": "Lizenz, Quelle, Mitwirkende",
+    "en": "License, Source, Contributors"
+   }
+  }
+ ],
+ "fields": [
+  {
+   "id": "oeh:eventType",
+   "group": "event-typification",
+   "label": {
+    "de": "Veranstaltungstyp",
+    "en": "Event Type"
+   },
+   "description": {
+    "de": "Veranstaltungstyp(en) auswählen",
+    "en": "Select event type(s)"
+   },
+   "prompt": {
+    "de": "Bestimme den/die passenden Veranstaltungstyp(en) aus dem hierarchischen SKOS-Vokabular. Wähle NUR aus den vorgegebenen URIs. Wähle möglichst spezifische Typen (z.B. 'Webinar' statt nur 'Wissen & Kompetenzen entwickeln'). Mehrfachauswahl möglich. Gib URIs als JSON-Array zurück. Beispiele: ['http://w3id.org/openeduhub/vocabs/eventType/workshop'] (Workshop), ['http://w3id.org/openeduhub/vocabs/eventType/webinar', 'http://w3id.org/openeduhub/vocabs/eventType/online-course'] (Webinar + Online-Kurs), ['http://w3id.org/openeduhub/vocabs/eventType/professional-conference'] (Fachtagung).",
+    "en": "Determine the appropriate event type(s) from the hierarchical SKOS vocabulary. Choose ONLY from provided URIs. Prefer specific types (e.g., 'Webinar' rather than just 'Developing knowledge & competencies'). Multiple selections allowed. Return URIs as JSON array. Examples: ['http://w3id.org/openeduhub/vocabs/eventType/workshop'] (Workshop), ['http://w3id.org/openeduhub/vocabs/eventType/webinar', 'http://w3id.org/openeduhub/vocabs/eventType/online-course'] (Webinar + Online Course), ['http://w3id.org/openeduhub/vocabs/eventType/professional-conference'] (Conference)."
+   },
+   "system": {
+    "path": "oeh:eventType",
+    "uri": "oeh:eventType",
+    "datatype": "array",
+    "multiple": true,
+    "required": false,
+    "ask_user": true,
+    "ai_fillable": true,
+    "index": {
+     "keyword": true
+    },
+    "vocabulary": {
+     "type": "skos",
+     "scheme": "http://w3id.org/openeduhub/vocabs/eventType/",
+     "hierarchical": true,
+     "concepts": [
+      {
+       "label": {
+        "de": "Wissen & Kompetenzen entwickeln",
+        "en": "Knowledge & Competence Development"
+       },
+       "uri": "http://w3id.org/openeduhub/vocabs/eventType/knowledge-competence-development"
+      },
+      {
+       "label": {
+        "de": "Grundlagenvermittlung",
+        "en": "Basic Knowledge Transfer"
+       },
+       "uri": "http://w3id.org/openeduhub/vocabs/eventType/basic-knowledge-transfer",
+       "broader": "http://w3id.org/openeduhub/vocabs/eventType/knowledge-competence-development"
+      },
+      {
+       "label": {
+        "de": "Vorlesung",
+        "en": "Lecture"
+       },
+       "uri": "http://w3id.org/openeduhub/vocabs/eventType/lecture",
+       "broader": "http://w3id.org/openeduhub/vocabs/eventType/basic-knowledge-transfer"
+      }
+     ]
+    },
+    "normalization": {
+     "trim": true,
+     "deduplicate": true,
+     "map_labels_to_uris": true
+    },
+    "repo_field": false
+   }
+  },
+  {
+   "id": "schema:maximumAttendeeCapacity",
+   "group": "attendance",
+   "label": {
+    "de": "Max. Teilnehmendenzahl",
+    "en": "Max. number of participants"
+   },
+   "description": {
+    "de": "Max. Teilnehmerzahl",
+    "en": "Max. attendees"
+   },
+   "prompt": {
+    "de": "Extrahiere die maximale Gesamtzahl der Teilnehmenden (Präsenz + Online zusammen). Nur eine ganze Zahl, keine Bereiche oder Schätzungen. Wenn 'begrenzt auf 50 Plätze' oder 'ähnlich' erwähnt wird, extrahiere die Zahl. Wenn keine Kapazität angegeben: null. Beispiele: 200, 50, 30.",
+    "en": "Extract the maximum total number of attendees (in-person + online combined). Only a whole number, no ranges or estimates. If 'limited to 50 seats' or similar is mentioned, extract the number. If no capacity stated: null. Examples: 200, 50, 30."
+   },
+   "system": {
+    "path": "schema:maximumAttendeeCapacity",
+    "uri": "https://schema.org/maximumAttendeeCapacity",
+    "datatype": "number",
+    "multiple": false,
+    "required": false,
+    "ask_user": true,
+    "ai_fillable": true,
+    "validation": {
+     "integer": true,
+     "min": 0
+    },
+    "index": {
+     "keyword": true
+    },
+    "repo_field": false
+   }
+  },
+  {
+   "id": "ccm:oeh_event_begin",
+   "group": "schedule",
+   "label": {
+    "de": "Start (Datum/Zeit)",
+    "en": "Start (Date/Time)"
+   },
+   "description": {
+    "de": "z.B. 2026-09-15T20:00:00.000Z",
+    "en": "e.g. 2026-09-15T20:00:00.000Z"
+   },
+   "prompt": {
+    "de": "Extrahiere das Startdatum und ggf. die Startzeit der Veranstaltung. Konvertiere IMMER ins vollständige ISO 8601-Format mit UTC-Zeitzone: YYYY-MM-DDTHH:mm:ss.000Z. Wenn nur ein Datum ohne Uhrzeit angegeben ist, verwende T00:00:00.000Z. Achte auf deutsche Datumsformate (TT.MM.JJJJ) und wandle korrekt um. Beispiele: '2026-09-15T20:00:00.000Z' (bei '15.09.2026, 20:00 Uhr'), '2026-03-01T00:00:00.000Z' (bei '1. März 2026'), '2026-10-10T09:30:00.000Z' (bei '10.10.2026 ab 9:30').",
+    "en": "Extract the start date and optionally start time of the event. ALWAYS convert to full ISO 8601 format with UTC timezone: YYYY-MM-DDTHH:mm:ss.000Z. If only a date without time is given, use T00:00:00.000Z. Watch for European date formats (DD.MM.YYYY) and convert correctly. Examples: '2026-09-15T20:00:00.000Z' (for 'Sep 15, 2026 at 8pm'), '2026-03-01T00:00:00.000Z' (for 'March 1, 2026'), '2026-10-10T09:30:00.000Z' (for '10/10/2026 starting 9:30am')."
+   },
+   "system": {
+    "path": "ccm:oeh_event_begin",
+    "uri": "ccm:oeh_event_begin",
+    "datatype": "datetime",
+    "multiple": false,
+    "required": false,
+    "ask_user": true,
+    "ai_fillable": true,
+    "index": {
+     "keyword": true
+    },
+    "validation": {
+     "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+    },
+    "normalization": {
+     "trim": true
+    },
+    "repo_field": true
+   }
+  },
+  {
+   "id": "schema:doorTime",
+   "group": "schedule",
+   "label": {
+    "de": "Einlass (Zeit)",
+    "en": "Entry (Time)"
+   },
+   "description": {
+    "de": "Einlasszeit im Format HH:MM, z.B. 19:00",
+    "en": "Entry time in HH:MM format, e.g. 19:00"
+   },
+   "prompt": {
+    "de": "Extrahiere die Einlasszeit (VOR Veranstaltungsbeginn) als reine Uhrzeit im Format HH:MM. Nur befüllen, wenn eine separate Einlasszeit erwähnt wird (z.B. 'Einlass ab 19:00', 'Türöffnung 18:30'). Beispiele: '19:00', '08:30', '17:45'.",
+    "en": "Extract the door/entry time (BEFORE event start) as pure time in HH:MM format. Only populate if a separate entry time is mentioned (e.g., 'doors open at 7pm', 'registration from 8:30'). Examples: '19:00', '08:30', '17:45'."
+   },
+   "system": {
+    "path": "schema:doorTime",
+    "uri": "https://schema.org/doorTime",
+    "datatype": "time",
+    "multiple": false,
+    "required": false,
+    "ask_user": true,
+    "ai_fillable": true,
+    "index": {
+     "keyword": true
+    },
+    "validation": {
+     "pattern": "^\\d{2}:\\d{2}$"
+    },
+    "normalization": {
+     "trim": true
+    },
+    "repo_field": false
+   }
+  },
+  {
+   "id": "schema:location",
+   "group": "attendance",
+   "label": {
+    "de": "Veranstaltungsort",
+    "en": "Location"
+   },
+   "description": {
+    "de": "Veranstaltungsort",
+    "en": "Event venue"
+   },
+   "prompt": {
+    "de": "Extrahiere den/die Veranstaltungsort(e). Unterscheide: Physischer Ort (@type: Place) mit Name, Adresse (Straße, PLZ, Stadt, Land) und ggf. Koordinaten; Virtueller Ort (@type: VirtualLocation) mit URL (z.B. Zoom-/Teams-Link). Bei hybriden Events beide Typen extrahieren. Gib ein Array von Objekten zurück. Beispiele: [{'@type': 'Place', 'name': 'Messe Berlin', 'address': {'streetAddress': 'Messedamm 22', 'postalCode': '14055', 'addressLocality': 'Berlin'}}], [{'@type': 'VirtualLocation', 'url': 'https://zoom.us/j/123'}].",
+    "en": "Extract the event location(s). Distinguish: Physical location (@type: Place) with name, address (street, postal code, city, country) and optional coordinates; Virtual location (@type: VirtualLocation) with URL (e.g., Zoom/Teams link). For hybrid events extract both types. Return an array of objects. Examples: [{'@type': 'Place', 'name': 'Convention Center', 'address': {'streetAddress': '123 Main St', 'postalCode': '10001', 'addressLocality': 'New York'}}], [{'@type': 'VirtualLocation', 'url': 'https://zoom.us/j/123'}]."
+   },
+   "system": {
+    "path": "schema:location",
+    "uri": "https://schema.org/location",
+    "datatype": "array",
+    "multiple": true,
+    "required": false,
+    "ask_user": true,
+    "ai_fillable": true,
+    "index": {
+     "fulltext": true,
+     "keyword": true
+    },
+    "items": {
+     "datatype": "object",
+     "discriminator": "@type",
+     "variants": [
+      {
+       "@type": "Place",
+       "label": {
+        "de": "Physischer Ort",
+        "en": "Physical Location"
+       },
+       "description": {
+        "de": "Physischer Ort wie Gebäude, Raum oder Veranstaltungsort mit Adresse und optional Koordinaten",
+        "en": "Physical location such as building, room, or venue with address and optional coordinates"
+       },
+       "fields": [
+        {
+         "id": "name",
+         "label": {
+          "de": "Name",
+          "en": "Name"
+         },
+         "description": {
+          "de": "Name des Veranstaltungsortes",
+          "en": "Name of the venue"
+         },
+         "prompt": {
+          "de": "Extrahiere den Namen des Veranstaltungsortes (Gebäude, Halle, Raum). Beispiele: 'Messe Berlin', 'Audimax TU München', 'Kongresszentrum Davos'.",
+          "en": "Extract the venue name (building, hall, room). Examples: 'Convention Center', 'University Main Hall', 'Congress Center'."
+         },
+         "system": {
+          "datatype": "string",
+          "normalization": {
+           "trim": true
+          },
+          "required": false,
+          "ask_user": true,
+          "ai_fillable": true
+         }
+        },
+        {
+         "id": "address",
+         "label": {
+          "de": "Adresse",
+          "en": "Address"
+         },
+         "description": {
+          "de": "Postanschrift",
+          "en": "Postal address"
+         },
+         "prompt": {
+          "de": "Extrahiere die vollständige Postanschrift des Veranstaltungsortes und zerlege sie in Einzelfelder (Straße, PLZ, Stadt, Region, Land).",
+          "en": "Extract the full postal address of the venue and split into subfields (street, postal code, city, region, country)."
+         },
+         "fields": [
+          {
+           "id": "streetAddress",
+           "label": {
+            "de": "Straße und Hausnummer",
+            "en": "Street Address"
+           },
+           "description": {
+            "de": "z.B. Messedamm 22",
+            "en": "e.g. 123 Main St"
+           },
+           "prompt": {
+            "de": "Extrahiere Straßenname und Hausnummer. Beispiele: 'Messedamm 22', 'Friedrichstraße 43-45', 'Am Hauptbahnhof 1'.",
+            "en": "Extract street name and house number. Examples: '123 Main St', 'Friedrichstrasse 43-45', 'Am Hauptbahnhof 1'."
+           },
+           "system": {
+            "datatype": "string",
+            "normalization": {
+             "trim": true
+            },
+            "required": false,
+            "ask_user": true,
+            "ai_fillable": true
+           }
+          },
+          {
+           "id": "postalCode",
+           "label": {
+            "de": "Postleitzahl",
+            "en": "Postal Code"
+           },
+           "description": {
+            "de": "z.B. 14055",
+            "en": "e.g. 14055"
+           },
+           "prompt": {
+            "de": "Extrahiere die Postleitzahl. Nur Ziffern, 4-10 Stellen. Beispiele: '14055', '10117', '8001'.",
+            "en": "Extract the postal code. Digits only, 4-10 digits. Examples: '14055', '10117', '8001'."
+           },
+           "system": {
+            "datatype": "string",
+            "validation": {
+             "pattern": "^[0-9]{4,10}$"
+            },
+            "normalization": {
+             "trim": true
+            },
+            "required": false,
+            "ask_user": true,
+            "ai_fillable": true
+           }
+          },
+          {
+           "id": "addressLocality",
+           "label": {
+            "de": "Stadt",
+            "en": "City"
+           },
+           "description": {
+            "de": "z.B. Berlin",
+            "en": "e.g. Berlin"
+           },
+           "prompt": {
+            "de": "Extrahiere den Ortsnamen. Beispiele: 'Berlin', 'Hamburg', 'München'.",
+            "en": "Extract the city name. Examples: 'Berlin', 'Hamburg', 'Munich'."
+           },
+           "system": {
+            "datatype": "string",
+            "normalization": {
+             "trim": true
+            },
+            "required": false,
+            "ask_user": true,
+            "ai_fillable": true
+           }
+          },
+          {
+           "id": "addressRegion",
+           "label": {
+            "de": "Bundesland/Region",
+            "en": "State/Region"
+           },
+           "description": {
+            "de": "z.B. Berlin, Bayern",
+            "en": "e.g. Berlin, Bavaria"
+           },
+           "prompt": {
+            "de": "Extrahiere das Bundesland oder die Region. Beispiele: 'Berlin', 'Bayern', 'Nordrhein-Westfalen'.",
+            "en": "Extract the state or region. Examples: 'Berlin', 'Bavaria', 'North Rhine-Westphalia'."
+           },
+           "system": {
+            "datatype": "string",
+            "normalization": {
+             "trim": true
+            },
+            "required": false,
+            "ask_user": true,
+            "ai_fillable": true
+           }
+          },
+          {
+           "id": "addressCountry",
+           "label": {
+            "de": "Land",
+            "en": "Country"
+           },
+           "description": {
+            "de": "z.B. DE, AT, CH",
+            "en": "e.g. DE, AT, CH"
+           },
+           "prompt": {
+            "de": "Extrahiere das Land als ISO 3166-1 Alpha-2-Code (2 Buchstaben, Großbuchstaben). Wandle Landesnamen um. Beispiele: 'DE' (Deutschland), 'AT' (Österreich), 'CH' (Schweiz).",
+            "en": "Extract the country as ISO 3166-1 alpha-2 code (2 uppercase letters). Convert country names. Examples: 'DE' (Germany), 'AT' (Austria), 'CH' (Switzerland)."
+           },
+           "system": {
+            "datatype": "string",
+            "normalization": {
+             "trim": true,
+             "case": "upper"
+            },
+            "required": false,
+            "ask_user": true,
+            "ai_fillable": true
+           }
+          }
+         ],
+         "system": {
+          "datatype": "object",
+          "required": false,
+          "ask_user": true,
+          "ai_fillable": true
+         }
+        },
+        {
+         "id": "geo",
+         "label": {
+          "de": "Koordinaten",
+          "en": "Coordinates"
+         },
+         "description": {
+          "de": "Breiten-/Längengrad",
+          "en": "Lat/Lon"
+         },
+         "prompt": {
+          "de": "Extrahiere geografische Koordinaten des Veranstaltungsortes, falls vorhanden. Nur bei expliziter Angabe oder wenn aus Adresse ableitbar.",
+          "en": "Extract geographic coordinates of the venue if available. Only if explicitly stated or derivable from address."
+         },
+         "fields": [
+          {
+           "id": "latitude",
+           "label": {
+            "de": "Breitengrad",
+            "en": "Latitude"
+           },
+           "description": {
+            "de": "z.B. 52.5200",
+            "en": "e.g. 52.5200"
+           },
+           "prompt": {
+            "de": "Breitengrad als Dezimalzahl (-90 bis +90). Beispiele: 52.5200 (Berlin), 48.1351 (München), 47.3769 (Zürich).",
+            "en": "Latitude as decimal number (-90 to +90). Examples: 52.5200 (Berlin), 48.1351 (Munich), 47.3769 (Zurich)."
+           },
+           "system": {
+            "datatype": "number",
+            "validation": {
+             "min": -90,
+             "max": 90
+            },
+            "normalization": {
+             "trim": true
+            },
+            "required": false,
+            "ask_user": true,
+            "ai_fillable": true
+           }
+          },
+          {
+           "id": "longitude",
+           "label": {
+            "de": "Längengrad",
+            "en": "Longitude"
+           },
+           "description": {
+            "de": "z.B. 13.4050",
+            "en": "e.g. 13.4050"
+           },
+           "prompt": {
+            "de": "Längengrad als Dezimalzahl (-180 bis +180). Beispiele: 13.4050 (Berlin), 11.5820 (München), 8.5417 (Zürich).",
+            "en": "Longitude as decimal number (-180 to +180). Examples: 13.4050 (Berlin), 11.5820 (Munich), 8.5417 (Zurich)."
+           },
+           "system": {
+            "datatype": "number",
+            "validation": {
+             "min": -180,
+             "max": 180
+            },
+            "normalization": {
+             "trim": true
+            },
+            "required": false,
+            "ask_user": true,
+            "ai_fillable": true
+           }
+          }
+         ],
+         "system": {
+          "datatype": "object",
+          "required": false,
+          "ask_user": true,
+          "ai_fillable": true
+         }
+        },
+        {
+         "id": "sameAs",
+         "label": {
+          "de": "Verweis",
+          "en": "Same As"
+         },
+         "description": {
+          "de": "z.B. Wikipedia-/Wikidata-Link",
+          "en": "e.g. Wikipedia/Wikidata link"
+         },
+         "prompt": {
+          "de": "Extrahiere eine URI zu einer externen Referenz des Ortes (Wikipedia, Wikidata, Google Maps). Beispiele: 'https://de.wikipedia.org/wiki/Messe_Berlin', 'https://www.wikidata.org/wiki/Q800731'.",
+          "en": "Extract a URI to an external reference for the venue (Wikipedia, Wikidata, Google Maps). Examples: 'https://en.wikipedia.org/wiki/Messe_Berlin', 'https://www.wikidata.org/wiki/Q800731'."
+         },
+         "system": {
+          "datatype": "string",
+          "normalization": {
+           "trim": true
+          },
+          "required": false,
+          "ask_user": true,
+          "ai_fillable": true
+         }
+        }
+       ]
+      },
+      {
+       "@type": "VirtualLocation",
+       "label": {
+        "de": "Virtueller Ort",
+        "en": "Virtual Location"
+       },
+       "description": {
+        "de": "Virtueller Ort für Online-Veranstaltungen, Webinare oder digitale Meetings",
+        "en": "Virtual location for online events, webinars, or digital meetings"
+       },
+       "fields": [
+        {
+         "id": "url",
+         "label": {
+          "de": "URL",
+          "en": "URL"
+         },
+         "description": {
+          "de": "z.B. https://zoom.us/j/123",
+          "en": "e.g. https://zoom.us/j/123"
+         },
+         "prompt": {
+          "de": "Extrahiere die URL für die Online-Teilnahme (Zoom, Teams, WebEx, YouTube-Stream etc.). Beispiele: 'https://zoom.us/j/123456', 'https://teams.microsoft.com/l/meetup-join/...', 'https://www.youtube.com/watch?v=abc'.",
+          "en": "Extract the URL for online participation (Zoom, Teams, WebEx, YouTube stream, etc.). Examples: 'https://zoom.us/j/123456', 'https://teams.microsoft.com/l/meetup-join/...', 'https://www.youtube.com/watch?v=abc'."
+         },
+         "system": {
+          "datatype": "string",
+          "validation": {
+           "format": "url"
+          },
+          "normalization": {
+           "trim": true
+          },
+          "required": false,
+          "ask_user": true,
+          "ai_fillable": true
+         }
+        }
+       ]
+      },
+      {
+       "@type": "PostalAddress",
+       "label": {
+        "de": "Postadresse",
+        "en": "Postal Address"
+       },
+       "description": {
+        "de": "Reine Postanschrift ohne Ortsnamen oder Gebäudebezeichnung",
+        "en": "Postal address without place name or building designation"
+       },
+       "fields": []
+      }
+     ]
+    },
+    "normalization": {
+     "trim": true
+    },
+    "repo_field": false
+   }
+  },
+  {
+   "id": "schema:offers",
+   "group": "attendance",
+   "label": {
+    "de": "Tickets/Preise",
+    "en": "Tickets/Prices"
+   },
+   "description": {
+    "de": "Ticket- / Preisinfos",
+    "en": "Ticket / price info"
+   },
+   "prompt": {
+    "de": "Extrahiere Ticket- und Preisangaben. Suche nach Preisen, Gebühren, Ticketlinks, Verkäufern. Gib strukturierte Offer-Objekte mit Preis, Währung und ggf. URL zurück. Beispiele: [{'price': 25, 'priceCurrency': 'EUR', 'url': 'https://tickets.example.com'}], [{'price': 0, 'priceCurrency': 'EUR'}] (bei 'kostenfrei').",
+    "en": "Extract ticket and pricing information. Look for prices, fees, ticket links, vendors. Return structured Offer objects with price, currency, and optional URL. Examples: [{'price': 25, 'priceCurrency': 'EUR', 'url': 'https://tickets.example.com'}], [{'price': 0, 'priceCurrency': 'EUR'}] (for 'free')."
+   },
+   "system": {
+    "path": "schema:offers",
+    "uri": "https://schema.org/offers",
+    "datatype": "array",
+    "multiple": true,
+    "required": false,
+    "ask_user": true,
+    "ai_fillable": true,
+    "index": {
+     "keyword": true
+    },
+    "items": {
+     "datatype": "object",
+     "discriminator": "@type",
+     "variants": [
+      {
+       "@type": "Offer",
+       "label": {
+        "de": "Tickets/Preise",
+        "en": "Tickets/Prices"
+       },
+       "description": {
+        "de": "Ticket-/Angebotsinfos, z. B. Preis, Währung, URL.",
+        "en": "Ticket/offer information, e.g., price, currency, URL."
+       },
+       "fields": [
+        {
+         "id": "price",
+         "label": {
+          "de": "Preis",
+          "en": "Price"
+         },
+         "description": {
+          "de": "z.B. 25.00",
+          "en": "e.g. 25.00"
+         },
+         "prompt": {
+          "de": "Extrahiere den Ticketpreis als Dezimalzahl. Nur der numerische Wert ohne Währungssymbol. 0 bei kostenlos. Beispiele: 25.00, 0, 149.99.",
+          "en": "Extract the ticket price as decimal number. Only the numeric value without currency symbol. 0 if free. Examples: 25.00, 0, 149.99."
+         },
+         "system": {
+          "path": "price",
+          "uri": "https://schema.org/price",
+          "datatype": "number",
+          "multiple": false,
+          "required": false,
+          "ask_user": true,
+          "ai_fillable": true
+         }
+        },
+        {
+         "id": "priceCurrency",
+         "label": {
+          "de": "Währung",
+          "en": "Price Currency"
+         },
+         "description": {
+          "de": "Währung auswählen",
+          "en": "Select currency"
+         },
+         "prompt": {
+          "de": "Bestimme die Währung des Preises aus dem geschlossenen Vokabular. Standard für DACH-Raum: EUR. Suche nach €, $, CHF, etc. Wähle den passenden ISO 4217-Code. Beispiele: 'EUR' (bei € oder Euro), 'CHF' (bei Schweizer Franken), 'USD' (bei $ oder Dollar).",
+          "en": "Determine the price currency from the closed vocabulary. Default for DACH region: EUR. Look for €, $, CHF, etc. Select the matching ISO 4217 code. Examples: 'EUR' (for € or Euro), 'CHF' (for Swiss Franc), 'USD' (for $ or Dollar)."
+         },
+         "system": {
+          "path": "priceCurrency",
+          "uri": "https://schema.org/priceCurrency",
+          "datatype": "string",
+          "multiple": false,
+          "required": false,
+          "ask_user": true,
+          "ai_fillable": true,
+          "vocabulary": {
+           "type": "closed",
+           "concepts": [
+            {
+             "label": {
+              "de": "Euro (EUR)",
+              "en": "Euro (EUR)"
+             },
+             "value": "EUR"
+            },
+            {
+             "label": {
+              "de": "US-Dollar (USD)",
+              "en": "US Dollar (USD)"
+             },
+             "value": "USD"
+            },
+            {
+             "label": {
+              "de": "Britisches Pfund (GBP)",
+              "en": "British Pound (GBP)"
+             },
+             "value": "GBP"
+            }
+           ]
+          }
+         }
+        },
+        {
+         "id": "url",
+         "label": {
+          "de": "URL",
+          "en": "URL"
+         },
+         "description": {
+          "de": "z.B. https://tickets.example.com",
+          "en": "e.g. https://tickets.example.com"
+         },
+         "prompt": {
+          "de": "Extrahiere die URL zur Ticketbuchung oder Anmeldung. Beispiele: 'https://tickets.example.com/event123', 'https://www.eventbrite.de/e/12345'.",
+          "en": "Extract the URL for ticket booking or registration. Examples: 'https://tickets.example.com/event123', 'https://www.eventbrite.de/e/12345'."
+         },
+         "system": {
+          "path": "url",
+          "uri": "https://schema.org/url",
+          "datatype": "uri",
+          "multiple": false,
+          "required": false,
+          "ask_user": true,
+          "ai_fillable": true
+         }
+        },
+        {
+         "id": "availability",
+         "label": {
+          "de": "Verfügbarkeit",
+          "en": "Availability"
+         },
+         "description": {
+          "de": "z.B. Verfügbar, Ausverkauft",
+          "en": "e.g. InStock, SoldOut"
+         },
+         "prompt": {
+          "de": "Erkenne die Ticketverfügbarkeit. Verwende schema.org ItemAvailability-Werte. Suche nach 'ausverkauft', 'noch Plätze', 'Vorverkauf'. Beispiele: 'https://schema.org/InStock' (verfügbar), 'https://schema.org/SoldOut' (ausverkauft), 'https://schema.org/PreOrder' (Vorverkauf).",
+          "en": "Detect ticket availability. Use schema.org ItemAvailability values. Look for 'sold out', 'seats available', 'pre-order'. Examples: 'https://schema.org/InStock' (available), 'https://schema.org/SoldOut' (sold out), 'https://schema.org/PreOrder' (pre-order)."
+         },
+         "system": {
+          "path": "availability",
+          "uri": "https://schema.org/availability",
+          "datatype": "string",
+          "multiple": false,
+          "required": false,
+          "ask_user": true,
+          "ai_fillable": true
+         }
+        },
+        {
+         "id": "acceptedPaymentMethod",
+         "label": {
+          "de": "Akzeptierte Zahlungsmethoden",
+          "en": "Accepted Payment Methods"
+         },
+         "description": {
+          "de": "z.B. Kreditkarte, PayPal, Überweisung",
+          "en": "e.g. Credit card, PayPal, Bank transfer"
+         },
+         "prompt": {
+          "de": "Extrahiere akzeptierte Zahlungsmethoden. Suche nach 'Zahlung per', 'Bezahlung mit', 'akzeptiert'. Gib als JSON-Array zurück. Beispiele: ['Kreditkarte', 'PayPal'], ['Überweisung'], ['Kreditkarte', 'PayPal', 'Rechnung'].",
+          "en": "Extract accepted payment methods. Look for 'payment by', 'accepts'. Return as JSON array. Examples: ['Credit card', 'PayPal'], ['Bank transfer'], ['Credit card', 'PayPal', 'Invoice']."
+         },
+         "system": {
+          "path": "acceptedPaymentMethod",
+          "uri": "https://schema.org/acceptedPaymentMethod",
+          "datatype": "array",
+          "multiple": true,
+          "required": false,
+          "ask_user": true,
+          "ai_fillable": true,
+          "items": {
+           "datatype": "string"
+          }
+         }
+        }
+       ]
+      }
+     ]
+    },
+    "normalization": {
+     "trim": true,
+     "deduplicate": true
+    },
+    "repo_field": false
+   }
+  },
+  {
+   "id": "ccm:educationalintendedenduserrole",
+   "group": "education",
+   "label": {
+    "de": "Zielgruppe",
+    "en": "Intended Audience"
+   },
+   "description": {
+    "de": "Zielgruppe(n) auswählen",
+    "en": "Select target audience(s)"
+   },
+   "prompt": {
+    "de": "Bestimme die Zielgruppe(n) der Ressource. Wähle NUR aus den vorgegebenen Vokabular-URIs – erfinde keine eigenen. Typische Zuordnungen: Unterrichtsmaterialien → Lehrer/in + Lerner/in; Elternratgeber → Eltern; Verwaltungsvorlagen → Verwaltung. Mehrfachauswahl möglich. Gib URIs als JSON-Array zurück. Beispiele: ['http://w3id.org/openeduhub/vocabs/intendedEndUserRole/teacher', 'http://w3id.org/openeduhub/vocabs/intendedEndUserRole/learner'], ['http://w3id.org/openeduhub/vocabs/intendedEndUserRole/parent'].",
+    "en": "Determine the target audience(s). Choose ONLY from provided vocabulary URIs – do not invent new ones. Typical mappings: teaching materials → teacher + learner; parent guides → parent; admin templates → manager. Multiple selections allowed. Return URIs as JSON array. Examples: ['http://w3id.org/openeduhub/vocabs/intendedEndUserRole/teacher', 'http://w3id.org/openeduhub/vocabs/intendedEndUserRole/learner'], ['http://w3id.org/openeduhub/vocabs/intendedEndUserRole/parent']."
+   },
+   "promptInstructions": {
+    "labelExactMatch": true
+   },
+   "system": {
+    "path": "ccm:educationalintendedenduserrole",
+    "uri": "ccm:educationalintendedenduserrole",
+    "datatype": "array",
+    "multiple": true,
+    "required": false,
+    "ask_user": true,
+    "ai_fillable": true,
+    "repo_field": true,
+    "index": {
+     "keyword": true
+    },
+    "vocabulary": {
+     "type": "skos",
+     "scheme": "http://w3id.org/openeduhub/vocabs/intendedEndUserRole/",
+     "concepts": [
+      {
+       "label": {
+        "de": "Autor/in",
+        "en": "author"
+       },
+       "uri": "http://w3id.org/openeduhub/vocabs/intendedEndUserRole/author"
+      },
+      {
+       "label": {
+        "de": "Berater/in",
+        "en": "counsellor"
+       },
+       "uri": "http://w3id.org/openeduhub/vocabs/intendedEndUserRole/counsellor"
+      },
+      {
+       "label": {
+        "de": "Lerner/in",
+        "en": "learner"
+       },
+       "uri": "http://w3id.org/openeduhub/vocabs/intendedEndUserRole/learner"
+      }
+     ]
+    },
+    "normalization": {
+     "trim": true,
+     "deduplicate": true,
+     "map_labels_to_uris": true
+    }
+   }
+  }
+ ]
+}

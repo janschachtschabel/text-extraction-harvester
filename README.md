@@ -18,7 +18,8 @@ calls workers.
   page. Every step also works by hand.
 - **Metadata as you need them.** Title, description, keywords, subject, educational level, author, licence,
   preview image and more. Sets for learning materials, events, organisations and others are included. In the
-  editor you change them and add fields and lists of values of your own.
+  editor you change them, sort the fields into groups and edit the values of a list right at its field. Schemas of the
+  schemata editor and lists from SkoHub can be taken over.
 - **Every value shows its origin:** the page itself, your list, a fixed value, the AI or a person. For a
   licence and an author the AI has to quote the page.
 - **Any AI with an interface like OpenAI's.** The address and the model are free, `gpt-6-luna` is the

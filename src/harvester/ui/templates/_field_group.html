@@ -1,0 +1,7 @@
+{#- The group of a field, for its form. -#}
+{% from "fields.html" import field as text_field, select %}
+<input type="hidden" name="group_was" value="{{ form["group_was"] }}">
+{% set found = namespace(all=[]) %}
+{% for one in choices %}{% set found.all = found.all + [(one.id, one.label.get(lang))] %}{% endfor %}
+{{ select("group", t("field_form.group"), found.all, form["group"], wrong, hint=t("field_form.group_hint"), empty=t("sets.no_group")) }}
+{{ text_field("new_group", t("field_form.new_group"), wrong, value=form["new_group"], required=false) }}

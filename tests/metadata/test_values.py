@@ -166,6 +166,7 @@ def test_the_same_value_is_there_once() -> None:
     assert one("text", ["a", "a ", "b"], multiple=True) == Normalized(["a", "b"])
 
 
+@pytest.mark.xdist_group("measured")
 def test_many_values_are_compared_quickly() -> None:
     raw = [str(number % 30_000) for number in range(60_000)]
     began = time.process_time()
@@ -205,6 +206,7 @@ def test_nothing_is_cut_to_fit() -> None:
     assert one("text", "3.0", pattern=r"\d\.\d") == Normalized("3.0")
 
 
+@pytest.mark.xdist_group("measured")
 @pytest.mark.parametrize(
     ("pattern", "text", "fits"),
     [
