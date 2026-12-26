@@ -411,7 +411,9 @@ def test_words_of_older_results_are_collected_by_a_click(
     with database.write() as session:
         session.execute(update(RecordMetadata).values(words=None))
     path = f"/sources/{portal}/rules"
-    assert "4 older results" in text_of(ben.get(path).text)
+    page = text_of(ben.get(path).text)
+    assert "4 older results" in page
+    assert WORDS["rules.words_none"] not in page  # nobody knows yet
     ben.post(f"{path}/collect")
     assert "4 results are being computed" in text_of(ben.get(path).text)
     compute(app)

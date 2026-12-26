@@ -13,7 +13,7 @@
 {% elif computing %}
 <p class="muted">{{ tn("rules.computing", computing) }}</p>
 {% elif not open_count %}
-<p class="muted">{{ t("rules.words_none") }}</p>
+{% if not uncounted %}<p class="muted">{{ t("rules.words_none") }}</p>{% endif %}
 {% else %}
 <p class="muted">{{ t("rules.words_text") }}</p>
 {% endif %}
