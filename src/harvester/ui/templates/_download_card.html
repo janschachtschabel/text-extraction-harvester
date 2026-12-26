@@ -1,0 +1,27 @@
+{#- The files of an order: a few, with one click each. What else can be said about them is folded
+    away. -#}
+<section class="card download" id="download" aria-labelledby="download-title">
+  <h2 id="download-title">{{ t("files.title") }}</h2>
+  <div class="live" id="live-download" data-live{% if run %} hx-get="/sources/{{ source.id }}/download" hx-trigger="every 5s, refresh" hx-swap="innerHTML"{% endif %}>
+  {% include "_download_state.html" %}
+  </div>
+  <form method="post" action="/sources/{{ source.id }}/download">
+    {% if source.format == "markdown" %}
+    <fieldset class="text-kind">
+      <legend class="visually-hidden">{{ t("order_new.format") }}</legend>
+      <label for="as-markdown"><input type="radio" id="as-markdown" name="plain" value="" checked> {{ t("order_new.markdown") }}</label>
+      <label for="as-text"><input type="radio" id="as-text" name="plain" value="on"> {{ t("order_new.text") }}</label>
+    </fieldset>
+    {% endif %}
+    <div class="row downloads">
+      <button id="get-zip" name="format" value="zip">{{ t("download.zip") }}</button>
+      <button class="secondary" id="get-text" name="format" value="text">{{ t("download.text") }}</button>
+      <button class="secondary" id="get-csv" name="format" value="csv">{{ t("download.csv") }}</button>
+      <button class="secondary" id="get-json" name="format" value="json">{{ t("download.json") }}</button>
+    </div>
+  </form>
+  <details class="more" id="files"{% if files_open %} open{% endif %}>
+    <summary>{{ t("worker_form.more") }}</summary>
+    {% include "_file_form.html" %}
+  </details>
+</section>

@@ -8,6 +8,7 @@
     <option value="all">{{ t("files.only_all") }}</option>
   </select>
 </div>
+{% if source.with_metadata %}
 <div class="field">
   <label for="vocabulary">{{ t("files.vocabulary") }}</label>
   <select id="vocabulary" name="vocabulary" aria-describedby="vocabulary-hint">
@@ -25,7 +26,9 @@
   <p class="hint" id="headings-hint">{{ t("files.headings_hint") }}{% if for_people %} {{ t("files.keys_more") }}{% endif %}</p>
 </div>
 <div class="only-csv">{{ checkbox("uris", t("files.uris"), true, t("files.uris_hint")) }}</div>
+{% endif %}
 {{ checkbox("gone", t("files.gone"), false, t("files.gone_hint")) }}
+{% if source.with_metadata %}
 {% if for_people %}
 <div class="only-table">{{ checkbox("table_origins", t("files.table_origins"), false) }}</div>
 <div class="not-table">{{ checkbox("origins", t("files.origins"), true, t("files.origins_hint")) }}</div>
@@ -33,6 +36,7 @@
 {{ checkbox("origins", t("files.origins"), true, t("files.origins_hint")) }}
 {% endif %}
 {{ checkbox("evidence", t("files.evidence"), false, t("files.evidence_hint")) }}
+{% endif %}
 <div class="field">
   <label for="separator">{{ t("files.separator") }}</label>
   <select id="separator" name="separator" aria-describedby="separator-hint">

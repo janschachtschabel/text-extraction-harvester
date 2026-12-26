@@ -115,12 +115,13 @@ def test_the_order_of_the_menu(app: FastAPI, anna: TestClient, ben: TestClient) 
     checked = CheckResult(mode="schema", seconds=1, tools="native")
     profiles.record_check(1, checked, profiles.get(1))
     menu = anna.get("/").text.partition("<nav")[2].partition("</nav>")[0]
-    names = ["Start", "Chat", "Sources", "Jobs", "Metadata", "Workers", "AI", "Users"]
+    names = ["Start", "Chat", "Orders", "Sources"]
+    names += ["Jobs", "Metadata", "Workers", "AI", "Users"]
     assert re.findall(r"<a [^>]*>(.*?)</a>", menu) == names
     assert re.findall(r'<a class="apart" [^>]*>(.*?)</a>', menu) == ["Workers"]
     assert '<a href="/jobs">Jobs</a>' in menu
     menu = ben.get("/").text.partition("<nav")[2].partition("</nav>")[0]
-    assert re.findall(r"<a [^>]*>(.*?)</a>", menu) == names[:5]
+    assert re.findall(r"<a [^>]*>(.*?)</a>", menu) == names[:6]
     assert "apart" not in menu
 
 

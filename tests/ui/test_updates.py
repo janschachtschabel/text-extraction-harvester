@@ -117,7 +117,7 @@ def test_the_main_button_follows_the_state(
         session.add(file)
     page = ben.get(path).text
     assert main_buttons(page) == ["Update"]
-    assert "Not updated by itself. Set up a schedule" in text_of(page)
+    assert "Next update: Never, only by hand · Change" in text_of(page)
     assert f'href="{path}/settings#schedule"' in page
 
     # What was chosen since then comes first; the update stays beside it.
@@ -222,8 +222,8 @@ def test_the_next_update_in_the_head(
 ) -> None:
     updates_of(app).set_schedule(school, "daily", "06:00", None, 1)
     page = text_of(ben.get(f"/sources/{school}").text)
-    assert "Next update tomorrow 6:00. Change" in page
-    assert "Not updated by itself" not in page
+    assert "Next update tomorrow 6:00" in page
+    assert "Never, only by hand" not in page
     clock.advance(days=3)  # the server was off, and it will be made up
     assert "Next update in a moment" in text_of(ben.get(f"/sources/{school}").text)
 
@@ -449,7 +449,7 @@ def test_a_schedule_of_a_contract_source(
     assert "settings#schedule" not in ben.get(f"/sources/{school}").text
     assert 'id="schedule"' not in ben.get(f"/sources/{school}/settings").text
     assert anna.post(f"/sources/{school}/schedule", data=form).status_code == 303
-    assert "Next update tomorrow 6:00." in text_of(ben.get(f"/sources/{school}").text)
+    assert "Next update tomorrow 6:00" in text_of(ben.get(f"/sources/{school}").text)
 
 
 # The tab with the runs

@@ -1,0 +1,37 @@
+{#- A file with everything that can be chosen about it, and the files that are there. -#}
+{% from "fields.html" import checkbox %}
+<form class="order" method="post" action="/sources/{{ source.id }}/files">
+  <div class="field">
+    <label for="format">{{ t("files.format") }}</label>
+    <select id="format" name="format">
+      {% for one in formats %}<option value="{{ one }}">{{ t("file_format." ~ one) }}</option>{% endfor %}
+    </select>
+  </div>
+  <div class="only-table">{{ checkbox("table_content", t("files.table_content"), false, t("files.table_content_hint")) }}</div>
+  <div class="not-table">{{ checkbox("content", t("files.content"), true) }}</div>
+  {% if source.format == "markdown" %}{{ checkbox("plain", t("files.plain"), false, t("files.plain_hint")) }}{% endif %}
+
+  <button id="files-order">{{ t("files.order") }}</button>
+  <details class="more" id="file-options">
+    <summary>{{ t("worker_form.more") }}</summary>
+    <div class="form-columns">
+    <div class="field changes">
+      <label for="changes">{{ t("files.changes") }}</label>
+      <select id="changes" name="changes">
+        <option value="">{{ t("files.changes_none") }}</option>
+        {% if last_file %}<option value="last">{{ t("files.changes_last", day=last_file) }}</option>{% endif %}
+        <option value="day">{{ t("files.changes_day") }}</option>
+      </select>
+    </div>
+    <div class="field only-day">
+      <label for="since">{{ t("files.since") }}</label>
+      <input id="since" name="since" type="date" aria-describedby="since-hint">
+      <p class="hint" id="since-hint">{{ t("files.since_hint") }}</p>
+    </div>
+    {% with for_people = true %}{% include "_file_options.html" %}{% endwith %}
+    </div>
+  </details>
+</form>
+<div class="live" id="live-files" tabindex="-1" data-live>
+{% include "_files.html" %}
+</div>

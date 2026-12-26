@@ -17,7 +17,7 @@ from harvester.sources.discovery import DiscoveryService, DiscoveryView
 from harvester.sources.reading import least_minutes
 from harvester.sources.service import SourceCard, SourceService, SourceView
 from harvester.ui.chat_column import open_chat
-from harvester.ui.forms import Problem
+from harvester.ui.forms import Problem, whole_number
 from harvester.ui.i18n import CATALOGUES
 from harvester.ui.job_rows import JobTable, job_table, jobs_service
 from harvester.ui.proposal_tree import taken_of
@@ -243,8 +243,24 @@ def head_values(request: Request, source_id: int, tab: Tab) -> dict[str, Any]:
         "head_jobs": _head_jobs(request, source_id, tab),
         "tabs": TABS,
         "is_new": card.last_run is None and not card.read,  # on the way to its first reading
+        "feed_count": len(request.app.state.feeds.list(source_id)),
         "to_confirm": _waiting(request, source_id) if tab != "pages" else None,
     }
+
+
+_COUNTS: Final = ("added", "known", "invalid", "over")
+NAMED_ROWS: Final = 10  # of those that were left out of a list
+
+
+def list_news_in(request: Request) -> dict[str, Any] | None:
+    """What the address says of an upload that has just been taken in: `_list_news.html`."""
+    query = request.query_params
+    if query.get("list") not in ("new", "again"):
+        return None
+    counts = {name: whole_number(query.get(name, "")) or 0 for name in _COUNTS}
+    named = [whole_number(one) for one in query.get("rows", "").split(",")[:NAMED_ROWS]]
+    rows = [str(one) for one in named if one]
+    return counts | {"again": query["list"] == "again", "rows": rows}
 
 
 def source_page(

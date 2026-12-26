@@ -1,5 +1,6 @@
 {#- Which metadata the pages get. ``step``: on the way to a new source, else a tab. -#}
 {% from "_metadata_news.html" import metadata_news %}
+{% from "fields.html" import radios %}
 {% macro choice(one) %}
 <div class="choice">
   <input type="radio" id="set-{{ one.id }}" name="set" value="{{ one.id }}"{% if one.chosen %} checked{% endif %} aria-describedby="{% if one.is_default %}set-{{ one.id }}-default {% endif %}set-{{ one.id }}-hint">
@@ -8,13 +9,17 @@
 </div>
 {% endmacro %}
 {% if saved and not news.stale %}<div class="notice notice-good" role="status"><p>{{ t("saved.title") }}{% if source.llm_enabled and card.read and offer.state == "ready" %} {{ t("source_metadata.llm_next") }} <a id="ai-now" href="/sources/{{ source.id }}/recompute">{{ t("source_metadata.llm_now") }}</a>{% endif %}</p></div>{% endif %}
-{{ metadata_news(t, tn, source, news, saved) }}
+{% if source.with_metadata %}{{ metadata_news(t, tn, source, news, saved) }}{% endif %}
+
 {% if source.contract and user.role != "admin" %}
 <section class="card" aria-labelledby="set-title">
   <h2 id="set-title">{{ t("source_metadata.title") }}</h2>
+  {% if not source.with_metadata %}<p><strong>{{ t("only_texts.title") }}</strong></p>
+  {% else %}
   {% for one in sets if one.chosen %}<p><strong>{{ one.name }}</strong><br>{{ one.text }}</p>{% endfor %}
   <p>{{ t("source_metadata.llm_on") if source.llm_enabled else t("source_metadata.llm_off") }}</p>
   {% include "_schedule_cost.html" %}
+  {% endif %}
   <p class="notice notice-warn">{{ t("source_metadata.contract") }}</p>
   {% if step %}<p class="card-action"><a class="button" href="/sources/{{ source.id }}/start">{{ t("source_metadata.next") }}</a></p>{% endif %}
 </section>
@@ -25,6 +30,11 @@
   <input type="hidden" name="seen" value="{{ seen }}">
   <section class="card" aria-labelledby="set-title">
     <h2 id="set-title">{{ t("source_metadata.title") }}</h2>
+    {{ radios("wanted", t("order_new.what"), [
+      ("no", t("only_texts.title"), ""),
+      ("yes", t("only_texts.not"), t("only_texts.not_short")),
+    ], "yes" if wanted else "no") }}
+    <div class="with-metadata">
     <p class="muted">{{ t("source_metadata.intro") }}</p>
     <div class="split">
     <div>
@@ -43,6 +53,7 @@
     </div>
     <div class="live" id="live-fields" tabindex="-1" data-live hx-target="#live-fields" hx-swap="innerHTML" hx-sync="#live-fields:queue all">
     {% include "_source_metadata_fields.html" %}
+    </div>
     </div>
     </div>
     <div class="row form-end">

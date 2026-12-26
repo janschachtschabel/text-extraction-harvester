@@ -2,6 +2,7 @@
     of the page, is live on every tab. -#}
 {% extends "frame.html" %}
 {% from "fields.html" import form_problem %}
+{% if source.is_order %}{% set nav_at = "/orders/" ~ source.id %}{% endif %}
 {% block title %}{{ source.name }}{% endblock %}
 {% block head %}{% if is_chat_page | default(false) %}<div class="page-head only-alone"><h1>{{ source.name }}</h1></div>{% endif %}{% endblock %}
 {% block content %}

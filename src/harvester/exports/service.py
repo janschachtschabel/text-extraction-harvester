@@ -10,6 +10,7 @@ The other methods use the database and block, so async code calls them in a thre
 """
 
 import os
+import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
@@ -176,6 +177,18 @@ class ExportService:
             query = query.where(Export.source_id == source_id)
         with self._database.read() as session:
             return [_view(*row) for row in session.execute(query)]
+
+    def wait_for(self, export_id: int, seconds: float) -> bool:
+        """Whether the file is ready, at most after so long. Most are after a moment, and then
+        nobody has to come back for theirs."""
+        until = time.monotonic() + seconds
+        while True:
+            with self._database.read() as session:
+                state = session.scalar(select(Export.state).where(Export.id == export_id))
+            if state not in ("waiting", "running"):
+                return state == "ready"
+            if time.monotonic() >= until or self._stopping.wait(0.1):
+                return False
 
     def last_ready(self, source_id: int) -> datetime | None:
         """A moment shortly before the newest file that is there was ordered: what has changed since

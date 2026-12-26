@@ -498,7 +498,7 @@ class Toolbox:
         search = self._discoveries.latest(source_id)
         update = next(iter(self._updates.list(source_id, limit=1)), None)
         lines.add(f"Name: {line(source.name)}")
-        lines.add(f"Kind: {source.kind}. {_place(source)}")
+        lines.add(f"Kind: {_purpose(source)}, {source.kind}. {_place(source)}")
         if source.wish:
             lines.add(f"Wish for its pages: {line(source.wish, 500)}")
         lines.add(f"State: {_state(card)}")
@@ -515,10 +515,13 @@ class Toolbox:
         if source.llm_enabled:
             cap = "no limit" if source.llm_cap is None else f"at most {source.llm_cap} USD per job"
             ai = f"on, {cap}" + (", and waits for somebody" if card.ai_paused else "")
-        lines.add(
-            f"Metadata set: {line(chosen.name)}. Type of content for all pages: "
-            f"{line(source.extension or 'as each page says')}. AI for empty fields: {ai}"
-        )
+        if source.with_metadata:
+            lines.add(
+                f"Metadata set: {line(chosen.name)}. Type of content for all pages: "
+                f"{line(source.extension or 'as each page says')}. AI for empty fields: {ai}"
+            )
+        else:
+            lines.add("Metadata: none, only the texts are wanted")
         lines.add(
             f"Reading: format {source.format}, mode {source.mode}, languages "
             f"{', '.join(source.languages) or 'any'}, {source.pages_per_minute} pages per "
@@ -558,7 +561,7 @@ class Toolbox:
         numbers, lines = Numbers(context.messages), _Lines()
         for card in cards[:_MOST_SOURCES]:
             text = (
-                f"{line(card.source.name, 150)} | {card.source.kind} | "
+                f"{line(card.source.name, 150)} | {_purpose(card.source)}, {card.source.kind} | "
                 f"{line(_place(card.source), 150)} | {_state(card)}, {card.found} pages, "
                 f"{card.selected} selected, {card.read} read, {card.failed} failed, "
                 f"{card.news} wait for a decision"
@@ -566,7 +569,7 @@ class Toolbox:
             lines.number(numbers, "source", (card.source.id,), text)
         if not cards:
             return Result("There is no such source.")
-        text = f"{len(cards)} sources" + (
+        text = f"{len(cards)} sources and orders" + (
             f", the first {_MOST_SOURCES} of them:" if len(cards) > _MOST_SOURCES else ":"
         )
         return Result(text, str(lines), numbers.new)
@@ -815,9 +818,14 @@ class Toolbox:
 
     def _suggest_source(self, arguments: SuggestSource, context: Context) -> Result:
         wish = arguments.wish[:MAX_WISH]
+        chosen: dict[str, Any] = {
+            "purpose": arguments.purpose,
+            "with_metadata": not arguments.texts_only,
+        }
+        what = "order" if arguments.purpose == "once" else "source"
         if arguments.kind == "search":
             search = Search(terms=tuple(arguments.terms or ()))
-            source = NewSource(kind="search", search=search, wish=wish)
+            source = NewSource(kind="search", search=search, wish=wish, **chosen)
             return Result(
                 "The user sees a card for the new search order now.", card=Card("source", source)
             )
@@ -836,9 +844,10 @@ class Toolbox:
             source = NewSource.about(arguments.extent, address, arguments.terms or (), wish)
         except SourceInputError as error:
             raise RefusalError(_NO_EXTENT.get(error.problem, "There is no card.")) from None
+        source = source.model_copy(update=chosen)
         is_foreign = url_key(address) not in _addresses_of_user(context.messages)
         text = (
-            f"The user sees a card for the new source now: {_EXTENTS[arguments.extent]}. With it "
+            f"The user sees a card for the new {what} now: {_EXTENTS[arguments.extent]}. With it "
             "the user can also switch to another extent."
         )
         if source.kind == "website":
@@ -934,12 +943,16 @@ class Toolbox:
 
     def _suggest_settings(self, arguments: SuggestSettings, context: Context) -> Result:
         source = self._changeable(context).source
-        values = arguments.model_dump(exclude={"every", "at", "day"}, exclude_none=True)
+        values = arguments.model_dump(exclude={"every", "at", "day", "month"}, exclude_none=True)
         if arguments.every is not None:
             values["schedule"] = ScheduleValues(
-                every=arguments.every, at=arguments.at, day=arguments.day
+                every=arguments.every, at=arguments.at, day=arguments.day, month=arguments.month
             )
-        elif arguments.at is not None or arguments.day is not None:
+            if arguments.every != "never" and source.is_order:
+                values.setdefault("purpose", "keep")
+            if arguments.every != "never" and values.get("purpose") == "once":
+                raise RefusalError("There is no card: an order is never updated by itself.")
+        elif any(one is not None for one in (arguments.at, arguments.day, arguments.month)):
             raise RefusalError("There is no card: a time or a day needs every, too.")
         if not values:
             raise RefusalError("There is no card: no setting was named.")
@@ -987,6 +1000,11 @@ class Toolbox:
         source = card.source
         if source.removing_at is not None:
             raise RefusalError("This source is being removed.")
+        if source.is_order and what != "new":
+            raise RefusalError(
+                "There is no card: this is an order, which is read once. If the user wants it kept "
+                "up to date, suggest_settings with purpose keep makes a source of it."
+            )
         if card.running:
             raise RefusalError(
                 "The harvester is reading this source or looking for its pages right now. Wait "
@@ -1252,10 +1270,16 @@ def _state(card: SourceCard) -> str:
     return "no page is selected yet" if not card.selected else "ready"
 
 
+def _purpose(source: SourceView) -> str:
+    return "order, read once" if source.is_order else "source, kept up to date"
+
+
 def _schedule(source: SourceView) -> str:
     if source.schedule == "never":
         return "never updated by itself"
     day = "" if source.schedule_day is None else f", day {source.schedule_day}"
+    if source.schedule_month is not None:
+        day += f", month {source.schedule_month}"
     return f"{source.schedule} at {source.schedule_at}{day}"
 
 

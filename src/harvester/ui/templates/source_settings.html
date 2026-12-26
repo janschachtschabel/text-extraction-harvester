@@ -1,45 +1,32 @@
 {#- What can be changed about a source, and its end. -#}
-{% from "fields.html" import field, text_area, radios, select %}
+{% from "fields.html" import field, text_area, radios %}
 {% from "_jobs.html" import worker_fields with context %}
 {% if saved %}<p class="notice notice-good" role="status">{{ t("saved.title") }}</p>{% endif %}
 {% if source.contract and user.role != "admin" %}
 <p class="notice notice-warn">{{ t("source_settings.contract") }}</p>
 {% else %}
 <div class="settings-page">
+{% if source.is_order %}
+<section class="card" id="schedule" aria-labelledby="schedule-title">
+  <h2 id="schedule-title">{{ t("keep.title") }}</h2>
+  <p>{{ t("keep.text") }}</p>
+  <p class="card-action"><a class="button" id="to-keep" href="/sources/{{ source.id }}/keep">{{ t("keep.title") }}</a></p>
+</section>
+{% else %}
 <section class="card" id="schedule" aria-labelledby="schedule-title">
   <h2 id="schedule-title">{{ t("schedule.title") }}</h2>
   <p>{{ t("schedule.text_list") if source.kind == "list" else t("schedule.text") }}</p>
   <form id="schedule-form" method="post" action="/sources/{{ source.id }}/schedule">
-    {{ radios("every", t("schedule.every"), [
-      ("never", t("schedule.never"), ""),
-      ("daily", t("schedule.daily"), ""),
-      ("weekly", t("schedule.weekly"), ""),
-      ("monthly", t("schedule.monthly"), ""),
-    ], schedule["every"]) }}
-    <div class="row schedule-when">
-      {% set days = namespace(week=[], month=[]) %}
-      {% for one in range(7) %}{% set days.week = days.week + [(one | string, t("weekday." ~ one))] %}{% endfor %}
-      {% for one in range(1, 32) %}{% set days.month = days.month + [(one | string, t("schedule.day_of_month", day=one))] %}{% endfor %}
-      {{ select("weekday", t("schedule.weekday"), days.week, schedule["weekday"], problem, group="only-weekly") }}
-      {{ select("monthday", t("schedule.monthday"), days.month, schedule["monthday"], problem, hint=t("schedule.monthday_hint"), group="only-monthly") }}
-      {% set wrong = problem is not none and problem.field == "at" %}
-      <div class="field only-timed">
-        <label for="at">{{ t("schedule.at") }}</label>
-        <input id="at" name="at" type="time" value="{{ schedule['at'] }}"{% if wrong %} aria-invalid="true" autofocus{% endif %} aria-describedby="at-{{ 'problem' if wrong else 'hint' }}">
-        {% if wrong %}<p class="field-problem" id="at-problem">{{ problem.text }}</p>{% else %}<p class="hint" id="at-hint">{{ t("schedule.zone", zone=zone) }}</p>{% endif %}
-      </div>
-    </div>
-    <div class="live" id="live-schedule" hx-get="/sources/{{ source.id }}/schedule" hx-trigger="change from:#schedule-form" hx-include="#schedule-form" hx-swap="innerHTML">
-    {% include "_schedule_next.html" %}
-    </div>
+    {% with form_id = "schedule-form" %}{% include "_schedule_fields.html" %}{% endwith %}
     <button id="schedule-save">{{ t("schedule.save") }}</button>
   </form>
 </section>
+{% endif %}
 <section class="card settings-main">
   <form method="post" action="/sources/{{ source.id }}/settings">
     <div class="split">
     <div>
-    <h2>{{ t("source_settings.source") }}</h2>
+    <h2>{{ t("orders.order") if source.is_order else t("source_settings.source") }}</h2>
     {{ field("name", t("field.name"), problem, value=form["name"], required=false) }}
     {% if source.kind == "website" %}
     {{ field("start_url", t("source_new.address"), problem, value=form["start_url"], hint=t("source_new.address_hint"), required=false) }}
@@ -81,12 +68,23 @@
   </form>
 </section>
 {% endif %}
-<section class="card settings-end" aria-labelledby="remove-title">
-  <h2 id="remove-title">{{ t("source.remove") }}</h2>
-  <p>{{ t("source.remove_text") }}</p>
-  <form method="post" action="/sources/{{ source.id }}/remove" data-confirm-title="{{ t('source.remove_title', name=source.name) }}" data-confirm-text="{{ t('source.remove_text') }}" data-confirm-yes="{{ t('source.remove_yes') }}">
+{% if not source.is_order %}
+<section class="card" aria-labelledby="once-title">
+  <h2 id="once-title">{{ t("order.make") }}</h2>
+  <p>{{ t("order.make_text") }}</p>
+  <form method="post" action="/sources/{{ source.id }}/once" data-confirm-title="{{ t('order.make_title', name=source.name) }}" data-confirm-text="{{ t('order.make_text') }}" data-confirm-yes="{{ t('order.make_yes') }}">
     <input type="hidden" name="sure" value="">
-    <button class="secondary" id="remove">{{ t("source.remove") }}</button>
+    <button class="secondary" id="make-order">{{ t("order.make") }}</button>
+  </form>
+</section>
+{% endif %}
+<section class="card settings-end" aria-labelledby="remove-title">
+  {% set remove_text = t("order.remove_text") if source.is_order else t("source.remove_text") %}
+  <h2 id="remove-title">{{ t("order.remove") if source.is_order else t("source.remove") }}</h2>
+  <p>{{ remove_text }}</p>
+  <form method="post" action="/sources/{{ source.id }}/remove" data-confirm-title="{{ t('source.remove_title', name=source.name) }}" data-confirm-text="{{ remove_text }}" data-confirm-yes="{{ t('source.remove_yes') }}">
+    <input type="hidden" name="sure" value="">
+    <button class="secondary" id="remove">{{ t("order.remove") if source.is_order else t("source.remove") }}</button>
   </form>
 </section>
 </div>

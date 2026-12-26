@@ -16,7 +16,7 @@
 {% set starting = starting | default(false) %}
 {% set step = none if not is_new else 4 if starting else {"pages": 2, "metadata": 3}.get(tab, 0) %}
 {% set was_read = card.read > 0 %}
-{% set results_first = was_read and not fresh and not has_file and tab != "results" %}
+{% set results_first = was_read and not fresh and (source.is_order or not has_file) and tab != "results" %}
 {% set can_read = card.unread and not run and (fresh or not was_read) %}
 {# In step 3 and 4 the form has the button that goes on. #}
 {% set in_form = starting or is_new and tab == "metadata" %}
@@ -30,7 +30,9 @@
     {% else %}
     <span class="source-address one-line">{{ t("sources.is_list") }}</span>
     {% endif %}
-    {% if last_update %}<span class="source-address one-line" id="update-line"><a id="last-update" href="{{ base }}/runs">{{ at(last_update.update.finished_at, first=true) }}</a>: {{ report_text(t, last_update) }}</span>{% endif %}
+    {% if source.is_order %}
+    {% elif last_update %}<span class="source-address one-line" id="update-line"><a id="last-update" href="{{ base }}/runs">{{ at(last_update.update.finished_at, first=true) }}</a>: {{ report_text(t, last_update) }}{% if source.next_update_at %} · {{ t("schedule.next") }} {{ next_time(t, at, source.next_update_at, now) }}{% endif %}</span>
+    {% elif source.next_update_at %}<span class="source-address one-line" id="update-line">{{ t("schedule.next") }} {{ next_time(t, at, source.next_update_at, now) }}</span>{% endif %}
 
   </div>
   <div class="row source-actions">
@@ -54,7 +56,8 @@
     {% endif %}
     {% if results_first %}<a class="button" id="source-results" href="{{ base }}/results">{{ t("source.to_results") }}</a>{% endif %}
 
-    {% if was_read and not run and not searching %}
+    {% if was_read and source.is_order %}
+    {% elif was_read and not run and not searching %}
     <form method="post" action="{{ base }}/update">{{ came_from() }}<button id="source-update"{% if results_first or can_read or tab in ("metadata", "results", "settings") %} class="secondary"{% endif %}>{{ t("update.begin") }}</button></form>
     {% elif not was_read and source.kind != "list" and not searching %}
     <form method="post" action="{{ base }}/discover"><button id="source-search"{% if card.found %} class="secondary"{% endif %}>{{ t("source.search_again") if search else t("source.search") }}</button></form>
@@ -62,21 +65,61 @@
     <a class="button{{ ' secondary' if card.found }}" id="source-list" href="{{ base }}/list">{{ t("source.new_list") }}</a>
     {% endif %}
     {% endif %}
-    {% if was_read %}
+    {% if was_read and not source.is_order %}
+    <details class="drop-menu" id="dataset">
+      <summary class="button secondary" id="dataset-summary">{{ t("dataset.title") }}</summary>
+      <ul class="plain-list drop-items">
+        <li>
+          {% set updated = last_update.update.finished_at if last_update else card.last_run.finished_at if card.last_run else none %}
+          {% if updated %}<p>{{ t("dataset.updated") }}: {{ at(updated) }}</p>{% endif %}
+          <p>{{ t("schedule.next") }}: {{ next_time(t, at, source.next_update_at, now) if source.next_update_at else t("schedule.never") }}{% if may_change %} · <a id="to-schedule" href="{{ base }}/settings#schedule">{{ t("schedule.change") }}</a>{% endif %}</p>
+        </li>
+        <li>
+          <p id="dataset-get">{{ t("dataset.get") }}</p>
+          <form class="row" method="post" action="{{ base }}/download" aria-labelledby="dataset-get">
+            {% for one, text in [("zip", t("download.zip")), ("csv", t("download.csv")), ("json", t("download.json"))] %}
+            <button class="secondary small" id="dataset-{{ one }}" name="format" value="{{ one }}">{{ text }}</button>
+            {% endfor %}
+          </form>
+        </li>
+        {% if feed_count or may_change %}
+        <li>
+          <p>{{ t("dataset.link") }}</p>
+          {% if feed_count %}
+          <a id="dataset-links" href="{{ base }}/feeds">{{ tn("dataset.links", feed_count) }}</a>
+          {% else %}
+          <form method="post" action="{{ base }}/feeds">
+            <input type="hidden" name="name" value="{{ t('dataset.link_name') }}">
+            <input type="hidden" name="format" value="json">
+            <input type="hidden" name="only" value="selected">
+            <input type="hidden" name="content" value="on">
+            <input type="hidden" name="origins" value="on">
+            <button class="secondary small" id="dataset-link">{{ t("dataset.make_link") }}</button>
+          </form>
+          {% endif %}
+        </li>
+        {% endif %}
+      </ul>
+    </details>
+    {% endif %}
+    {% if was_read and (not source.is_order or may_change or card.failed) %}
     <details class="drop-menu" id="source-more">
       <summary class="button secondary" id="source-more-summary">{{ t("source.more") }}</summary>
       <ul class="plain-list drop-items">
         {% if not (update or run or searching) %}
         {% if card.failed %}<li><a class="button secondary small" id="source-start-again" href="{{ base }}/start">{{ tn("source.start_again", card.failed) }}</a></li>{% endif %}
-
+        {% if not source.is_order %}
         <li><form method="post" action="{{ base }}/update">{{ came_from() }}<button class="secondary small" id="update-all" name="read_all" value="on">{{ t("update.read_all") }}</button></form> <span class="hint">{{ t("update.read_all_hint") }}</span></li>
-        {% if source.kind != "list" %}
+        {% endif %}
+        {% if source.kind != "list" and not source.is_order %}
         <li><form method="post" action="{{ base }}/discover"><button class="secondary small" id="source-search">{{ t("source.only_search") }}</button></form> <span class="hint">{{ t("source.only_search_hint") }}</span></li>
-        {% elif may_change %}
+        {% elif source.kind == "list" and may_change %}
         <li><a class="button secondary small" id="source-list" href="{{ base }}/list">{{ t("source.new_list") }}</a> <span class="hint">{{ t("source.new_list_hint") }}</span></li>
         {% endif %}
         {% endif %}
-        <li><span>{% if source.next_update_at %}{{ t("schedule.next") }} {{ next_time(t, at, source.next_update_at, now) }}.{% else %}{{ t("schedule.none") }}{% endif %}</span>{% if may_change %} <a id="to-schedule" href="{{ base }}/settings#schedule">{{ t("schedule.change") if source.next_update_at else t("schedule.set_up") }}</a>{% endif %}</li>
+        {% if source.is_order and may_change %}
+        <li><a class="button secondary small" id="to-keep" href="{{ base }}/keep">{{ t("keep.title") }}</a> <span class="hint">{{ t("keep.text") }}</span></li>
+        {% endif %}
       </ul>
     </details>
     {% endif %}

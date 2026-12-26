@@ -359,7 +359,7 @@ def _source(sent: str, wish: str) -> dict[str, Any]:
     found = re.search(r"von (\S+\.example)", sent)
     assert found, sent
     about = {"kind": "website", "address": found[1], "extent": "whole"}
-    return about | {"terms": None, "wish": wish}
+    return about | {"terms": None, "wish": wish, "purpose": "keep", "texts_only": False}
 
 
 def _metadata(number: int) -> dict[str, Any]:

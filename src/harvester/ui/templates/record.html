@@ -20,6 +20,7 @@
 </ol>
 {% endmacro %}
 {% set user_title = true %}
+{% if source.is_order %}{% set nav_at = "/orders/" ~ source.id %}{% endif %}
 {% block title %}{{ record.title or address(record.url).text }}{% endblock %}
 {% block heading %}{{ record.title or address(record.url).text }}{% endblock %}
 {% block actions %}
@@ -41,10 +42,12 @@
 {% elif record.state == "partial" %}
 <p class="notice notice-warn">{{ t("record.partial") }}{% if record.error_code %} {{ error(record.error_code, "what") }}{% endif %}</p>
 {% endif %}
-<div class="record">
+<div class="record{{ '' if source.with_metadata else ' only-text' }}">
+  {% if source.with_metadata %}
   <div class="live" id="live-metadata" tabindex="-1" data-live>
   {% include "_record_metadata.html" %}
   </div>
+  {% endif %}
   <section class="card record-read" aria-labelledby="text-title">
     <h2 id="text-title">{{ t("record.text") }}</h2>
     {% if cut %}<p class="notice notice-warn">{{ t("record.cut") }}</p>{% endif %}

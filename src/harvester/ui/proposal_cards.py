@@ -142,7 +142,7 @@ def card_of(
         file = _file_of(request, view)
         text = "" if file is not None else translate(language, "proposal_done.file_gone")
     elif view.state == "accepted" and view.kind == "source" and source is not None:
-        text = _source_text(request, language, source.id)
+        text = _source_text(request, language, source.id, words)
     elif view.state == "accepted" and view.kind == "reading" and in_chat and not view.is_reading:
         text = translate(language, "proposal_done.reading_over")
     elif view.state == "accepted":
@@ -172,12 +172,12 @@ def card_of(
     )
 
 
-def _source_text(request: Request, language: Language, source_id: int) -> str:
-    """What has become of a new source up to now."""
+def _source_text(request: Request, language: Language, source_id: int, words: str) -> str:
+    """What has become of a new source or order up to now."""
     latest = discoveries_of(request).latest(source_id)
     if latest is not None and latest.state in OPEN_DISCOVERY:
-        return done_text(language, "source", {})
-    text = translate(language, "proposal_done.source_there")
+        return done_text(language, words, {})
+    text = translate(language, f"proposal_done.{words}_there")
     if found := sources_of(request).card(source_id).found:
         text += " " + translate_count(language, "search.found", found)
     return text

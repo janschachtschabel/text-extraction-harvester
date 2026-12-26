@@ -2,6 +2,8 @@
 "Metadata"."""
 
 import asyncio
+import contextlib
+import dataclasses
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
@@ -36,6 +38,7 @@ from harvester.sources.errors import (
 from harvester.sources.service import (
     Column,
     SourceCard,
+    SourceDraft,
     SourceLlm,
     SourceMetadata,
     SourceView,
@@ -418,6 +421,7 @@ def _page(
     values = head_values(request, source_id, "metadata")
     card: SourceCard = values["card"]
     columns = sources_of(request).columns(source_id) if card.source.kind == "list" else []
+    wanted = draft is not None or card.source.with_metadata
     draft = draft or _stored(request, card, columns)
     values |= _form_values(request, card, draft, columns, **more)
     own = metadata_of(request).get_set(card.source.metadata_set_id).id
@@ -427,6 +431,7 @@ def _page(
         "more_sets": folded,
         "step": _is_new(card),
         "seen": seen,
+        "wanted": wanted,
         "saved": request.query_params.get("saved") == "1",
         "news": metadata_news(request, source_id),
     }
@@ -467,6 +472,8 @@ def change_metadata(
     card = service.card(source_id)
     if not may_change(card.source, user):
         raise AdminNeededError
+    if form["wanted"] == "no" and form["action"] in ("", "save"):
+        return _want_only_texts(request, card, user.id, form["seen"])
     columns = service.columns(source_id) if card.source.kind == "list" else []
     page = partial(_page, request, source_id, seen=form["seen"])
     draft = _sent(request, form, card, columns)
@@ -562,6 +569,39 @@ def _save(request: Request, card: SourceCard, draft: _Draft, by: int, seen: str)
         ProfileNotFoundError,
     ):  # removed in this moment
         return _page(request, source.id, problem=incomplete(request))
+    if not source.with_metadata:
+        _want_pictures(request, card, by, wanted=True)
+    return _next_page(card)
+
+
+def _want_only_texts(request: Request, card: SourceCard, by: int, seen: str) -> Response:
+    source_id = card.source.id
+    try:
+        sources_of(request).want_only_texts(source_id, by, seen=seen or None)
+    except SourceChangedError:
+        text = translate(language_of(request), "source_metadata.changed")
+        return _page(request, source_id, problem=Problem(409, text))
+    except SourceBusyError:
+        text = translate(language_of(request), "problem.source_in_use")
+        return _page(request, source_id, problem=Problem(409, text))
+    _want_pictures(request, card, by, wanted=False)
+    return _next_page(card)
+
+
+def _want_pictures(request: Request, card: SourceCard, by: int, *, wanted: bool) -> None:
+    """Pictures of the pages belong to the metadata: before the first reading they are made with
+    them, or not at all. Later that is a setting of its own."""
+    if not _is_new(card):
+        return
+    names = [one.name for one in dataclasses.fields(SourceDraft)]
+    draft = SourceDraft(**{name: getattr(card.source, name) for name in names})
+    draft = replace(draft, preview=SourceDraft("list").preview if wanted else "none")
+    with contextlib.suppress(SourceBusyError):  # it is no reason to refuse the rest
+        sources_of(request).update(card.source.id, draft, by)
+
+
+def _next_page(card: SourceCard) -> Response:
+    source = card.source
     if _is_new(card):
         # The set may be chosen before the pages, which come next then.
         way = "/start" if card.selected else f"?note={CHOOSE_PAGES}"
