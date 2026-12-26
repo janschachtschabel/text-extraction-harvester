@@ -4,7 +4,7 @@
 {% set base = "/sources/" ~ source.id %}
 <p class="rules-back"><a href="{{ base }}/metadata">{{ t("rules.back") }}</a></p>
 {% if note == "places" and not news.unread %}
-<div class="notice notice-good" role="status"><p>{{ t("rules.saved_places") }} {% if is_new %}<a id="rules-next" href="{{ base }}{{ '/start' if card.selected else '?note=choose' }}">{{ t("rules.go_on") }}</a>{% endif %}</p></div>
+<p class="notice notice-good" role="status">{{ t("rules.saved_places") }}</p>
 {% elif note == "words" %}
 <p class="notice notice-good" role="status">{{ t("rules.saved_words") }}</p>
 {% elif note == "imported" %}
@@ -17,11 +17,14 @@
   {% include "_rules_places.html" %}
   </div>
 </section>
+{# On the way to a new source nobody knows the words yet. #}
+{% if not is_first %}
 <section class="card rules-part" id="words" aria-labelledby="words-title">
   <div class="live" id="live-words" tabindex="-1" data-live>
   {% include "_rules_words.html" %}
   </div>
 </section>
+{% endif %}
 {% if may_change %}
 <details class="more rules-file" id="rules-file"{% if problem and problem.field == "file" %} open{% endif %}>
   <summary>{{ t("rules.file") }}</summary>

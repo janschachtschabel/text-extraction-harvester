@@ -1073,6 +1073,13 @@ a.small {
   margin-bottom: var(--space-2);
 }
 
+/* Closed at the end of a card, it has no room below its line. */
+.card > .live > .more:last-child:not([open]),
+.card > .more:last-child:not([open]) > summary,
+.card > .live > .more:last-child:not([open]) > summary {
+  margin-bottom: 0;
+}
+
 .filters {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
@@ -1697,7 +1704,11 @@ form:has([name="which"][value="all"]:checked) .worker-names {
   }
 
   .selection .list-rows {
-    max-height: max(240px, 100vh - 456px); /* the page itself has no need to scroll */
+    max-height: max(240px, 100vh - 468px); /* the page itself has no need to scroll */
+  }
+
+  #download ~ #records .list-rows {
+    max-height: max(300px, 100vh - 610px); /* the files stand above it */
   }
 
   #live-updates .list-rows,
@@ -2083,6 +2094,7 @@ summary h2 {
 .source-address {
   flex: 0 1 auto;
   font-size: var(--text);
+  line-height: var(--control-tiny); /* two links may stand one below the other */
   color: var(--muted);
 }
 
@@ -5178,8 +5190,8 @@ a.uri {
 
 /* The language model: the choice, its jobs, and what it has read */
 .way-choice {
-  margin-top: 24px;
-  padding-top: 16px;
+  margin-top: var(--space-4);
+  padding-top: var(--space-3);
   border-top: 1px solid var(--line);
 }
 
@@ -5187,7 +5199,7 @@ a.uri {
 @container page (min-width: 900px) {
   .split .way-choice {
     margin-top: 0;
-    padding-top: var(--space-2);
+    padding-top: 0;
     border-top: 0;
   }
 }
@@ -5199,11 +5211,11 @@ a.uri {
 
 /* It is also there without the tick, as a search order can cost something, too. */
 .way-choice > .live {
-  margin-top: 16px;
+  margin-top: var(--space-3);
 }
 
 .way-choice > .live > p {
-  margin-bottom: 16px;
+  margin-bottom: var(--space-3);
 }
 
 .llm-more {
@@ -5885,8 +5897,8 @@ mark:target {
 /* Orders and sources: the two doors of the start page, a new order, and the files with one click. */
 .start-ways {
   display: grid;
-  gap: 16px;
-  margin-bottom: 16px;
+  gap: var(--space-4);
+  margin-bottom: var(--space-4);
 }
 
 .start-ways > .card {
@@ -5896,14 +5908,14 @@ mark:target {
 .doors {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
-  gap: 16px;
+  gap: var(--space-4);
 }
 
 .door {
   display: grid;
   align-content: center;
   gap: 2px;
-  padding: 16px 20px;
+  padding: var(--space-3) var(--space-4);
   border: 1px solid var(--field-line);
   border-radius: var(--radius-card);
   background: var(--paper);
@@ -5924,21 +5936,21 @@ mark:target {
 .order-parts {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr));
-  gap: 0 40px;
+  gap: 0 var(--space-6);
 }
 
 .text-kind {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px 24px;
-  margin: 0 0 12px;
+  gap: var(--space-2) var(--space-6);
+  margin: 0 0 var(--space-3);
   padding: 0;
   border: 0;
 }
 
 .downloads {
-  gap: 8px 12px;
-  margin-bottom: 12px;
+  gap: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-3);
 }
 
 .download > .more:not([open]) {
@@ -5946,7 +5958,8 @@ mark:target {
 }
 
 /* The heading above it asks the same already. */
-.start-form .schedule-fields legend {
+.start-form .schedule-fields legend,
+.wants > .choices legend {
   position: absolute;
   overflow: hidden;
   width: 1px;
@@ -5958,8 +5971,14 @@ mark:target {
   display: block;
 }
 
+.wants > .choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-6);
+}
+
 #keep-form .row:last-child {
-  margin-top: 16px;
+  margin-top: var(--space-4);
 }
 
 /* A page of which only the text is wanted: there is nothing at its left. */
@@ -5976,7 +5995,7 @@ mark:target {
 }
 
 .drop-items li > p {
-  margin: 0 0 4px;
+  margin: 0 0 var(--space-1);
 }
 
 @container page (min-width: 860px) {
@@ -6064,8 +6083,8 @@ mark:target {
   grid-column: 1 / -1;
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 0 10px;
-  margin: 8px 0 0 32px;
+  gap: 0 var(--space-2);
+  margin: var(--space-1) 0 0 calc(var(--box) + 2px + var(--space-2)); /* below the words */
 }
 
 .way-fill > .hint {
@@ -6079,25 +6098,25 @@ mark:target {
 }
 
 .rules-back {
-  margin: 0 0 12px;
+  margin: 0 0 var(--space-3);
 }
 
 .rules-part {
-  margin-bottom: 20px;
+  margin-bottom: var(--space-5);
 }
 
 .rules-look > button,
 .rules-look > .choice {
-  margin-top: 12px;
+  margin-top: var(--space-3);
 }
 
 .rule-pages {
   display: flex;
   flex-wrap: wrap;
-  gap: 2px 16px;
+  gap: 2px var(--space-4);
   max-width: none;
-  margin: 12px 0;
-  font-size: 0.9em;
+  margin: var(--space-3) 0;
+  font-size: var(--text-small);
 }
 
 .rule-rows,
@@ -6111,16 +6130,16 @@ mark:target {
 .rule-row {
   display: grid;
   grid-template-columns: minmax(9rem, 1fr) minmax(0, 2fr) minmax(0, 2.6fr);
-  gap: 2px 20px;
+  gap: 2px var(--space-5);
   align-items: start;
-  padding: 6px 0;
+  padding: var(--space-1) 0;
   border-top: 1px solid var(--line);
 }
 
 .rule-field {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 8px;
+  gap: var(--space-1) var(--space-2);
   align-items: center;
   min-height: var(--control);
 }
@@ -6140,11 +6159,11 @@ mark:target {
 .rule-own > summary {
   margin: 0;
   padding: 0;
-  min-height: 24px;
+  min-height: var(--control-tiny);
 }
 
 .rule-own {
-  font-size: 0.875em;
+  font-size: var(--text-small);
 }
 
 .rule-own code {
@@ -6154,7 +6173,7 @@ mark:target {
 
 .rule-found {
   min-width: 0;
-  padding-top: 4px;
+  padding-top: var(--space-1);
   overflow-wrap: anywhere;
 }
 
@@ -6162,12 +6181,12 @@ mark:target {
 .rule-samples {
   display: flex;
   flex-wrap: wrap;
-  gap: 0 16px;
+  gap: 0 var(--space-4);
   margin: 0;
   padding: 0;
   list-style: none;
   counter-reset: page;
-  font-size: 0.9em;
+  font-size: var(--text-small);
 }
 
 .rule-samples li::before {
@@ -6183,16 +6202,16 @@ mark:target {
 .rule-becomes {
   max-width: none;
   margin: 2px 0 0;
-  font-size: 0.9em;
+  font-size: var(--text-small);
 }
 
 .rules-ask {
-  margin: 12px 0;
+  margin: var(--space-3) 0;
 }
 
 .word-field {
   min-width: 0;
-  margin: 16px 0;
+  margin: var(--space-4) 0;
   padding: 0;
   border: 0;
 }
@@ -6205,10 +6224,10 @@ mark:target {
 .word-row {
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.6fr) 6.5rem auto;
-  gap: 4px 16px;
+  gap: var(--space-1) var(--space-4);
   align-items: center;
   max-width: 1000px;
-  padding: 4px 0;
+  padding: var(--space-1) 0;
   border-top: 1px solid var(--line);
 }
 
@@ -6233,7 +6252,7 @@ mark:target {
 .word-drop {
   display: flex;
   grid-column: 4;
-  gap: 8px;
+  gap: var(--space-2);
   align-items: center;
 }
 
@@ -6245,8 +6264,8 @@ mark:target {
 
 .word-drop input {
   flex: none;
-  width: 20px;
-  height: 20px;
+  width: var(--box);
+  height: var(--box);
   min-height: 0;
   margin: 0;
 }
@@ -6257,11 +6276,11 @@ mark:target {
 }
 
 .decided-words li {
-  padding: 4px 0;
+  padding: var(--space-1) 0;
 }
 
 .rules-file {
-  margin-top: 8px;
+  margin-top: var(--space-2);
 }
 
 @container page (max-width: 760px) {

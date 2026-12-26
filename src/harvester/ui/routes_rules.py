@@ -46,6 +46,7 @@ from harvester.ui.rule_rows import (
 )
 from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other
 from harvester.ui.source_page import (
+    after_metadata,
     head_values,
     may_change,
     metadata_news,
@@ -218,6 +219,7 @@ def _base_values(request: Request, source: SourceView, user: UserView) -> dict[s
         "ai_host": state.host if state.problem is None else None,
         "ai_cap": limit_text(language_of(request), CAP.usd),
         "rules_seen": sources_of(request).metadata_mark(source.id),
+        "is_first": sources_of(request).card(source.id).is_new,  # so saving leads on
     }
 
 
@@ -243,6 +245,8 @@ def _page(
 
 @router.get("/sources/{source_id}/rules")
 def rules(request: Request, user: CurrentUser, source_id: RowId) -> Response:
+    if not sources_of(request).get(source_id).with_metadata:
+        return see_other(f"/sources/{source_id}/metadata")
     return _page(request, user, source_id)
 
 
@@ -348,6 +352,9 @@ def change_places(
     except (SourceChangedError, SourceBusyError) as error:
         return page(_conflict(request, error), **(values | _new_mark(request, source_id, error)))
     service.settle(source_id)
+    card = sources_of(request).card(source_id)
+    if card.is_new:
+        return see_other(after_metadata(card))
     return see_other(f"/sources/{source_id}/rules?note=places")
 
 

@@ -20,6 +20,7 @@
 {% set can_read = card.unread and not run and (fresh or not was_read) %}
 {# In step 3 and 4 the form has the button that goes on. #}
 {% set in_form = starting or is_new and tab == "metadata" %}
+{% set keeping = part is defined and part == "source_keep.html" %}
 <header class="source-head" id="source-head">
   <div class="source-title">
     <h1 class="one-line" title="{{ source.name }}">{{ source.name }}</h1>
@@ -54,7 +55,7 @@
     {% if can_read %}
     <a class="button" id="source-start" href="{{ base }}/{{ 'metadata' if is_new and fresh else 'start' }}">{{ tn("source.next", fresh) if is_new and fresh else tn("source.start", fresh) if fresh else tn("source.start_again", card.unread) }}</a>
     {% endif %}
-    {% if results_first %}<a class="button" id="source-results" href="{{ base }}/results">{{ t("source.to_results") }}</a>{% endif %}
+    {% if results_first and not keeping %}<a class="button" id="source-results" href="{{ base }}/results">{{ t("source.to_results") }}</a>{% endif %}
 
     {% if was_read and source.is_order %}
     {% elif was_read and not run and not searching %}
@@ -102,7 +103,7 @@
       </ul>
     </details>
     {% endif %}
-    {% if was_read and source.is_order and may_change and not run %}
+    {% if was_read and source.is_order and may_change and not run and not keeping %}
     <a class="button secondary" id="to-keep" href="{{ base }}/keep">{{ t("keep.title") }}</a>
     {% endif %}
     {% if was_read and (not source.is_order or not run and (card.failed or source.kind == "list" and may_change)) %}

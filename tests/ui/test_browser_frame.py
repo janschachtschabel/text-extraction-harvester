@@ -127,6 +127,7 @@ def full(app: FastAPI, database: Database, clock: Clock) -> Iterator[tuple[FastA
         "order-keep": f"/sources/{order_id}/keep",
         "source-start": f"{source}/start",
         "source-metadata": f"{source}/metadata",
+        "source-rules": f"{source}/rules",
         "source-results": f"{source}/results",
         "source-recompute": f"{source}/recompute",
         "source-runs": f"{source}/runs",

@@ -148,6 +148,12 @@ def stage_of(request: Request, card: SourceCard) -> Stage:
     return "ready" if card.unread > card.failed else "read"
 
 
+def after_metadata(card: SourceCard) -> str:
+    """The next step on the way to a new source. The set may be chosen before the pages, which
+    come next then."""
+    return f"/sources/{card.source.id}{'/start' if card.selected else f'?note={CHOOSE_PAGES}'}"
+
+
 def undecided_of(card: SourceCard) -> int:
     """The new pages that no rule covers, so that somebody has to decide."""
     return 0 if card.source.removing_at is not None else card.news
@@ -258,7 +264,7 @@ def head_values(request: Request, source_id: int, tab: Tab) -> dict[str, Any]:
         "tab": tab,
         "head_jobs": _head_jobs(request, source_id, tab),
         "tabs": TABS,
-        "is_new": card.last_run is None and not card.read,  # on the way to its first reading
+        "is_new": card.is_new,
         "feed_count": len(request.app.state.feeds.list(source_id)),
         "to_confirm": _waiting(request, source_id) if tab != "pages" else None,
     }

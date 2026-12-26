@@ -106,8 +106,8 @@ def test_from_the_choice_to_the_words(
         row = page.locator(".rule-row").filter(has=kind)
         expect(row.locator(".rule-samples")).to_contain_text("Video")
         page.click("#places-save")
-        expect(page.locator("#rules-next")).to_be_visible()
-        look(page, "rules-5-saved")
+        expect(page.locator("#start-submit")).to_be_visible()  # the last step
+        look(page, "rules-5-start")
 
         has_read(app, database, clock, source_id, PAGES)
         rules_then = {

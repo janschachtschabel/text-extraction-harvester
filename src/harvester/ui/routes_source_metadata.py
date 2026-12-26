@@ -43,7 +43,7 @@ from harvester.ui.llm_words import USUAL_CAP, offer_for, read_cap, set_for_ai
 from harvester.ui.metadata_words import metadata_of, set_name
 from harvester.ui.session import CurrentUser, for_live_part, language_of, see_other
 from harvester.ui.source_page import (
-    CHOOSE_PAGES,
+    after_metadata,
     head_values,
     may_change,
     metadata_news,
@@ -113,11 +113,6 @@ class _Draft:
 # From the source, and from the form
 
 
-def _is_new(card: SourceCard) -> bool:
-    """Whether the way to a new source is not over yet."""
-    return card.last_run is None
-
-
 def _proposed(definition: _Draft, columns: Sequence[Column]) -> dict[str, str]:
     """A column that is called like a field belongs to it."""
     free = definition.fields("import")
@@ -154,7 +149,7 @@ def _stored(request: Request, card: SourceCard, columns: Sequence[Column]) -> _D
         source.fixed_values,
         source.import_map,
     )
-    if _is_new(card) and not source.import_map:
+    if card.is_new and not source.import_map:
         draft = replace(draft, columns=_proposed(draft, columns))
     return draft
 
@@ -200,7 +195,7 @@ def _sent(
         },
         columns={name: key for name, key in given.items() if key in draft.fields("import")},
     )
-    if not is_same and _is_new(card):
+    if not is_same and card.is_new:
         draft = replace(draft, columns=_proposed(draft, columns) | dict(draft.columns))
     return draft
 
@@ -357,7 +352,7 @@ def _page(
     values |= {
         "sets": shown,
         "more_sets": folded,
-        "step": _is_new(card),
+        "step": card.is_new,
         "seen": seen,
         "wanted": wanted,
         "saved": request.query_params.get("saved") == "1",
@@ -375,7 +370,7 @@ def source_metadata(request: Request, _user: CurrentUser, source_id: RowId) -> R
     if wanted := request.query_params.get("set"):  # from the page of a set, or from the chat
         columns = sources_of(request).columns(source_id) if card.source.kind == "list" else []
         draft = _sent(request, Form(set=wanted), card, columns)
-        if draft is not None and not _is_new(card):  # what fits into this set, too, stays
+        if draft is not None and not card.is_new:  # what fits into this set, too, stays
             draft = replace(_stored(request, card, columns), chosen=draft.chosen, extension=None)
     return _page(request, source_id, draft)
 
@@ -415,7 +410,7 @@ def change_metadata(
     if action == "drop_fixed":
         fixed = {key: raw for key, raw in draft.fixed.items() if key != about}
         return page(replace(draft, fixed=fixed), opened="fixed")
-    if action == "show" or (form["shown_set"] != form["set"] and not _is_new(card)):
+    if action == "show" or (form["shown_set"] != form["set"] and not card.is_new):
         # Without a script the fields on the page are those of another set.
         return page(draft)
     return _save(request, card, draft, user.id, form["seen"])
@@ -489,7 +484,7 @@ def _want_only_texts(request: Request, card: SourceCard, by: int, seen: str) -> 
 def _want_pictures(request: Request, card: SourceCard, by: int, *, wanted: bool) -> None:
     """Pictures of the pages belong to the metadata: before the first reading they are made with
     them, or not at all. Later that is a setting of its own."""
-    if not _is_new(card):
+    if not card.is_new:
         return
     names = [one.name for one in dataclasses.fields(SourceDraft)]
     draft = SourceDraft(**{name: getattr(card.source, name) for name in names})
@@ -500,8 +495,6 @@ def _want_pictures(request: Request, card: SourceCard, by: int, *, wanted: bool)
 
 def _next_page(card: SourceCard) -> Response:
     source = card.source
-    if _is_new(card):
-        # The set may be chosen before the pages, which come next then.
-        way = "/start" if card.selected else f"?note={CHOOSE_PAGES}"
-        return see_other(f"/sources/{source.id}{way}")
+    if card.is_new:
+        return see_other(after_metadata(card))
     return see_other(f"/sources/{source.id}/metadata?saved=1")

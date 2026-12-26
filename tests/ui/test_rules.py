@@ -24,6 +24,7 @@ from harvester.metadata.models import RecordMetadata
 from harvester.records.models import Record
 from harvester.rules.service import RulesService
 from harvester.selection.reading import CannotReadError, RefusedError
+from harvester.sources.models import Source
 from harvester.sources.service import SourceMetadata
 from harvester.ui.i18n import CATALOGUES
 from harvester.workers.client import PageResult, Selector
@@ -164,7 +165,7 @@ def test_from_the_first_look_to_saved_places(app: FastAPI, ben: TestClient, port
     page = ben.get(path).text
     words = text_of(page)
     assert WORDS["rules.places_intro"] in words
-    assert WORDS["rules.words_later"] in words
+    assert WORDS["rules.words"] not in words  # nobody knows them before the pages are read
     assert "https://material.example/1" in page  # the pages can be changed before
     assert 'name="ai"' not in page  # there is none
     assert 'id="places-form"' not in page
@@ -179,20 +180,23 @@ def test_from_the_first_look_to_saved_places(app: FastAPI, ben: TestClient, port
     assert "This is a suggestion." in words
     # What stands there says it, the selector is small beside it.
     assert "Fach: Mathe · Physik · Deutsch" in words
-    assert "You match these after reading: Mathe, Technik, Informatik" in words
+    assert "Not in a list yet: Mathe, Technik, Informatik" in words
     assert "<code>h1</code>" in page
     assert sources_of(app).get(portal).selectors == {}
 
+    assert WORDS["rules.go_on"] in words
     answer = ben.post(f"{path}/places", data=form_of(page, "places-form") | {"action": "save"})
-    assert answer.headers["location"] == f"{path}?note=places"
+    # Then the last step, which asks how often to update.
+    assert answer.headers["location"] == f"/sources/{portal}/start"
+    last = text_of(ben.get(answer.headers["location"]).text)
+    assert "How often to update?" in last
     source = sources_of(app).get(portal)
     assert source.rules_on
     assert source.selectors == {
         "title": {"css": "h1", "attr": None, "all": False},
         "subject": {"css": OF_SUBJECT, "attr": None, "all": True},
     }
-    page = ben.get(answer.headers["location"]).text
-    assert f'href="/sources/{portal}/start"' in page  # nothing has been read yet
+    page = ben.get(path).text
     assert "This is a suggestion" not in text_of(page)
     assert "pill" not in page[page.index('id="places-form"') : page.index('id="places-save"')]
 
@@ -251,7 +255,7 @@ def test_without_a_worker(app: FastAPI, ben: TestClient, portal: int) -> None:
     ben.post(f"{path}/places", data=form)
     finish(app, None)
     form = form_of(ben.get(path).text, "places-form") | {"own/title": "h2", "action": "save"}
-    assert ben.post(f"{path}/places", data=form).headers["location"] == f"{path}?note=places"
+    assert ben.post(f"{path}/places", data=form).headers["location"] == f"/sources/{portal}/start"
     assert sources_of(app).get(portal).selectors["title"]["css"] == "h2"
 
 
@@ -292,7 +296,7 @@ def test_why_ai_has_not_matched_stays_only_with_the_suggestions(
     llm.key = "another"
     page = look(app, ben, portal, ai="on")
     assert WORDS["rules.ai_failed"] in text_of(page)
-    assert "CC BY" not in "".join(re.findall(r"You match these after reading: [^<]*", page))
+    assert "CC BY" not in "".join(re.findall(r"Not in a list yet: [^<]*", page))
     ben.post(
         f"/sources/{portal}/rules/places", data=form_of(page, "places-form") | {"action": "save"}
     )
@@ -530,9 +534,81 @@ def test_ai_beside_the_rules_needs_a_tick(
         assert (source.rules_on, source.llm_enabled) == (is_on, uses_ai), way
 
 
-def test_in_german(app: FastAPI, ben: TestClient, portal: int) -> None:
+def test_in_german(
+    app: FastAPI, ben: TestClient, database: Database, clock: Clock, portal: int
+) -> None:
+    has_read(app, database, clock, portal)
     token = ben.cookies.get("harvester_session")
     german = browse(app, language="de", token=token)
     page = text_of(german.get(f"/sources/{portal}/rules").text)
     assert "Wo steht was?" in page
     assert "Welche Wörter bedeuten was?" in page
+
+
+# With orders, and with sources of which only the texts are wanted
+
+
+def test_only_the_texts_has_no_rules_and_no_news(
+    app: FastAPI, ben: TestClient, database: Database, clock: Clock, portal: int
+) -> None:
+    sources_of(app).change_rules(portal, 1, selectors=SELECTORS)
+    has_read(app, database, clock, portal)
+    path = f"/sources/{portal}"
+    assert 'id="rules-words"' in ben.get(f"{path}/metadata").text
+    form = metadata_form(ben.get(f"{path}/metadata").text) | {"wanted": "no", "action": "save"}
+    assert ben.post(f"{path}/metadata", data=form).status_code == 303
+    assert ben.get(f"{path}/rules").headers["location"] == f"{path}/metadata"
+    for one in ("/", "/sources", f"{path}/metadata", f"{path}/results", f"{path}/runs"):
+        page = ben.get(one).text
+        assert f"{path}/rules#" not in page, one
+        assert 'id="read-again"' not in page, one
+    # The rules are still there for whoever wants metadata again.
+    page = ben.get(f"{path}/metadata").text
+    assert re.search(r'id="way-rules"[^>]*checked', page)
+    form = metadata_form(page) | {"wanted": "yes", "action": "save"}
+    assert ben.post(f"{path}/metadata", data=form).status_code == 303
+    source = sources_of(app).get(portal)
+    assert (source.with_metadata, source.rules_on, set(source.selectors)) == (
+        *(True, True),
+        {"subject"},
+    )
+
+
+def test_an_order_with_rules_from_the_file_to_a_source(
+    app: FastAPI, ben: TestClient, database: Database, clock: Clock, portal: int
+) -> None:
+    """The way through the pages: with metadata, by rules, read, and then kept up to date."""
+    csv = "url\n" + "\n".join(websites.PORTAL)
+    answer = ben.post("/orders", data={"metadata": "yes"}, files={"file": ("a.csv", csv.encode())})
+    path = answer.headers["location"].partition("/metadata")[0]
+    order = int(path.rpartition("/")[2])
+    set_id = sources_of(app).get(portal).metadata_set_id
+    form = metadata_form(ben.get(f"{path}/metadata?set={set_id}").text)
+    form |= {"wanted": "yes", "way": "rules", "action": "save"}
+    assert ben.post(f"{path}/metadata", data=form).headers["location"] == f"{path}/rules"
+    page = look(app, ben, order)
+    form = form_of(page, "places-form") | {"action": "save"}
+    assert ben.post(f"{path}/rules/places", data=form).headers["location"] == f"{path}/start"
+    assert "How often to update?" not in text_of(ben.get(f"{path}/start").text)
+    assert sources_of(app).get(order).is_order
+
+    ben.post(f"{path}/keep", data={"every": "weekly", "at": "06:00", "weekday": "0"})
+    source = sources_of(app).get(order)
+    assert (source.is_order, source.rules_on, source.schedule) == (False, True, "weekly")
+    assert "subject" in source.selectors
+    assert 'id="to-rules"' in ben.get(f"{path}/metadata").text
+
+
+def test_an_order_whose_words_nobody_knows_waits_among_the_orders(
+    app: FastAPI, ben: TestClient, database: Database, clock: Clock, portal: int
+) -> None:
+    sources_of(app).change_rules(portal, 1, selectors=SELECTORS)
+    has_read(app, database, clock, portal)
+    link = f'href="/sources/{portal}/rules#words"'
+    needs = {one: ben.get(f"{one}?state=needs").text for one in ("/sources", "/orders")}
+    assert [link in page for page in needs.values()] == [True, False]
+    with database.write() as session:
+        session.execute(update(Source).values(purpose="once", schedule="never"))
+    needs = {one: ben.get(f"{one}?state=needs").text for one in ("/sources", "/orders")}
+    assert [link in page for page in needs.values()] == [False, True]
+    assert link in ben.get("/").text

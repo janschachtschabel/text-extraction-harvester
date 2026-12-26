@@ -31,16 +31,17 @@
   <input type="hidden" name="seen" value="{{ seen }}">
   <section class="card" aria-labelledby="set-title">
     <h2 id="set-title">{{ t("source_metadata.title") }}</h2>
+    <div class="wants">
     {{ radios("wanted", t("order_new.what"), [
       ("no", t("only_texts.title"), ""),
       ("yes", t("only_texts.not"), t("only_texts.not_short")),
     ], "yes" if wanted else "no") }}
+    </div>
     <div class="with-metadata">
-    <p class="muted">{{ t("source_metadata.intro") }}</p>
     <div class="split">
     <div>
     <fieldset class="field set-choices" hx-post="/sources/{{ source.id }}/metadata" hx-trigger="change" hx-vals='{"action": "show"}' hx-target="#live-fields" hx-swap="innerHTML" hx-sync="#live-fields:queue all">
-      <legend class="visually-hidden">{{ t("source_metadata.set") }}</legend>
+      <legend class="label">{{ t("source_metadata.set") }}</legend>
       {% for one in sets %}{{ choice(one) }}{% endfor %}
       {% if more_sets %}
       <details class="more" id="more-sets">
