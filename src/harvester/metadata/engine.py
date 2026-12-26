@@ -125,6 +125,7 @@ def compute(
             one.key: found
             for one in fields
             if one.vocabulary
+            and matchers[one.vocabulary].vocabulary.closed  # else every word is a value
             and one.key not in manual
             and (found := _open_words(one, facts, matchers[one.vocabulary], matchers))
         }
@@ -396,7 +397,6 @@ def _open_words(
                 if is_license or entry_for(matcher, part) is not None:
                     has_value = True
                     continue
-                has_value = has_value or not matcher.vocabulary.closed
                 if text and len(text) <= _LONGEST_WORD:
                     found.setdefault(fold(text), text)
             if has_value:

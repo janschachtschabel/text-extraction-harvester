@@ -904,6 +904,13 @@ def test_a_place_with_several_words_in_one_text() -> None:
     assert in_list(single, multiple=False) == ("s/380", None, None)
 
 
+def test_a_list_that_is_open_knows_every_word() -> None:
+    kind = field("k", "vocabulary", vocabulary="kinds", multiple=True, page_sources=["keywords"])
+    page = {"page_data": {"keywords": ["Event", "Neu"]}}
+    assert computed(kind, **page).values["k"].value == ["event", "Neu"]
+    assert words_of(kind, **page) == {}
+
+
 def test_only_words_that_could_have_been_the_value_are_listed() -> None:
     page = {"keywords": ["Werken"]}
     done = Facts("u", page_data=page, imported={"fach": {"Fach": "Physik"}})

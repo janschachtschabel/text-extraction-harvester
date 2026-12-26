@@ -426,6 +426,17 @@ def test_what_is_no_entry_is_said_at_its_word(
     assert sources_of(app).get(portal).value_map == {}
 
 
+def test_a_word_of_an_open_list_is_a_value(app: FastAPI, ben: TestClient, portal: int) -> None:
+    metadata = app.state.metadata
+    (view,) = [one for one in metadata.list_vocabularies() if one.vocabulary.key == "subjects"]
+    known = view.vocabulary
+    metadata.save_vocabulary(
+        view.id, known.name, known.entries, closed=False, expected_edits=view.edits
+    )
+    page = text_of(look(app, ben, portal))
+    assert "Not in a list yet" not in page
+
+
 def test_an_entry_that_was_deleted_is_said_to_be_gone(
     app: FastAPI, ben: TestClient, portal: int, database: Database, clock: Clock
 ) -> None:

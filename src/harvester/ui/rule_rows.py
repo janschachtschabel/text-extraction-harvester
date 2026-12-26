@@ -191,6 +191,8 @@ def _outcome(
                 texts.append(entry.label.get(language) or entry.value)
             elif role_of(field) == "license" and read_license(word) is not None:
                 continue  # the harvester knows how licences are written
+            elif meant is not None and not matcher.vocabulary.closed:
+                texts.append(word)
             elif meant is not None:
                 unknown.append(word)
     return list(dict.fromkeys(texts))[:4], list(dict.fromkeys(unknown))[:4]
