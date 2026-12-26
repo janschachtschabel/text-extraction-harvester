@@ -24,7 +24,7 @@ Basic". An admin [can change that](#what-admins-decide).
 
 ## Where the information comes from
 
-Below the set you choose one of three ways. You can change it at any time.
+Beside the set, on a phone below it, you choose one of three ways. You can change it at any time.
 
 | Way | What it is good for | What it costs |
 |---|---|---|
@@ -61,7 +61,10 @@ the page with the rules opens.
 3. If something is wrong, choose another place from the menu. It shows what is there. "No place" leaves the field to what
    the page says of itself.
 4. Look under "fields without a place" whether one of them is worth it, too.
-5. Press "Save places", and then read the pages.
+5. Press "Save and go on". The last step before reading follows. At a source that you have already, the button is called
+   "Save places".
+
+![The rules of a made-up website: a row each for title, subject, education level and author, with the place in a menu, and beside it what is there on four sample pages](../images/en/rules.webp)
 
 What a rule finds goes before what the page says of itself. So you can also replace a wrong value of the page, such as
 the title. Where it finds nothing, the value of the page counts. Your list and values that are the same for all pages go
@@ -69,7 +72,7 @@ before the rules.
 
 If pages have been read already, they do not have these values yet. Press "Read again" to get them.
 
-If you know CSS selectors, open the small line below a place and enter your own, for example `.author` or `h1 + p`.
+If you know CSS selectors, open "Enter it yourself" below a place, for example `.author` or `h1 + p`.
 For an attribute instead of the text write it behind that: `a.license @href`.
 
 ### Which words mean what?

@@ -43,6 +43,7 @@ from ui.chatting import add_card, add_message, chats_of, set_chat
 from ui.queue_data import info, queue_of, workers_of
 from ui.source_data import add_discovery, add_records, add_update, compute, page_ids, sources_of
 from ui.test_browser import served
+from ui.test_rules import finish
 from ui.test_updates import updates_of
 
 FOLDER: Final = Path(__file__).parents[2] / "docs" / "user-guide" / "images"
@@ -76,6 +77,7 @@ class Words:
     topic: str  # of single pages
     need: str
     field: str  # of the metadata set that is open in the editor
+    facts: Mapping[str, Sequence[str]]  # what stands in a table on every page, by its labels
 
 
 WORDS: Final[Mapping[Language, Words]] = {
@@ -108,6 +110,11 @@ WORDS: Final[Mapping[Language, Words]] = {
         topic="herbs, soup",
         need="Recipes for a school kitchen",
         field="Subject",
+        facts={
+            "Author": ["Mia Green", "Tom Baker", "Mia Green", "Ella Stone"],
+            "Subject": ["Biology", "Nutrition", "Biology", "Home economics"],
+            "Education level": ["Primary school", "Lower secondary"] * 2,
+        },
     ),
     "de": Words(
         site="Gartenschule",
@@ -138,6 +145,11 @@ WORDS: Final[Mapping[Language, Words]] = {
         topic="Kräuter, Suppe",
         need="Rezepte für eine Schulküche",
         field="Fach",
+        facts={
+            "Autorin": ["Mia Grün", "Tom Becker", "Mia Grün", "Ella Stein"],
+            "Fach": ["Biologie", "Ernährung", "Biologie", "Hauswirtschaft"],
+            "Bildungsstufe": ["Grundschule", "Sekundarstufe I"] * 2,
+        },
     ),
 }
 
@@ -369,6 +381,39 @@ def take_new_source(camera: Camera, words: Words) -> None:
     camera.shoot("new-source", "header", "main")
 
 
+def take_order(camera: Camera, words: Words) -> None:
+    """Some addresses, pasted."""
+    folder, titles = next(iter(words.folders.items()))
+    camera.open("/orders/new")
+    pages = [f"{words.host}{folder}/{number}" for number, _ in enumerate(titles, 1)]
+    camera.page.fill("#text", "\n".join(pages))
+    camera.page.locator("#text").blur()
+    camera.shoot("new-order", "header", "main")
+
+
+def take_rules(camera: Camera, app: FastAPI, source_id: int, words: Words) -> None:
+    """What was found on some pages whose facts are in a table, matched without AI."""
+    sets = {one.builtin_key: one.id for one in app.state.metadata.list_sets()}
+    chosen = SourceMetadata(sets["wlo_base"], rules_on=True)
+    sources_of(app).change_metadata(source_id, chosen, 1)
+    pages: dict[str, str] = {}
+    for folder in list(words.folders)[:2]:
+        for number, title in enumerate(words.folders[folder]):
+            rows = "".join(
+                f"<tr><th>{label}</th><td>{texts[number]}</td></tr>"
+                for label, texts in words.facts.items()
+            )
+            body = f"<main><h1>{title}</h1><table class='facts'>{rows}</table></main>"
+            pages[f"{words.host}{folder}/{number + 1}"] = f"<html><body>{body}</body></html>"
+    camera.open(f"/sources/{source_id}/rules")
+    if camera.page.locator("#look-ai").count():
+        camera.page.uncheck("#look-ai")
+    camera.page.click("#look")
+    finish(app, pages)
+    camera.page.wait_for_selector("#places-draft")
+    camera.shoot("rules", "main h1", "#places")
+
+
 def take_set(camera: Camera, words: Words) -> None:
     """The own copy of a template, with one field open."""
     camera.open("/metadata")
@@ -400,6 +445,7 @@ def take_all(browser: Browser, language: Language, data_dir: Path, folder: Path)
         add_worker(app, database, clock, words.third)
         add_model(app, database, clock)
         take_new_source(camera, words)
+        take_order(camera, words)
         camera.take("tree", f"/sources/{source_id}", "header", "#pages")
         camera.take("worker", "/workers", "main h1", "#worker-1")
         camera.take("ai", "/llm", "main h1", "#llm-1")
@@ -409,6 +455,7 @@ def take_all(browser: Browser, language: Language, data_dir: Path, folder: Path)
         camera.shoot("chat", "body")
         context.clear_cookies(name=CHAT_COOKIE)  # else the chat is beside all pages
         take_set(camera, words)
+        take_rules(camera, app, source_id, words)
         read_garden(app, clock, source_id, words)
         camera.take("results", f"/sources/{source_id}/results", "main h1", "#records")
         describe_soup(app, source_id, language, words)
@@ -426,11 +473,13 @@ def main() -> None:
     pictures = Path(sys.argv[1]) if len(sys.argv) > 1 else FOLDER
     with sync_playwright() as playwright:
         path = os.environ.get("HARVESTER_CHROMIUM") or None
-        browser = playwright.chromium.launch(executable_path=path)
         for language in WORDS:
+            # The words at the choice of a file are those of the browser itself.
+            env: dict[str, str | float | bool] = {**os.environ, "LANGUAGE": language}
+            browser = playwright.chromium.launch(executable_path=path, env=env)
             with tempfile.TemporaryDirectory() as folder:
                 take_all(browser, language, Path(folder), pictures / language)
-        browser.close()
+            browser.close()
 
 
 if __name__ == "__main__":

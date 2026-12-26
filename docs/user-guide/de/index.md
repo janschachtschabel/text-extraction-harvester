@@ -5,7 +5,7 @@ English: [User guide](../en/index.md)
 Der Harvester öffnet eine Website, liest die Seiten, die du auswählst, und gibt dir ihre Texte oder eine
 Tabelle. Du arbeitest im Browser. Nur installiert wird er auf einem Server.
 
-![Die Startseite: oben ein Feld für den Chat, darunter Läuft gerade mit einem Vorgang und seinen Knöpfen und drei Kästen mit den Namen Braucht dich, Hat sich geändert und Kommt als Nächstes](../images/de/start.webp)
+![Die Startseite: oben ein Feld für den Chat, daneben Liste einmal lesen und Quelle anlegen, darunter Läuft gerade mit drei Vorgängen und ihren Knöpfen und drei Kästen mit den Namen Braucht dich, Hat sich geändert und Kommt als Nächstes](../images/de/start.webp)
 
 ## Welche Anleitung wofür
 

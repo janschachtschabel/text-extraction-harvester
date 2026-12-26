@@ -40,6 +40,10 @@ calls workers.
 
 ## Screenshots
 
+**Read a list once.** Hand in addresses and download the texts.
+
+![The page New order: on the left a field with four pasted addresses and the choice of a file, on the right the format of the texts and what you need, below them the button Read](docs/user-guide/images/en/new-order.webp)
+
 **Say what you want.** Then only what is needed is looked for.
 
 ![The page New source: four choices from a whole website to a list of addresses; single pages on a topic is chosen, with fields for the address, the topic and what you need](docs/user-guide/images/en/new-source.webp)
@@ -58,7 +62,7 @@ calls workers.
 
 **All results.** Filter them, choose the columns and download them.
 
-![The results of a made-up website: seven pages with their number of words, and the download with the choice of the format](docs/user-guide/images/en/results.webp)
+![The results of a made-up website: seven pages with some of their metadata, above them the filters and the button Download](docs/user-guide/images/en/results.webp)
 
 **The jobs.** What is running, what waits and what has ended, with the buttons to pause and stop.
 
@@ -113,11 +117,12 @@ have at least 8 GB of memory.
 1. **Connect a worker.** Open "Workers", press "Connect a worker" and enter its address and key.
 2. **Connect an AI, if you like.** Open "AI" and enter the address, the model and your key. This is needed only for the
    chat, for suggestions which pages to read, and for filling empty fields.
-3. **Create a source.** Press "New source" and choose what you want: a whole website, one area, single pages on a topic,
-   or a list of your own. Or write it in the chat.
+3. **Say what you want to read.** For a list that is read once, press "Read a list once" on the start page. For data that stay
+   up to date, press "New source" and choose: a whole website, one area, single pages on a topic, or a list of your own. Or
+   write it in the chat.
 4. **Choose the pages** in the tree and press "Continue with … pages".
-5. **Choose the metadata,** the format of the texts and whether the AI may fill in what is missing. You see beforehand
-   roughly what it will cost, and you set a limit.
+5. **Choose the metadata,** or only the texts. The metadata come from the pages themselves, by rules for this website, or
+   from the AI. For the AI you see beforehand roughly what it will cost, and you set a limit.
 6. **Start reading.** "Jobs" shows the progress; there you can also pause and stop. You can close the browser meanwhile.
 7. **Check and download.** Correct values where needed and create a table, JSON or ZIP.
 8. **Keep it up to date.** Set a schedule at the source, or press "Update".

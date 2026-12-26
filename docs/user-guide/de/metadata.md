@@ -25,7 +25,7 @@ Standard. Ein Admin [kann das ändern](#was-admins-entscheiden).
 
 ## Woher die Angaben kommen
 
-Unter dem Set wählst du einen von drei Wegen. Du kannst ihn jederzeit ändern.
+Neben dem Set, auf dem Handy darunter, wählst du einen von drei Wegen. Du kannst ihn jederzeit ändern.
 
 | Weg | Wofür er gut ist | Was er kostet |
 |---|---|---|
@@ -61,7 +61,10 @@ dann öffnet sich die Seite mit den Regeln.
 3. Passt etwas nicht, wähle im Menü eine andere Stelle. Es zeigt, was dort steht. Bei „Keine Stelle“ gilt für das Feld, was
    die Seite über sich angibt.
 4. Sieh unter „Felder ohne Stelle“ nach, ob sich noch eines lohnt.
-5. Drücke „Stellen speichern“ und lies dann die Seiten.
+5. Drücke „Speichern und weiter“. Es folgt der letzte Schritt vor dem Lesen. Bei einer Quelle, die du schon hast, heißt der
+   Knopf „Stellen speichern“.
+
+![Die Regeln einer erfundenen Website: je eine Zeile für Titel, Fach, Bildungsstufe und Autor, mit der Stelle in einem Menü und daneben, was dort auf vier Beispielseiten steht](../images/de/rules.webp)
 
 Was eine Regel findet, gilt vor dem, was die Seite über sich angibt. So kannst du auch einen falschen Wert der Seite
 ersetzen, etwa den Titel. Findet sie auf einer Seite nichts, gilt dort die Angabe der Seite. Deine Liste und Werte, die
@@ -69,7 +72,7 @@ für alle Seiten gleich sind, gehen den Regeln vor.
 
 Sind schon Seiten gelesen, fehlen ihnen diese Werte noch. Drücke „Noch einmal lesen“, um sie zu holen.
 
-Kennst du dich mit CSS-Selektoren aus, öffne die kleine Zeile unter einer Stelle und trage einen eigenen ein, zum Beispiel
+Kennst du dich mit CSS-Selektoren aus, öffne „Selbst angeben“ unter einer Stelle und trage einen eigenen ein, zum Beispiel
 `.autor` oder `h1 + p`. Für ein Attribut statt des Textes schreibe es dahinter: `a.lizenz @href`.
 
 ### Welche Wörter bedeuten was?

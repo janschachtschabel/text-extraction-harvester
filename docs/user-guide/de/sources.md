@@ -32,6 +32,8 @@ Du hast eine Datei mit Adressen und willst die Texte dieser Seiten.
 3. Drücke „Lesen“. Die Spalte mit den Adressen findet der Harvester selbst und fragt nur, wenn er sie nicht wissen kann.
 4. Drücke unter „Herunterladen“, was du willst. Das geht auch schon, während noch Seiten gelesen werden.
 
+![Die Seite Neuer Auftrag: links ein Feld mit vier eingefügten Adressen und die Wahl einer Datei, rechts das Format der Texte und was du brauchst, darunter der Knopf Lesen](../images/de/new-order.webp)
+
 | Knopf | Was du bekommst |
 |---|---|
 | Eine Datei je Seite (ZIP) | Ein Ordner mit einer Textdatei für jede Seite |
@@ -132,7 +134,7 @@ was das höchstens kostet und an welche Adresse die Titel gehen.
 
 ### 3. Metadaten wählen
 
-1. Drücke „Weiter mit … Seiten“.
+1. Drücke „Weiter mit … Seiten“. Brauchst du nur die Texte, wähle „Nur die Texte“ und drücke „Weiter“; das war alles.
 2. Wähle ein Set. Es legt fest, was du über jede Seite erfährst. Das mit der Marke „Standard“ ist
    schon gewählt und reicht für den Anfang.
 3. Wähle, woher die Angaben kommen: nur von den Seiten, über Regeln für diese Website oder von einer KI.
@@ -143,7 +145,8 @@ Mehr dazu steht in der Anleitung [Metadaten](metadata.md).
 ### 4. Lesen starten
 
 1. Wähle, wie der Text aussehen soll. Im Zweifel lässt du alles, wie es ist.
-2. Darunter steht, wie lange es mindestens dauert. Drücke „Lesen starten“.
+2. Wähle, wie oft die Quelle aktualisiert wird, oder lass es bei nie.
+3. Darunter steht, wie lange es mindestens dauert. Drücke „Lesen starten“.
 
 Der Harvester liest langsam, damit die Website nicht überlastet wird. Oben bei der Quelle siehst du, wie weit er ist,
 mit den Knöpfen „Anhalten“ und „Stoppen“. Mehr steht in

@@ -31,6 +31,8 @@ You have a file with addresses and want the texts of these pages.
 3. Press "Read". The Harvester finds the column with the addresses by itself, and asks only if it cannot know.
 4. Under "Download" press what you want. You can already do this while pages are still being read.
 
+![The page New order: on the left a field with four pasted addresses and the choice of a file, on the right the format of the texts and what you need, below them the button Read](../images/en/new-order.webp)
+
 | Button | What you get |
 |---|---|
 | One file per page (ZIP) | A folder with one text file for each page |
@@ -127,7 +129,7 @@ says what this costs at most and to which address the titles go.
 
 ### 3. Choose the metadata
 
-1. Press "Continue with … pages".
+1. Press "Continue with … pages". If you need only the texts, choose "Only the texts" and press "Continue"; that is all.
 2. Choose a set. It says what you learn about every page. The one marked "Default" is chosen already
    and is enough to begin with.
 3. Choose where the information comes from: only from the pages, by rules for this website, or from an AI.
@@ -138,7 +140,8 @@ The guide [Metadata](metadata.md) says more.
 ### 4. Start reading
 
 1. Choose what the text should look like. If in doubt, leave everything as it is.
-2. Below that you see how long it takes at least. Press "Start reading".
+2. Choose how often the source is updated, or leave it at never.
+3. Below that you see how long it takes at least. Press "Start reading".
 
 The Harvester reads slowly, so that the website is not overloaded. At the top of the source you see how far it is, with
 the buttons "Pause" and "Stop". More is in [See, pause and stop jobs](#see-pause-and-stop-jobs).

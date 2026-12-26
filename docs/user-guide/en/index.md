@@ -5,7 +5,7 @@ Deutsch: [Anleitung](../de/index.md)
 The Harvester opens a website, reads the pages that you choose and gives you their texts or a table. You work
 in your browser. Only the installation takes place on a server.
 
-![The start page: a field for the chat at the top, below it Running now with a job and its buttons, and three boxes named Needs you, Has changed and Comes next](../images/en/start.webp)
+![The start page: at the top a field for the chat, beside it Read a list once and Create a source, below them Running now with three jobs and their buttons, and three boxes named Needs you, Has changed and Comes next](../images/en/start.webp)
 
 ## Which guide for what
 

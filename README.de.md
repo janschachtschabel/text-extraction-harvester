@@ -42,6 +42,10 @@ Worker.
 
 ## Bilder
 
+**Eine Liste einmal lesen.** Gib Adressen ab und lade die Texte herunter.
+
+![Die Seite Neuer Auftrag: links ein Feld mit vier eingefügten Adressen und die Wahl einer Datei, rechts das Format der Texte und was du brauchst, darunter der Knopf Lesen](docs/user-guide/images/de/new-order.webp)
+
 **Sagen, was du willst.** Dann wird nur gesucht, was dafür nötig ist.
 
 ![Die Seite Neue Quelle: vier Möglichkeiten von der ganzen Website bis zur Liste mit Adressen; gewählt sind einzelne Seiten zu einem Thema, mit Feldern für die Adresse, das Thema und was du brauchst](docs/user-guide/images/de/new-source.webp)
@@ -60,7 +64,7 @@ Worker.
 
 **Alle Ergebnisse.** Filtern, Spalten wählen und herunterladen.
 
-![Die Ergebnisse einer erfundenen Website: sieben Seiten mit ihrer Wortzahl und das Herunterladen mit der Wahl des Formats](docs/user-guide/images/de/results.webp)
+![Die Ergebnisse einer erfundenen Website: sieben Seiten mit einigen ihrer Metadaten, darüber die Filter und der Knopf Herunterladen](docs/user-guide/images/de/results.webp)
 
 **Die Vorgänge.** Was läuft, was wartet und was zu Ende ist, mit den Knöpfen zum Anhalten und Stoppen.
 
@@ -115,11 +119,12 @@ sollte mindestens 8 GB Arbeitsspeicher haben.
 1. **Worker verbinden.** Öffne „Worker“, drücke „Worker verbinden“ und gib Adresse und Schlüssel ein.
 2. **Wenn du willst, eine KI verbinden.** Öffne „KI“ und gib Adresse, Modell und deinen Schlüssel ein. Das brauchst du nur für
    den Chat, für Vorschläge zur Auswahl der Seiten und zum Füllen leerer Felder.
-3. **Quelle anlegen.** Drücke „Neue Quelle“ und wähle, was du haben möchtest: eine ganze Website, einen Bereich, einzelne
-   Seiten zu einem Thema oder eine eigene Liste. Oder schreib es im Chat.
+3. **Sagen, was gelesen wird.** Für eine Liste, die nur einmal gelesen wird, drücke auf der Startseite „Liste einmal lesen“.
+   Für Daten, die aktuell bleiben, drücke „Neue Quelle“ und wähle: eine ganze Website, einen Bereich, einzelne Seiten zu
+   einem Thema oder eine eigene Liste. Oder schreib es im Chat.
 4. **Seiten auswählen,** und zwar im Baum. Drücke dann „Weiter mit … Seiten“.
-5. **Metadaten auswählen,** dazu das Format der Texte, und ob die KI ergänzen darf, was fehlt. Du siehst vorher, was das
-   ungefähr kostet, und setzt eine Grenze.
+5. **Metadaten auswählen,** oder nur die Texte. Die Metadaten kommen von den Seiten selbst, über Regeln für diese Website
+   oder von der KI. Bei der KI siehst du vorher, was sie ungefähr kostet, und setzt eine Grenze.
 6. **Lesen starten.** Unter „Vorgänge“ siehst du den Fortschritt; dort kannst du auch anhalten und stoppen. Den Browser
    kannst du solange schließen.
 7. **Prüfen und herunterladen.** Korrigiere Werte, wo es nötig ist, und erstelle eine Tabelle, JSON oder ein ZIP.
