@@ -1,7 +1,7 @@
 """Looking at single pages of a source with a worker, as a visit of the website: its rate, its
 pauses and robots.txt count as for the pages of a run, which go first."""
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Final
@@ -22,7 +22,7 @@ from harvester.queue.models import SitePause
 from harvester.queue.store import site_of
 from harvester.queue.timing import Clock, InThread, Sleep
 from harvester.sources.service import SourceView, workers_of
-from harvester.workers.client import ExtractOptions, PageResult, WorkerClient
+from harvester.workers.client import ExtractOptions, PageResult, Selector, WorkerClient
 from harvester.workers.errors import WorkerError
 
 _NOT_READY: Final = timedelta(seconds=30)  # after a start no worker has been checked yet
@@ -31,6 +31,10 @@ _LOOK_AGAIN: Final = 2.0  # seconds
 
 class CannotReadError(Exception):
     """No worker can read pages of this website now, or not in time."""
+
+
+class RefusedError(Exception):
+    """A worker does not take the request as it is, such as a selector that it does not know."""
 
 
 async def _nobody_listens(_: bool) -> None:
@@ -69,14 +73,30 @@ class PageReader:
     async def read(
         self, url: str, source: SourceView, patience: Patience
     ) -> tuple[str | None, str] | None:
-        """Title and text, read with the options of the source. None: this page cannot be read.
-        `CannotReadError` if the others cannot, either."""
+        """Title and text. None: this page cannot be read. `CannotReadError` if the others
+        cannot, either."""
+        result = await self.fetch(url, source, patience)
+        if result is None or result.status == "failed" or result.data is None:
+            return None
+        return result.data.title, result.data.content or ""
+
+    async def fetch(
+        self,
+        url: str,
+        source: SourceView,
+        patience: Patience,
+        selectors: Mapping[str, Selector] | None = None,
+    ) -> PageResult | None:
+        """The page, read with the options of the source and with ``selectors``. None: no worker
+        has got through with it. `CannotReadError` as above, and `RefusedError` if a worker does
+        not take these selectors."""
         contract = source.contract
         options = ExtractOptions(
             mode=source.mode,
             format=source.format,
             languages=tuple(source.languages),
             contract=contract,
+            selectors=dict(selectors or {}),
         )
         host = site_of(url)
         if host is None:
@@ -133,16 +153,15 @@ class PageReader:
             except WorkerError as error:
                 if error.kind == "limited":  # nothing was done
                     await self._sleep(_LOOK_AGAIN)
+                elif error.kind == "refused" and selectors:
+                    raise RefusedError from None
                 else:
                     avoid.add(view.id)
                 continue
             patience.until += sent_at - now
             await patience.on_wait(False)
             await self._in_thread(self._note, host, url, sent_at, result)
-            data = result.data
-            if result.status == "failed" or data is None:
-                return None
-            return data.title, data.content or ""
+            return result
         raise CannotReadError
 
     def _chosen(self, source_id: int) -> frozenset[int] | None:

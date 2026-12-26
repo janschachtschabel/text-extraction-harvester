@@ -104,7 +104,10 @@ class MetadataRunner:
             source = session.get(Source, source_id)
             if source is None:
                 raise SourceNotFoundError
-            stale = is_stale(self.metadata.recipe(session, source))
+            recipe = self.metadata.recipe(session, source)
+        stale = is_stale(recipe)
+        if recipe.with_words:  # those of before there were rules do not know yet what is missing
+            stale |= and_(RecordMetadata.state == "done", RecordMetadata.words.is_(None))
         query = select(RecordMetadata.record_id).join(Record)
         query = query.where(Record.source_id == source_id, stale)
         count = last = 0
@@ -194,6 +197,7 @@ class MetadataRunner:
                 **{"new_version": job.set_version, "new_fingerprint": job.fingerprint},
                 "new_values": {key: value.dump() for key, value in computed.values.items()},
                 "new_notes": computed.notes,
+                "new_words": computed.words,
                 "now": self._now(),
             }
             for job, computed in results
@@ -230,6 +234,7 @@ _DONE: Final = _STILL.values(
     fingerprint=bindparam("new_fingerprint"),
     values=bindparam("new_values", type_=_ROW["values"].type),
     notes=bindparam("new_notes", type_=_ROW.notes.type),
+    words=bindparam("new_words", type_=_ROW.words.type),
     computed_at=bindparam("now", type_=_ROW.computed_at.type),
     changed_at=case(
         (
@@ -356,6 +361,7 @@ def facts_of(
             answers=answers.get(row.id, {}),
             screenshot=path_of(row.token) if row.token else None,
             preview=recipe.preview,
+            value_map=recipe.value_map,
         )
         found[row.id] = facts, manual[row.id]
     return found
@@ -392,7 +398,10 @@ def _computed(recipe: Recipe, job: _Job) -> Computed | None:
     """None after an error, which must not hold up the other records."""
     tools = job.tools
     try:
-        return compute(tools.definition, recipe.extension, job.facts, job.manual, tools.matchers)
+        return compute(
+            *(tools.definition, recipe.extension, job.facts, job.manual, tools.matchers),
+            with_words=recipe.with_words,
+        )
     except Exception:
         _log.exception("record_metadata_failed", record_id=job.record_id)
         return None

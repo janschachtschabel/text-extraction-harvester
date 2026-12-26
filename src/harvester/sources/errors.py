@@ -100,6 +100,13 @@ class SourceBusyError(SourceError):
         super().__init__("the source is in use")
 
 
+class OneTimeError(SourceError):
+    """It is an order, which nobody keeps up to date: no updates, no schedule, no stable links."""
+
+    def __init__(self) -> None:
+        super().__init__("the source is read once only")
+
+
 class NothingToReadError(SourceError):
     """No page is selected, or all of them have been read."""
 

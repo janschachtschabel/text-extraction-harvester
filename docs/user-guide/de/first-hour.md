@@ -114,7 +114,7 @@ Schlüssel keine volle Erschließung geht, ist in Ordnung: Du brauchst sie nicht
 4. Drücke „Datei erstellen“, warte einen Moment und drücke bei der Datei „Herunterladen“.
 5. Öffne die Datei mit einem Doppelklick.
 
-![Die Ergebnisse einer erfundenen Website: sieben Seiten mit der Zahl ihrer Wörter, darüber die Filter und der Knopf Herunterladen](../images/de/results.webp)
+![Die Ergebnisse einer erfundenen Website: sieben Seiten mit einigen ihrer Metadaten, darüber die Filter und der Knopf Herunterladen](../images/de/results.webp)
 
 **Das solltest du sehen:** eine Tabelle mit einer Zeile für jede Seite. Viele Felder sind leer, denn die
 meisten Websites sagen wenig über ihre Seiten.

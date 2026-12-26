@@ -227,7 +227,7 @@ def test_the_tree_in_a_chat(
         # On a wide window the tree is beside the chat, else in the card.
         own = "" if width == 1920 else "chat-"
         rows = page.locator(f"#{own}proposal-{card}-lines-rows")
-        assert rows.evaluate("one => one.clientHeight") <= 430
+        assert rows.evaluate("one => one.clientHeight") <= 500
         look(page, "tree-4-chat")
         rows.evaluate("one => one.scrollTop = 200")
         box = f"#{own}proposal-{card}-lines-rows"

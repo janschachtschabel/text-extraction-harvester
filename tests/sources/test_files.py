@@ -267,6 +267,7 @@ def test_empty_files(name: str, content: bytes) -> None:
         ("a.json", b"[1, 2]", "unreadable"),
         ("a.json", b'["a.de", {"url": "a.de"}]', "unreadable"),
         ("a.json", b'{"a": ["x"], "b": ["y"]}', "list_misplaced"),
+        ("a.json", b'{"a": ["a.de"], "b": [{"url": "https://b.de/"}]}', "list_misplaced"),
         ("a.json", b'{"data": {"items": [{"url": "a.de"}]}}', "list_misplaced"),
         ("a.json", b'{"items": []}', "no_rows"),
         ("a.json", b"[" * 10_000 + b"]" * 10_000, "unreadable"),
@@ -641,3 +642,10 @@ def test_linked_cells_alone() -> None:
     pages, without = found_pages(table, 0, 0, [])
     assert [(page.url, page.title) for page in pages] == [(A, "Eins"), (B, "Zwei")]
     assert without == []
+
+
+def test_the_only_list_with_addresses_beside_others() -> None:
+    data = {"tags": ["x", "y"], "items": [{"url": A, "n": 1}, {"url": B}], "authors": [{"n": "z"}]}
+    table = read_table("a.json", json.dumps(data).encode())
+    assert table.columns == ["url", "n"]
+    assert [row[0] for row in table.rows] == [A, B]

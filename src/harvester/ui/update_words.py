@@ -7,11 +7,11 @@ from typing import Any, Final, Literal, cast
 
 from starlette.requests import Request
 
-from harvester.accounts.service import Language
+from harvester.accounts.service import Language, UserView
 from harvester.llm.errors import JobNotFoundError
 from harvester.queue.store import RunView
 from harvester.selection.service import CAP
-from harvester.sources.service import SourceLlm, SourceView
+from harvester.sources.service import Purpose, SourceLlm, SourceView
 from harvester.ui.forms import Form, Problem, whole_number
 from harvester.ui.i18n import format_number, translate, translate_count
 from harvester.ui.lists import Place, Sheet, pager_of
@@ -27,8 +27,12 @@ from harvester.updates.service import OPEN, UpdateView
 
 # How often a schedule can come in a month, at most.
 _A_MONTH: Final[Mapping[str, int]] = {"daily": 31, "weekly": 5, "monthly": 1}
-_USUAL: Final = {"at": "06:00", "weekday": "0", "monthday": "1"}
-_FIELDS: Final = {"at_invalid": "at"}  # `ScheduleInputError.problem` to the field of the form
+_A_YEAR: Final[Mapping[str, int]] = {"yearly": 1}
+_USUAL: Final = {"at": "06:00", "weekday": "0", "monthday": "1", "month": "1"}
+_FIELDS: Final = {
+    "at_invalid": "at",
+    "month_invalid": "month",
+}  # `ScheduleInputError.problem` to the field of the form
 
 
 # One update with its steps
@@ -143,15 +147,34 @@ def schedule_form(source: SourceView) -> Form:
         every=source.schedule,
         at=source.schedule_at or _USUAL["at"],
         weekday=day if source.schedule == "weekly" else _USUAL["weekday"],
-        monthday=day if source.schedule == "monthly" else _USUAL["monthday"],
+        monthday=day if source.schedule in ("monthly", "yearly") else _USUAL["monthday"],
+        month=str(source.schedule_month or _USUAL["month"]),
     )
 
 
 def schedule_of(form: Form) -> Schedule:
     """`ScheduleInputError` for what makes no sense."""
-    day = {"weekly": "weekday", "monthly": "monthday"}.get(form["every"])
+    day = "weekday" if form["every"] == "weekly" else "monthday"
     return Schedule.checked(
-        cast(Every, form["every"]), form["at"] or None, whole_number(form[day]) if day else None
+        cast(Every, form["every"]),
+        form["at"] or None,
+        whole_number(form[day]),
+        whole_number(form["month"]),
+    )
+
+
+def set_schedule(
+    request: Request,
+    user: UserView,
+    source_id: int,
+    wanted: Schedule,
+    purpose: Purpose | None = None,
+) -> None:
+    """`UpdateService.set_schedule` with what a form said."""
+    updates_of(request).set_schedule(
+        *(source_id, wanted.every, wanted.at, wanted.day, user.id),
+        month=wanted.month,
+        purpose=purpose,
     )
 
 
@@ -183,10 +206,11 @@ class ScheduleCost:
 
     # Why nobody can say it. "no_prices" and "no_limit" are about the metadata.
     problem: Literal["no_prices", "no_limit", "no_prices_hits"] | None = None
-    times: int = 0  # in a month, at most
+    times: int = 0  # in a month, at most, or in a year
     each: str = ""  # for the metadata; empty: they cost nothing
     hits: str = ""  # for the new hits, in the same way
-    most: str = ""  # in a month, all together
+    most: str = ""  # in this time, all together
+    is_yearly: bool = False
     calls: int = 0  # for the new hits of one update, with "no_prices_hits"
 
 
@@ -194,7 +218,8 @@ def schedule_cost(
     request: Request, source: SourceView, every: str, llm: SourceLlm
 ) -> ScheduleCost | None:
     """With this choice for the metadata. None: there is no schedule, or nothing that costs."""
-    if every not in _A_MONTH:
+    is_yearly = every in _A_YEAR
+    if every not in _A_MONTH and not is_yearly:
         return None
     judge = caller_of(request).state()
     has_judge = source.search is not None and source.search.take == "fitting" and judge.ready
@@ -212,11 +237,12 @@ def schedule_cost(
         if not judge.has_prices:
             return ScheduleCost("no_prices_hits", calls=CAP.calls or 0)
         hits = CAP.usd
-    language, times = language_of(request), _A_MONTH[every]
+    language, times = language_of(request), (_A_YEAR if is_yearly else _A_MONTH)[every]
     most = ((each + hits) * times).quantize(Decimal("0.01"))
     return ScheduleCost(
         times=times,
         each=limit_text(language, each) if each else "",
         hits=limit_text(language, hits) if hits else "",
         most=limit_text(language, most),
+        is_yearly=is_yearly,
     )

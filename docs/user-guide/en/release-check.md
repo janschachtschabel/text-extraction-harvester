@@ -75,7 +75,7 @@ It should be roughly 100 pages in all, so about 35 per website. Do this three ti
 1. Open "Sources" at the top and then the source. Remove ticks on the left until the button "Continue with …
    pages" says about 35. 25 or 50 are fine too.
 2. Press this button. The set "WLO Basic" is mostly chosen already; if not, choose it.
-3. Tick "Fill empty fields with AI" and enter `0.30` at "Spend at most (USD)".
+3. Choose "AI reads every page" and enter `0.30` at "Spend at most (USD)".
 4. Write down the number after "Costs about" below the tick. If it says "less than 1 cent", write `0.01`.
 5. Press "Continue" and then "Start reading". You are on the tab "Jobs" now.
 

@@ -342,7 +342,7 @@ def test_only_admins_give_a_contract_source_another_list(
     ]
     for answer in answers:
         assert answer.status_code == 403
-        assert "Only admins can change or delete the source" in text_of(answer.text)
+        assert "Only admins can change or delete something here" in text_of(answer.text)
     assert [one.url for one in sources_of(app).pages(source_id, PageFilter()).items] == [
         "https://a.example/1"
     ]
@@ -546,7 +546,7 @@ def test_the_start(app: FastAPI, ben: TestClient, wakes: list[bool]) -> None:
 
     # Two clicks are one run.
     again = ben.post(f"/sources/{source_id}/start", data=READ)
-    assert "is being read already" in text_of(go(ben, again))
+    assert "are being read already" in text_of(go(ben, again))
     assert len(queue_of(app).runs(source_id=source_id)) == 1
 
 
@@ -647,7 +647,7 @@ def test_only_admins_set_contract_mode(
 
     # From now on a user cannot change the source, but start it as it is.
     page = ben.get(paths[0]).text
-    assert "Only admins can change this source" in text_of(page)
+    assert "Only admins can change something here" in text_of(page)
     assert 'name="mode"' not in page
     assert ben.post(paths[0], data=settings(sources_of(app).get(source_id))).status_code == 403
     assert "You can start" in text_of(ben.get(paths[1]).text)

@@ -45,6 +45,7 @@ from harvester.queue.models import Run
 from harvester.sources.errors import (
     AdminNeededError,
     NothingToReadError,
+    OneTimeError,
     SourceBusyError,
     SourceChangedError,
     SourceInputError,
@@ -633,6 +634,69 @@ def test_settings(proposals: ProposalService, sources: SourceService, add: Add, 
         proposals.confirm(late, BEN)
     with pytest.raises(SourceInputError):
         add("settings", {"pages_per_minute": 0}, site)
+
+
+def test_an_order(proposals: ProposalService, sources: SourceService, add: Add) -> None:
+    payload = NewSource.about("whole", "https://a.example/blog").model_copy(
+        update={"purpose": "once", "with_metadata": False}
+    )
+    card = add("source", payload.model_dump(exclude_defaults=True), None)
+    proposals.set_extent(card, "area", BEN)  # it is an order still
+    order = proposals.confirm(card, BEN).source_id
+    assert order is not None
+    view = sources.get(order)
+    assert (view.is_order, view.with_metadata) == (True, False)
+
+    metadata = add("metadata", {"set_id": None, "extension": None, "llm": False}, order)
+    change = proposals.get(metadata, BEN).payload
+    assert isinstance(change, MetadataChange)
+    assert change.before is None  # there is no metadata yet, so all of it is new
+    proposals.confirm(metadata, BEN)
+    assert sources.get(order).with_metadata
+
+
+def test_only_the_texts_are_read_without_pictures(
+    proposals: ProposalService, sources: SourceService, add: Add, site: int
+) -> None:
+    assert sources.get(site).preview != "none"
+    sources.decide_node(site, "e.example/blog/", "", take=True)
+    sources.want_only_texts(site, BEN)
+    proposals.confirm(add("reading", NEW, site), BEN)
+    assert sources.get(site).preview == "none"
+
+
+def test_an_order_is_not_updated(
+    database: Database, proposals: ProposalService, sources: SourceService, add: Add, site: int
+) -> None:
+    proposals.confirm(add("settings", {"purpose": "once"}, site), BEN)
+    assert sources.get(site).is_order
+    with database.write() as session:
+        session.execute(update(Discovery).values(state="finished"))
+    reading = add("reading", {"what": "update", "pages": 1, "minutes": 1}, site)
+    with pytest.raises(OneTimeError):
+        proposals.confirm(reading, BEN)
+    assert proposals.get(reading, BEN).problem == "one_time"
+
+
+def test_an_order_becomes_a_source_and_goes_back(
+    proposals: ProposalService, sources: SourceService, add: Add, site: int
+) -> None:
+    proposals.confirm(add("settings", {"purpose": "once"}, site), BEN)
+    yearly = {"every": "yearly", "at": "03:00", "day": 29, "month": 2}
+    proposals.confirm(add("settings", {"purpose": "keep", "schedule": yearly}, site), BEN)
+    view = sources.get(site)
+    assert (view.is_order, view.schedule, view.schedule_month) == (False, "yearly", 2)
+    proposals.confirm(add("settings", {"purpose": "keep"}, site), BEN)
+    assert sources.get(site).schedule == "yearly"  # it stays, since nobody has named another
+
+    back = add("settings", {"purpose": "once"}, site)
+    change = proposals.get(back, BEN).payload
+    assert isinstance(change, SettingsChange)
+    assert change.before is not None
+    assert change.before.purpose == "keep"
+    proposals.confirm(back, BEN)
+    view = sources.get(site)
+    assert (view.is_order, view.schedule, view.next_update_at) == (True, "never", None)
 
 
 def _settings_mark(sources: SourceService, source_id: int) -> str:

@@ -90,8 +90,9 @@ def by_hand(view: ProposalView) -> str:
     payload = view.payload
     if isinstance(payload, NewSource):
         if payload.extent is None:
-            return "/sources/new"
+            return "/sources/new?purpose=once" if payload.purpose == "once" else "/sources/new"
         known = {
+            "purpose": "once" if payload.purpose == "once" else "",
             "goal": payload.extent,
             "start_url": payload.start_url or payload.website,
             "topic": ", ".join(payload.words) if payload.extent == "topic" else "",
@@ -114,6 +115,8 @@ def variant_of(payload: Payload) -> str:
     """The end of the keys of its texts, where a kind has two of them; else empty."""
     if isinstance(payload, Stop) and payload.pauses:
         return "pause"
+    if isinstance(payload, NewSource) and payload.purpose == "once":
+        return "order"
     return "set_copy" if isinstance(payload, SetChange) and payload.is_copy else ""
 
 
@@ -161,6 +164,10 @@ def _new_source(
     request: Request, language: Language, view: ProposalView, payload: NewSource
 ) -> ChangeCard:
     per_minute = translate_count(language, "change.per_minute", payload.pages_per_minute)
+    only_texts = []
+    if payload.with_metadata is False:
+        texts = translate(language, "only_texts.title")
+        only_texts.append(Fact(translate(language, "change.collects"), texts))
     if payload.extent is None and payload.search is not None:
         return _card(
             lead=", ".join(payload.search.terms),
@@ -172,6 +179,7 @@ def _new_source(
                     translate_count(language, "queue.found", payload.search.most_new),
                 ),
                 Fact(translate(language, "change.reads_at_most"), per_minute),
+                *only_texts,
             ],
         )
     parts = urlsplit(payload.start_url or root_of(payload.website))
@@ -190,6 +198,7 @@ def _new_source(
             warnings=warnings,
             facts=[
                 Fact(translate(language, "change.words"), ", ".join(payload.search.terms)),
+                *only_texts,
             ],
             extents=extents,
         )
@@ -213,6 +222,7 @@ def _new_source(
                 translate_count(language, "queue.found", payload.max_pages),
             ),
             Fact(translate(language, "change.reads_at_most"), per_minute),
+            *only_texts,
         ],
     )
 
@@ -409,6 +419,8 @@ def _settings_words(language: Language, values: SettingsValues) -> dict[str, str
             words[name] = format_number(language, value)
         else:
             words[name] = str(value)
+    if values.purpose is not None:
+        words["purpose"] = translate(language, f"change_purpose.{values.purpose}")
     if values.schedule is not None:
         words["schedule"] = _schedule(language, values.schedule)
     return words
@@ -418,8 +430,10 @@ def _schedule(language: Language, values: ScheduleValues) -> str:
     parts = [translate(language, f"schedule.{values.every}")]
     if values.every == "weekly" and values.day is not None:
         parts.append(translate(language, f"weekday.{values.day}"))
-    if values.every == "monthly" and values.day is not None:
+    if values.every in ("monthly", "yearly") and values.day is not None:
         parts.append(translate(language, "schedule.day_of_month", day=values.day))
+    if values.every == "yearly" and values.month is not None:
+        parts[-1] += f" {translate(language, f'month.{values.month}')}"
     if values.every != "never" and values.at:
         parts.append(translate(language, "change.at", time=values.at.removeprefix("0")))
     return ", ".join(parts)

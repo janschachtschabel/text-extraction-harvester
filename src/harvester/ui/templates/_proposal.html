@@ -16,7 +16,7 @@
   <h2 class="proposal-heading" id="{{ card.id }}-title">{{ card.title }}{% if proposal.state == "accepted" and not card.file %} <span class="pill pill-good">{{ t("proposal_state.accepted") }}</span>{% endif %}</h2>
   {% if card.text %}<p>{{ card.text }}</p>{% endif %}
   {% if card.file %}{% include "_proposal_file.html" %}{% endif %}
-  {% if proposal.state == "accepted" and proposal.link and proposal.kind != "file" and (proposal.kind != "reading" or proposal.is_reading or not card.in_chat) %}<p><a id="{{ card.id }}-result" href="{{ proposal.link }}"{% if proposal.kind == "set" %} data-beside{% endif %}>{{ t("proposal_result." ~ proposal.kind) }}</a></p>{% endif %}
+  {% if proposal.state == "accepted" and proposal.link and proposal.kind != "file" and (proposal.kind != "reading" or proposal.is_reading or not card.in_chat) %}<p><a id="{{ card.id }}-result" href="{{ proposal.link }}"{% if proposal.kind == "set" %} data-beside{% endif %}>{{ t("proposal_result." ~ (card.words if proposal.kind == "source" else proposal.kind)) }}</a></p>{% endif %}
   {% if proposal.state == "accepted" and proposal.kind == "reading" and card.source %}<p><a id="{{ card.id }}-texts" href="/sources/{{ card.source.id }}/results">{{ t("source.to_results") }}</a></p>{% endif %}
   {% for id, name in card.use_for %}<p><a class="button secondary small" id="{{ card.id }}-use-{{ id }}" href="/sources/{{ id }}/metadata?set={{ proposal.link.rpartition("/")[2] }}"><span class="one-line">{{ t("sets.take_for_one", name=name) }}</span></a></p>{% endfor %}
   {% if proposal.state in ("open", "expired") and proposal.kind != "stop" %}

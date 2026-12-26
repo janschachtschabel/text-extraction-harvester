@@ -7,6 +7,9 @@ Anleitung zeigt, wie du festlegst, welche du bekommst, und wie du sie prüfst un
 
 ## Ein Set wählen
 
+Brauchst du nur die Texte, wähle unter „Was brauchst du?“ „Nur die Texte“. Dann gibt es keine Metadaten, kein Set und
+keine KI, und deine Dateien haben keine leeren Spalten. Das kannst du später ändern.
+
 Ein Set ist eine Sammlung von Feldern. Du wählst es im dritten Schritt einer neuen Quelle und später
 bei der Quelle unter „Metadaten“. Der Harvester bringt drei Vorlagen mit; deine eigenen Sets stehen in der
 Auswahl davor.
@@ -20,8 +23,17 @@ Auswahl davor.
 Eine neue Quelle hat schon das Standard-Set, und du kannst ein anderes wählen. Am Anfang ist „WLO Basis“ der
 Standard. Ein Admin [kann das ändern](#was-admins-entscheiden).
 
-Was eine Seite nicht angibt, bleibt leer. Solche Felder kann KI füllen; du schaltest sie bei der
-Quelle ein. Wie das geht und was es kostet, steht unter [Leere Felder mit KI füllen](llm.md).
+## Woher die Angaben kommen
+
+Neben dem Set, auf dem Handy darunter, wählst du einen von drei Wegen. Du kannst ihn jederzeit ändern.
+
+| Weg | Wofür er gut ist | Was er kostet |
+|---|---|---|
+| Nur von den Seiten selbst | Was Websites über sich angeben, etwa Titel, Autor und Datum. Was eine Seite nicht angibt, bleibt leer | Nichts |
+| Regeln für diese Website | Websites, auf denen jede Seite gleich aufgebaut ist. Du legst einmal fest, wo etwas steht | Nichts. Nur wenn dir KI beim Einrichten hilft, kostet das einmal ein wenig |
+| KI liest jede Seite | Felder, die auf keiner Seite ausdrücklich stehen, etwa das Fach | Etwas für jede Seite, auch bei Aktualisierungen: [Leere Felder mit KI füllen](llm.md) |
+
+Bei den Regeln kannst du zusätzlich „KI füllt, was leer bleibt“ ankreuzen. Am Anfang ist das aus.
 
 ## Mehr Felder füllen
 
@@ -30,28 +42,58 @@ Alles hier ist freiwillig. Du findest es bei der Quelle unter „Metadaten“.
 - **Spalten deiner Liste:** Hast du eine Liste hochgeladen, sagst du, welche Spalte in welches Feld
   gehört. Heißt eine Spalte wie ein Feld, zum Beispiel „Titel“, ist sie schon zugeordnet.
 - **Gleich für alle Seiten:** ein Wert, der für jede Seite der Quelle stimmt, etwa der Herausgeber.
-- **Stellen auf der Seite:** für Fortgeschrittene, siehe unten.
 
 Bei „WLO Basis mit Erweiterungen“ wählst du auch die Art der Inhalte. Sind alle Seiten
 Veranstaltungen, wähle das aus. Sonst entscheidet das Feld „Inhaltsart“ jeder Seite.
 
-### Eine Stelle auf der Seite
+## Regeln für eine Website
 
-Steht eine Angabe auf allen Seiten an derselben Stelle, kann der Harvester sie dort holen. Die Stelle
-beschreibst du mit einem CSS-Selektor. Hilfe bekommst du in deinem Browser: Klick mit der rechten
-Maustaste auf die Angabe und dann auf „Untersuchen“.
+Regeln sagen, wo auf den Seiten einer Website etwas steht und was die Wörter dort bedeuten. Das legst du einmal fest.
+Danach läuft jedes Lesen und jede Aktualisierung von selbst, ohne KI. Wähle „Regeln für diese Website“ und speichere;
+dann öffnet sich die Seite mit den Regeln.
 
-1. Wähle unter „Für Fortgeschrittene“ ein Feld und drücke „Hinzufügen“.
-2. Trage den Selektor ein, zum Beispiel `.autor` oder `h1 + p`. Soll nicht der Text gelten, sondern
-   ein Attribut, trage es daneben ein, zum Beispiel `href`.
-3. Drücke „An dieser Seite testen“. Du siehst, was dort steht und was daraus wird.
-4. Speichere.
+### Wo steht was?
 
-Was der Selektor findet, gilt vor dem, was die Seite selbst angibt. So kannst du auch einen falschen
-Wert der Seite ersetzen, etwa den Titel. Findet er auf einer Seite nichts, gilt dort die Angabe der
-Seite. Deine Liste und Werte, die für alle Seiten gleich sind, gehen dem Selektor vor.
+1. Drücke „Stellen suchen“. Der Harvester sieht sich einige Seiten der Quelle an. Willst du andere, trage sie unter
+   „Beispielseiten“ ein. Ist eine KI verbunden, ordnet sie die Stellen den Feldern zu; nimm den Haken weg, wenn du das
+   nicht willst. Du kannst die Seite verlassen und später wiederkommen.
+2. Sieh die Tabelle durch. In jeder Zeile steht ein Feld, die Stelle, was dort auf den Beispielseiten steht und was daraus wird.
+3. Passt etwas nicht, wähle im Menü eine andere Stelle. Es zeigt, was dort steht. Bei „Keine Stelle“ gilt für das Feld, was
+   die Seite über sich angibt.
+4. Sieh unter „Felder ohne Stelle“ nach, ob sich noch eines lohnt.
+5. Drücke „Speichern und weiter“. Es folgt der letzte Schritt vor dem Lesen. Bei einer Quelle, die du schon hast, heißt der
+   Knopf „Stellen speichern“.
 
-Bei schon gelesenen Seiten fehlt die Angabe noch. Drücke „Noch einmal lesen“, um sie zu holen.
+![Die Regeln einer erfundenen Website: je eine Zeile für Titel, Fach, Bildungsstufe und Autor, mit der Stelle in einem Menü und daneben, was dort auf vier Beispielseiten steht](../images/de/rules.webp)
+
+Was eine Regel findet, gilt vor dem, was die Seite über sich angibt. So kannst du auch einen falschen Wert der Seite
+ersetzen, etwa den Titel. Findet sie auf einer Seite nichts, gilt dort die Angabe der Seite. Deine Liste und Werte, die
+für alle Seiten gleich sind, gehen den Regeln vor.
+
+Sind schon Seiten gelesen, fehlen ihnen diese Werte noch. Drücke „Noch einmal lesen“, um sie zu holen.
+
+Kennst du dich mit CSS-Selektoren aus, öffne „Selbst angeben“ unter einer Stelle und trage einen eigenen ein, zum Beispiel
+`.autor` oder `h1 + p`. Für ein Attribut statt des Textes schreibe es dahinter: `a.lizenz @href`.
+
+### Welche Wörter bedeuten was?
+
+Websites haben eigene Wörter: „Mathe LK“, wo in deiner Liste „Mathematik“ steht. Welche das sind, weiß der Harvester erst nach
+dem Lesen. Dann stehen sie auf derselben Seite weiter unten, die häufigsten zuerst.
+
+1. Wähle zu jedem Wort einen Eintrag der Liste. „KI Vorschläge machen lassen“ trägt ein, was sie findet; sie bekommt nur
+   die Wörter und deine Liste, nie die Seiten. Du siehst vorher, was es kostet.
+2. Setze bei Wörtern, die dir nichts nützen, den Haken „weglassen“.
+3. Drücke „Speichern“. „Speichern und den Rest weglassen“ erledigt auch alle Wörter, die hier noch offen sind.
+
+Die Ergebnisse werden dafür neu berechnet, ohne die Seiten zu lesen. Die Zuordnungen gelten für diese Quelle, auch bei
+Aktualisierungen. Werte der KI und was du von Hand eingetragen hast, bleiben, wie sie sind.
+
+### Wenn sich die Website ändert
+
+Bringt eine Aktualisierung neue Wörter, siehst du das bei der Quelle und auf der Startseite unter „Braucht dich“. Dort steht auch,
+wenn eine Regel auf vielen Seiten nichts mehr findet. Dann hat sich die Website wohl geändert: Drücke „Stellen neu suchen“.
+
+„Regeln als Datei“ ganz unten sichert die Stellen und die Zuordnungen. Die Datei kannst du bei einer ähnlichen Quelle übernehmen.
 
 ## Woher ein Wert kommt
 
@@ -62,20 +104,21 @@ Bei schon gelesenen Seiten fehlt die Angabe noch. Drücke „Noch einmal lesen�
 | aus deiner Liste | Eine Spalte der Liste, die du hochgeladen hast |
 | fest eingestellt | Ein Wert, der für alle Seiten der Quelle gilt |
 | von der Seite | Die Seite sagt es selbst, meist unsichtbar für Suchmaschinen |
-| Stelle auf der Seite | Ein Selektor hat es gefunden |
+| Stelle auf der Seite | Eine Regel hat es gefunden |
 | KI | Künstliche Intelligenz hat es aus dem Text gelesen |
 | von Hand | Jemand hat es eingetragen oder korrigiert |
 
 Gibt es mehrere Werte, gilt der erste in dieser Reihenfolge. In einem eigenen Set kannst du die
-Reihenfolge für jedes Feld ändern. Eine Ausnahme: Hast du bei der Quelle für ein Feld einen Selektor
-eingetragen, geht er immer vor die Angabe der Seite. Was von Hand eingetragen ist, gilt immer.
+Reihenfolge für jedes Feld ändern. Eine Ausnahme: Hat eine Regel der Quelle für ein Feld eine Stelle,
+geht sie immer vor die Angabe der Seite. Was von Hand eingetragen ist, gilt immer.
 
 Neben einem Wert aus einer Liste steht klein und gekürzt seine URI: die feste Webadresse, die genau diesen Wert meint,
 in jeder Sprache und für jedes Programm. Eine Creative-Commons-Lizenz hat eine, sobald ihre Version bekannt ist. Werte,
 deren URI niemand eingetragen hat, haben keine; der Harvester erfindet keine.
 
 Der Harvester rät nicht. Steht auf der Seite ein Wort, das die Liste nicht kennt, bleibt das Feld
-leer, und du liest: „Gefunden: ‚Mathe LK‘. Das kennt die Liste nicht.“ Auch eine Lizenz, die
+leer, und du liest: „Gefunden: ‚Mathe LK‘. Das kennt die Liste nicht.“ Haben mehrere Seiten das Wort,
+sag einmal, [was es bedeutet](#welche-wörter-bedeuten-was). Auch eine Lizenz, die
 vielleicht nur zu einem Bild gehört, übernimmt er nicht, sondern nennt sie dir.
 
 ## Einen Wert korrigieren

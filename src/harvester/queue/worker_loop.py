@@ -669,6 +669,19 @@ class WorkerLoop:
         if state is None:  # the address or the key has just been changed
             self._health.check_at = self._now()
             return
+        if result.info is not None:
+            # At once: until the dispatcher reads it, a call would go to a worker that is ready
+            # but of which nobody knows yet what it can do, and would not ask it to keep the
+            # rules of the website.
+            info = result.info
+            self._view = replace(
+                self._view,
+                address=result.address or self._view.address,
+                version=info.version,
+                role=info.role,
+                features=info.features,
+                limits=info.limits,
+            )
         self._state = state
         self._call_alarm.ring()
         if state != before or result.info is not None:

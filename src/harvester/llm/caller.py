@@ -1,4 +1,4 @@
-"""One paid call for the chat or the selection, with the profile that is chosen for them.
+"""One paid call for the chat, the selection or rules, with the profile that is chosen for them.
 
     caller = Caller(database, profiles, now)
     cap = Cap(Decimal("0.25"), 500_000, 40)
@@ -50,10 +50,11 @@ from harvester.llm.metrics import count_call
 from harvester.llm.models import LlmProfile, LlmUsage
 from harvester.llm.profiles import ProfileService, host_of
 from harvester.queue.timing import Sleep
+from harvester.rules.models import RuleJob
 from harvester.selection.models import Judgement
 from harvester.sources.models import Source
 
-type Purpose = Literal["chat", "selection"]
+type Purpose = Literal["chat", "selection", "rules"]
 
 AT_ONCE: Final = 4  # calls with one profile
 _AGAIN_AFTER: Final = 2.0  # seconds, once, after an error of the endpoint
@@ -68,7 +69,7 @@ _log = structlog.get_logger(__name__)
 
 @dataclass(frozen=True)
 class Cap:
-    """What a judgement or a chat may use in all."""
+    """What a judgement, a job for rules or a chat may use in all."""
 
     usd: Decimal
     tokens: int  # takes the place of ``usd`` for a profile without prices
@@ -106,6 +107,7 @@ class _Call:
     purpose: Purpose
     chat_id: int | None
     judgement_id: int | None
+    rule_job_id: int | None
     source_id: int | None
     tokens: int
     cost: Decimal
@@ -154,12 +156,19 @@ class Caller:
             tools=found.tools or self._tools.get(_key(found)),
         )
 
-    def used(self, *, chat_id: int | None = None, judgement_id: int | None = None) -> Used:
-        """By a chat, with the judgements that were made for it, or by a judgement."""
-        if chat_id is None and judgement_id is None:
-            raise ValueError("used by whom: a chat or a judgement?")
+    def used(
+        self,
+        *,
+        chat_id: int | None = None,
+        judgement_id: int | None = None,
+        rule_job_id: int | None = None,
+    ) -> Used:
+        """By a chat, with the judgements that were made for it, by a judgement, or by a job for
+        rules."""
+        if chat_id is None and judgement_id is None and rule_job_id is None:
+            raise ValueError("used by whom: a chat, a judgement or a job for rules?")
         with self._database.read() as session:
-            return _used(session, chat_id, judgement_id)
+            return _used(session, chat_id, judgement_id, rule_job_id)
 
     def price(self, usage: Usage) -> Decimal | None:
         """What such calls would cost, in USD. None: without a profile, or it has no prices."""
@@ -189,15 +198,17 @@ class Caller:
         tools: Sequence[Mapping[str, Any]] | None = None,
         chat_id: int | None = None,
         judgement_id: int | None = None,
+        rule_job_id: int | None = None,
         source_id: int | None = None,
         cap: Cap,
         chat_cap: Cap | None = None,
     ) -> Completion:
-        """An answer, or `AskError`. The ``cap`` is that of the judgement, if there is one, else
-        that of the chat. A judgement that was begun in a chat has ``chat_cap``, too, so it cannot
-        carry the chat past this one. ``source_id`` is only for the statistics."""
-        if chat_id is None and judgement_id is None:
-            raise ValueError("somebody has to have the cap: a chat or a judgement")
+        """An answer, or `AskError`. The ``cap`` is that of the judgement or of the job for
+        rules, if there is one, else that of the chat. A judgement that was begun in a chat has
+        ``chat_cap``, too, so it cannot carry the chat past this one. ``source_id`` is only for the
+        statistics."""
+        if chat_id is None and judgement_id is None and rule_job_id is None:
+            raise ValueError("somebody has to have the cap: a chat, a judgement or a job")
         while not await asyncio.to_thread(self.has_room):
             await self._sleep(_ROOM_AGAIN)  # an answer that is lost would be paid twice
         async with self._place() as profile:
@@ -205,7 +216,7 @@ class Caller:
             # What is written to the cache costs more than what is only read.
             most = Usage(input=size, written=size, output=max_tokens)
             call = _Call(
-                *(profile, purpose, chat_id, judgement_id, source_id),
+                *(profile, purpose, chat_id, judgement_id, rule_job_id, source_id),
                 tokens=size + max_tokens,
                 cost=cost(most, profile) or Decimal(0),
             )
@@ -257,6 +268,7 @@ class Caller:
                     "llm_asked",
                     **{"purpose": call.purpose, "chat_id": call.chat_id},
                     **{"judgement_id": call.judgement_id, "source_id": call.source_id},
+                    rule_job_id=call.rule_job_id,
                     result=error.kind if error else "done",
                     status=error.status if error else None,
                     duration_ms=round((time.monotonic() - began) * 1000),
@@ -295,15 +307,18 @@ class Caller:
         with self._booking:
             self._open = [one for one in self._open if not one.is_over]
             with self._database.read() as session:
-                if call.judgement_id is None:
+                if call.judgement_id is None and call.rule_job_id is None:
                     chat_cap = cap
                 else:
-                    used = _used(session, None, call.judgement_id)
-                    others = [one for one in self._open if one.judgement_id == call.judgement_id]
+                    mine = call.judgement_id, call.rule_job_id
+                    used = _used(session, None, *mine)
+                    others = [
+                        one for one in self._open if (one.judgement_id, one.rule_job_id) == mine
+                    ]
                     _check(cap, used, others, call)
                 if chat_cap is not None and call.chat_id is not None:
                     # With those of its judgements.
-                    used = _used(session, call.chat_id, None)
+                    used = _used(session, call.chat_id)
                     others = [one for one in self._open if one.chat_id == call.chat_id]
                     try:
                         _check(chat_cap, used, others, call)
@@ -326,7 +341,7 @@ class Caller:
     def _book(self, call: _Call, usage: Usage, price: Decimal | None) -> None:
         """What the call was for may have been removed while it was open; it has cost all the
         same."""
-        ids = (call.profile.id, call.chat_id, call.judgement_id, call.source_id)
+        ids = (call.profile.id, call.chat_id, call.judgement_id, call.rule_job_id, call.source_id)
         with self._booking:
             with self._database.write() as session:
                 known = {
@@ -351,6 +366,7 @@ _FOR: Final[dict[str, Any]] = {
     "profile_id": LlmProfile,
     "chat_id": Chat,
     "judgement_id": Judgement,
+    "rule_job_id": RuleJob,
     "source_id": Source,
 }
 
@@ -375,7 +391,12 @@ def _key(profile: Profile) -> tuple[int, str, str]:
     return profile.id, profile.base_url, profile.model
 
 
-def _used(session: Session, chat_id: int | None, judgement_id: int | None) -> Used:
+def _used(
+    session: Session,
+    chat_id: int | None,
+    judgement_id: int | None = None,
+    rule_job_id: int | None = None,
+) -> Used:
     row = LlmUsage
     query = select(
         func.count(),
@@ -386,5 +407,7 @@ def _used(session: Session, chat_id: int | None, judgement_id: int | None) -> Us
         query = query.where(row.chat_id == chat_id)
     if judgement_id is not None:
         query = query.where(row.judgement_id == judgement_id)
+    if rule_job_id is not None:
+        query = query.where(row.rule_job_id == rule_job_id)
     calls, tokens, paid = session.execute(query).one()
     return Used(calls, tokens, paid or Decimal(0))

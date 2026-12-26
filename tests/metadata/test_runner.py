@@ -216,8 +216,8 @@ def after_computing(monkeypatch: pytest.MonkeyPatch, action: Callable[[], object
     """Call ``action`` once, when a record is computed but not stored."""
     left = [action]
 
-    def and_then(*given: Any) -> Any:
-        result = compute(*given)
+    def and_then(*given: Any, **more: Any) -> Any:
+        result = compute(*given, **more)
         while left:
             left.pop()()
         return result
@@ -318,10 +318,10 @@ def test_an_error_does_not_hold_up_the_others(
     setting.read(1, "bad")
     setting.read(2, "good")
 
-    def breaking(definition: Any, extension: Any, facts: Any, *rest: Any) -> Any:
+    def breaking(definition: Any, extension: Any, facts: Any, *rest: Any, **more: Any) -> Any:
         if facts.page_data["title"] == "bad":
             raise RuntimeError
-        return compute(definition, extension, facts, *rest)
+        return compute(definition, extension, facts, *rest, **more)
 
     with monkeypatch.context() as patch:
         patch.setattr(module, "compute", breaking)

@@ -70,6 +70,7 @@ from harvester.sources.discovery import DiscoveryService
 from harvester.sources.errors import (
     AdminNeededError,
     NothingToReadError,
+    OneTimeError,
     SourceBusyError,
     SourceChangedError,
     SourceInputError,
@@ -91,7 +92,7 @@ from harvester.sources.service import (
     settings_mark,
 )
 from harvester.sources.urls import clean_url
-from harvester.updates.schedule import Every, ScheduleInputError
+from harvester.updates.schedule import Every, Schedule, ScheduleInputError
 from harvester.updates.service import UpdateOpenError, UpdateService
 from harvester.workers.client import Selector
 
@@ -102,6 +103,7 @@ _PROBLEMS: Final[tuple[tuple[type[Exception], ProposalProblem], ...]] = (
     (SourceBusyError, "busy"),
     (UpdateOpenError, "update_open"),
     (NothingToReadError, "nothing_to_read"),
+    (OneTimeError, "one_time"),
     (SetNotFoundError, "set_gone"),
     (ExtensionNotFoundError, "extension_gone"),
     (ProfileNotFoundError, "profile_gone"),
@@ -303,23 +305,28 @@ class ProposalService:
                 return self._completed_set(session, payload)
             case MetadataChange() if source is not None:
                 _check_set(session, payload)
-                before = MetadataValues(
-                    set_id=source.metadata_set_id,
-                    extension=source.extension,
-                    llm=source.llm_enabled,
-                    cap=source.llm_cap,
-                )
+                before = None  # there is none while only the texts are wanted
+                if source.with_metadata:
+                    before = MetadataValues(
+                        set_id=source.metadata_set_id,
+                        extension=source.extension,
+                        llm=source.llm_enabled,
+                        cap=source.llm_cap,
+                    )
                 return payload.model_copy(
                     update={"before": before, "cap": payload.cap or source.llm_cap}
                 )
             case SettingsChange() if source is not None:
                 check_settings(session, source.id, payload.changes())
                 values: dict[str, Any] = {name: getattr(source, name) for name in payload.changes()}
+                if payload.purpose is not None:
+                    values["purpose"] = source.purpose
                 if payload.schedule is not None:
                     values["schedule"] = ScheduleValues(
                         every=cast(Every, source.schedule),
                         at=source.schedule_at,
                         day=source.schedule_day,
+                        month=source.schedule_month,
                     )
                 return payload.model_copy(update={"before": SettingsValues.model_validate(values)})
         return payload
@@ -536,6 +543,8 @@ class ProposalService:
             changed = NewSource.about(extent, website, terms, payload.wish)
             if extent == "whole" and payload.extent != "whole":
                 changed = changed.model_copy(update={"start_url": root_of(website)})
+            kept = {"purpose": payload.purpose, "with_metadata": payload.with_metadata}
+            changed = changed.model_copy(update=kept)
             check_draft(changed.draft())
             row.payload = as_json(changed)
 
@@ -746,6 +755,7 @@ class ProposalService:
                 return Outcome(source_id, f"{page}/settings", "settings")
             case Reading():
                 if payload.what == "new":
+                    self._sources.leave_out_pictures(source_id)
                     reads = {"run": self._sources.start_run(source_id, by, only_unread=True)}
                     self._on_run()
                 else:
@@ -846,13 +856,21 @@ class ProposalService:
         wanted = None if payload.schedule is None else payload.schedule.checked()
 
         def schedule(session: Session, source: Source) -> None:
-            if wanted is not None:
-                self._updates.change_schedule(session, source, wanted, by)
+            new = wanted
+            if payload.purpose is not None and new is None:
+                new = Schedule() if payload.purpose == "once" else _schedule_of(source)
+            if new is not None:
+                self._updates.change_schedule(session, source, new, by, purpose=payload.purpose)
 
         self._sources.change_settings(
             source_id, payload.changes(), by, seen=mark, on_changed=schedule
         )
         self._updates.wake()
+
+
+def _schedule_of(source: Source) -> Schedule:
+    every = cast(Every, source.schedule)
+    return Schedule(every, source.schedule_at, source.schedule_day, source.schedule_month)
 
 
 def _is_visible(user_id: int) -> Any:

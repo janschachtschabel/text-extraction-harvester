@@ -71,7 +71,7 @@ def _pictures(language: str) -> list[tuple[str, str, str]]:
 def test_both_languages_have_the_same_pictures() -> None:
     english, german = _pictures("en"), _pictures("de")
     assert [one[:2] for one in english] == [one[:2] for one in german]
-    assert len(english) == 16
+    assert len(english) == 19
     for ours, theirs in zip(english, german, strict=True):
         assert min(len(ours[2]), len(theirs[2])) > 40, "a picture needs a text that says it all"
         assert ours[2] != theirs[2]

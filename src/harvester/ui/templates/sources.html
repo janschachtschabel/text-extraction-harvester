@@ -1,18 +1,19 @@
 {% extends "frame.html" %}
 {% from "_list.html" import filter_fold %}
-{% block title %}{{ t("nav.sources") }}{% endblock %}
-{% block heading %}{{ t("nav.sources") }}{% endblock %}
+{#- The sources, or the orders. -#}
+{% block title %}{{ t("nav.orders") if is_orders else t("nav.sources") }}{% endblock %}
+{% block heading %}{{ t("nav.orders") if is_orders else t("nav.sources") }}{% endblock %}
 {% block actions %}
-<p class="row page-actions"><a class="button" href="/sources/new">{{ t("sources.new") }}</a>{% if any_source %} <a id="to-statistics" href="/statistics">{{ t("statistics.of_all") }}</a>{% endif %}</p>
+<p class="row page-actions"><a class="button" href="{{ query.base }}/new">{{ t("orders.new") if is_orders else t("sources.new") }}</a>{% if any_source and not is_orders %} <a id="to-statistics" href="/statistics">{{ t("statistics.of_all") }}</a>{% endif %}</p>
 {% endblock %}
 {% block content %}
-{% if note %}<p class="notice {{ 'notice-warn' if note == 'upload_gone' else 'notice-good' }}" role="status">{{ t("sources.note." ~ note) }}</p>{% endif %}
-<p class="lead">{{ t("sources.intro") }}</p>
+{% if note %}<p class="notice {{ 'notice-warn' if note == 'upload_gone' else 'notice-good' }}" role="status">{{ t("orders.note." ~ note) if is_orders else t("sources.note." ~ note) }}</p>{% endif %}
+<p class="lead">{{ t("orders.intro") if is_orders else t("sources.intro") }}</p>
 <p class="notice notice-warn" data-stale hidden>{{ t("live.stale") }}</p>
-<section class="card" id="sources" aria-label="{{ t('nav.sources') }}">
+<section class="card" id="sources" aria-label="{{ t('nav.orders') if is_orders else t('nav.sources') }}">
   {% if any_source %}
   {% call filter_fold(t, tn, (query.text != "") + (query.state != "")) %}
-  <form class="page-filter" method="get" action="/sources#sources">
+  <form class="page-filter" method="get" action="{{ query.base }}#sources">
     <div class="field">
       <label for="filter-text">{{ t("sources.text") }}</label>
       <input id="filter-text" name="text" type="search" value="{{ query.text }}" autocomplete="off" autocapitalize="none" spellcheck="false">
@@ -27,7 +28,7 @@
       </select>
     </div>
     <button class="secondary" id="filter-submit">{{ t("queue.show") }}</button>
-    {% if query.text or query.state %}<a class="button secondary" id="sources-all" href="/sources">{{ t("sources.show_all") }}</a>{% endif %}
+    {% if query.text or query.state %}<a class="button secondary" id="sources-all" href="{{ query.base }}">{{ t("sources.show_all") }}</a>{% endif %}
 
   </form>
   {% endcall %}

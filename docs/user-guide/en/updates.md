@@ -22,19 +22,37 @@ read by then stays.
 
 ## Update by itself
 
-1. Press "More" at the top of the source, and then "Set up a schedule".
-2. Choose "Daily", "Weekly" or "Monthly", with the day and the time.
+A new source asks "How often to update?" in its last step. Later you change it like this:
+
+1. Press "Current data" at the top of the source, and then "Change".
+2. Choose "Daily", "Weekly", "Monthly" or "Yearly", with the day and the time.
 3. Below that you see when it will be next. Press "Save the schedule".
 
-"Never" switches the schedule off again. Every source begins with "Never".
+"Never" switches the schedule off again. Every source begins with "Never". A day that a month does not have is
+its last day.
 
-If AI fills the fields of the source, you also see there what it costs at most in a month. The limit that
+If AI fills the fields of the source, you also see there what it costs at most in a month, or in a year if it is updated yearly. The limit that
 you have set at the metadata counts for each update by itself. If AI chooses the new hits of a search, too,
 that is in the same sum: at most 0.25 USD for each update. The metadata page says the same. If the prices
 of the model are missing, nobody can say what it costs, and both places say so.
 
 If the server was off at the agreed time, the Harvester makes up for the update as soon as it runs again,
 but only once. If a source has an agreement, only admins change its schedule.
+
+## Always the current data
+
+"Current data" at the top of the source has all of this in one place:
+
+- when it was last updated, and when it will be next,
+- the download of what is there now,
+- "Create a stable link": an address that always delivers the newest data, for example to a program.
+
+## Make a source of an order
+
+An [order](sources.md#once-or-again-and-again) is read once and has no "Update". If you want its data to stay up to
+date, press "Keep up to date" at its top and choose how often. From then on it is under "Sources". What has been read
+stays. "No longer keep up to date" in the settings of the source makes an order of it again. Its schedule ends then,
+and its stable links rest.
 
 ## What has changed?
 
@@ -54,6 +72,9 @@ Every page has a "History" of what has changed and when, with the value before a
 "More filters" finds everything that has changed since a certain day. No update overwrites values that you have corrected
 yourself.
 
+The [rules](metadata.md#rules-for-a-website) of a source count for updates, too, without AI. If new words turn up that are in no
+list, or a rule finds nothing any more, the source says so.
+
 ## New pages that you decide about
 
 If the Harvester finds new pages in a part with a tick, it reads them at once. If a new page fits none of
@@ -72,7 +93,8 @@ got no tick do not count as new.
 ## The start page
 
 At the top there is a field. If an AI is connected, write there what you want, and the [chat](chat.md) goes on from
-there. Without an AI you enter the address of a website.
+there. Beside it are two ways without a chat: "Read a list once" and "Create a source". Without an AI only
+these two are there.
 
 Below it the start page answers four questions: What is running? What needs you? What has changed? What comes next?
 Each part shows five lines at most, even with very many sources. What is running you can pause or stop right there.

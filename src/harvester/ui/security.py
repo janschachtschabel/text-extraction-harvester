@@ -20,12 +20,17 @@ from harvester.metadata.service import MAX_FILE
 from harvester.sources.files import MAX_BYTES
 
 MAX_BODY_BYTES: Final = 64 * 1024
-_UPLOADS: Final = re.compile(r"/sources/([0-9]+/)?upload")  # a file, and the form around it
+_UPLOADS: Final = re.compile(r"/orders|/sources/([0-9]+/)?upload")  # a file, and the form around it
 _SET_UPLOADS: Final = "/metadata/upload"  # several files, or a ZIP file
 # The list of a field: thousands of new values, or a page of entries with all of their synonyms.
-_TYPED_LISTS: Final = re.compile(r"/metadata/sets/[0-9]+/(field|list)")
+# And the rules of a source: a hundred long words with the addresses of their entries.
+_TYPED_LISTS: Final = re.compile(
+    r"/metadata/sets/[0-9]+/(field|list)|/sources/[0-9]+/rules/(places|words)"
+)
 MAX_TYPED_BYTES: Final = 2 * 1024 * 1024
-_LIST_UPLOADS: Final = re.compile(r"/metadata/(lists/([0-9]+/)?|sets/[0-9]+/list/)upload")
+_LIST_UPLOADS: Final = re.compile(
+    r"/metadata/(lists/([0-9]+/)?|sets/[0-9]+/list/)upload|/sources/[0-9]+/rules/upload"
+)
 # Seconds for a whole body. An open connection costs one of the files that the process may have
 # open, and nobody has to be logged in for one.
 BODY_SECONDS: Final = 30.0

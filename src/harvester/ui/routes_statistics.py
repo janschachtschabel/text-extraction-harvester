@@ -19,6 +19,7 @@ from harvester.ui.templating import day_text, error_text, render, usd_text
 
 router = APIRouter()
 
+_OF_METADATA: Final = frozenset({"spread", "fields"})  # charts
 _FIRST: Final = 7  # rows of a table; the others are folded away
 _FIRST_FIELDS: Final = 4  # with a line about their values; the others are folded away
 _IN_SHORT: Final = 3  # values of a field in one line
@@ -75,11 +76,17 @@ class Chart:
 def _live_values(request: Request, source_id: int | None) -> dict[str, Any]:
     statistics: Statistics = request.app.state.statistics
     figures = statistics.figures(source_id)
+    # Nobody wants metadata there, so nobody misses any.
+    no_metadata = source_id is not None and not sources_of(request).get(source_id).with_metadata
     path = "/statistics" if source_id is None else f"/sources/{source_id}/statistics"
     charts = _charts(request, figures) if figures is not None else []
     return {
         "figures": figures,
-        "charts": [chart for chart in charts if chart.rows or chart.fields],
+        "charts": [
+            chart
+            for chart in charts
+            if (chart.rows or chart.fields) and not (no_metadata and chart.key in _OF_METADATA)
+        ],
         "live_path": f"{path}/live",
     }
 

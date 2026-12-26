@@ -1,0 +1,11 @@
+{#- What has become of a list that was just handed in. -#}
+{% if list_news %}
+{% set news = list_news %}
+<div class="notice notice-good" role="status">
+  {# The blanks stand inside: a line break after a tag is dropped. #}
+  <p>{{ tn("list_news.added", news.added) }}
+    {%- if news.known %} {{ tn("list_news.known", news.known) if news.again else tn("list_news.twice", news.known) }}{% endif %}
+    {%- if news.invalid %} {{ tn("list_news.invalid", news.invalid) }}{% if news.rows %} {{ t("list_news.first_rows", rows=news.rows | join(", ")) if news.invalid > news.rows | length else tn("list_news.rows", news.rows | length, rows=news.rows | join(", ")) }}{% endif %}{% endif %}
+    {%- if news.over %} {{ tn("list_news.over", news.over) }}{% endif %}</p>
+</div>
+{% endif %}

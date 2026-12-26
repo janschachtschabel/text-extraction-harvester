@@ -9,6 +9,10 @@ Worker.
 
 ## Funktionen
 
+- **Von der Liste zu den Texten in vier Schritten.** Gib eine Datei mit Adressen ab, drücke „Lesen“ und lade je Seite eine
+  Markdown- oder Textdatei herunter, alles in einer Datei, eine Tabelle oder JSON. Ohne KI, ohne Metadaten, ohne Chat.
+- **Einmal lesen oder aktuell halten.** Ein Auftrag wird einmal gelesen. Eine Quelle wird immer wieder gelesen, und aus
+  einem Auftrag wird mit einem Klick eine.
 - **Erst das Ziel, dann die Suche.** Nimm eine ganze Website, einen Bereich davon, einzelne Seiten zu einem Thema oder
   eine Liste mit Adressen (Excel, CSV, TXT, JSON). Der Harvester liest nur so viel, wie dafür nötig ist. Auch im ganzen
   Netz kann er suchen.
@@ -24,7 +28,7 @@ Worker.
   Lizenz und einen Autor muss die KI die Seite zitieren.
 - **Jede KI mit einer Schnittstelle wie der von OpenAI.** Adresse und Modell sind frei, voreingestellt ist `gpt-6-luna`.
   Du siehst vor dem Start die geschätzten Kosten und setzt eine Grenze. Ohne KI geht alles andere trotzdem.
-- **Immer aktuell.** Lies eine Quelle neu, per Klick, täglich, wöchentlich oder monatlich. Du siehst, was neu, geändert oder
+- **Immer aktuell.** Lies eine Quelle neu, per Klick, täglich, wöchentlich, monatlich oder jährlich. Du siehst, was neu, geändert oder
   verschwunden ist. Suchaufträge sammeln neue Seiten zu einem Thema aus dem ganzen Web.
 - **Daten für Menschen und Programme.** Eine Tabelle für Excel, JSON, JSONL oder ein ZIP mit einer Text- oder Markdown-Datei
   je Seite. Feste Links liefern immer die neuesten Daten.
@@ -37,6 +41,10 @@ Worker.
   vor Aktualisierungen, Seiten auf Deutsch und Englisch.
 
 ## Bilder
+
+**Eine Liste einmal lesen.** Gib Adressen ab und lade die Texte herunter.
+
+![Die Seite Neuer Auftrag: links ein Feld mit vier eingefügten Adressen und die Wahl einer Datei, rechts das Format der Texte und was du brauchst, darunter der Knopf Lesen](docs/user-guide/images/de/new-order.webp)
 
 **Sagen, was du willst.** Dann wird nur gesucht, was dafür nötig ist.
 
@@ -56,7 +64,7 @@ Worker.
 
 **Alle Ergebnisse.** Filtern, Spalten wählen und herunterladen.
 
-![Die Ergebnisse einer erfundenen Website: sieben Seiten mit ihrer Wortzahl und das Herunterladen mit der Wahl des Formats](docs/user-guide/images/de/results.webp)
+![Die Ergebnisse einer erfundenen Website: sieben Seiten mit einigen ihrer Metadaten, darüber die Filter und der Knopf Herunterladen](docs/user-guide/images/de/results.webp)
 
 **Die Vorgänge.** Was läuft, was wartet und was zu Ende ist, mit den Knöpfen zum Anhalten und Stoppen.
 
@@ -111,11 +119,12 @@ sollte mindestens 8 GB Arbeitsspeicher haben.
 1. **Worker verbinden.** Öffne „Worker“, drücke „Worker verbinden“ und gib Adresse und Schlüssel ein.
 2. **Wenn du willst, eine KI verbinden.** Öffne „KI“ und gib Adresse, Modell und deinen Schlüssel ein. Das brauchst du nur für
    den Chat, für Vorschläge zur Auswahl der Seiten und zum Füllen leerer Felder.
-3. **Quelle anlegen.** Drücke „Neue Quelle“ und wähle, was du haben möchtest: eine ganze Website, einen Bereich, einzelne
-   Seiten zu einem Thema oder eine eigene Liste. Oder schreib es im Chat.
+3. **Sagen, was gelesen wird.** Für eine Liste, die nur einmal gelesen wird, drücke auf der Startseite „Liste einmal lesen“.
+   Für Daten, die aktuell bleiben, drücke „Neue Quelle“ und wähle: eine ganze Website, einen Bereich, einzelne Seiten zu
+   einem Thema oder eine eigene Liste. Oder schreib es im Chat.
 4. **Seiten auswählen,** und zwar im Baum. Drücke dann „Weiter mit … Seiten“.
-5. **Metadaten auswählen,** dazu das Format der Texte, und ob die KI ergänzen darf, was fehlt. Du siehst vorher, was das
-   ungefähr kostet, und setzt eine Grenze.
+5. **Metadaten auswählen,** oder nur die Texte. Die Metadaten kommen von den Seiten selbst, über Regeln für diese Website
+   oder von der KI. Bei der KI siehst du vorher, was sie ungefähr kostet, und setzt eine Grenze.
 6. **Lesen starten.** Unter „Vorgänge“ siehst du den Fortschritt; dort kannst du auch anhalten und stoppen. Den Browser
    kannst du solange schließen.
 7. **Prüfen und herunterladen.** Korrigiere Werte, wo es nötig ist, und erstelle eine Tabelle, JSON oder ein ZIP.

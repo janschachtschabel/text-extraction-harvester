@@ -17,6 +17,7 @@ type ProposalProblem = Literal[
     "busy",  # the source is being read, searched or changed
     "update_open",
     "nothing_to_read",
+    "one_time",  # an order is read once and never updated
     "set_gone",
     "extension_gone",
     "profile_gone",

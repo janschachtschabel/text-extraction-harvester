@@ -28,7 +28,7 @@ from harvester.sources.errors import (
     SourceNotFoundError,
 )
 from harvester.sources.extent import Extent, draft_for, terms_in
-from harvester.sources.files import found_pages, read_pasted, read_table
+from harvester.sources.files import Table, found_pages, read_pasted, read_table
 from harvester.sources.search import (
     MAX_DOMAINS,
     MAX_TERMS,
@@ -43,6 +43,9 @@ from harvester.sources.service import (
     MAX_OVERVIEW_URLS,
     MAX_PAGES,
     MAX_PER_MINUTE,
+    Added,
+    FoundPage,
+    Purpose,
     SourceCard,
     SourceDraft,
     SourceView,
@@ -66,13 +69,14 @@ from harvester.ui.llm_words import job_values, offer_of
 from harvester.ui.proposal_cards import caller_of
 from harvester.ui.removals import begin_removal
 from harvester.ui.routes_jobs import way_back
-from harvester.ui.routes_selection import NAMED_ROWS, pages_page
+from harvester.ui.routes_selection import pages_page
 from harvester.ui.routes_workers import wake_dispatcher
 from harvester.ui.security import is_local_path
 from harvester.ui.sent_forms import SentForms
 from harvester.ui.session import AdminUser, CurrentUser, for_live_part, language_of, see_other
 from harvester.ui.source_list import GROUPS, ListedSource, listed_sources
 from harvester.ui.source_page import (
+    NAMED_ROWS,
     OPEN_DISCOVERY,
     TABS,
     Tab,
@@ -87,8 +91,16 @@ from harvester.ui.source_page import (
     stage_of,
 )
 from harvester.ui.templating import render
-from harvester.ui.update_words import schedule_form, schedule_values, update_values
-from harvester.ui.uploads import Uploads, WaitingList
+from harvester.ui.update_words import (
+    schedule_form,
+    schedule_of,
+    schedule_problem,
+    schedule_values,
+    set_schedule,
+    update_values,
+)
+from harvester.ui.uploads import OrderWish, Uploads, WaitingList
+from harvester.updates.schedule import ScheduleInputError
 from harvester.workers.client import Format, Mode, Scope
 
 router = APIRouter()
@@ -140,7 +152,7 @@ _CHOICES: Final[dict[str, tuple[str, ...]]] = {
 assert set(_CHOICES["mode"]) == set(get_args(Mode.__value__))  # noqa: S101 - in our order
 _MAX_TEXT: Final = 200  # of a search
 _JOBS_SHOWN: Final = 5  # on the tab of a source; the others have a page of their own
-_KNOWN: Final = ("goal", "start_url", "topic", "need")  # of a new source, from a link
+_KNOWN: Final = ("goal", "start_url", "topic", "need", "purpose")  # of a new source, from a link
 _SAME_SHOWN: Final = 3  # sources for the same website
 _FULL: Final = 507  # the status when the disk is
 _LIST_NOTES: Final = frozenset({"removed", "removing", "upload_gone"})  # texts `sources.note.<key>`
@@ -174,25 +186,32 @@ def _refuse_change(source: SourceView, user: UserView) -> None:
 
 @dataclass(frozen=True)
 class ListQuery:
-    """The filters and the place in the address of the list."""
+    """The filters and the place in the address of the list of sources, or of orders."""
 
+    purpose: Purpose
     text: str
     state: str
     place: Place
 
     @classmethod
-    def of(cls, request: Request) -> "ListQuery":
+    def of(cls, request: Request, purpose: Purpose) -> "ListQuery":
         values = request.query_params
         state = values.get("state", "")
         return cls(
+            purpose,
             values.get("text", "").strip()[:_MAX_TEXT],
             state if state in GROUPS else "",
             place_of(request, values),
         )
 
-    def path(self, page: int, base: str = "/sources") -> str:
+    @property
+    def base(self) -> str:
+        return "/orders" if self.purpose == "once" else "/sources"
+
+    def path(self, page: int, part: str = "") -> str:
         values = {"text": self.text, "state": self.state, "page": page if page > 1 else None}
         query = urlencode({name: value for name, value in values.items() if value})
+        base = f"{self.base}{part}"
         return f"{base}?{query}" if query else base
 
     def matches(self, one: ListedSource) -> bool:
@@ -206,7 +225,7 @@ class ListQuery:
 
 def _listed(request: Request, query: ListQuery) -> dict[str, Any]:
     """Those that need somebody first, then the ones where something has happened last."""
-    listed = listed_sources(request)
+    listed = [one for one in listed_sources(request) if one.card.source.purpose == query.purpose]
     found = [one for one in listed if query.matches(one)]
     found.sort(key=lambda one: one.card.active_at, reverse=True)
     found.sort(key=lambda one: not one.needs_somebody)
@@ -216,28 +235,38 @@ def _listed(request: Request, query: ListQuery) -> dict[str, Any]:
         "sources": sheet.items,
         "found": sheet.total,
         "pager": pager_of(sheet, query.place.rows, query.path, card="sources"),
-        "live_path": query.path(sheet.page, "/sources/live"),
+        "live_path": query.path(sheet.page, "/live"),
         "return_to": query.path(sheet.page),
+        "query": query,
+        "is_orders": query.purpose == "once",
     }
 
 
-@router.get("/sources")
-def sources(request: Request, _user: CurrentUser) -> Response:
-    query = ListQuery.of(request)
+def list_page(request: Request, purpose: Purpose) -> Response:
+    query = ListQuery.of(request, purpose)
     if elsewhere := other_rows(request, query.place, query.path(query.place.page)):
         return elsewhere
     note = request.query_params.get("note")
     note = note if note in _LIST_NOTES else None
     values = _listed(request, query)
-    return render(request, "sources.html", note=note, query=query, groups=[*GROUPS], **values)
+    return render(request, "sources.html", note=note, groups=[*GROUPS], **values)
+
+
+def list_live(request: Request, purpose: Purpose) -> Response:
+    query = ListQuery.of(request, purpose)
+    if not for_live_part(request):
+        return see_other(query.path(query.place.page))
+    return render(request, "_source_rows.html", **_listed(request, query))
+
+
+@router.get("/sources")
+def sources(request: Request, _user: CurrentUser) -> Response:
+    return list_page(request, "keep")
 
 
 @router.get("/sources/live")
 def sources_live(request: Request, _user: CurrentUser) -> Response:
-    query = ListQuery.of(request)
-    if not for_live_part(request):
-        return see_other(query.path(query.place.page))
-    return render(request, "_source_rows.html", **_listed(request, query))
+    return list_live(request, "keep")
 
 
 # A new one
@@ -262,11 +291,13 @@ def _new_page(
     again: str = "",
 ) -> Response:
     goal = form["goal"] if form["goal"] in _GOALS else ""
+    is_order = form["purpose"] == "once"
     return render(
         request,
         "source_new.html",
         form=Form(_search_form(SearchOrder(())) | form),
-        goals=_GOALS,
+        is_order=is_order,
+        goals=_GOALS[:-1] if is_order else _GOALS,  # a list has a page of its own then
         goal=goal or ("whole" if form["start_url"] else ""),
         search_sent=search_sent,
         same=same[:_SAME_SHOWN],
@@ -286,6 +317,10 @@ def new_source(request: Request, _user: CurrentUser) -> Response:
     """With what is known already, such as the domain that keeps bringing good hits."""
     known = {name: request.query_params.get(name, "") for name in _KNOWN}
     return _new_page(request, Form(known))
+
+
+def _with_purpose(draft: SourceDraft, form: Form) -> SourceDraft:
+    return replace(draft, purpose="once") if form["purpose"] == "once" else draft
 
 
 def _create_once(
@@ -325,6 +360,7 @@ def add_website(request: Request, user: CurrentUser, form: SentForm) -> Response
         return _new_page(request, form, Problem(409, text))
     try:
         draft = draft_for(cast(Extent, goal), form["start_url"], form["topic"])
+        draft = _with_purpose(draft, form)
         return _create_once(request, user, form, draft, form["need"].strip()[:MAX_WISH])
     except SourceInputError as error:
         return _new_page(request, form, _input_problem(request, error, terms="topic"))
@@ -365,42 +401,53 @@ def _wish_of(form: Form) -> str:
 def add_search(request: Request, user: CurrentUser, form: SentForm) -> Response:
     """Step 1 with search terms: the search begins at once."""
     try:
-        draft = SourceDraft("search", search=_order_of(form))
+        draft = _with_purpose(SourceDraft("search", search=_order_of(form)), form)
         return _create_once(request, user, form, draft, _wish_of(form))
     except SourceInputError as error:
         return _new_page(request, form, _input_problem(request, error), search_sent=True)
 
 
-def _keep_list(
-    request: Request, user: UserView, upload: Upload, text: str, name: str, source_id: int | None
-) -> str:
-    uploads = uploads_of(request)
-    with uploads.reading:
-        table = read_table(upload.name, upload.content) if upload.name else read_pasted(text)
-        return uploads.keep(user.id, name, source_id, table)
+def name_of_list(request: Request, upload: Upload) -> str:
+    language, now = language_of(request), request.app.state.now()
+    day = translate(language, "sources.day", day=f"{now:%d}", month=f"{now:%m}", year=f"{now.year}")
+    return PurePath(upload.name).stem or translate(language, "sources.list_name", day=day)
+
+
+def list_problem(request: Request, upload: Upload) -> Problem | None:
+    """There is a file or a text, and not both."""
+    has_text = bool(upload.form["text"].strip())
+    if has_text != bool(upload.name):
+        return None
+    key = "text_and_file" if has_text else "list_missing"
+    return Problem(422, translate(language_of(request), f"source_input.{key}"), "text")
+
+
+def file_problem(request: Request, upload: Upload, error: FileError) -> Problem:
+    status = _FULL if error.code == "disk_full" else 422
+    text = translate(language_of(request), f"file_error.{error.code}")
+    return Problem(status, text, "file" if upload.name else "text")
+
+
+def table_of(upload: Upload) -> Table:
+    """`FileError`. Whoever calls it holds `Uploads.reading`."""
+    if upload.name:
+        return read_table(upload.name, upload.content)
+    return read_pasted(upload.form["text"].strip())
 
 
 def _take_upload(
     request: Request, user: UserView, upload: Upload, source: SourceView | None
 ) -> Response:
     """Step 1 with a list: read it and let it wait for the choice of its columns."""
-    language = language_of(request)
-    text = upload.form["text"].strip()
-    now = request.app.state.now()
-    day = translate(language, "sources.day", day=f"{now:%d}", month=f"{now:%m}", year=f"{now.year}")
-    name = PurePath(upload.name).stem or translate(language, "sources.list_name", day=day)
-    source_id = None if source is None else source.id
-    if text and upload.name:
-        problem = Problem(422, translate(language, "source_input.text_and_file"), "text")
-    elif not text and not upload.name:
-        problem = Problem(422, translate(language, "source_input.list_missing"), "text")
-    else:
-        field = "file" if upload.name else "text"
+    uploads, source_id = uploads_of(request), None if source is None else source.id
+    problem = list_problem(request, upload)
+    if problem is None:
         try:
-            token = _keep_list(request, user, upload, text, name, source_id)
+            with uploads.reading:
+                name = name_of_list(request, upload)
+                token = uploads.keep(user.id, name, source_id, table_of(upload))
         except FileError as error:
-            status = _FULL if error.code == "disk_full" else 422
-            problem = Problem(status, translate(language, f"file_error.{error.code}"), field)
+            problem = file_problem(request, upload, error)
         else:
             return see_other(f"/sources/upload/{token}")
     if source is None:
@@ -497,10 +544,14 @@ def _take_list(request: Request, user: UserView, token: str, form: Form) -> Resp
             if uploads.find(user.id, token) is None:  # the second one of two clicks
                 return _upload_gone(request, user, token)
             try:
-                source_id = service.create(SourceDraft("list", name=form["name"]), user.id)
+                source_id = service.create(_draft_for_list(form["name"], waiting.order), user.id)
             except SourceInputError as error:
                 return _columns_page(request, waiting, form, _input_problem(request, error))
             uploads.took(waiting, source_id)
+            if waiting.order is not None:
+                added = service.replace_list(source_id, pages, user.id)
+                begin_order(request, user, source_id, waiting.order)
+                return see_other(way_to_order(source_id, waiting.order, added, without))
     try:
         added = service.replace_list(source_id, pages, user.id)
     except SourceBusyError:
@@ -508,9 +559,15 @@ def _take_list(request: Request, user: UserView, token: str, form: Form) -> Resp
             return _upload_gone(request, user, token)
         return _columns_page(request, waiting, form, _busy(request))
     uploads.took(waiting, source_id)
-    counts = urlencode(
+    counts = _counts(added, without, is_new=waiting.source_id is None)
+    return see_other(f"/sources/{source_id}?{counts}")
+
+
+def _counts(added: Added, without: Sequence[int], *, is_new: bool) -> str:
+    """What `list_news_in` reads from an address."""
+    return urlencode(
         {
-            "list": "new" if waiting.source_id is None else "again",
+            "list": "new" if is_new else "again",
             "added": added.added,
             "known": added.known,
             "invalid": added.invalid + len(without),
@@ -518,7 +575,57 @@ def _take_list(request: Request, user: UserView, token: str, form: Form) -> Resp
             "rows": ",".join(map(str, without[:NAMED_ROWS])),
         }
     )
-    return see_other(f"/sources/{source_id}?{counts}")
+
+
+def _draft_for_list(name: str, order: OrderWish | None) -> SourceDraft:
+    if order is None:
+        return SourceDraft("list", name=name)
+    return SourceDraft(
+        "list",
+        name=name,
+        purpose="once",
+        with_metadata=order.with_metadata,
+        format=order.format,
+        # Nobody looks at pictures who wants only the texts.
+        preview="page_or_screenshot" if order.with_metadata else "none",
+    )
+
+
+def begin_order(request: Request, user: UserView, source_id: int, order: OrderWish) -> None:
+    """Nothing is left to ask, unless metadata are wanted."""
+    if order.with_metadata:
+        return
+    try:
+        sources_of(request).start_run(source_id, user.id, only_unread=True)
+    except NothingToReadError:  # no address of the list is one that can be read
+        return
+    wake_dispatcher(request)
+
+
+def make_order(
+    request: Request,
+    user: UserView,
+    name: str,
+    pages: Sequence[FoundPage],
+    order: OrderWish,
+) -> tuple[int, Added]:
+    """A list that is read once, and begins at once. `SourceInputError`."""
+    service = sources_of(request)
+    source_id = service.create(_draft_for_list(name, order), user.id)
+    added = service.replace_list(source_id, pages, user.id)
+    begin_order(request, user, source_id, order)
+    return source_id, added
+
+
+def way_to_order(source_id: int, order: OrderWish, added: Added, without: Sequence[int]) -> str:
+    """Where the files will be, with a word about what was left out of the list."""
+    base = f"/sources/{source_id}"
+    if not added.added:
+        return f"{base}?{_counts(added, without, is_new=True)}"
+    path = f"{base}/{'metadata' if order.with_metadata else 'results'}"
+    if added.known or added.invalid or added.over_limit or without:
+        return f"{path}?{_counts(added, without, is_new=True)}"
+    return path
 
 
 # The search for pages
@@ -649,12 +756,18 @@ def _start_page(
 ) -> Response:
     values = head_values(request, source_id, "pages")
     card: SourceCard = values["card"]
-    form = form or _form_of(card.source)
+    if form is None:
+        form = _form_of(card.source)
+        if card.is_new and not card.source.with_metadata:  # nobody looks at pictures then
+            form["preview"] = "none"
     if not card.unread and card.selected:
         form = Form(form, which="all")
     pages = _pages_of(card, form["which"])
     per_minute = whole_number(form["pages_per_minute"].strip()) or card.source.pages_per_minute
     at_once = whole_number(form["pages_at_once"].strip()) or card.source.pages_at_once
+    if values["is_new"] and not card.source.is_order:
+        schedule = form if "every" in form else schedule_form(card.source)
+        values |= schedule_values(request, card.source, schedule) | {"schedule": schedule}
     values |= {
         "form": form,
         "choices": _CHOICES,
@@ -694,6 +807,8 @@ def start_page(request: Request, _user: CurrentUser, source_id: RowId) -> Respon
 @router.post("/sources/{source_id}/start")
 def start_run(request: Request, user: CurrentUser, source_id: RowId, form: SentForm) -> Response:
     service = sources_of(request)
+    if not form["preview"]:
+        service.leave_out_pictures(source_id)
     source = service.get(source_id)
     if not source.contract or user.role == "admin":  # else the form has no fields
         draft = _changed(_draft_of(source), form, *_READING)
@@ -705,6 +820,16 @@ def start_run(request: Request, user: CurrentUser, source_id: RowId, form: SentF
             return _start_page(request, source_id, form, _input_problem(request, error))
         except SourceBusyError:
             return _start_page(request, source_id, form, _busy(request))
+        if "every" in form and not source.is_order:  # the last question about a new one
+            try:
+                wanted = schedule_of(form)
+                if schedule_of(schedule_form(source)) != wanted:
+                    set_schedule(request, user, source_id, wanted)
+            except ScheduleInputError as error:
+                problem = schedule_problem(language_of(request), form, error)
+                return _start_page(request, source_id, form, problem)
+            except SourceBusyError:
+                return _start_page(request, source_id, form, _busy(request))
     try:
         service.start_run(source_id, user.id, only_unread=form["which"] != "all")
     except NothingToReadError:
@@ -715,7 +840,8 @@ def start_run(request: Request, user: CurrentUser, source_id: RowId, form: SentF
             return see_other(f"/sources/{source_id}/runs?note=reading")
         return _start_page(request, source_id, form, _busy(request))
     wake_dispatcher(request)
-    return see_other(f"/sources/{source_id}/runs")
+    # Whoever wants the pages of an order waits for its files.
+    return see_other(f"/sources/{source_id}/{'results' if source.is_order else 'runs'}")
 
 
 # The other tabs
@@ -789,7 +915,7 @@ def settings_page(
         "saved": next(
             (
                 one
-                for one in ("1", "schedule", "workers")
+                for one in ("1", "schedule", "workers", "keep")
                 if one == request.query_params.get("saved")
             ),
             "",
@@ -858,7 +984,9 @@ def remove_source(
             request,
             "confirm.html",
             question=translate(language, "source.remove_title", name=source.name),
-            consequence=translate(language, "source.remove_text"),
+            consequence=translate(
+                language, "order.remove_text" if source.is_order else "source.remove_text"
+            ),
             yes=translate(language, "source.remove_yes"),
             action=f"/sources/{source_id}/remove",
             return_to=f"/sources/{source_id}/settings",
@@ -870,4 +998,5 @@ def remove_source(
             text = translate(language_of(request), "problem.source_busy_remove")
             return settings_page(request, source_id, problem=Problem(409, text))
     gone = all(card.source.id != source_id for card in service.list_sources())
-    return see_other(f"/sources?note={'removed' if gone else 'removing'}")
+    base = "/orders" if source.is_order else "/sources"
+    return see_other(f"{base}?note={'removed' if gone else 'removing'}")

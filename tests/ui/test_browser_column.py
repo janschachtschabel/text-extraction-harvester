@@ -127,7 +127,13 @@ def test_the_whole_way_without_leaving_the_chat(
         number = sent.number("WLO Basis")
         return {"set": number, "extension": None, "with_ai": None, "cap": None}
 
-    whole = {"kind": "website", "address": "school.example", "extent": "whole", "terms": None}
+    whole: dict[str, Any] = {
+        "kind": "website",
+        "address": "school.example",
+        "extent": "whole",
+        "terms": None,
+    }
+    whole |= {"purpose": "keep", "texts_only": False}
     held = Held(
         llm,
         say("Die ganze Website, einen Bereich oder ein Thema?"),
@@ -323,20 +329,20 @@ def test_the_field_grows_with_its_text(
 
         page.goto(origin + path)
         two = height()
-        assert 60 <= two <= 72  # two lines
+        assert 54 <= two <= 66  # two lines
         field.press_sequentially("Eins")
         for line in ("zwei", "drei", "vier"):
             field.press("Shift+Enter")
             field.press_sequentially(line)
         expect(field).to_have_value("Eins\nzwei\ndrei\nvier")
         four = height()
-        assert four == pytest.approx(two + 48, abs=3)
+        assert four == pytest.approx(two + 41, abs=3)
         look(page, f"field-{'start' if path == '/' else 'chat'}")
         page.reload()  # with the draft
         expect(field).to_have_value("Eins\nzwei\ndrei\nvier")
         assert height() == four
         field.fill("\n".join("viele Zeilen" for _ in range(30)))
-        assert height() == pytest.approx(two + 96, abs=3)  # six lines, then it scrolls
+        assert height() == pytest.approx(two + 81, abs=3)  # six lines, then it scrolls
         field.fill("Eins\nzwei")
         assert height() == two
         field.press("Enter")

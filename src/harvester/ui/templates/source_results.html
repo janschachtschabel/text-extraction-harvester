@@ -1,5 +1,4 @@
 {#- What was read: the files to download, and the list. -#}
-{% from "fields.html" import radios, checkbox %}
 {% from "_list.html" import filter_fold %}
 {% from "_metadata_news.html" import metadata_news %}
 {% macro field_options(groups, chosen) %}
@@ -9,53 +8,29 @@
 {% if group.title %}</optgroup>{% endif %}
 {% endfor %}
 {% endmacro %}
+{% if note %}<p class="notice notice-good" role="status">{{ t("results." ~ note) }}</p>{% endif %}
+{% include "_list_news.html" %}
 {% if counts.total %}
+{% if source.with_metadata %}
 {{ metadata_news(t, tn, source, news) }}
 <div class="live" id="live-ai-line" tabindex="-1" data-live>
 {% include "_llm_line.html" %}
 </div>
+{% endif %}
+{% if source.is_order %}{% include "_download_card.html" %}{% endif %}
+
 <section class="card" id="records" aria-labelledby="records-title">
   <div class="card-head">
     <h2 id="records-title">{{ t("records.title") }}</h2>
+    {% if not source.is_order %}
     <details class="drop-menu files-menu" id="files"{% if files_open %} open{% endif %}>
       <summary class="button" id="to-files">{{ t("files.title") }}</summary>
       <div class="drop-items" id="files-panel" role="group" aria-label="{{ t('files.title') }}">
-  <form class="order" method="post" action="/sources/{{ source.id }}/files">
-    <div class="field">
-      <label for="format">{{ t("files.format") }}</label>
-      <select id="format" name="format">
-        {% for one in formats %}<option value="{{ one }}">{{ t("file_format." ~ one) }}</option>{% endfor %}
-      </select>
-    </div>
-    <div class="only-table">{{ checkbox("table_content", t("files.table_content"), false, t("files.table_content_hint")) }}</div>
-    <div class="not-table">{{ checkbox("content", t("files.content"), true) }}</div>
-    <button id="files-order">{{ t("files.order") }}</button>
-    <details class="more" id="file-options">
-      <summary>{{ t("worker_form.more") }}</summary>
-      <div class="form-columns">
-      <div class="field changes">
-        <label for="changes">{{ t("files.changes") }}</label>
-        <select id="changes" name="changes">
-          <option value="">{{ t("files.changes_none") }}</option>
-          {% if last_file %}<option value="last">{{ t("files.changes_last", day=last_file) }}</option>{% endif %}
-          <option value="day">{{ t("files.changes_day") }}</option>
-        </select>
-      </div>
-      <div class="field only-day">
-        <label for="since">{{ t("files.since") }}</label>
-        <input id="since" name="since" type="date" aria-describedby="since-hint">
-        <p class="hint" id="since-hint">{{ t("files.since_hint") }}</p>
-      </div>
-      {% with for_people = true %}{% include "_file_options.html" %}{% endwith %}
-      </div>
-    </details>
-  </form>
-  <div class="live" id="live-files" tabindex="-1" data-live>
-  {% include "_files.html" %}
-  </div>
+  {% include "_file_form.html" %}
   <p class="aside"><a id="to-feeds" href="/sources/{{ source.id }}/feeds">{{ tn("feeds.count", feed_count) if feed_count else t("feeds.title") }}</a>: {{ t("feeds.teaser") }}</p>
       </div>
     </details>
+    {% endif %}
   </div>
   {% if query.update %}<p id="of-update">{{ t("records.of_update") }} {{ at(query.update.finished_at or query.update.created_at) }}. <a href="/sources/{{ source.id }}/results#records">{{ t("records.show_all") }}</a></p>{% endif %}
   {% call filter_fold(t, tn, query.filters_set) %}
@@ -79,6 +54,7 @@
       </select>
     </div>
     {% if query.update %}<input type="hidden" name="update" value="{{ query.update.id }}">{% endif %}
+    {% if source.with_metadata %}
     <details class="more more-filters" id="more-filters"{% if query.filter.missing or query.filter.origin or query.filter.llm or query.value or query.since %} open{% endif %}>
       <summary>{{ t("records.metadata_filters") }}</summary>
       <div class="filters">
@@ -131,6 +107,7 @@
         {% endfor %}
       </div>
     </details>
+    {% endif %}
     <div class="row filter-actions">
       <button class="secondary">{{ t("records.show") }}</button>
       {% if query.is_filtered %}<a class="button secondary" href="/sources/{{ source.id }}/results#records">{{ t("records.show_all") }}</a>{% endif %}
@@ -141,7 +118,7 @@
   {% include "_records.html" %}
   </div>
 </section>
-{% if previews.shown %}
+{% if previews.shown and source.with_metadata %}
 <section class="card" id="previews" aria-labelledby="previews-title">
   <h2 id="previews-title">{{ t("previews.title") }}</h2>
   <div class="live" id="live-previews" tabindex="-1" data-live>
@@ -157,8 +134,6 @@
 <section class="card">
   <h2>{{ t("records.none_title") }}</h2>
   <p>{{ t("records.reading") if reading else t("records.none_text") }}</p>
-  {% if reading %}<p class="muted" data-without-script>{{ t("statistics.reload") }}</p>
-  {% endif %}
 </section>
 {% if reading %}
 </div>

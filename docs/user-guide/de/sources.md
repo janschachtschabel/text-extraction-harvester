@@ -13,6 +13,42 @@ du auch [im Chat sagen](chat.md), was du willst. Ist das deine allererste Websit
 - Mindestens ein Worker ist verbunden. Das ist der Dienst, der die Seiten öffnet und liest.
   Verbinden kann ihn nur ein Admin, unter „Worker“. Wie das geht, steht in [Worker](workers.md).
 
+## Einmal oder immer wieder?
+
+- **Ein Auftrag** wird einmal gelesen. Du lädst die Texte herunter, und das war es. Aufträge findest du unter
+  „Aufträge“.
+- **Eine Quelle** ist eine Website oder eine Liste, die du immer wieder liest und [aktuell hältst](updates.md). Du findest
+  sie unter „Quellen“.
+
+Du musst dir nicht sicher sein. Aus einem Auftrag wird später mit „Aktuell halten“ eine Quelle. In den Einstellungen
+einer Quelle machst du daraus wieder einen Auftrag.
+
+## Eine Liste einmal lesen
+
+Du hast eine Datei mit Adressen und willst die Texte dieser Seiten.
+
+1. Drücke auf der Startseite „Liste einmal lesen“.
+2. Wähle die Datei: Excel (xlsx), CSV, TXT oder JSON. Oder füge die Adressen ein, eine pro Zeile.
+3. Drücke „Lesen“. Die Spalte mit den Adressen findet der Harvester selbst und fragt nur, wenn er sie nicht wissen kann.
+4. Drücke unter „Herunterladen“, was du willst. Das geht auch schon, während noch Seiten gelesen werden.
+
+![Die Seite Neuer Auftrag: links ein Feld mit vier eingefügten Adressen und die Wahl einer Datei, rechts das Format der Texte und was du brauchst, darunter der Knopf Lesen](../images/de/new-order.webp)
+
+| Knopf | Was du bekommst |
+|---|---|
+| Eine Datei je Seite (ZIP) | Ein Ordner mit einer Textdatei für jede Seite |
+| Alles in einer Datei | Alle Texte untereinander |
+| Tabelle (CSV) | Eine Tabelle für Excel, eine Zeile je Seite, mit dem Text |
+| JSON | Dasselbe für Programme |
+
+Vor dem Lesen wählst du zwischen Markdown, das Überschriften, Listen und Links behält, und nur Text. Hast du Markdown
+gelesen, kannst du trotzdem nur Text herunterladen. „Nur die Texte“ ist schon gewählt. Willst du auch Angaben wie Titel,
+Autor oder Lizenz, nimm „Auch Metadaten“; dann [wählst du ein Set](metadata.md#ein-set-wählen), bevor das Lesen
+beginnt.
+
+Auch eine ganze Website oder einen Bereich kannst du einmal lesen: Drücke bei „Neuer Auftrag“ den Link unter dem
+Formular, und weiter geht es wie bei [Eine Website lesen](#eine-website-lesen).
+
 ## Eine Quelle wiederfinden
 
 Unter „Quellen“ stehen oben die, die dich brauchen, zum Beispiel weil du noch Seiten auswählen musst.
@@ -98,17 +134,19 @@ was das höchstens kostet und an welche Adresse die Titel gehen.
 
 ### 3. Metadaten wählen
 
-1. Drücke „Weiter mit … Seiten“.
+1. Drücke „Weiter mit … Seiten“. Brauchst du nur die Texte, wähle „Nur die Texte“ und drücke „Weiter“; das war alles.
 2. Wähle ein Set. Es legt fest, was du über jede Seite erfährst. Das mit der Marke „Standard“ ist
    schon gewählt und reicht für den Anfang.
-3. Drücke „Weiter“. Alles Übrige auf dieser Seite kannst du auslassen und später nachholen.
+3. Wähle, woher die Angaben kommen: nur von den Seiten, über Regeln für diese Website oder von einer KI.
+4. Drücke „Weiter“. Alles Übrige auf dieser Seite kannst du auslassen und später nachholen.
 
 Mehr dazu steht in der Anleitung [Metadaten](metadata.md).
 
 ### 4. Lesen starten
 
 1. Wähle, wie der Text aussehen soll. Im Zweifel lässt du alles, wie es ist.
-2. Darunter steht, wie lange es mindestens dauert. Drücke „Lesen starten“.
+2. Wähle, wie oft die Quelle aktualisiert wird, oder lass es bei nie.
+3. Darunter steht, wie lange es mindestens dauert. Drücke „Lesen starten“.
 
 Der Harvester liest langsam, damit die Website nicht überlastet wird. Oben bei der Quelle siehst du, wie weit er ist,
 mit den Knöpfen „Anhalten“ und „Stoppen“. Mehr steht in
@@ -265,6 +303,9 @@ heben Browser Bilder auf. Die ZIP-Datei enthält die Bildschirmfotos selbst.
 ## Eine Liste lesen
 
 Hast du die Adressen schon, brauchst du keine Suche.
+
+So entsteht eine Quelle, die du später aktualisieren kannst. Für ein einziges Mal nimm
+[Eine Liste einmal lesen](#eine-liste-einmal-lesen).
 
 1. Öffne „Quellen“, drücke „Neue Quelle“ und wähle „Ich habe die Adressen“.
 2. Füge die Adressen ein, eine pro Zeile, oder Zeilen, die du aus Excel kopiert hast. Oder wähle eine

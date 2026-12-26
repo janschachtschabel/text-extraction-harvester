@@ -1,5 +1,6 @@
 """What was read of a source: the list, a page with its text, and the files to download."""
 
+import threading
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
@@ -57,6 +58,7 @@ from harvester.ui.session import (
 )
 from harvester.ui.source_page import (
     head_values,
+    list_news_in,
     metadata_news,
     records_of,
     source_page,
@@ -85,7 +87,12 @@ _COLUMNS_COOKIE: Final = "result_columns"  # what a user has chosen for a source
 _COOKIE_SECONDS: Final = 365 * 86400
 _JUST_NOW: Final = timedelta(minutes=2)
 _SEPARATORS: Final = (";", ",")
-FORMATS: Final[tuple[ExportFormat, ...]] = ("csv", "json", "jsonl", "zip")
+FORMATS: Final[tuple[ExportFormat, ...]] = ("csv", "json", "jsonl", "zip", "text")
+_QUICK: Final[tuple[ExportFormat, ...]] = ("zip", "text", "csv", "json")  # with one click
+_AT_ONCE: Final = 10.0  # seconds: so long a click on "download" waits for its file
+# So many of them at once: each holds one of the few threads that make all pages.
+_waiting: Final = threading.Semaphore(4)
+_NOTES: Final = frozenset({"kept", "once"})  # texts `results.<note>`
 STATUSES: Final[tuple[RecordStatus, ...]] = get_args(RecordStatus.__value__)
 STATES: Final[tuple[RecordState, ...]] = get_args(RecordState.__value__)
 VALUE_ORIGINS: Final[tuple[ValueOrigin, ...]] = (*ORIGINS, "manual")
@@ -118,6 +125,9 @@ class FieldGroup:
 
 
 def _field_groups(request: Request, source: SourceView) -> list[FieldGroup]:
+    """None where nobody wants metadata, so nothing about them is shown."""
+    if not source.with_metadata:
+        return []
     definition = metadata_of(request).get_set(source.metadata_set_id).definition
     language = language_of(request)
     groups = [FieldGroup("", definition.fields_for(None))]
@@ -400,7 +410,8 @@ def _results_page(
         ],
         "values": _choices(request, fields[query.field]) if query.field else [],
         "news": metadata_news(request, source_id),
-        "feed_count": len(feeds_of(request).list(source_id)),
+        "note": note if (note := request.query_params.get("note")) in _NOTES else None,
+        "list_news": list_news_in(request),
         "return_to": values["query"].path(page=values["records"].page),
         "files_open": _files_open(request, values, problem),
     }
@@ -425,6 +436,8 @@ def _files_open(request: Request, values: Mapping[str, Any], problem: Problem | 
     """Whether the files are what the reader has come for."""
     if problem is not None or values["pending"]:
         return True
+    if values["source"].is_order:  # its files have a card with buttons
+        return False
     since = request.app.state.now() - _JUST_NOW
     return any(one.finished_at is not None and one.finished_at > since for one in values["files"])
 
@@ -621,7 +634,7 @@ def options_of(
     is_table = for_people and format == "csv" and form["headings"] != "keys"
     table = "table_" if is_table else ""
     return ExportOptions(
-        content=form[f"{table}content"] == "on",
+        content=format == "text" or form[f"{table}content"] == "on",  # that is nothing without
         separator="," if separator == "," and format == "csv" else ";",
         only="all" if form["only"] == "all" else "selected",
         gone=form["gone"] == "on",
@@ -671,9 +684,44 @@ def order_file(request: Request, user: CurrentUser, source_id: RowId, form: Sent
     since = _since(request, source_id, form)
     if isinstance(since, Problem):
         return _results_page(request, source_id, since)
-    options = replace(options_of(request, form, format_, for_people=True), since=since)
+    options = options_of(request, form, format_, for_people=True)
+    options = replace(options, since=since, plain=form["plain"] == "on")
     exports_of(request).begin(source_id, format_, options, user.id)
     return see_other(f"/sources/{source_id}/results#files")
+
+
+@router.post("/sources/{source_id}/download")
+def download_now(request: Request, user: CurrentUser, source_id: RowId, form: SentForm) -> Response:
+    """One click for a file with the usual content. If it takes longer than a moment, the page of
+    the results says when it is ready."""
+    source = sources_of(request).get(source_id)
+    format_ = next((one for one in _QUICK if one == form["format"]), None)
+    if format_ is None:
+        return _results_page(request, source_id, incomplete(request))
+    usual = Form(only="selected", content="on", origins="on")
+    if not source.with_metadata:
+        usual["table_content"] = "on"  # else the table would say next to nothing
+    options = options_of(request, usual, format_, for_people=True)
+    options = replace(options, plain=form["plain"] == "on")
+    service = exports_of(request)
+    export_id = service.begin(source_id, format_, options, user.id)
+    if _waiting.acquire(blocking=False):
+        try:
+            if service.wait_for(export_id, _AT_ONCE):
+                return see_other(f"/exports/{export_id}/file")
+        finally:
+            _waiting.release()
+    return see_other(f"/sources/{source_id}/results#files")
+
+
+@router.get("/sources/{source_id}/download")
+def download_state(request: Request, _user: CurrentUser, source_id: RowId) -> Response:
+    """The live part of an order: how much of it a file has now."""
+    if not for_live_part(request):
+        return see_other(f"/sources/{source_id}/results")
+    run = head_values(request, source_id, "results")["run"]
+    status = 200 if run else STOP_POLLING
+    return render(request, "_download_state.html", status_code=status, run=run)
 
 
 @router.get("/exports/{export_id}/file")

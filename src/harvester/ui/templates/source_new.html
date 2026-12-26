@@ -1,19 +1,23 @@
 {% extends "frame.html" %}
 {% from "fields.html" import field, form_problem %}
 {% from "_steps.html" import steps %}
-{% block title %}{{ t("sources.new") }}{% endblock %}
-{% block heading %}{{ t("sources.new") }}{% endblock %}
+{% if is_order %}{% set nav_at = "/orders/new" %}{% endif %}
+{% block title %}{{ t("orders.new") if is_order else t("sources.new") }}{% endblock %}
+{% block heading %}{{ t("orders.new") if is_order else t("sources.new") }}{% endblock %}
 {% set no_search_key = "no_worker" if search_missing == "no_worker" else "no_search" %}
 {% macro no_search(id) %}
 <p class="notice notice-warn" id="{{ id }}">{{ t("source_new." ~ no_search_key) }}
   {% if user.role == "admin" %}{% if no_search_key == "no_search" %}{{ t("source_new.no_search_admin") }} {% endif %}<a href="/workers">{{ t("queue.to_workers") }}</a>{% else %}{{ t("queue.tell_admin") }}{% endif %}</p>
 {% endmacro %}
+{% macro purpose() %}{% if is_order %}<input type="hidden" name="purpose" value="once">{% endif %}{% endmacro %}
 {% block content %}
 {{ steps(t, 1) }}
+{% if is_order %}<p class="lead"><a id="to-list" href="/orders/new">{{ t("order_new.with_list") }}</a></p>{% endif %}
 {{ form_problem(problem) }}
 <div class="goals">
 <form method="post" action="/sources">
   <input type="hidden" name="mark" value="{{ mark }}">
+  {{ purpose() }}
   <fieldset class="goal-choices">
     <legend>{{ t("source_new.goal") }}</legend>
     <div class="goal-row">
@@ -48,12 +52,14 @@
     </div>
   </section>
 </form>
+{% if not is_order %}
 <section class="card goal-list" id="with-list" aria-label="{{ t('goal.list') }}">
   <form method="post" action="/sources/upload" enctype="multipart/form-data">
     {% include "_list_fields.html" %}
     <button>{{ t("source_new.list_submit") }}</button>
   </form>
 </section>
+{% endif %}
 </div>
 <section class="card" aria-labelledby="search-title">
   <details id="with-search"{% if search_sent %} open{% endif %}>
@@ -63,6 +69,7 @@
     {% if search_sent or not search_missing %}
     <form method="post" action="/sources/search">
       <input type="hidden" name="mark" value="{{ mark }}">
+      {{ purpose() }}
       {% include "_search_fields.html" %}
       <button class="secondary">{{ t("source_new.search_submit") }}</button>
     </form>

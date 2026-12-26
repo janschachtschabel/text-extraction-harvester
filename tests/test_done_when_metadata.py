@@ -44,13 +44,13 @@ WEAK: Final = {"id": "CC-BY-4.0", "source": "rel-license", "confidence": "medium
 @pytest.fixture
 def fake() -> Iterator[FakeWorker]:
     with FakeWorker() as worker:
-        found = {"values": {"f1": "Kurz gesagt"}, "sources": {"f1": "selectors"}, "stage": "done"}
-        worker.outcomes[FULL] = [done(title="Brüche", metadata=SAYS, structured=found)]
-        nothing = {"values": {"f1": None}, "sources": {}, "stage": "done"}
-        bare = done(title=None, language=None, metadata=None, structured=nothing)
+        worker.pages = dict.fromkeys((BARE, DOUBTFUL), "<p>Nichts</p>")
+        worker.pages[FULL] = '<p class="kurz">Kurz gesagt</p>'
+        worker.outcomes[FULL] = [done(title="Brüche", metadata=SAYS)]
+        bare = done(title=None, language=None, metadata=None)
         worker.outcomes[BARE] = [bare]
         weak = {"license": WEAK}
-        worker.outcomes[DOUBTFUL] = [done(title="Bild", metadata=weak, structured=nothing)]
+        worker.outcomes[DOUBTFUL] = [done(title="Bild", metadata=weak)]
         yield worker
 
 
@@ -72,11 +72,18 @@ def test_wlo_basic_with_origins(reader: Reader, fake: FakeWorker) -> None:
         **{"set": wlo[1], "shown_set": wlo[1], "column": "Fach", "column_field": "ccm:taxonid"},
         **{"fixed_field": "ccm:oeh_publisher_combined"},
         "fixed/ccm:oeh_publisher_combined": "Die Redaktion",
-        **{"selector_field": "hv:short_title", "css/hv:short_title": ".kurz"},
+        "way": "rules",
     }
-    page = reader.send(f"{source}/metadata", **form, action="test", test_url=FULL)
-    assert "Kurz gesagt" in page
     page = reader.send(f"{source}/metadata", **form, action="save")
+    assert "Where is what?" in page
+    short_title = {"own/hv:short_title": ".kurz", "action": "save"}
+    reader.send(f"{source}/rules/places", **short_title)
+    page = reader.wait(f"{source}/rules", lambda page: "This is a suggestion." in page)
+    assert "Kurz gesagt" in page
+    seen = re.search(r'name="seen" value="(\w+)"', page)
+    assert seen
+    reader.send(f"{source}/rules/places", seen=seen[1], **short_title)
+    page = reader.get(f"{source}/start")
     assert "takes at least" in page
     reading = {"which": "unread", "format": "markdown", "mode": "auto", "languages": ""}
     reading["preview"] = "page"  # no screenshots, which may be there in time or not

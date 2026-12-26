@@ -1,0 +1,93 @@
+{#- Where the value of each field is on the pages, with what is there on some of them. -#}
+{% from "_rules_progress.html" import rules_progress %}
+{% set base = "/sources/" ~ source.id ~ "/rules" %}
+{% macro look(again) %}
+<form class="rules-look" method="post" action="{{ base }}/look">
+  <details class="more" id="samples"{% if foreign %} open{% endif %}>
+    <summary>{{ tn("rules.samples", sample_urls | length) if sample_urls else t("rules.samples_none") }}</summary>
+    <div class="field">
+      <label for="urls">{{ t("rules.samples_label", count=most_samples) }}</label>
+      <textarea id="urls" name="urls" class="code" rows="5" spellcheck="false"{% if foreign %} aria-invalid="true" aria-describedby="urls-problem"{% endif %}>{{ sample_urls | join("\n") }}</textarea>
+      {% if foreign %}<p class="field-problem" id="urls-problem">{{ foreign }}</p>{% endif %}
+    </div>
+  </details>
+  {% if ai_host %}
+  <div class="choice">
+    <input type="checkbox" id="look-ai" name="ai" value="on" checked aria-describedby="look-ai-hint">
+    <label for="look-ai">{{ t("rules.with_ai") }}</label>
+    <p class="hint" id="look-ai-hint">{{ t("rules.cost", amount=look_price, cap=ai_cap) if look_price else t("rules.cost_unknown") }} {{ t("rules.goes_to", host=ai_host) }}</p>
+  </div>
+  {% endif %}
+  <button id="look"{% if again %} class="secondary"{% endif %}>{{ t("rules.look_anew") if again else t("rules.look") }}</button>
+</form>
+{% endmacro %}
+{% macro found(row) %}
+{% if row.is_refused %}<p class="field-problem">{{ t("rules.refused_one") }}</p>
+{% elif row.place and not row.found %}<p class="muted">{{ t("rules.not_looked") }}</p>
+{% elif row.place %}
+<ol class="rule-samples">
+  {% for text in row.found %}<li{% if not text %} class="is-empty"{% endif %}>{{ text | truncate(110) if text else t("rules.nothing") }}</li>{% endfor %}
+</ol>
+{% if row.becomes %}<p class="rule-becomes">{{ t("rules.becomes") }} <strong>{{ row.becomes | join(", ") | truncate(200) }}</strong></p>{% endif %}
+{% if row.unknown %}<p class="rule-becomes muted">{{ t("rules.unknown", words=row.unknown | join(", ") | truncate(120)) }}</p>{% endif %}
+{% endif %}
+{% if row.lost %}<p class="field-problem">{{ tn("rules.lost", row.lost) }}</p>{% endif %}
+{% endmacro %}
+{% macro place_row(row) %}
+<li class="rule-row{{ ' has-place' if row.place }}">
+  <div class="rule-field"><label for="place/{{ row.key }}">{{ row.label }}</label>{% if row.is_new and row.place and (not is_draft or has_rules) %} <span class="pill">{{ t("rules.suggested") if row.found else t("rules.unsaved") }}</span>{% endif %}</div>
+  <div class="rule-where">
+    <select id="place/{{ row.key }}" name="place/{{ row.key }}" hx-post="{{ base }}/places" hx-trigger="change" hx-vals='{"action": "show"}' hx-target="#live-places" hx-swap="innerHTML" hx-sync="#live-places:queue all">
+      <option value="">{{ t("rules.no_place") }}</option>
+      {% for one in row.choices %}<option value="{{ one.value }}"{% if one.chosen %} selected{% endif %}>{{ one.text }}</option>{% endfor %}
+    </select>
+    <details class="more rule-own" id="own-{{ row.key }}">
+      <summary>{{ t("rules.own") }}<span class="visually-hidden"> {{ row.label }}</span></summary>
+      <div class="field">
+        {% if row.place %}<p class="hint">{{ t("rules.now") }} <code>{{ row.code }}</code></p>{% endif %}
+        <label for="own/{{ row.key }}">{{ t("rules.own_label") }}</label>
+        <input id="own/{{ row.key }}" name="own/{{ row.key }}" type="text" class="code" maxlength="600" placeholder="{{ row.code or '.autor' }}" autocapitalize="none" autocomplete="off" spellcheck="false" aria-describedby="own-hint-{{ row.key }}">
+        <p class="hint" id="own-hint-{{ row.key }}">{{ t("rules.own_hint") }}</p>
+      </div>
+      <button class="secondary small" name="action" value="show">{{ t("rules.try") }}</button>
+    </details>
+  </div>
+  <div class="rule-found">{{ found(row) }}</div>
+</li>
+{% endmacro %}
+<h2 id="places-title">{{ t("rules.places") }}</h2>
+{% if places_job %}
+{{ rules_progress(t, source, places_job, t("rules.places")) }}
+{% elif not may_change %}
+<ul class="rule-rows">{% for row in places if row.place %}<li>{{ row.label }}: <code>{{ row.code }}</code></li>{% else %}<li class="muted">{{ t("rules.none_yet") }}</li>{% endfor %}</ul>
+{% else %}
+{% if places_failed %}<p class="notice notice-error" id="places-failed" data-finished="{{ places_failed }}">{{ places_failed }}</p>{% endif %}
+{% if not was_looked and not has_rules %}
+<p class="muted">{{ t("rules.places_intro") }}</p>
+{{ look(false) }}
+{% else %}
+{% if not is_draft %}<p class="muted">{{ t("rules.places_text") }}</p>{% endif %}
+{% if ai_problem %}<p class="notice notice-warn">{{ t("rules.ai_failed") }} {{ ai_problem }}</p>{% endif %}
+{% if is_draft %}<p class="notice" id="places-draft" data-finished="{{ t('rules.draft') }}">{{ t("rules.draft_ai") if by_ai else t("rules.draft") }}</p>{% endif %}
+<form method="post" action="{{ base }}/places" id="places-form">
+  <button name="action" value="save" hidden></button>
+  <input type="hidden" name="seen" value="{{ rules_seen }}">
+  <input type="hidden" name="shown" value="{{ shown_keys }}">
+  {% if samples %}<p class="rule-pages">{{ t("rules.pages") }} {% for one in samples %}<a href="{{ one.url }}" target="_blank" rel="noopener noreferrer">{{ loop.index }}. {{ (one.title or one.url) | truncate(60) }}</a>{% endfor %}</p>{% endif %}
+  {% for one in unread_samples %}<p class="muted">{{ t("rules.sample_failed", url=one.url) }}</p>{% endfor %}
+  {% if not places %}<p>{{ t("rules.no_fields") }}</p>{% endif %}
+  <ul class="rule-rows">{% for row in places %}{{ place_row(row) }}{% endfor %}</ul>
+  {% if other_places %}
+  <details class="more" id="other-places">
+    <summary>{{ tn("rules.others", other_places | length) }}</summary>
+    <ul class="rule-rows">{% for row in other_places %}{{ place_row(row) }}{% endfor %}</ul>
+  </details>
+  {% endif %}
+  <div class="row form-end">
+    <button id="places-save" name="action" value="save">{{ t("rules.go_on") if is_first else t("rules.save_places") }}</button>
+    <button class="secondary" name="action" value="show" data-without-script>{{ t("rules.show") }}</button>
+  </div>
+</form>
+<details class="more" id="look-again"{% if foreign %} open{% endif %}><summary>{{ t("rules.look_again_title") }}</summary>{{ look(true) }}</details>
+{% endif %}
+{% endif %}

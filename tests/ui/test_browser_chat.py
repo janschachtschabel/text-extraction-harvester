@@ -304,6 +304,8 @@ def test_where_a_chat_begins(
     card = add_card(app, chat_id, "selection", selection(9), source_id=source_id)
     add_message(app, chat_id, "assistant", "Hier ist der Vorschlag.")
     with browsing(chromium, "de", width) as page:
+        if width < 720:
+            page.set_viewport_size({"width": width, "height": 640})  # where it does not fit
         enter(page, app, origin)
         page.goto(f"{origin}/chats/{chat_id}")
         expect(page.locator(f"#chat-proposal-{card}-title")).to_be_in_viewport()

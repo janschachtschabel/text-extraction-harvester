@@ -1,6 +1,7 @@
 {% extends "frame.html" %}
 {% from "fields.html" import form_problem %}
 {% set user_title = true %}
+{% if source.is_order %}{% set nav_at = "/orders/" ~ source.id %}{% endif %}
 {% block title %}{{ t("source_list.title", name=source.name) }}{% endblock %}
 {% block heading %}{{ t("source_list.title", name=source.name) }}{% endblock %}
 {% block content %}

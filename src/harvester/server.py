@@ -7,13 +7,13 @@ backup, if that changes anything) and opens the secret key before a port opens. 
 1. ``/ready`` turns 503 at once, while both servers keep serving for ``SHUTDOWN_DRAIN_SECONDS``
    (a second signal ends this wait early);
 2. the public server stops accepting connections and gives requests in flight
-   ``GRACEFUL_SHUTDOWN_SECONDS`` to finish; at the same time the updates, the
-   chats, the judgements, the discoveries and the previews stop (some 2 s at most) and then the
-   dispatcher of the queue (at most 8 s), and the jobs at the workers are taken up again at the
-   next start. The open calls to language models are broken off (some 4 s at most) and made again
-   at the next start; so is the answer of a chat. An export in work is broken off and begins again
-   at the next start, as does the file of a stable link, and metadata that wait to be computed go
-   on waiting;
+   ``GRACEFUL_SHUTDOWN_SECONDS`` to finish; at the same time the updates, the chats, the
+   judgements, the jobs for rules, the discoveries and the previews stop (some 2 s at most) and
+   then the dispatcher of the queue (at most 8 s), and the jobs at the workers are taken up again at
+   the next start. The open calls to language models are broken off (some 4 s at most) and made
+   again at the next start; so is the answer of a chat. An export in work is broken off and begins
+   again at the next start, as does the file of a stable link, and metadata that wait to be computed
+   go on waiting;
 3. the internal server stops, so ``/health`` and ``/metrics`` answer until the end.
 
 The compose files give this 30 s (``stop_grace_period``) before Docker kills the container; a
@@ -65,6 +65,7 @@ from harvester.memory import give_back_large_blocks
 from harvester.metadata.runner import MetadataRunner
 from harvester.previews.runner import PreviewRunner
 from harvester.queue.dispatcher import Dispatcher
+from harvester.rules.service import RulesService
 from harvester.secrets import SecretBox, SecretKeyError
 from harvester.selection.service import SelectionService
 from harvester.settings import ConfigError, Settings, load_settings
@@ -129,6 +130,7 @@ async def _serve(
     dispatcher: Dispatcher,
     discoveries: DiscoveryService,
     judgements: SelectionService,
+    rules: RulesService,
     chats: ChatService,
     updates: UpdateService,
     previews: PreviewRunner,
@@ -144,7 +146,9 @@ async def _serve(
             await updates.stop()  # it would begin new work
             await chats.stop_all()  # they would begin judgements
             # These need the dispatcher.
-            await asyncio.gather(judgements.stop(), discoveries.stop(), previews.stop())
+            await asyncio.gather(
+                *(judgements.stop(), rules.stop(), discoveries.stop(), previews.stop())
+            )
             await dispatcher.stop()
 
         await asyncio.gather(stop_queue(), models.stop())
@@ -163,6 +167,7 @@ async def _serve(
     dispatcher.start()
     discoveries.start()
     judgements.start()
+    rules.start()
     chats.start()
     updates.start()
     previews.start()
@@ -223,6 +228,7 @@ async def _run(settings: Settings, database: Database, secrets: SecretBox) -> No
             dispatcher,
             app.state.discoveries,
             app.state.judgements,
+            app.state.rules,
             app.state.chats,
             app.state.updates,
             app.state.preview_runner,

@@ -72,6 +72,21 @@ def test_a_day_that_the_month_lacks_is_its_last_one() -> None:
     ]
 
 
+def test_yearly() -> None:
+    schedule = Schedule("yearly", "06:00", 24, 12)
+    assert following(schedule, local("2026-12-24T06:00"), 2) == [
+        "2027-12-24 06:00",
+        "2028-12-24 06:00",
+    ]
+    assert following(schedule, local("2026-12-24T05:00"), 1) == ["2026-12-24 06:00"]
+    leap = Schedule("yearly", "06:00", 29, 2)
+    assert following(leap, local("2027-01-01T00:00"), 3) == [
+        "2027-02-28 06:00",
+        "2028-02-29 06:00",
+        "2029-02-28 06:00",
+    ]
+
+
 def test_a_time_that_the_clock_change_leaves_out_is_the_next_one_that_exists() -> None:
     schedule = Schedule("daily", "02:30")
     assert following(schedule, local("2027-03-27T12:00"), 2) == [
@@ -108,6 +123,9 @@ def test_the_time_on_the_clock_stays_over_a_year() -> None:
         (("weekly", "06:00", 7), "day_invalid"),
         (("monthly", "06:00", 0), "day_invalid"),
         (("monthly", "06:00", 32), "day_invalid"),
+        (("yearly", "06:00", 0, 1), "day_invalid"),
+        (("yearly", "06:00", 1, None), "month_invalid"),
+        (("yearly", "06:00", 1, 13), "month_invalid"),
         (("hourly", "06:00"), "schedule_invalid"),
     ],
 )
@@ -119,4 +137,5 @@ def test_what_makes_no_schedule(values: tuple[str, ...], problem: str) -> None:
 
 def test_what_a_schedule_does_not_need_is_left_out() -> None:
     assert Schedule.checked("never", "06:00", 3) == Schedule()
-    assert Schedule.checked("daily", "06:00", 3) == Schedule("daily", "06:00")
+    assert Schedule.checked("weekly", "06:00", 3, 5) == Schedule("weekly", "06:00", 3)
+    assert Schedule.checked("daily", "06:00", 3, 5) == Schedule("daily", "06:00")

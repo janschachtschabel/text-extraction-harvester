@@ -2,7 +2,7 @@
 what has changed, and what comes next. Each part is short, whatever the number of sources."""
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Final
 
@@ -13,7 +13,7 @@ from harvester.ui.i18n import translate, translate_count
 from harvester.ui.job_rows import job_table, jobs_service
 from harvester.ui.llm_words import paused_reasons
 from harvester.ui.session import language_of
-from harvester.ui.source_list import ListedSource, listed_sources
+from harvester.ui.source_list import GROUPS, ListedSource, listed_sources
 from harvester.ui.templating import error_text
 from harvester.ui.update_report import Report, report_of
 
@@ -32,6 +32,7 @@ class Line:
 class Part:
     lines: Sequence[Any]
     more: int = 0
+    link: str = ""  # to all of them
 
 
 @dataclass(frozen=True)
@@ -51,12 +52,15 @@ def start_values(request: Request) -> dict[str, Any]:
     changed = _changed(language, listed)
     planned = _planned(listed)
     return {
-        "source_count": len(listed),
+        "source_count": sum(not one.card.source.is_order for one in listed),
+        "order_count": sum(one.card.source.is_order for one in listed),
         "needs": _needs(language, listed, paused_reasons(request)),
         "changed": _part([one for one in changed if one.parts]),
         "was_updated": bool(changed),
         "planned": _part(planned),
-        "was_read": any(one.card.last_run is not None for one in listed),
+        "was_read": any(
+            one.card.last_run is not None and not one.card.source.is_order for one in listed
+        ),
         **running_values(request),
     }
 
@@ -77,15 +81,28 @@ def _needs(language: Language, listed: Sequence[ListedSource], reasons: Mapping[
             if one.undecided:
                 text = translate_count(language, "start_needs.undecided", one.undecided)
                 return 2, Line(source.name, f"{base}?show=news#pages", text)
+            if (news := one.rule_news) and one.stage not in GROUPS["needs"]:
+                key = "broken" if news.broken else "words"
+                count = max(pages for _, pages in news.broken) if news.broken else news.pages
+                text = translate_count(language, f"start_needs.{key}", count)
+                part = "places" if news.broken else "words"
+                return 4, Line(source.name, f"{base}/rules#{part}", text)
         is_broken = one.stage == "removal_broken"
-        link = "/sources?state=needs" if is_broken else base
+        link = f"{_list_of(one)}?state=needs" if is_broken else base
         text = translate(language, f"start_needs.{one.stage}")
         return 3, Line(source.name, link, text, is_problem=is_broken)
 
     waiting = [one for one in listed if one.needs_somebody]
     waiting.sort(key=lambda one: one.card.active_at, reverse=True)
-    lines = [found for _, found in sorted(map(line, waiting), key=lambda one: one[0])]
-    return _part(lines)
+    told = sorted(((line(one), one) for one in waiting), key=lambda pair: pair[0][0])
+    part = _part([found for (_, found), _ in told])
+    # Those that are not here are sources or orders: the list with the first of them.
+    link = f"{_list_of(told[_MOST][1])}?state=needs" if part.more else ""
+    return replace(part, link=link)
+
+
+def _list_of(one: ListedSource) -> str:
+    return "/orders" if one.card.source.is_order else "/sources"
 
 
 def running_values(request: Request) -> dict[str, Any]:

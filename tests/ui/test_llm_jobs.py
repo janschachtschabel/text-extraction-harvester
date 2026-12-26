@@ -141,7 +141,7 @@ def test_the_choice_says_what_it_costs_and_where_the_texts_go(
 ) -> None:
     page = ben.get(f"/sources/{new}/metadata").text
     words = text_of(page)
-    assert "Fill empty fields with AI" in words
+    assert "AI reads every page" in words
     assert "Costs less than 1 cent for 3 pages, estimated." in words
     assert "The texts of the pages are sent to 127.0.0.1" in words
     assert re.search(r'id="llm_cap"[^>]*value="5"', page)
@@ -153,13 +153,13 @@ def test_the_choice_is_kept(
     app: FastAPI, ben: TestClient, new: int, profiles: ProfileService
 ) -> None:
     path = f"/sources/{new}/metadata"
-    form = form_of(ben.get(path).text, llm="on", llm_cap="0,50")
+    form = form_of(ben.get(path).text, way="ai", llm_cap="0,50")
     assert ben.post(path, data=form).status_code == 303
     view = sources_of(app).get(new)
     assert (view.llm_enabled, view.llm_profile_id, view.llm_cap) == (True, None, Decimal("0.5"))
 
     page = ben.get(path).text
-    assert re.search(r'id="llm"[^>]*checked', page)
+    assert re.search(r'id="way-ai"[^>]*checked', page)
     assert re.search(r'id="llm_cap"[^>]*value="0.50"', page)
     words = text_of(ben.get(f"/sources/{new}/start").text)
     assert "AI fills empty fields. Costs less than 1 cent for 3 pages, estimated." in words
@@ -167,13 +167,13 @@ def test_the_choice_is_kept(
     assert "sent to 127.0.0.1" in words
 
     # Without a cap, then off.
-    ben.post(path, data=form_of(page, llm="on", llm_cap=""))
+    ben.post(path, data=form_of(page, way="ai", llm_cap=""))
     assert sources_of(app).get(new).llm_cap is None
     words = text_of(ben.get(f"/sources/{new}/start").text)
     assert "stops at" not in words
     assert "There is no limit." in words
     assert "Leave it empty for no limit." in text_of(ben.get(path).text)
-    ben.post(path, data=form_of(ben.get(path).text, llm_cap="5"))
+    ben.post(path, data=form_of(ben.get(path).text, way="page", llm_cap="5"))
     assert not sources_of(app).get(new).llm_enabled
     assert "AI fills" not in text_of(ben.get(f"/sources/{new}/start").text)
 
@@ -183,10 +183,10 @@ def test_a_cap_that_is_none(
     app: FastAPI, ben: TestClient, new: int, profiles: ProfileService, cap: str
 ) -> None:
     path = f"/sources/{new}/metadata"
-    answer = ben.post(path, data=form_of(ben.get(path).text, llm="on", llm_cap=cap))
+    answer = ben.post(path, data=form_of(ben.get(path).text, way="ai", llm_cap=cap))
     assert answer.status_code == 422
     assert "above 0" in error_at(answer.text, "llm_cap")
-    assert re.search(r'id="llm"[^>]*checked', answer.text)
+    assert re.search(r'id="way-ai"[^>]*checked', answer.text)
     assert not sources_of(app).get(new).llm_enabled
 
 
@@ -197,7 +197,7 @@ def test_one_of_several_connections(
     path = f"/sources/{new}/metadata"
     page = ben.get(path).text
     assert "Dear (gpt-6-luna)" in text_of(page)
-    form = form_of(page, llm="on", llm_cap="5", llm_profile=str(second.id))
+    form = form_of(page, way="ai", llm_cap="5", llm_profile=str(second.id))
     # The cost of the choice, before it is saved.
     shown = ben.post(path, data=form | {"action": "show"}, headers=HTMX)
     assert re.search(r"Costs about \d\S* USD for 3 pages", text_of(shown.text))
@@ -215,7 +215,7 @@ def test_without_a_connection(app: FastAPI, anna: TestClient, ben: TestClient, n
     page = anna.get(path).text
     assert "none is connected yet" in text_of(page)
     assert 'href="/llm/new"' in page
-    assert 'id="llm"' not in page
+    assert 'id="way-ai"' not in page
     page = ben.get(path).text
     assert "An admin does that." in text_of(page)
     assert "/llm" not in page
@@ -230,7 +230,7 @@ def test_a_set_that_asks_nothing(
 ) -> None:
     sources_of(app).change_metadata(new, SourceMetadata(), 1)
     page = ben.get(f"/sources/{new}/metadata").text
-    assert 'id="llm"' not in page
+    assert 'id="way-ai"' not in page
     assert "choose “WLO Basic”" in text_of(page)
 
     # The name is that of the default, or of another set with fields for an AI.
@@ -271,7 +271,7 @@ def test_a_source_with_a_contract(
     sources_of(app).update(school, contract, 1)
     page = ben.get(f"/sources/{school}/metadata").text
     assert "AI fills empty fields." in text_of(page)
-    assert 'id="llm"' not in page
+    assert 'id="way-ai"' not in page
     form = form_of(anna.get(f"/sources/{school}/metadata").text, llm_cap="9")
     assert ben.post(f"/sources/{school}/metadata", data=form).status_code == 403
     # Nor may a user spend more by way of a job.

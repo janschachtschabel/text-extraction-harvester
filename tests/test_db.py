@@ -755,6 +755,96 @@ def test_the_migration_to_hidden_jobs_keeps_them_all_in_the_list(engine: Engine)
             assert "hidden_at" not in {c["name"] for c in inspect(connection).get_columns(table)}
 
 
+def test_the_migration_to_orders_keeps_the_sources(engine: Engine) -> None:
+    config = Config()
+    config.set_main_option("script_location", "harvester:migrations")
+
+    def rows(query: str) -> list[tuple[Any, ...]]:
+        with engine.connect() as connection:
+            return [tuple(row) for row in connection.execute(text(query))]
+
+    weekly = {"schedule": "weekly", "schedule_at": "06:00", "schedule_day": 0}
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0017")
+        add_row(connection, "sources", id=1, **weekly)
+        add_row(connection, "pages", id=1, source_id=1, decision="selected", decided_by="user")
+        add_row(connection, "exports", id=1, source_id=1, format="zip")
+        connection.execute(text("UPDATE sqlite_sequence SET seq = 9 WHERE name = 'sources'"))
+        connection.execute(text("UPDATE sqlite_sequence SET seq = 7 WHERE name = 'exports'"))
+    migrate(engine)
+
+    columns = "purpose, with_metadata, schedule, schedule_at, schedule_day, schedule_month"
+    kept = [("keep", 1, "weekly", "06:00", 0, None)]
+    assert rows(f"SELECT {columns} FROM sources") == kept  # noqa: S608
+    assert rows("SELECT id, source_id FROM pages") == [(1, 1)]
+    last = "SELECT name, seq FROM sqlite_sequence WHERE name IN ('sources', 'exports') ORDER BY 1"
+    assert rows(last) == [("exports", 7), ("sources", 9)]
+    with engine.begin() as connection:
+        yearly = {"schedule": "yearly", "schedule_at": "06:00", "schedule_day": 1}
+        add_row(connection, "sources", id=10, purpose="once", schedule_month=2, **yearly)
+        add_row(connection, "exports", id=8, source_id=1, format="text")
+    for wrong in ({"purpose": "other"}, {"schedule": "hourly"}):
+        with pytest.raises(IntegrityError), engine.begin() as connection:
+            add_row(connection, "sources", id=20, **wrong)
+
+    with engine.connect() as connection:
+        driver: Any = connection.connection.driver_connection
+        driver.execute("PRAGMA foreign_keys=OFF")  # as `migrate`
+        with connection.begin():
+            config.attributes["connection"] = connection
+            command.downgrade(config, "0017")
+        driver.execute("PRAGMA foreign_keys=ON")
+    assert rows("SELECT id, schedule, schedule_at FROM sources ORDER BY id") == [
+        (1, "weekly", "06:00"),
+        (10, "never", None),
+    ]
+    assert rows("SELECT id FROM exports") == [(1,)]
+    assert rows(last) == [("exports", 8), ("sources", 10)]
+    with engine.connect() as connection:
+        names = {one["name"] for one in inspect(connection).get_columns("sources")}
+    assert not names & {"purpose", "with_metadata", "schedule_month"}
+
+
+def test_from_before_the_jobs_to_orders_and_rules_in_one_go(engine: Engine) -> None:
+    """0017 to 0019 in a row, from a database with some of everything that they touch."""
+    config = Config()
+    config.set_main_option("script_location", "harvester:migrations")
+    places = '{"title": {"css": "h1", "attr": null, "all": false}}'
+
+    def rows(query: str) -> list[tuple[Any, ...]]:
+        with engine.connect() as connection:
+            return [tuple(row) for row in connection.execute(text(query))]
+
+    with engine.begin() as connection:
+        config.attributes["connection"] = connection
+        command.upgrade(config, "0016")
+        add_row(connection, "sources", id=1, selectors=places, schedule="weekly")
+        add_row(connection, "sources", id=2, selectors="{}")
+        add_row(connection, "pages", id=1, source_id=1, decision="selected", decided_by="user")
+        add_row(connection, "records", id=1, page_id=1, source_id=1, status="new", state="success")
+        add_row(connection, "record_metadata", record_id=1, state="done")
+        add_row(connection, "llm_usage", id=3, purpose="chat", cost=5)
+        add_row(connection, "exports", id=1, source_id=1, format="zip")
+        connection.execute(text("UPDATE sqlite_sequence SET seq = 9 WHERE name = 'llm_usage'"))
+    migrate(engine)
+
+    # A place that has worked goes on, and nobody loses the metadata.
+    columns = "id, purpose, with_metadata, rules_on, selectors, value_map, schedule"
+    assert rows(f"SELECT {columns} FROM sources ORDER BY id") == [  # noqa: S608
+        (1, "keep", 1, 1, places, "{}", "weekly"),
+        (2, "keep", 1, 0, "{}", "{}", "never"),
+    ]
+    assert rows("SELECT id, lost FROM records") == [(1, None)]
+    assert rows("SELECT record_id, words FROM record_metadata") == [(1, None)]
+    assert rows("SELECT id, purpose, rule_job_id FROM llm_usage") == [(3, "chat", None)]
+    assert rows("SELECT seq FROM sqlite_sequence WHERE name = 'llm_usage'") == [(9,)]
+    assert rows("PRAGMA foreign_key_check") == []
+    with engine.begin() as connection:
+        add_row(connection, "rule_jobs", id=1, source_id=1, kind="places", state="done")
+        add_row(connection, "llm_usage", id=10, purpose="rules", rule_job_id=1)
+
+
 def add_row(connection: Connection, table: str, **values: Any) -> None:
     """A row in which the other columns that have to be filled are filled somehow."""
     usual = {"state": "running" if table == "discoveries" else "ready", "stage": "{}"}
@@ -765,6 +855,6 @@ def add_row(connection: Connection, table: str, **values: Any) -> None:
             kind = str(column["type"])
             filler: Any = {"JSON": "[]", "DATETIME": T}.get(kind, 1 if "INT" in kind else "x")
             values[name] = usual.get(name, 0 if kind == "BOOLEAN" else filler)
-    names = ", ".join(values)
+    names = ", ".join(f'"{name}"' for name in values)
     marks = ", ".join(f":{name}" for name in values)
     connection.execute(text(f"INSERT INTO {table} ({names}) VALUES ({marks})"), values)  # noqa: S608

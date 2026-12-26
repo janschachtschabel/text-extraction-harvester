@@ -76,7 +76,7 @@ Zusammen sollen es ungefähr 100 Seiten werden, also etwa 35 je Website. Mach au
 1. Öffne oben „Quellen“ und dann die Quelle. Nimm links Haken weg, bis der Knopf „Weiter mit … Seiten“ etwa 35
    sagt. 25 oder 50 sind auch in Ordnung.
 2. Drücke auf diesen Knopf. Das Set „WLO Basis“ ist meist schon gewählt; sonst wähle es.
-3. Setze den Haken bei „Leere Felder mit KI füllen“ und trage bei „Höchstens ausgeben (USD)“ `0,30` ein.
+3. Wähle „KI liest jede Seite“ und trage bei „Höchstens ausgeben (USD)“ `0,30` ein.
 4. Schreib die Zahl auf, die unter dem Haken hinter „Kostet etwa“ steht. Steht dort „unter 1 Cent“, schreib `0,01`.
 5. Drücke „Weiter“ und dann „Lesen starten“. Du bist jetzt auf dem Reiter „Vorgänge“.
 

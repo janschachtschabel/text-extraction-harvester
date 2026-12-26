@@ -121,14 +121,17 @@ _FIELD: Final = {
     **{"required": True, "instruction": None, "vocabulary": None, "page_source": None},
 }
 _NO_SETTINGS: Final = dict.fromkeys(
-    ("name", "format", "mode", "preview", "languages", "pages_per_minute", "every", "at", "day")
+    (
+        *("name", "format", "mode", "preview", "languages", "pages_per_minute"),
+        *("purpose", "every", "at", "day", "month"),
+    )
 )
 _TOOLS: Final[dict[str, tuple[str, dict[str, Any]]]] = {
     "source": (
         "suggest_source",
         {
             **{"kind": "website", "address": "a.example", "extent": "whole"},
-            **{"terms": None, "wish": "alles"},
+            **{"terms": None, "wish": "alles", "purpose": "keep", "texts_only": False},
         },
     ),
     "set": ("draft_set", {"name": "Neu", "fields": [_FIELD]}),

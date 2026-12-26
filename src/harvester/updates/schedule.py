@@ -8,11 +8,15 @@ from datetime import UTC, date, datetime, time, timedelta
 from typing import Final, Literal, Self, get_args
 from zoneinfo import ZoneInfo
 
-type Every = Literal["never", "daily", "weekly", "monthly"]
-type ScheduleProblem = Literal["schedule_invalid", "at_invalid", "day_invalid"]
+type Every = Literal["never", "daily", "weekly", "monthly", "yearly"]
+type ScheduleProblem = Literal["schedule_invalid", "at_invalid", "day_invalid", "month_invalid"]
 
 _AT: Final = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
-_DAYS: Final[dict[str, range]] = {"weekly": range(7), "monthly": range(1, 32)}
+_DAYS: Final[dict[str, range]] = {
+    "weekly": range(7),
+    "monthly": range(1, 32),
+    "yearly": range(1, 32),
+}
 
 
 class ScheduleInputError(Exception):
@@ -27,10 +31,18 @@ class ScheduleInputError(Exception):
 class Schedule:
     every: Every = "never"
     at: str | None = None  # "HH:MM" on the clocks of the zone; None only with "never"
-    day: int | None = None  # weekly: 0 (Monday) to 6; monthly: 1 to 31, or the last one there is
+    # weekly: 0 (Monday) to 6; monthly and yearly: 1 to 31, or the last one there is
+    day: int | None = None
+    month: int | None = None  # yearly: 1 to 12
 
     @classmethod
-    def checked(cls, every: Every, at: str | None = None, day: int | None = None) -> Self:
+    def checked(
+        cls,
+        every: Every,
+        at: str | None = None,
+        day: int | None = None,
+        month: int | None = None,
+    ) -> Self:
         """From what a user has entered. What the schedule does not need is left out."""
         if every not in get_args(Every.__value__):
             raise ScheduleInputError("schedule_invalid")
@@ -42,7 +54,11 @@ class Schedule:
             return cls(every, at)
         if day not in _DAYS[every]:
             raise ScheduleInputError("day_invalid")
-        return cls(every, at, day)
+        if every != "yearly":
+            return cls(every, at, day)
+        if month is None or not 1 <= month <= 12:
+            raise ScheduleInputError("month_invalid")
+        return cls(every, at, day, month)
 
 
 def next_after(schedule: Schedule, moment: datetime, zone: ZoneInfo) -> datetime | None:
@@ -58,12 +74,17 @@ def next_after(schedule: Schedule, moment: datetime, zone: ZoneInfo) -> datetime
 
 def _days(schedule: Schedule, today: date) -> Iterator[date]:
     """The days of the schedule from ``today`` on, without an end."""
-    if schedule.every == "monthly":
+    if schedule.every in ("monthly", "yearly"):
         year, month = today.year, today.month
+        if schedule.every == "yearly":
+            month = schedule.month or 1
         while True:
             last = monthrange(year, month)[1]
             yield date(year, month, min(schedule.day or 1, last))
-            year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+            if schedule.every == "yearly":
+                year += 1
+            else:
+                year, month = (year + 1, 1) if month == 12 else (year, month + 1)
     step = 1
     if schedule.every == "weekly":
         step = 7

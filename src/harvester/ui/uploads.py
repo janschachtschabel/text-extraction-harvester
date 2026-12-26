@@ -18,6 +18,7 @@ from typing import Final
 from harvester import disk
 from harvester.sources.errors import FileError
 from harvester.sources.files import Table
+from harvester.workers.client import Format
 
 _FOLDER: Final = "uploads"
 LIFETIME: Final = 3600.0  # seconds
@@ -35,6 +36,14 @@ def receive_on_disk(data_dir: Path) -> None:
 
 
 @dataclass(frozen=True)
+class OrderWish:
+    """What somebody wants of a list that is read once."""
+
+    format: Format
+    with_metadata: bool
+
+
+@dataclass(frozen=True)
 class WaitingList:
     """What the page for the choice shows."""
 
@@ -47,6 +56,7 @@ class WaitingList:
     rows: int
     url_column: int | None
     title_column: int | None
+    order: OrderWish | None = None  # it is read once, and at once
 
 
 class Uploads:
@@ -67,7 +77,14 @@ class Uploads:
             for path in self._folder.iterdir():
                 path.unlink()
 
-    def keep(self, user_id: int, name: str, source_id: int | None, table: Table) -> str:
+    def keep(
+        self,
+        user_id: int,
+        name: str,
+        source_id: int | None,
+        table: Table,
+        order: OrderWish | None = None,
+    ) -> str:
         """Returns the token for the other methods. `FileError` when the disk is full."""
         token = secrets.token_hex(16)
         waiting = WaitingList(
@@ -80,6 +97,7 @@ class Uploads:
             rows=len(table.rows),
             url_column=table.url_column,
             title_column=table.title_column,
+            order=order,
         )
         path = self._path(token)
         try:

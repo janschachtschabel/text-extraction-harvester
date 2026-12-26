@@ -1,0 +1,12 @@
+{#- How often what was read once is to be read again. -#}
+<section class="card" aria-labelledby="keep-title">
+  <h2 id="keep-title">{{ t("keep.title") }}</h2>
+  <p>{{ t("schedule.text_list") if source.kind == "list" else t("schedule.text") }}</p>
+  <form id="keep-form" method="post" action="/sources/{{ source.id }}/keep">
+    {% with form_id = "keep-form" %}{% include "_schedule_fields.html" %}{% endwith %}
+    <div class="row">
+      <button id="keep-submit">{{ t("keep.submit") }}</button>
+      <a class="button secondary" href="/sources/{{ source.id }}/results">{{ t("confirm.no") }}</a>
+    </div>
+  </form>
+</section>

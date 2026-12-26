@@ -1,6 +1,8 @@
 """Single calls of the rest of the application, beside batches and polls."""
 
 import asyncio
+import contextlib
+import dataclasses
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -8,11 +10,12 @@ import pytest
 
 from fakes.worker import Answer, FakeWorker
 from harvester.db import Database
-from harvester.queue.dispatcher import Needs, NoWorkerError
+from harvester.queue.dispatcher import Dispatcher, Needs, NoWorkerError
 from harvester.queue.limits import RequestBudget
 from harvester.secrets import SecretBox
 from harvester.workers.client import ExtractOptions, PageResult, SiteOptions, WorkerClient
 from harvester.workers.errors import WorkerError
+from harvester.workers.service import WorkerView
 from queue_tools import OPTIONS, START, Harness, urls
 from speed import WHOLE
 
@@ -42,6 +45,39 @@ def extract_times(fake: FakeWorker) -> list[float]:
 
 def busiest_minute(times: list[float]) -> int:
     return max(sum(at <= one < at + 60 for one in times) for at in times)
+
+
+def test_a_new_worker_is_known_as_soon_as_it_is_ready(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Also before the dispatcher has read again what is stored of the workers. Else a call could
+    go to it without the wish to respect robots.txt."""
+    look = Dispatcher._look
+
+    async def test() -> None:
+        with harness.fake() as fake:
+            harness.register(fake)
+            # What the dispatcher reads stays that of a worker that nobody has checked.
+            old = harness.workers.list_workers()
+            monkeypatch.setattr(
+                Dispatcher, "_look", lambda self: dataclasses.replace(look(self), workers=old)
+            )
+            async with harness.running():
+                loops = harness.dispatcher._loops
+                seen: list[WorkerView] = []
+
+                def picked() -> bool:
+                    if not harness.dispatcher.healthy or not loops:
+                        return False
+                    with contextlib.suppress(NoWorkerError):
+                        seen.append(harness.dispatcher.pick())
+                    return bool(seen)
+
+                await harness.until(picked)
+            assert seen[0].version is not None
+            assert seen[0].features.compliance_choice
+
+    run(test)
 
 
 def test_a_call_and_who_can_take_it(harness: Harness) -> None:

@@ -9,15 +9,18 @@ from starlette.responses import Response
 
 from harvester.accounts.service import UserView
 from harvester.jobs.views import Job
+from harvester.metadata.service import MetadataService
 from harvester.proposals.kinds import Selection
 from harvester.proposals.service import ProposalService, ProposalView
 from harvester.queue.store import RunView, WaitReason
 from harvester.records.service import RecordService
+from harvester.rules.news import RuleNews
+from harvester.rules.service import RulesService
 from harvester.sources.discovery import DiscoveryService, DiscoveryView
 from harvester.sources.reading import least_minutes
 from harvester.sources.service import SourceCard, SourceService, SourceView
 from harvester.ui.chat_column import open_chat
-from harvester.ui.forms import Problem
+from harvester.ui.forms import Problem, whole_number
 from harvester.ui.i18n import CATALOGUES
 from harvester.ui.job_rows import JobTable, job_table, jobs_service
 from harvester.ui.proposal_tree import taken_of
@@ -70,19 +73,32 @@ def updates_of(request: Request) -> UpdateService:
     return service
 
 
+def rules_of(request: Request) -> RulesService:
+    service: RulesService = request.app.state.rules
+    return service
+
+
 @dataclass(frozen=True)
 class MetadataNews:
-    """Why the metadata of the records are not what the source asks for now."""
+    """Why the metadata of the records are not what the source asks for now, and what its rules
+    do not cope with."""
 
     stale: int  # records to compute again
     unread: int  # records to read again, since a selector is new
+    rules: RuleNews
+    broken: Sequence[str]  # the names of the fields whose place is empty now
 
 
 def metadata_news(request: Request, source_id: int) -> MetadataNews:
-    return MetadataNews(
-        records_of(request).stale_count(source_id),
-        sources_of(request).read_before_selectors(source_id),
-    )
+    rules, broken = rules_of(request).news([source_id]).get(source_id, RuleNews()), list[str]()
+    if rules.broken:
+        source, language = sources_of(request).get(source_id), language_of(request)
+        metadata: MetadataService = request.app.state.metadata
+        fields = metadata.get_set(source.metadata_set_id).definition.fields_for(source.extension)
+        lost = dict(rules.broken)
+        broken = [one.label.get(language) or one.key for one in fields if one.key in lost]
+    stale = records_of(request).stale_count(source_id)
+    return MetadataNews(stale, sources_of(request).read_before_selectors(source_id), rules, broken)
 
 
 def may_change(source: SourceView, user: UserView) -> bool:
@@ -130,6 +146,12 @@ def stage_of(request: Request, card: SourceCard) -> Stage:
     if not card.selected:
         return "choose"
     return "ready" if card.unread > card.failed else "read"
+
+
+def after_metadata(card: SourceCard) -> str:
+    """The next step on the way to a new source. The set may be chosen before the pages, which
+    come next then."""
+    return f"/sources/{card.source.id}{'/start' if card.selected else f'?note={CHOOSE_PAGES}'}"
 
 
 def undecided_of(card: SourceCard) -> int:
@@ -242,9 +264,25 @@ def head_values(request: Request, source_id: int, tab: Tab) -> dict[str, Any]:
         "tab": tab,
         "head_jobs": _head_jobs(request, source_id, tab),
         "tabs": TABS,
-        "is_new": card.last_run is None and not card.read,  # on the way to its first reading
+        "is_new": card.is_new,
+        "feed_count": len(request.app.state.feeds.list(source_id)),
         "to_confirm": _waiting(request, source_id) if tab != "pages" else None,
     }
+
+
+_COUNTS: Final = ("added", "known", "invalid", "over")
+NAMED_ROWS: Final = 10  # of those that were left out of a list
+
+
+def list_news_in(request: Request) -> dict[str, Any] | None:
+    """What the address says of an upload that has just been taken in: `_list_news.html`."""
+    query = request.query_params
+    if query.get("list") not in ("new", "again"):
+        return None
+    counts = {name: whole_number(query.get(name, "")) or 0 for name in _COUNTS}
+    named = [whole_number(one) for one in query.get("rows", "").split(",")[:NAMED_ROWS]]
+    rows = [str(one) for one in named if one]
+    return counts | {"again": query["list"] == "again", "rows": rows}
 
 
 def source_page(

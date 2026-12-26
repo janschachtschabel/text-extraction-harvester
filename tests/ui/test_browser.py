@@ -54,14 +54,13 @@ from harvester.sources.models import Source
 from harvester.sources.service import FoundPage, SourceMetadata
 from harvester.ui.i18n import LANGUAGES, translate
 from harvester.updates.models import Change, Update
-from harvester.workers.client import SearchHit
+from harvester.workers.client import SearchHit, Selector
 from processes import environment, running, wait_for
 from queue_tools import OPTIONS, Harness, tasks_of, urls
 from speed import WAIT
 from ui.queue_data import fill, set_task
 from ui.source_data import (
     SITE,
-    StubDispatcher,
     add_discovery,
     add_list,
     add_records,
@@ -812,7 +811,7 @@ def test_from_an_address_to_a_file(
         connect(page, origin, school_worker)
         page.goto(origin)
         look(page, "start-ready")
-        page.click("main a[href='/sources/new']")
+        page.click("#door-source")
         look(page, "source-new")
         expect(page.locator("#start_url")).to_be_hidden()
         page.click("label[for=goal-whole]")
@@ -1072,14 +1071,15 @@ def test_the_preview_images(
 def test_the_metadata_of_a_source(
     chromium: Browser, school: tuple[FastAPI, str, int], language: Language, width: int
 ) -> None:
-    """The tab with a value for all pages and a place on the page, tried there; then the list with
-    columns of its own, and a page with a correction."""
+    """The tab with a value for all pages and a place on the page; then the list with columns of its
+    own, and a page with a correction."""
     app, origin, source_id = school
     app.state.accounts.set_language(1, language)
-    app.state.dispatcher = StubDispatcher(f1="Ada Weber")
     templates = app.state.metadata.list_sets()
     sources_of(app).start_run(source_id, 1, only_unread=True)
-    sources_of(app).change_metadata(source_id, SourceMetadata(templates[1].id), 1)
+    author = {"cm:author": Selector(css=".by")}
+    metadata = SourceMetadata(templates[1].id, selectors=author, rules_on=False)
+    sources_of(app).change_metadata(source_id, metadata, 1)
     compute(app)
     base = f"{origin}/sources/{source_id}"
 
@@ -1098,12 +1098,7 @@ def test_the_metadata_of_a_source(
             first.check()
         else:
             first.fill(page.locator("datalist option").first.get_attribute("value") or "")
-        page.locator("#selectors summary").click()
-        page.select_option("#new_selector", "cm:author")
-        page.click("#add_selector")
-        page.fill("[id='css/cm:author']", ".by")
-        page.click("#test")
-        expect(page.locator(".found")).to_contain_text("Ada Weber")
+        page.check("#way-rules")
         look(page, "metadata-tab")
         page.click("#metadata-save")
         expect(page.locator("#stale")).to_contain_text("55")
@@ -1436,7 +1431,7 @@ def test_updates_stay_short(
         # Without scrolling: the button, the last report and the schedule.
         for one in ("#source-update", "#last-update"):
             expect(page.locator(one)).to_be_in_viewport()
-        page.locator("#source-more-summary").click()
+        page.locator("#dataset-summary").click()
         expect(page.locator("#to-schedule")).to_be_in_viewport()
         look(page, "updates-more")
         page.locator("#to-schedule").click()
@@ -1488,7 +1483,7 @@ def test_an_update_without_a_script(chromium: Browser, updated: tuple[FastAPI, s
         page.click("#update-all")
         page.click("#live-jobs .job-stop button")
         page.click("main button.danger")
-        page.locator("[id$=-link]").first.click()
+        page.locator("#live-updates [id$=-link]").first.click()
         expect(page.locator("article")).to_have_count(1)
         page.goto(f"{base}/settings")
         page.check("#every-monthly")
@@ -2159,7 +2154,7 @@ def test_a_model_fills_the_fields(
         page.reload()
         expect(page.locator("#llm_cap")).to_be_hidden()
         look(page, "ai-choice")
-        page.check("#llm")
+        page.check("#way-ai")
         expect(page.locator("#llm_cap")).to_be_visible()
         look(page, "ai-chosen")
         page.fill("#llm_cap", "0")
@@ -2262,7 +2257,7 @@ def test_a_model_fills_without_a_script(
         app.state.llm_profiles.create(ProfileData("OpenAI", base_url=llm.url), llm.key)
         enter(page, app, origin)
         page.goto(f"{base}/metadata")
-        page.check("#llm")
+        page.check("#way-ai")
         page.fill("#llm_cap", "2,50")
         page.click("#metadata-save")
         page.goto(f"{base}/recompute")

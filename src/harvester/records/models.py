@@ -3,7 +3,7 @@
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import JSON, CheckConstraint, ForeignKey, Index, String
+from sqlalchemy import JSON, CheckConstraint, ForeignKey, Index, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from harvester.db import Base, UtcDateTime
@@ -17,6 +17,8 @@ class Record(Base):
         CheckConstraint("status IN ('new', 'changed', 'unchanged')", name="status"),
         CheckConstraint("state IN ('success', 'partial')", name="state"),
         Index(None, "run_id", "text_hash", "replaced_hash"),
+        # Few records have lost something, so this finds them without a look at all the others.
+        Index("ix_records_lost", "source_id", sqlite_where=text("lost IS NOT NULL")),
         # The id of a removed row is never used again, so nothing reaches another record by it.
         {"sqlite_autoincrement": True},
     )
@@ -48,6 +50,8 @@ class Record(Base):
     last_checked_at: Mapped[datetime] = mapped_column(UtcDateTime)
     # What the selectors of the source have found, by the keys of the fields.
     selected_values: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, server_default="{}")
+    # The keys of those that had found something here and do not any more.
+    lost: Mapped[list[str] | None] = mapped_column(JSON(none_as_null=True))
 
 
 class RecordText(Base):

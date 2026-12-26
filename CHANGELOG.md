@@ -10,6 +10,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
+- "Orders" in the menu, for pages that are read once: hand in a file or paste addresses, press "Read", and download the
+  texts as one file per page (ZIP), all in one file, a table or JSON. The column with the addresses is found by itself.
+  A whole website or an area can be an order, too. "Keep up to date" makes a source of an order, and the settings of a
+  source lead back. All sources that exist stay sources, and no address changes.
+- "Only the texts" at a source or an order: no metadata, no set and no AI, and no empty columns in the results, the files
+  and the statistics. `.txt` files hold plain text, also of pages that were read as Markdown.
+- Sources can be updated yearly, too. A new source asks how often in its last step.
+- "Current data" at the top of a source: when it was updated and when it will be next, the download, and a stable link
+  with one click.
+- The start page has two ways beside the chat: "Read a list once" and "Create a source". The chat knows the difference
+  between an order and a source, and can make files with all texts in one.
 - "Jobs" in the menu, in place of the queue: every search for pages, reading, update and work of the AI, of all
   sources, in one table with "Pause", "Go on" and "Stop". "Stop all" ends everything after a question. The start
   page, the source and the chat show the same rows with the same buttons. "Pause" at a reading holds the AI that
@@ -158,9 +169,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
   columns like the fields, or by technical names for other programs. A file waits until the
   metadata are computed, at most 10 minutes, and says so.
 - A [guide](docs/user-guide/en/metadata.md) to the metadata, in English and German.
+- Rules for a website, as a way to metadata without the cost of an AI for every page: the harvester looks at some
+  sample pages, finds the places where something stands and suggests one for each field, with what is there. An AI can match
+  them once, or you choose from a menu. After reading, the words that are in none of your lists are shown with the
+  number of their pages, and you or the AI say which entry each one means. Updates use both without AI, and the source
+  and the start page say when new words turn up or a rule finds nothing any more. Rules can be saved as a file and taken over
+  at another source.
 
 ### Changed
 
+- The interface is denser: smaller letters, fields and buttons, less empty space, and lists that use the height of the
+  window, so that up to twice as many rows are in sight. Buttons in the rows of a list are light. With a finger
+  everything stays large, and the letters follow the size that is set in the browser.
+- The metadata of a source ask where the information comes from: only from the pages, by rules for this website, or
+  from an AI that reads every page. With rules the AI can fill what stays empty. CSS selectors are now on the page with
+  the rules, in place of "Advanced"; those of existing sources stay.
+- What a CSS selector finds for a field with several values is now cut at `;` and `,`, as a column of a file is:
+  "Mathematics, Physics" in one place are two values. Entries of a list with a comma in their name stay whole. Results
+  that are there keep their values until they are read or computed again.
 - A source has one slim head on all of its pages, with the same buttons everywhere: what is next, "Update", "More"
   and "Chat". Until the first reading the four steps lead through it. The tree of the pages begins near the top of
   the window, and the suggestion of the AI is one line until you open it. "Unsure" has a sign of its own.
@@ -205,6 +231,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- For a moment after the first check of a worker, a search for pages could go to it without the wish to respect
+  robots.txt, so that the default of the worker counted, and a worker without a browser could get a page that needs one.
 - Chat: after the AI's choosing of pages was stopped, it no longer says that there are no open pages.
 - Chat: if no worker can search the internet, the AI has the pages of the source checked for the wish, also while they are
   still being looked for, and does not only ask for an area. The chat, the card and "New source" say what is missing, and
